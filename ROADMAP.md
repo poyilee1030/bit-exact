@@ -41,7 +41,7 @@ Step 編號跨 Phase 連續。
 完成一個 Step 就在這裡打勾，並附上 PR 與教學章。
 
 - [x] Step 1 — 環境盤點與版本查證（[docs/step01.html](docs/step01.html)）
-- [ ] Step 2 — 專案骨架、建置、CI
+- [x] Step 2 — 專案骨架、建置、CI（[docs/step02.html](docs/step02.html)）
 - [ ] Step 3 — 指令解碼器
 - [ ] Step 4 — 執行核心、匯流排與記憶體
 - [ ] Step 5 — CSR、M-mode trap 與 tohost
