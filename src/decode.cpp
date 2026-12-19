@@ -149,10 +149,11 @@ Decoded decode(uint32_t insn) {
             const auto zimm = static_cast<int32_t>(rs1);  // CSR 立即數版本的 5 位元立即數（零延伸）
             switch (funct3) {
                 case 0:
-                    // ECALL 與 EBREAK 只差在 imm（0 與 1）；rd、rs1 必須是 0，其他值保留。
-                    // 同一個 funct3 裡的 MRET、WFI 等特權指令到 Step 5、18 才支援，先當成非法。
+                    // ECALL、EBREAK、MRET 只差在 [31:20]；rd、rs1 必須是 0，其他值保留。
+                    // 同一個 funct3 裡的 WFI 到 Step 18 才支援；SRET 等 S-mode 指令不支援。
                     if (rd == 0 && rs1 == 0 && csr == 0x000) d.op = Op::ECALL;
                     if (rd == 0 && rs1 == 0 && csr == 0x001) d.op = Op::EBREAK;
+                    if (rd == 0 && rs1 == 0 && csr == 0x302) d.op = Op::MRET;
                     break;
                 case 1: d = {Op::CSRRW, rd, rs1, 0, 0, csr}; break;
                 case 2: d = {Op::CSRRS, rd, rs1, 0, 0, csr}; break;
@@ -173,13 +174,14 @@ Decoded decode(uint32_t insn) {
 
 std::string_view op_name(Op op) {
     // 順序必須和 enum class Op 一模一樣；static_assert 確認數目對得上。
-    static constexpr std::array<std::string_view, 48> names = {
+    static constexpr std::array<std::string_view, 49> names = {
         "illegal", "lui",    "auipc", "jal",   "jalr",  "lb",     "lh",     "lw",
         "lbu",     "lhu",    "beq",   "bne",   "blt",   "bge",    "bltu",   "bgeu",
         "sb",      "sh",     "sw",    "addi",  "slti",  "sltiu",  "xori",   "ori",
         "andi",    "slli",   "srli",  "srai",  "add",   "sub",    "sll",    "slt",
         "sltu",    "xor",    "srl",   "sra",   "or",    "and",    "fence",  "fence.i",
-        "ecall",   "ebreak", "csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci",
+        "ecall",   "ebreak", "mret",  "csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi",
+        "csrrci",
     };
     static_assert(names.size() == static_cast<std::size_t>(Op::CSRRCI) + 1,
                   "名稱表和 Op 的數目不同");

@@ -1,0 +1,77 @@
+// CSR（Control and Status Register）：M-mode 用到的那幾個。
+//
+// 依據：RISC-V 特權規格（Machine-Level ISA）的 CSR 表與各 CSR 的欄位說明。
+// 只做 M-mode：沒有 S／U-mode、沒有虛擬記憶體、沒有 PMP。中斷相關的欄位存得住，但 Step 18 才有作用。
+#pragma once
+
+#include <cstdint>
+
+namespace bitexact {
+
+// CSR 位址（特權規格的 CSR 表）。位址的 [11:10] 是 11 表示唯讀。
+namespace csr {
+constexpr uint16_t kMstatus = 0x300;
+constexpr uint16_t kMisa = 0x301;
+constexpr uint16_t kMie = 0x304;
+constexpr uint16_t kMtvec = 0x305;
+constexpr uint16_t kMscratch = 0x340;
+constexpr uint16_t kMepc = 0x341;
+constexpr uint16_t kMcause = 0x342;
+constexpr uint16_t kMtval = 0x343;
+constexpr uint16_t kMcycle = 0xB00;
+constexpr uint16_t kMinstret = 0xB02;
+constexpr uint16_t kMcycleh = 0xB80;
+constexpr uint16_t kMinstreth = 0xB82;
+constexpr uint16_t kMvendorid = 0xF11;
+constexpr uint16_t kMarchid = 0xF12;
+constexpr uint16_t kMimpid = 0xF13;
+constexpr uint16_t kMhartid = 0xF14;
+}  // namespace csr
+
+// mstatus 裡用到的欄位。
+namespace mstatus {
+constexpr uint32_t kMie = 1u << 3;   // M-mode 全域中斷致能
+constexpr uint32_t kMpie = 1u << 7;  // 進 trap 前的 MIE
+constexpr uint32_t kMpp = 3u << 11;  // 進 trap 前的特權等級；只有 M-mode，固定是 11
+}  // namespace mstatus
+
+class CsrFile {
+  public:
+    // 讀：不存在的 CSR 回傳 false（Hart 把它變成非法指令，不能默默讀成 0）。
+    bool read(uint16_t addr, uint32_t& value) const;
+    // 寫：不存在或唯讀回傳 false。寫進去的值照每個 CSR 的規則合法化（WARL：寫任意值、讀回合法值）。
+    bool write(uint16_t addr, uint32_t value);
+
+    // 一條指令開始時呼叫：清掉「這條指令寫過計數器」的紀錄。
+    // 在兩條指令之間從外面寫的計數器（載入器、差分比對）不算任何指令寫的，下一條照常加 1。
+    void begin_instruction() { wrote_mcycle_ = wrote_minstret_ = false; }
+    // 一條指令退休（沒有例外地做完）時呼叫：mcycle、minstret 各加 1。
+    // 這條指令自己寫了某個計數器的話，那個計數器這次不加（寫進去的值優先）。
+    void retire();
+    // 這條指令發生例外時呼叫：沒有退休，計數器不加，「這條指令寫過」的紀錄清掉。
+    void discard();
+
+    // trap 的進出直接改這幾個欄位（trap.cpp），所以給 trap.cpp 用的存取函式。
+    uint32_t mstatus() const { return mstatus_; }
+    void set_mstatus(uint32_t v);
+    uint32_t mtvec() const { return mtvec_; }
+    uint32_t mepc() const { return mepc_; }
+    void set_mepc(uint32_t v) { mepc_ = v & ~3u; }
+    void set_mcause(uint32_t v) { mcause_ = v; }
+    void set_mtval(uint32_t v) { mtval_ = v; }
+
+  private:
+    uint32_t mstatus_ = mstatus::kMpp;
+    uint32_t mie_ = 0;
+    uint32_t mtvec_ = 0;
+    uint32_t mscratch_ = 0;
+    uint32_t mepc_ = 0;
+    uint32_t mcause_ = 0;
+    uint32_t mtval_ = 0;
+    uint64_t mcycle_ = 0;
+    uint64_t minstret_ = 0;
+    bool wrote_mcycle_ = false;
+    bool wrote_minstret_ = false;
+};
+
+}  // namespace bitexact

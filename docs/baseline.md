@@ -254,3 +254,53 @@ PASS  regress-self-test        26s
 - `run_sum.cpp` 打不開檔案、檔案是空的或大於 RAM 時印出原因、回 2（原本會在空的 RAM 上跑出一個看不懂的非法指令例外）。
 - `docs/_src/runs/step04/record.sh` 每一段先寫暫存檔，結束碼和預期一樣才換掉入庫的輸出；`mkdir` 移進第一段，和章裡的貼上執行塊逐字相同。
 - 沒有採納：沒有交叉工具鏈時 CMake 設定直接失敗。測試是預設建置的一部分，驗收測試不能在少了工具時默默跳過；錯誤訊息指向 `scripts/check_host_env.sh`。
+
+## Step 5 — CSR、M-mode trap 與 tohost（2026-12-19）
+
+### 驗收
+
+- 單元測試 87 個全過（Debug + ASan/UBSan，GCC 與 clang）。這一步新增 33 個：`CsrFile` 7、`CsrInsnTest` 8、`TrapTest` 7、`TrapProgram` 1、`ToHost` 9、`DecodeSystem` 1；刪掉 Step 4 的 `HartTest.CsrInstructionsAreIllegalUntilStep5`（CSR 指令現在合法）。
+- Step 4 的例外測試改寫：例外不再「停在原地」，改成檢查 PC = mtvec、mepc = 出事的指令、mcause、mtval。
+- 驗收程式 `test/asm/trap_mcause.S`：處理程式讀 mcause、寫 `(mcause << 1) | 1` 到 tohost（固定位址 0x80001000）；模擬器回報「失敗於第 2 項」，mepc = 0x8000000c（全 0 的字），9 步內結束、只 trap 一次。
+- 解碼器認得 `mret`；向量表重產為 463 筆、48 種指令。
+- 回歸 9 項全過。
+
+### 先紅的證據
+
+- 空殼實作（`CsrFile` 讀寫都失敗、trap 不改 PC、`ToHost` 什麼都不做）：新增的 32 個（不含解碼器那一個）中 28 個失敗，被改寫的 Step 4 例外測試 7 個也失敗。
+- 在空殼下會過的 4 個另外用突變證明會紅：`ToHost.StartsRunning`（初始狀態改成 Passed）、`ToHost.ZeroAndTheHighWordDoNothing`（寫 0 也觸發；高半部也觸發）、`CsrFile.UnknownCsrsDoNotExist`（不存在的 CSR 讀成 0）、`CsrFile.ReadOnlyCsrsRejectWrites`（拿掉唯讀檢查**而且**讓 mhartid 可寫：兩者只做其中一個時另一個會擋住，屬於等價突變）。
+- `DecodeSystem.MretAndItsReservedNeighbours` 與向量表在解碼器改之前失敗。
+- 實作後另跑的突變，每個都至少讓一個測試紅：重置時 MPP = 0、「要不要寫」看值不看欄位、mret 不設 MPIE、例外的指令也退休、寫計數器不優先、tohost 結果不黏住。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| include/bitexact/csr.h、trap.h、tohost.h | 53 + 18 + 20 = 91 |
+| src/csr.cpp、trap.cpp、tohost.cpp | 82 + 18 + 24 = 124 |
+| hart、decode 的修改 | 約 +30 |
+| 合計 | 約 245（預估約 250） |
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| ROADMAP 列的 CSR 清單就夠 riscv-tests 用 | `env/p/riscv_test.h` 的 `DELEGATE_NO_TRAPS` 在改 mtvec **之前**寫 mie；mie 不存在會 trap 回上一段，無窮迴圈 | 實作 mie（存 MSIE、MTIE、MEIE 三個位元，Step 18 才有作用） |
+| 規格要求的唯讀 ID 只有 mhartid | 特權規格要求 mvendorid、marchid、mimpid、mhartid 都要有（可以讀成 0） | 四個都實作、都讀成 0 |
+| mcycle 要另外想一套算法 | Spike 的 `execute.cc` 把 mcycle 和 minstret 都照退休的指令數加（註解：CPI = 1），寫入的那條指令不加 | 照做 |
+| 測試檔的暫存器常數多宣告幾個沒關係 | clang 的 `-Wunused-const-variable` 在 `-Werror` 下失敗（第 3 章同一個坑） | 刪掉沒用到的 `t1`；回歸的 build-clang 抓到 |
+
+### 範圍說明
+
+- 只有 M-mode：MPP 固定 11；satp、medeleg、mideleg、PMP、mstatush、mip 不存在（非法指令）。
+- mtvec 只支援 direct 模式（D12）；中斷（Step 18）若需要 vectored 模式再加。
+- tohost 只接受對齊的 32 位元存取，其他大小回報存取錯誤（D13）；偶數非 0 的值（Spike 的系統呼叫）回報「不支援」並停下。
+- `misa` 這一步只有 I；Step 8 加上 M 時要一起改成 0x40001100。
+
+### Step 5 自審之後（同一個 PR）
+
+- 單元測試從 87 個增為 88 個：新增 `CsrInsnTest.WriteFromOutsideAnInstructionDoesNotEatTheNextIncrement`（修正前失敗：minstret 讀到 100 而不是 101）。
+  原因是「這條指令寫過計數器」的紀錄只在退休或例外時清掉，模擬器在兩步之間直接寫計數器也會被當成指令寫的。修正：`step()` 開頭呼叫 `CsrFile::begin_instruction()` 清掉紀錄。
+  上面「新增 33 個」「87 個全過」是自審之前的數字；現在新增 34 個、共 88 個。
+- `hart.h` 裡「唯一丟掉 x0 寫入」的註解被 clang-format 搬到 `exec_csr` 旁邊，放回 `write_rd`。
+- 沒有採納：mtvec 還沒設定就出事時會跳到 0、一直取指令錯誤、蓋掉第一次的 mcause。硬體與 Spike 都是這樣；在 `trap.h` 註明執行器要記下第一次 trap 的原因（Step 6 的 `bitexact run` 會做）。

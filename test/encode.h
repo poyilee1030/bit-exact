@@ -155,4 +155,30 @@ constexpr uint32_t fence() {
     return 0x0FF0000F;
 }
 
+constexpr uint32_t mret() {
+    return 0x30200073;
+}
+// Zicsr：csr 是 12 位元的 CSR 位址，放在 I 型立即數的位置；立即數版本的 zimm 放在 rs1 的位置。
+constexpr uint32_t csr_op(uint32_t f3, uint32_t rd, uint32_t csr, uint32_t src) {
+    return csr << 20 | src << 15 | f3 << 12 | rd << 7 | 0x73;
+}
+constexpr uint32_t csrrw(uint32_t rd, uint32_t csr, uint32_t rs1) {
+    return csr_op(1, rd, csr, rs1);
+}
+constexpr uint32_t csrrs(uint32_t rd, uint32_t csr, uint32_t rs1) {
+    return csr_op(2, rd, csr, rs1);
+}
+constexpr uint32_t csrrc(uint32_t rd, uint32_t csr, uint32_t rs1) {
+    return csr_op(3, rd, csr, rs1);
+}
+constexpr uint32_t csrrwi(uint32_t rd, uint32_t csr, uint32_t zimm) {
+    return csr_op(5, rd, csr, zimm);
+}
+constexpr uint32_t csrrsi(uint32_t rd, uint32_t csr, uint32_t zimm) {
+    return csr_op(6, rd, csr, zimm);
+}
+constexpr uint32_t csrrci(uint32_t rd, uint32_t csr, uint32_t zimm) {
+    return csr_op(7, rd, csr, zimm);
+}
+
 }  // namespace enc

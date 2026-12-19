@@ -243,7 +243,7 @@ TEST(DecodeIllegal, ReservedEncodings) {
         {0x00002063, "BRANCH 的 funct3 = 010：保留"},
         {0x00001067, "JALR 的 funct3 = 001：保留"},
         {0x00004073, "SYSTEM 的 funct3 = 100：保留"},
-        {0x30200073, "MRET：特權指令（Step 5 才支援）"},
+        {0x10500073, "WFI：等待中斷（Step 18 才支援）"},
     }};
     for (const auto& c : cases) {
         Decoded d = decode(c.insn);
@@ -260,6 +260,15 @@ TEST(DecodeIllegal, EcallWithNonZeroFieldsIsReserved) {
     EXPECT_EQ(decode(0x00100073).op, Op::EBREAK);
     EXPECT_EQ(decode(0x000000F3).op, Op::ILLEGAL);  // rd = 1
     EXPECT_EQ(decode(0x00008073).op, Op::ILLEGAL);  // rs1 = 1
+}
+
+TEST(DecodeSystem, MretAndItsReservedNeighbours) {
+    // MRET（特權規格）：0011000 00010 00000 000 00000 1110011。rd、rs1 也必須是 0。
+    EXPECT_EQ(decode(0x30200073).op, Op::MRET);
+    EXPECT_EQ(decode(0x302000F3).op, Op::ILLEGAL);  // rd = 1
+    EXPECT_EQ(decode(0x30208073).op, Op::ILLEGAL);  // rs1 = 1
+    EXPECT_EQ(decode(0x10200073).op, Op::ILLEGAL);  // SRET：沒有 S-mode
+    EXPECT_EQ(op_name(Op::MRET), "mret");
 }
 
 TEST(DecodeName, IllegalHasAName) {

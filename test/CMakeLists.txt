@@ -4,9 +4,12 @@ include(GoogleTest)
 
 add_executable(bitexact_tests
     test_bus.cpp
+    test_csr.cpp
     test_decode.cpp
     test_hart.cpp
-    test_smoke.cpp)
+    test_smoke.cpp
+    test_tohost.cpp
+    test_trap.cpp)
 # 測試讀的資料檔（scripts/ 產生的向量表）放在 test/vectors/。
 target_compile_definitions(bitexact_tests PRIVATE BITEXACT_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors")
 # 驗收用的組語（test/asm/*.S）：用交叉工具鏈組譯、連結到 0x80000000，再 objcopy 成純二進位，
@@ -18,12 +21,12 @@ if(NOT RV_GCC OR NOT RV_OBJCOPY)
 endif()
 set(ASM_OUT ${CMAKE_CURRENT_BINARY_DIR}/asm)
 set(ASM_BINS)
-foreach(name sum_1_to_10)
+foreach(name sum_1_to_10 trap_mcause)
     set(src ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S)
     add_custom_command(
         OUTPUT ${ASM_OUT}/${name}.bin
         COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}
-        COMMAND ${RV_GCC} -march=rv32i -mabi=ilp32 -nostdlib -Wl,-Ttext=0x80000000
+        COMMAND ${RV_GCC} -march=rv32i_zicsr -mabi=ilp32 -nostdlib -Wl,-Ttext=0x80000000
                 -o ${ASM_OUT}/${name}.elf ${src}
         COMMAND ${RV_OBJCOPY} -O binary ${ASM_OUT}/${name}.elf ${ASM_OUT}/${name}.bin
         DEPENDS ${src}

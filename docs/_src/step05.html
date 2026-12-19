@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 5 — CSR、M-mode trap 與 tohost：出事時 CPU 怎麼辦 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step04.html">← Step 4：執行核心</a><span class="off">Step 6：ELF 載入與官方測試（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 5</span>
+  <h1>CSR、M-mode trap 與 tohost：出事時 CPU 怎麼辦</h1>
+  <p class="lede">上一章的 Hart 遇到非法指令只會「回報」，然後停在原地。真的 CPU 不能停：它要把出事的位置和原因存起來，跳到一段預先指定的處理程式。
+  這一章寫三樣東西：<strong class="key">CSR</strong>（存這些資訊的特殊暫存器）、<strong class="key">trap</strong>（跳進去、<code>mret</code> 跳回來）、<strong class="key">tohost</strong>（程式告訴模擬器「我跑完了，結果是…」）。
+  下一章的官方測試 riscv-tests 就靠這三樣東西回報結果。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-csr">2</a></td><td class="new">include/bitexact/csr.h、src/csr.cpp</td><td><code>CsrFile</code>：M-mode 的 CSR、每個欄位的合法化規則、計數器</td></tr>
+  <tr><td><a href="#sec-trap">3</a></td><td class="new">include/bitexact/trap.h、src/trap.cpp</td><td>進入 trap（存 mepc／mcause／mtval、關中斷、跳 mtvec）與 <code>mret</code></td></tr>
+  <tr><td><a href="#sec-tohost">4</a></td><td class="new">include/bitexact/tohost.h、src/tohost.cpp</td><td><code>ToHost</code> 裝置：照 riscv-tests 的格式判斷通過或失敗</td></tr>
+  <tr><td><a href="#sec-zicsr">2.2</a></td><td>src/hart.cpp、include/bitexact/hart.h</td><td>執行 Zicsr 的 6 條指令與 <code>mret</code>；例外改成真的進入 trap</td></tr>
+  <tr><td><a href="#sec-mret-decode">3.2</a></td><td>src/decode.cpp、test/vectors/decode.txt</td><td>解碼器認得 <code>mret</code>（向量表重產：463 筆、48 種）</td></tr>
+  <tr><td><a href="#sec-test">5</a></td><td class="new">test/test_csr.cpp、test_trap.cpp、test_tohost.cpp、test/asm/trap_mcause.S</td><td>CSR、trap、tohost 的單元測試；故意觸發非法指令的驗收程式</td></tr>
+  <tr><td><a href="#sec-run">1.1</a></td><td class="new">docs/examples/step05/run_trap.cpp</td><td>一步一步印出驗收程式，trap 時印出硬體存下的值</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>執行全 0 的指令字 → 硬體存下 <code>mepc</code>、<code>mcause = 2</code>，跳到處理程式；處理程式把 2 寫到 tohost，模擬器回報「失敗於第 2 項」。</div>
+  <div><h4>這一章的互動雙方</h4>Hart 與 CsrFile（我們的模型）⇄ 跑在上面的 trap 處理程式（guest）⇄ ToHost（模擬器的出口）。</div>
+  <div><h4>這一步不做</h4>不做 S／U-mode、虛擬記憶體、PMP；不做中斷（Step 18）；不載入 ELF（Step 6：tohost 先放在固定位址）。</div>
+</div>
+
+<div class="legend"><span class="model">我們寫的模型（C++）</span><span class="guest">在模型上跑的 RISC-V 程式</span><span class="tool">工具鏈／測試輔助</span><span class="ref">參考資料（規格、riscv-tests、Spike）</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">1　出事的時候：trap 的全貌</h2>
+<figure class="fig" id="fig-5-1">
+<svg viewBox="0 0 1040 360" role="img" aria-label="trap 的全貌：程式執行到一條會出事的指令，硬體把位置、原因、附帶的值存進 mepc、mcause、mtval，關中斷，跳到 mtvec 指的處理程式；處理程式看 mcause 決定怎麼辦，可以 mret 回去，也可以寫 tohost 讓模擬器結束">
+  <defs><marker id="a51" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="30" width="250" height="150" rx="6"/>
+  <text class="s-lbl" x="36" y="56">程式（guest）</text>
+  <text class="s-mono" x="36" y="84">csrw mtvec, t0</text>
+  <text class="s-sm" x="36" y="104">先告訴硬體處理程式在哪</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="136">.word 0  ← 非法指令</text>
+  <text class="s-sm" x="36" y="160">（或 ecall、未對齊的 lw…）</text>
+  <rect class="s-box model" x="340" y="30" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="356" y="56">硬體自動做（Hart + CsrFile）</text>
+  <text xml:space="preserve" class="s-mono" x="356" y="86">mepc   ← 出事的指令位址</text>
+  <text class="s-mono" x="356" y="110">mcause ← 原因編號（2）</text>
+  <text xml:space="preserve" class="s-mono" x="356" y="134">mtval  ← 附帶的值（指令字）</text>
+  <text class="s-mono" x="356" y="158">MPIE ← MIE，MIE ← 0</text>
+  <text xml:space="preserve" class="s-mono" x="356" y="182">pc     ← mtvec</text>
+  <text class="s-sm" x="356" y="212">一條指令的時間內全部完成</text>
+  <rect class="s-box guest" x="730" y="30" width="290" height="200" rx="6"/>
+  <text class="s-lbl" x="746" y="56">處理程式（guest）</text>
+  <text class="s-mono" x="746" y="86">csrr t1, mcause</text>
+  <text class="s-sm" x="746" y="108">看原因，決定怎麼辦：</text>
+  <text class="s-sm" x="746" y="134">① 修好、mepc 往後移，mret 回去</text>
+  <text class="s-sm" x="746" y="158">② 放棄：寫 tohost 回報結果</text>
+  <text class="s-sm" x="746" y="182">riscv-tests 兩種都會用到</text>
+  <line class="s-arrow" x1="270" y1="130" x2="338" y2="130" marker-end="url(#a51)"/>
+  <line class="s-arrow" x1="660" y1="130" x2="728" y2="130" marker-end="url(#a51)"/>
+  <path class="s-arrow" d="M820,230 C820,290 150,290 150,182" marker-end="url(#a51)"/>
+  <text class="s-mono" x="380" y="278">① mret：pc ← mepc，MIE ← MPIE</text>
+  <rect class="s-box model" x="840" y="276" width="180" height="56" rx="6"/>
+  <text class="s-lbl" x="856" y="300">ToHost 裝置</text><text class="s-sm" x="856" y="320">模擬器結束、回報結果</text>
+  <line class="s-arrow" x1="930" y1="230" x2="930" y2="274" marker-end="url(#a51)"/>
+  <text class="s-mono" x="940" y="258">② sw</text>
+  <text class="s-key" x="20" y="340">分工：「存下現場、跳過去」是硬體的事（這一章的 C++），「怎麼處理」是軟體的事（處理程式）。</text>
+</svg>
+<figcaption>圖 5.1　trap 的全貌。trap 是例外（exception，指令自己出事）和中斷（interrupt，外面來的事件，Step 18）的統稱。這一章只有例外。</figcaption>
+</figure>
+
+<h3 id="sec-run">1.1　先跑一次：故意執行一條非法指令</h3>
+<p>驗收程式（<code>test/asm/trap_mcause.S</code>）先把處理程式的位址寫進 <code>mtvec</code>，接著執行全 0 的指令字。處理程式讀 <code>mcause</code>，照 riscv-tests 的格式寫到 tohost：</p>
+<!--@@excerpt {"src": "test/asm/trap_mcause.S", "from": "_start:", "to": "1:  j     1b", "hl": [".word 0x00000000        # 非法指令（全 0 不是合法編碼）", "csrr  t1, mcause        # t1 = 2"], "cap": "驗收程式：trap 處理程式把 mcause 寫到 tohost", "lang": "asm"}@@-->
+<!--@@run {"file": "step05/run_trap.txt", "cmd": "mkdir -p /tmp/step05 &&\nriscv64-unknown-elf-gcc -march=rv32i_zicsr -mabi=ilp32 -nostdlib -Wl,-Ttext=0x80000000 \\\n    -o /tmp/step05/trap.elf test/asm/trap_mcause.S &&\nriscv64-unknown-elf-objcopy -O binary /tmp/step05/trap.elf /tmp/step05/trap.bin &&\ng++ -std=c++20 -Iinclude -o /tmp/step05/run_trap docs/examples/step05/run_trap.cpp \\\n    src/hart.cpp src/bus.cpp src/ram.cpp src/decode.cpp src/csr.cpp src/trap.cpp src/tohost.cpp &&\n/tmp/step05/run_trap /tmp/step05/trap.bin", "marks": {"csrrw": 1, "trap →": 2, "^  5": 3, "tohost：": 4}}@@-->
+<ol class="marks">
+  <li data-m="①"><code>csrw mtvec, t0</code> 是 <code>csrrw x0, mtvec, t0</code> 的別名：把 <code>0x80000014</code>（handler）寫進 mtvec。</li>
+  <li data-m="②">全 0 的字是非法指令。硬體存下 <code>mepc = 0x8000000c</code>（就是這條指令）、<code>mcause = 2</code>、<code>mtval</code> = 指令字本身（0），PC 跳到 mtvec。</li>
+  <li data-m="③">處理程式的第一條指令：<code>csrr t1, mcause</code>（<code>csrrs t1, mcause, x0</code>）。</li>
+  <li data-m="④">寫進 tohost 的 5 = <code>(2 &lt;&lt; 1) | 1</code>：「失敗於第 2 項」，2 就是 mcause。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-csr">2　CSR：另一組暫存器，另一個位址空間</h2>
+<p>CSR 不是 x0–x31 那種通用暫存器。它們有自己的 12 位元位址（最多 4096 個），只能用 Zicsr 的 6 條指令讀寫；位址本身就寫著「誰能存取、能不能寫」。</p>
+<figure class="fig" id="fig-5-2">
+<svg viewBox="0 0 1040 400" role="img" aria-label="CSR 位址的 12 個位元：bit 11 到 10 是 11 表示唯讀，bit 9 到 8 是最低特權等級，11 表示 M-mode。下方是這一章實作的 CSR，依用途分成四組：trap 設定、trap 處理、計數器、唯讀 ID">
+  <text class="s-lbl" x="20" y="30">CSR 位址（12 位元）</text>
+  <rect class="s-box ref" x="20" y="44" width="120" height="44" rx="3"/><text class="s-mono" x="44" y="64">[11:10]</text><text class="s-sm" x="32" y="80">11 = 唯讀</text>
+  <rect class="s-box ref" x="140" y="44" width="120" height="44" rx="3"/><text class="s-mono" x="168" y="64">[9:8]</text><text class="s-sm" x="152" y="80">11 = M-mode</text>
+  <rect class="s-box ref" x="260" y="44" width="300" height="44" rx="3"/><text class="s-mono" x="380" y="64">[7:0]</text><text class="s-sm" x="356" y="80">編號</text>
+  <text xml:space="preserve" class="s-mono" x="600" y="62">0x341 mepc    = 00 11 0100 0001 → 可寫、M-mode</text>
+  <text class="s-mono" x="600" y="84">0xF14 mhartid = 11 11 0001 0100 → 唯讀、M-mode</text>
+  <rect class="s-box model" x="20" y="120" width="490" height="130" rx="6"/>
+  <text class="s-lbl" x="36" y="146">trap 設定</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="172">0x300 mstatus  狀態：MIE、MPIE、MPP</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="194">0x301 misa     支援哪些擴充（I；M 在 Step 8）</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="216">0x304 mie      各種中斷的開關（Step 18 才有作用）</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="238">0x305 mtvec    處理程式的位址</text>
+  <rect class="s-box model" x="530" y="120" width="490" height="130" rx="6"/>
+  <text class="s-lbl" x="546" y="146">trap 處理</text>
+  <text class="s-mono" x="546" y="172">0x340 mscratch 給處理程式暫存東西</text>
+  <text xml:space="preserve" class="s-mono" x="546" y="194">0x341 mepc     出事的指令位址</text>
+  <text xml:space="preserve" class="s-mono" x="546" y="216">0x342 mcause   原因編號</text>
+  <text xml:space="preserve" class="s-mono" x="546" y="238">0x343 mtval    附帶的值（位址或指令字）</text>
+  <rect class="s-box model" x="20" y="266" width="490" height="108" rx="6"/>
+  <text class="s-lbl" x="36" y="292">計數器（64 位元，分高低兩半）</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="318">0xB00 mcycle   ／ 0xB80 mcycleh</text>
+  <text class="s-mono" x="36" y="340">0xB02 minstret ／ 0xB82 minstreth</text>
+  <text class="s-sm" x="36" y="362">已退休（做完、沒有例外）的指令數</text>
+  <rect class="s-box model" x="530" y="266" width="490" height="108" rx="6"/>
+  <text class="s-lbl" x="546" y="292">唯讀 ID（規格要求一定要有）</text>
+  <text xml:space="preserve" class="s-mono" x="546" y="318">0xF11 mvendorid  0xF12 marchid</text>
+  <text xml:space="preserve" class="s-mono" x="546" y="340">0xF13 mimpid     0xF14 mhartid</text>
+  <text class="s-sm" x="546" y="362">全部讀成 0：「沒有提供」／第 0 個 hart</text>
+</svg>
+<figcaption>圖 5.2　CSR 的位址規則與這一章實作的 16 個 CSR。表上沒有的位址一律「不存在」：讀寫都是非法指令（<a href="#sec-unknown">2.1</a>）。</figcaption>
+</figure>
+
+<p>有些欄位不是寫什麼就存什麼。規格叫這種欄位 <strong>WARL</strong>（Write Any values, Read Legal values）：寫任何值都不會出錯，但讀回來的一定是合法值。</p>
+<figure class="fig" id="fig-5-3">
+<svg viewBox="0 0 1040 250" role="img" aria-label="WARL 的四個例子：mtvec 寫 0x80000103 讀回 0x80000100；mepc 寫 0x80000007 讀回 0x80000004；mstatus 寫全 1 只留下 MIE、MPIE 和固定的 MPP；misa 寫 0 讀回原值">
+  <defs><marker id="a53" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">寫進去</text><text class="s-lbl" x="430" y="30">讀回來</text><text class="s-lbl" x="660" y="30">為什麼</text>
+  <text xml:space="preserve" class="s-mono" x="20" y="66">mtvec   ← 0x80000103</text>
+  <line class="s-arrow" x1="290" y1="62" x2="420" y2="62" marker-end="url(#a53)"/>
+  <text class="s-mono" x="430" y="66">0x80000100</text>
+  <text class="s-sm" x="660" y="66">低 2 位元是 MODE；只支援 direct（0）</text>
+  <text xml:space="preserve" class="s-mono" x="20" y="110">mepc    ← 0x80000007</text>
+  <line class="s-arrow" x1="290" y1="106" x2="420" y2="106" marker-end="url(#a53)"/>
+  <text class="s-mono" x="430" y="110">0x80000004</text>
+  <text class="s-sm" x="660" y="110">沒有 C 擴充，指令位址一定 4 的倍數</text>
+  <text class="s-mono" x="20" y="154">mstatus ← 0xFFFFFFFF</text>
+  <line class="s-arrow" x1="290" y1="150" x2="420" y2="150" marker-end="url(#a53)"/>
+  <text class="s-mono" x="430" y="154">0x00001888</text>
+  <text class="s-sm" x="660" y="154">只有 MIE、MPIE 存得住；MPP 固定 11</text>
+  <text xml:space="preserve" class="s-mono" x="20" y="198">misa    ← 0</text>
+  <line class="s-arrow" x1="290" y1="194" x2="420" y2="194" marker-end="url(#a53)"/>
+  <text class="s-mono" x="430" y="198">0x40000100</text>
+  <text class="s-sm" x="660" y="198">規格允許 misa 不可改；寫了等於沒寫</text>
+  <text class="s-key" x="20" y="238">這些規則就是 bit-exact 的一部分：Step 7 和 Spike 逐指令比對時，讀回的 CSR 值一個位元都不能差。</text>
+</svg>
+<figcaption>圖 5.3　WARL 欄位。和「不存在的 CSR」不同：WARL 的寫入是合法指令，只是值被修正。</figcaption>
+</figure>
+<!--@@excerpt {"src": "src/csr.cpp", "from": "bool CsrFile::write(uint16_t addr, uint32_t value) {", "to": "re:^}$", "hl": ["if ((addr >> 10) == 3) return false;", "case csr::kMtvec: mtvec_ = value & ~3u; return true;  // 只支援 direct 模式（D12）"], "cap": "寫入：先擋唯讀位址，再照每個 CSR 的規則合法化", "lang": "c++"}@@-->
+
+<h3 id="sec-unknown">2.1　不存在的 CSR：一定要是非法指令</h3>
+<p>為什麼不能把不認得的 CSR 讀成 0、寫入當作沒事？因為軟體靠「會不會 trap」來<strong>偵測</strong>硬體有沒有某個功能。riscv-tests 每個測試開頭的初始化碼就是這樣寫的：</p>
+<figure class="fig" id="fig-5-4">
+<svg viewBox="0 0 1040 470" role="img" aria-label="riscv-tests 的開機程式：碰每個可能不存在的 CSR 之前，先把 mtvec 設成下一行的位址；CSR 不存在就 trap，剛好跳到下一行，等於跳過。只有 DELEGATE_NO_TRAPS 的 csrwi mie, 0 在改 mtvec 之前，所以 mie 不存在的話會一直跳回同一段，永遠出不來">
+  <defs><marker id="a54" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">riscv-tests：env/p/riscv_test.h 的 reset_vector（節錄、簡化）</text>
+  <rect class="s-box ref" x="20" y="44" width="560" height="88" rx="6"/>
+  <text xml:space="preserve" class="s-mono" x="36" y="68">INIT_SATP:  la t0, 1f;  csrw mtvec, t0</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="90">            csrwi satp, 0      ← 沒有 S-mode：不存在</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="112">         1:</text>
+  <rect class="s-box ref" x="20" y="146" width="560" height="88" rx="6"/>
+  <text xml:space="preserve" class="s-mono" x="36" y="170">INIT_PMP:   la t0, 1f;  csrw mtvec, t0</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="192">            csrw pmpaddr0 …    ← 沒有 PMP：不存在</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="214">         1:</text>
+  <rect class="s-box ref" x="20" y="248" width="560" height="110" rx="6" style="stroke:var(--key)"/>
+  <text class="s-mono" x="36" y="272">DELEGATE_NO_TRAPS:</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="294">            csrwi mie, 0       ← 在改 mtvec 之前！</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="316">            la t0, 1f;  csrw mtvec, t0</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="338">            csrwi medeleg, 0 …  ← 只有 M-mode：不存在</text>
+  <path class="s-arrow" d="M580,90 C640,90 640,112 116,112" marker-end="url(#a54)" style="stroke:var(--ok)"/>
+  <path class="s-arrow" d="M580,192 C640,192 640,214 116,214" marker-end="url(#a54)" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="660" y="96">trap → mtvec = 1f：剛好跳過那一行</text>
+  <text class="s-ok" x="660" y="198">同上</text>
+  <path class="s-arrow" d="M580,294 C700,294 700,180 600,214" marker-end="url(#a54)" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="660" y="270">如果 mie 不存在：trap 到上一段的 1f，</text>
+  <text class="s-bad" x="660" y="292">又執行到 csrwi mie → 又 trap → 無窮迴圈</text>
+  <text class="s-sm" x="20" y="390">所以 mie 雖然要到 Step 18 才有作用，這一步就要存在（存得住 MSIE、MTIE、MEIE 三個位元）。</text>
+  <text class="s-sm" x="20" y="414">反過來，如果把 satp、pmpaddr0 讀寫成「沒事」，程式會以為有 S-mode、有 PMP，之後的行為就和 Spike 對不上。</text>
+  <text class="s-key" x="20" y="448">結論：CSR 表上沒有的位址，讀寫都報非法指令（mcause = 2，mtval = 指令字）。</text>
+</svg>
+<figcaption>圖 5.4　riscv-tests 用「先設 mtvec 再碰 CSR」偵測硬體。原始碼：<a href="https://github.com/riscv/riscv-test-env/blob/6de71edb142be36319e380ce782c3d1830c65d68/p/riscv_test.h">riscv-test-env 的 p/riscv_test.h</a>（Step 1 釘住的版本）。</figcaption>
+</figure>
+<p>mie 這件事是開工時讀 riscv-tests 原始碼才發現的：ROADMAP 列的 CSR 清單沒有 mie。規格就是這樣用的，「讀原始碼當規格」在這裡實際派上用場。</p>
+
+<h3 id="sec-zicsr">2.2　六條 Zicsr 指令</h3>
+<figure class="fig" id="fig-5-5">
+<svg viewBox="0 0 1040 330" role="img" aria-label="Zicsr 的六條指令：CSRRW 整個換掉、CSRRS 把 1 的位元設起來、CSRRC 把 1 的位元清掉，三條都把舊值寫到 rd；立即數版本用 5 位元的 zimm 代替 rs1。CSRRS 和 CSRRC 在 rs1 是 x0 或 zimm 是 0 時不寫 CSR，所以可以讀唯讀的 CSR">
+  <text class="s-lbl" x="20" y="30">所有 CSR 指令：rd ← 舊值；CSR ← 新值</text>
+  <rect class="s-box model" x="20" y="48" width="320" height="110" rx="6"/>
+  <text class="s-lbl" x="36" y="74">CSRRW（W = write）</text>
+  <text class="s-mono" x="36" y="100">新 = src</text>
+  <text class="s-sm" x="36" y="124">永遠寫入</text>
+  <text class="s-mono" x="36" y="146">csrw mtvec, t0</text>
+  <rect class="s-box model" x="360" y="48" width="320" height="110" rx="6"/>
+  <text class="s-lbl" x="376" y="74">CSRRS（S = set）</text>
+  <text class="s-mono" x="376" y="100">新 = 舊 | src</text>
+  <text class="s-sm" x="376" y="124">rs1 是 x0 時不寫</text>
+  <text class="s-mono" x="376" y="146">csrr t1, mcause</text>
+  <rect class="s-box model" x="700" y="48" width="320" height="110" rx="6"/>
+  <text class="s-lbl" x="716" y="74">CSRRC（C = clear）</text>
+  <text class="s-mono" x="716" y="100">新 = 舊 &amp; ~src</text>
+  <text class="s-sm" x="716" y="124">rs1 是 x0 時不寫</text>
+  <text class="s-mono" x="716" y="146">csrc mstatus, t0</text>
+  <text class="s-sm" x="20" y="186">src：暫存器版本是 rs1 的值；立即數版本（CSRRWI／CSRRSI／CSRRCI）是指令裡 5 位元的 zimm（0–31，零延伸）。</text>
+  <text class="s-lbl" x="20" y="226">「要不要寫」看欄位，不看值</text>
+  <text class="s-mono" x="20" y="256">csrrs t2, mhartid, x0</text><text class="s-ok" x="300" y="256">rs1 欄位是 x0 → 不寫 → 讀唯讀 CSR 沒問題</text>
+  <text class="s-mono" x="20" y="282">csrrs t2, mhartid, t0</text><text class="s-bad" x="300" y="282">t0 = 0 也一樣算「要寫」→ 唯讀 → 非法指令</text>
+  <text class="s-mono" x="20" y="308">csrrsi t2, misa, 0</text><text class="s-ok" x="300" y="308">zimm = 0 → 不寫</text>
+</svg>
+<figcaption>圖 5.5　Zicsr 的六條指令。<code>csrr</code>、<code>csrw</code>、<code>csrs</code>、<code>csrc</code> 都是組譯器的別名，左邊的 rd 或右邊的 rs1 填 x0。</figcaption>
+</figure>
+<!--@@excerpt {"src": "src/hart.cpp", "from": "bool Hart::exec_csr(const Decoded& d, uint32_t rs1_value) {", "to": "re:^}$", "hl": ["const bool writes = swap || (imm_form ? d.imm != 0 : d.rs1 != 0);", "if (!csrs_.read(d.csr, old)) return false;  // 不存在的 CSR", "if (!csrs_.write(d.csr, now)) return false;  // 唯讀"], "cap": "Hart 執行 CSR 指令：先確認存在，要寫才寫，最後才寫 rd", "lang": "c++"}@@-->
+<p>順序有講究：先讀（確認存在）、再寫 CSR（確認可寫）、最後才寫 rd。任何一步失敗就回傳 false，<code>step()</code> 報非法指令；這時 rd 還沒被動過，「例外的指令什麼都不改」照樣成立。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-trap">3　進入 trap 與 <code>mret</code></h2>
+<p>用一個 <code>ecall</code>（「呼叫環境」，例如作業系統的系統呼叫）走一遍。每一格是那一刻的狀態：</p>
+<figure class="fig" id="fig-5-6">
+<svg viewBox="0 0 1040 400" role="img" aria-label="ecall 的一來一回：ecall 在 0x80000040；進 trap 後 pc 是 mtvec，mepc 是 0x80000040，mcause 11，MIE 0、MPIE 1；處理程式把 mepc 加 4；mret 之後 pc 是 0x80000044，MIE 恢復成 1">
+  <defs><marker id="a56" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <g>
+  <rect class="s-box guest" x="20" y="30" width="230" height="250" rx="6"/>
+  <text class="s-lbl" x="36" y="56">① 執行 ecall 之前</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="88">pc     0x80000040</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="112">mepc   （不管）</text>
+  <text class="s-mono" x="36" y="136">mcause （不管）</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="160">MIE    1</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="184">MPIE   0</text>
+  <text class="s-sm" x="36" y="220">mtvec = 0x80000100</text>
+  </g>
+  <rect class="s-box model" x="275" y="30" width="230" height="250" rx="6"/>
+  <text class="s-lbl" x="291" y="56">② 硬體進入 trap</text>
+  <text xml:space="preserve" class="s-mono" x="291" y="88">pc     0x80000100</text>
+  <text xml:space="preserve" class="s-mono" x="291" y="112">mepc   0x80000040</text>
+  <text class="s-mono" x="291" y="136">mcause 11</text>
+  <text xml:space="preserve" class="s-mono" x="291" y="160">MIE    0</text>
+  <text xml:space="preserve" class="s-mono" x="291" y="184">MPIE   1</text>
+  <text class="s-sm" x="291" y="220">mepc 指向 ecall 本身</text>
+  <text class="s-sm" x="291" y="242">中斷關掉，原本的狀態存在 MPIE</text>
+  <rect class="s-box guest" x="530" y="30" width="230" height="250" rx="6"/>
+  <text class="s-lbl" x="546" y="56">③ 處理程式</text>
+  <text class="s-mono" x="546" y="88">csrr t0, mepc</text>
+  <text class="s-mono" x="546" y="112">addi t0, t0, 4</text>
+  <text class="s-mono" x="546" y="136">csrw mepc, t0</text>
+  <text class="s-mono" x="546" y="160">mret</text>
+  <text class="s-sm" x="546" y="200">mepc → 0x80000044</text>
+  <text class="s-sm" x="546" y="222">「加 4」是軟體的決定：</text>
+  <text class="s-sm" x="546" y="244">ecall 是呼叫，回去要跳過它</text>
+  <rect class="s-box model" x="785" y="30" width="235" height="250" rx="6"/>
+  <text class="s-lbl" x="801" y="56">④ mret 之後</text>
+  <text xml:space="preserve" class="s-mono" x="801" y="88">pc     0x80000044</text>
+  <text xml:space="preserve" class="s-mono" x="801" y="112">mepc   0x80000044</text>
+  <text class="s-mono" x="801" y="136">mcause 11</text>
+  <text xml:space="preserve" class="s-mono" x="801" y="160">MIE    1</text>
+  <text xml:space="preserve" class="s-mono" x="801" y="184">MPIE   1</text>
+  <text class="s-sm" x="801" y="220">MIE ← MPIE、MPIE ← 1</text>
+  <line class="s-arrow" x1="250" y1="150" x2="273" y2="150" marker-end="url(#a56)"/>
+  <line class="s-arrow" x1="505" y1="150" x2="528" y2="150" marker-end="url(#a56)"/>
+  <line class="s-arrow" x1="760" y1="150" x2="783" y2="150" marker-end="url(#a56)"/>
+  <text class="s-lbl" x="20" y="320">為什麼 mepc 指向出事的那條，而不是下一條？</text>
+  <text class="s-sm" x="20" y="346">因為大部分例外的處理是「修好再重做一次」：缺頁（這個模型沒有的虛擬記憶體）補好頁表後，同一條 lw 要重新執行。</text>
+  <text class="s-sm" x="20" y="370">ecall、ebreak 是少數「不該重做」的，所以由處理程式自己加 4。硬體只做一種事，選擇留給軟體。</text>
+</svg>
+<figcaption>圖 5.6　ecall 的一來一回。黃框是硬體自動做的事，紫框是跑在模型上的軟體。</figcaption>
+</figure>
+
+<figure class="fig" id="fig-5-7">
+<svg viewBox="0 0 1040 230" role="img" aria-label="mstatus 的 MIE 與 MPIE 像一個只有一格的堆疊：進 trap 時 MIE 推進 MPIE、MIE 變 0；mret 時 MPIE 彈回 MIE、MPIE 變 1。MPP 記下進 trap 前的特權等級，這個模型只有 M-mode，所以固定是 11">
+  <defs><marker id="a57" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">mstatus 用到的三個欄位</text>
+  <rect class="s-box model" x="20" y="48" width="110" height="44" rx="3"/><text class="s-mono" x="40" y="68">MPP</text><text class="s-sm" x="32" y="84">bit 12:11</text>
+  <rect class="s-box model" x="150" y="48" width="110" height="44" rx="3"/><text class="s-mono" x="174" y="68">MPIE</text><text class="s-sm" x="168" y="84">bit 7</text>
+  <rect class="s-box model" x="280" y="48" width="110" height="44" rx="3"/><text class="s-mono" x="310" y="68">MIE</text><text class="s-sm" x="302" y="84">bit 3</text>
+  <text class="s-sm" x="20" y="120">MPP：進 trap 前的特權等級。只有 M-mode，固定 11。</text>
+  <text class="s-lbl" x="460" y="30">進入 trap</text>
+  <text class="s-mono" x="460" y="62">MPIE ← MIE</text>
+  <text xml:space="preserve" class="s-mono" x="460" y="86">MIE  ← 0</text>
+  <text class="s-lbl" x="760" y="30">mret</text>
+  <text xml:space="preserve" class="s-mono" x="760" y="62">MIE  ← MPIE</text>
+  <text class="s-mono" x="760" y="86">MPIE ← 1</text>
+  <text xml:space="preserve" class="s-mono" x="760" y="110">pc   ← mepc</text>
+  <text class="s-key" x="460" y="160">MIE、MPIE 是一個只有一格的堆疊：進去時推一格，出來時彈一格。</text>
+  <text class="s-sm" x="460" y="186">只有一格，所以處理程式裡如果還會再 trap（巢狀），要自己先把 mepc、mstatus 存起來。</text>
+  <text class="s-sm" x="20" y="214">riscv-tests 一開頭做 csrwi mstatus, 0 再 mret：mret 之後 mstatus = MPP | MPIE = 0x1880。</text>
+</svg>
+<figcaption>圖 5.7　mstatus 在 trap 進出時的變化。</figcaption>
+</figure>
+<!--@@excerpt {"src": "src/trap.cpp", "from": "uint32_t enter_trap(", "to": "re:^}$", "to_nth": 2, "hl": ["csrs.set_mepc(pc);  // 出事的那條指令；ecall 之後要跳過它，是處理程式自己加 4", "return csrs.mtvec();  // direct 模式：所有例外都跳到同一個位址"], "cap": "trap 的進出：照特權規格的文字一行一行寫", "lang": "c++"}@@-->
+
+<h3 id="sec-raise">3.1　Hart 裡只改一個地方</h3>
+<p>第 4 章的 <code>step()</code> 遇到例外時提早 <code>return</code>。這一章只把那個 <code>return</code> 換成 <code>raise()</code>：</p>
+<!--@@excerpt {"src": "src/hart.cpp", "from": "StepResult Hart::raise(uint32_t c, uint32_t tval) {", "to": "re:^}$", "cap": "所有例外都經過這裡：不退休、進入 trap", "lang": "c++"}@@-->
+<figure class="fig" id="fig-5-8">
+<svg viewBox="0 0 1040 220" role="img" aria-label="step 的結尾有兩條路：沒有例外時 retire，計數器加 1，pc 等於 next；有例外時 raise，計數器不加，pc 等於 mtvec，mepc 等於出事的指令">
+  <defs><marker id="a58" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box model" x="20" y="70" width="220" height="70" rx="6"/>
+  <text class="s-lbl" x="36" y="98">step() 執行一條指令</text><text class="s-sm" x="36" y="120">（第 4 章的流程）</text>
+  <line class="s-arrow" x1="240" y1="90" x2="398" y2="50" marker-end="url(#a58)"/>
+  <line class="s-arrow" x1="240" y1="120" x2="398" y2="164" marker-end="url(#a58)"/>
+  <text class="s-ok" x="270" y="56">沒有例外</text>
+  <text class="s-bad" x="270" y="170">例外</text>
+  <rect class="s-box model" x="400" y="20" width="620" height="64" rx="6"/>
+  <text xml:space="preserve" class="s-mono" x="416" y="46">csrs_.retire();  pc_ = next;</text>
+  <text class="s-sm" x="416" y="70">退休：mcycle、minstret 加 1（這條指令自己寫了計數器就不加）</text>
+  <rect class="s-box model" x="400" y="130" width="620" height="64" rx="6" style="stroke:var(--bad)"/>
+  <text xml:space="preserve" class="s-mono" x="416" y="156">csrs_.discard();  pc_ = enter_trap(csrs_, pc_, cause, tval);</text>
+  <text class="s-sm" x="416" y="180">沒有退休：計數器不加；mepc = 出事的指令，PC 跳到 mtvec</text>
+</svg>
+<figcaption>圖 5.8　step() 的兩種結局。指令集模擬器沒有時脈，所以 mcycle 和 minstret 一樣，都數「做完的指令」。Spike 也是這樣做：它的原始碼註解寫著「把 hart 當成 CPI = 1」。</figcaption>
+</figure>
+
+<h3 id="sec-mret-decode">3.2　解碼器認得 <code>mret</code></h3>
+<p>第 3 章把 <code>mret</code>（<code>0x30200073</code>）當非法指令，這一章改成 <code>Op::MRET</code>。它和 <code>ecall</code>、<code>ebreak</code> 同一個 opcode、funct3 = 0，只差在 [31:20]：</p>
+<!--@@excerpt {"src": "src/decode.cpp", "from": "// ECALL、EBREAK、MRET 只差在 [31:20]", "to": "if (rd == 0 && rs1 == 0 && csr == 0x302) d.op = Op::MRET;", "hl": ["if (rd == 0 && rs1 == 0 && csr == 0x302) d.op = Op::MRET;"], "cap": "SYSTEM、funct3 = 0 的三條指令", "lang": "c++"}@@-->
+<p>向量表的產生腳本多組譯一行 <code>mret</code>，重產後是 463 筆、48 種；回歸的 <code>decode-vectors</code> 會確認入庫的表跟著更新了。<code>Op</code> 多了一個值，第 4 章說的 <code>-Wswitch</code> 立刻要求 <code>step()</code> 處理它。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-tohost">4　tohost：程式怎麼讓模擬器結束</h2>
+<p>裸機程式沒有作業系統可以 <code>exit()</code>。Spike 的慣例是：程式裡有一個叫 <code>tohost</code> 的 64 位元變數，模擬器盯著它；程式寫一個值進去，模擬器就照值結束。riscv-tests 每個測試最後都走這條路：</p>
+<figure class="fig" id="fig-5-9">
+<svg viewBox="0 0 1040 420" role="img" aria-label="riscv-tests 的回報流程：測試通過時 TESTNUM 設成 1，失敗時設成 TESTNUM 左移一位再加 1，然後 ecall；trap_vector 看到 mcause 是 ecall，就把 TESTNUM 寫到 tohost。tohost 的值：1 表示通過，奇數且大於 1 表示失敗於第 n 項，偶數不是 0 是系統呼叫，這裡不支援">
+  <defs><marker id="a59" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="20" y="30" width="300" height="110" rx="6"/>
+  <text class="s-lbl" x="36" y="56">RVTEST_PASS</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="84">li   gp, 1</text>
+  <text class="s-mono" x="36" y="106">ecall</text>
+  <text class="s-sm" x="36" y="128">gp 在 riscv-tests 裡叫 TESTNUM</text>
+  <rect class="s-box ref" x="20" y="160" width="300" height="130" rx="6"/>
+  <text class="s-lbl" x="36" y="186">RVTEST_FAIL（第 n 項）</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="214">sll  gp, gp, 1</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="236">or   gp, gp, 1</text>
+  <text class="s-mono" x="36" y="258">ecall</text>
+  <text class="s-sm" x="36" y="280">gp = (n &lt;&lt; 1) | 1</text>
+  <rect class="s-box ref" x="400" y="90" width="300" height="140" rx="6"/>
+  <text class="s-lbl" x="416" y="116">trap_vector</text>
+  <text class="s-mono" x="416" y="144">csrr t5, mcause</text>
+  <text class="s-mono" x="416" y="166">是 ecall → write_tohost</text>
+  <text class="s-mono" x="416" y="196">sw gp, tohost</text>
+  <text class="s-mono" x="416" y="218">sw zero, tohost+4</text>
+  <line class="s-arrow" x1="320" y1="96" x2="398" y2="130" marker-end="url(#a59)"/>
+  <line class="s-arrow" x1="320" y1="230" x2="398" y2="190" marker-end="url(#a59)"/>
+  <text class="s-sm" x="330" y="160">trap</text>
+  <rect class="s-box model" x="780" y="90" width="240" height="140" rx="6"/>
+  <text class="s-lbl" x="796" y="116">ToHost 裝置</text>
+  <text class="s-sm" x="796" y="142">低 32 位元：判斷</text>
+  <text class="s-sm" x="796" y="164">高 32 位元：只存起來</text>
+  <text class="s-sm" x="796" y="190">第一次的結果為準</text>
+  <text class="s-sm" x="796" y="212">（之後會一直重寫）</text>
+  <line class="s-arrow" x1="700" y1="200" x2="778" y2="170" marker-end="url(#a59)"/>
+  <text class="s-lbl" x="20" y="330">寫進 tohost 的值</text>
+  <text xml:space="preserve" class="s-mono" x="20" y="358">0                </text><text class="s-sm" x="230" y="358">什麼都不做</text>
+  <text xml:space="preserve" class="s-mono" x="20" y="382">1                </text><text class="s-ok" x="230" y="382">通過</text>
+  <text class="s-mono" x="20" y="406">(n &lt;&lt; 1) | 1，n ≥ 1</text><text class="s-bad" x="230" y="406">失敗於第 n 項（Spike 的結束碼就是 n）</text>
+  <text class="s-mono" x="560" y="382">偶數、不是 0</text><text class="s-sm" x="720" y="382">Spike：系統呼叫的參數區塊位址</text>
+  <text class="s-sm" x="720" y="406">這裡：回報「不支援」並停下</text>
+</svg>
+<figcaption>圖 5.9　riscv-tests 的回報協定。第 1 章在 Spike 上跑的 <code>hello_tohost.S</code> 寫的就是 1；Spike 用「結束碼 n」回報第 n 項失敗。</figcaption>
+</figure>
+<!--@@excerpt {"src": "src/tohost.cpp", "from": "MemResult ToHost::write(", "to": "re:^}$", "hl": ["if (state_ != State::Running) return MemResult::Ok;  // 第一次的結果為準", "state_ = (value == 1) ? State::Passed : State::Failed;"], "cap": "ToHost：只認對齊的 32 位元寫入；低半部決定結果", "lang": "c++"}@@-->
+<p>ToHost 只是匯流排上的另一個 <code>Device</code>（第 4 章圖 4.1 預留的虛線框）。這一章把它放在固定位址 <code>0x80001000</code>；Step 6 有了 ELF 載入器，改從程式的符號表找 <code>tohost</code> 的位址。</p>
+
+<div class="box" id="what-enum-class">
+  <h4>從經典 C++ 接過來：<code>enum class State : uint8_t</code></h4>
+  <p>經典 C++ 的 <code>enum { Running, Passed }</code> 有兩個麻煩：名字直接進入外層的命名空間（另一個 enum 也有 <code>Running</code> 就撞名），而且會默默變成 int（<code>if (state == 1)</code> 編得過）。C++11 的 <code>enum class</code> 兩個都擋掉：要寫 <code>ToHost::State::Passed</code>，和整數比較要明寫轉型。後面的 <code>: uint8_t</code> 指定底層型別，佔一個位元組。第 3 章的 <code>Op</code>、第 4 章的 <code>MemResult</code> 也是這樣宣告的。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">5　測試</h2>
+<figure class="fig" id="fig-5-10">
+<svg viewBox="0 0 1040 300" role="img" aria-label="這一步新增的測試：test_csr 有 CsrFile 7 項、CSR 指令 8 項；test_trap 有 7 項加驗收 1 項；test_tohost 9 項；解碼器 1 項">
+  <rect class="s-box model" x="20" y="20" width="490" height="170" rx="6"/>
+  <text class="s-lbl" x="36" y="46">test_csr（16 項）</text>
+  <text class="s-sm" x="36" y="74">CsrFile：重置值、整個 32 位元存得住、WARL 合法化</text>
+  <text class="s-sm" x="36" y="96">唯讀擋寫入、9 個不存在的位址、計數器的退休與 64 位元進位</text>
+  <text class="s-sm" x="36" y="118">寫入優先於加 1；兩步之間從外面寫不算</text>
+  <text class="s-sm" x="36" y="146">CSR 指令：RW／RS／RC 與立即數版本、讀回舊值</text>
+  <text class="s-sm" x="36" y="168">rs1 = x0 不寫、t0 = 0 仍算寫、唯讀與不存在 → 非法</text>
+  <rect class="s-box model" x="530" y="20" width="490" height="170" rx="6"/>
+  <text class="s-lbl" x="546" y="46">test_trap（7 項 + 驗收 1 項）</text>
+  <text class="s-sm" x="546" y="74">非法指令：mepc、mcause = 2、mtval = 指令字、mstatus</text>
+  <text class="s-sm" x="546" y="96">ecall → 處理程式 mepc += 4 → mret 回到下一條</text>
+  <text class="s-sm" x="546" y="118">MPIE = 0 時 mret 之後中斷仍關著（mstatus = 0x1880）</text>
+  <text class="s-sm" x="546" y="140">未對齊載入、ebreak、取指令錯誤；例外的指令不退休</text>
+  <text class="s-sm" x="546" y="168">驗收：組譯的 trap_mcause.S → tohost 回報第 2 項</text>
+  <rect class="s-box model" x="20" y="206" width="490" height="76" rx="6"/>
+  <text class="s-lbl" x="36" y="232">test_tohost（9 項）</text>
+  <text class="s-sm" x="36" y="258">1 通過、奇數失敗、0 和高半部不觸發、偶數不支援、結果黏住、非 32 位元存取報錯</text>
+  <rect class="s-box" x="530" y="206" width="490" height="76" rx="6"/>
+  <text class="s-lbl" x="546" y="232">第 4 章的測試跟著改</text>
+  <text class="s-sm" x="546" y="258">例外不再「停在原地」：改成檢查 PC = mtvec、mepc = 出事的指令</text>
+</svg>
+<figcaption>圖 5.10　這一步新增 33 項測試，再加一項解碼器的 <code>mret</code>；第 4 章「CSR 先當非法」那一項刪掉，單元測試共 88 項。在空殼實作下會過的 4 項，另外用故意改壞的實作確認會紅。</figcaption>
+</figure>
+<!--@@run {"file": "step05/gtest_step5.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev --target bitexact_tests > /dev/null &&\n./build/dev/test/bitexact_tests --gtest_filter='Csr*:Trap*:ToHost*:DecodeSystem*' --gtest_brief=1", "marks": {"PASSED": 1}}@@-->
+<!--@@excerpt {"src": "test/test_trap.cpp", "from": "TEST_F(TrapTest, EcallThenMretReturnsPastTheEcall) {", "to": "re:^}$", "hl": ["EXPECT_EQ(hart.pc(), kCode + 0x44);"], "cap": "ecall → 處理程式 → mret，對照圖 5.6", "lang": "c++"}@@-->
+
+<h3 id="sec-accept">5.1　驗收：組譯的 trap 程式</h3>
+<!--@@excerpt {"src": "test/test_trap.cpp", "from": "TEST(TrapProgram, HandlerReportsMcauseThroughTohost) {", "to": "re:^}$", "hl": ["bus.map(0x80001000, tohost);", "EXPECT_EQ(tohost.test_number(), cause::kIllegalInstr);"], "cap": "RAM 和 tohost 接在同一條匯流排上；跑到 tohost 有結果為止", "lang": "c++"}@@-->
+<p>跑的迴圈換成「直到 tohost 有結果」，上限 100 步：程式寫錯跑進無窮迴圈時，測試失敗而不是卡住。Step 6 的命令列工具會用同一個做法（指令數上限）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-verify">6　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄；暫存檔放 <code>/tmp/step05/</code></td></tr>
+</table>
+<!--@@cmd {"cmd": "bash docs/_src/runs/step05/record.sh"}@@-->
+<p>這一章的輸出不依賴機器：同一個 commit 跑出來應該逐字相同（gtest 的毫秒數除外）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">7　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>riscv-tests 一開跑就卡住，PC 在開頭幾十個位元組裡打轉</dd>
+  <dt>後果</dt><dd>mie 沒實作：<code>csrwi mie, 0</code> trap 回上一段，無窮迴圈</dd>
+  <dt>正解</dt><dd>讀 env/p/riscv_test.h：被 mtvec 保護的 CSR 可以不存在，沒被保護的一定要有（圖 5.4）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>程式以為有 S-mode、PMP，行為和 Spike 不同</dd>
+  <dt>後果</dt><dd>不認得的 CSR 被讀成 0、寫入當作沒事</dd>
+  <dt>正解</dt><dd>CSR 表沒有的位址一律非法指令；軟體靠 trap 偵測功能</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>ecall</code> 回來後又執行一次 <code>ecall</code>，無窮迴圈</dd>
+  <dt>後果</dt><dd>處理程式忘了 mepc += 4</dd>
+  <dt>正解</dt><dd>硬體的 mepc 指向出事的指令（規格）；跳過它是軟體的工作。不要在模擬器裡「幫忙」加 4</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>csrr t0, mhartid</code> 被報成非法指令</dd>
+  <dt>後果</dt><dd>把 CSRRS 一律當成寫入，唯讀 CSR 就不能讀</dd>
+  <dt>正解</dt><dd>rs1 欄位是 x0（或 zimm 是 0）時不寫；看欄位不看值</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>csrw minstret, t0</code> 之後讀回來多 1</dd>
+  <dt>後果</dt><dd>寫入之後又照常加 1</dd>
+  <dt>正解</dt><dd>寫了計數器的那條指令，那個計數器不加（Spike 也這樣做）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>GCC 建得過，clang 報 <code>unused variable 't1'</code></dd>
+  <dt>後果</dt><dd>測試檔宣告了沒用到的暫存器常數</dd>
+  <dt>正解</dt><dd>和第 3 章同一個坑：clang 的 <code>-Wunused-const-variable</code> 比 GCC 嚴。回歸的 build-clang 抓到（本章實際踩到）</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：例外發生時，mepc 為什麼存「出事的那條指令」，不是下一條？</p>
+  <p>結論：<strong>讓「修好再重做」成為預設</strong>。理由：大部分例外（缺頁、存取錯誤、模擬某條不支援的指令）處理完要重新執行同一條指令；mepc 指向它，處理程式什麼都不用改就能 mret。ecall、ebreak 這類「不該重做」的，由處理程式自己把 mepc 加 4。邊界：中斷（Step 18）不一樣，mepc 存的是「還沒執行的下一條」，因為被打斷的那條根本沒開始。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：模擬器遇到不認得的 CSR，為什麼要報非法指令，而不是忽略？</p>
+  <p>結論：<strong>軟體用 trap 偵測硬體功能，模型要讓它偵測到正確的答案</strong>。理由：riscv-tests、OpenSBI 這類韌體都會「試著存取一個 CSR，trap 了就當作沒有」；模型如果默默接受，軟體會以為有這個功能、走到錯的分支，和真的硬體（或 Spike）行為不同。這也是 C-Model 的基本原則：沒有的功能要明確地沒有，不能「看起來能動」。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">8　小結與下一步</h2>
+<ul>
+  <li>CSR 有自己的 12 位元位址；[11:10] = 11 是唯讀。表上沒有的位址、對唯讀 CSR 的寫入，都是非法指令。</li>
+  <li>WARL 欄位：寫什麼都行，讀回合法值（mtvec、mepc 低 2 位元是 0；mstatus 只存 MIE、MPIE，MPP 固定 M）。</li>
+  <li>進 trap：mepc ← 出事的指令、mcause、mtval、MPIE ← MIE、MIE ← 0、PC ← mtvec。mret：MIE ← MPIE、MPIE ← 1、PC ← mepc。</li>
+  <li>tohost：1 通過、<code>(n &lt;&lt; 1) | 1</code> 失敗於第 n 項。</li>
+  <li><strong class="ok">CSR、trap、tohost 的單元測試通過、紅過；手寫的 trap 範例回報 mcause = 2</strong>。</li>
+</ul>
+<p><strong>目前的限制</strong>：程式要先轉成純二進位、放在固定位址，tohost 也放在固定位址。官方的 riscv-tests 是 ELF 檔，tohost 的位址寫在符號表裡。Step 6 寫一個 ELF 載入器和 <code>bitexact run</code> 命令，把 rv32ui-p 與 rv32mi-p 全部跑過。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. <code>csrrc t0, mstatus, x0</code> 和 <code>csrrc t0, mstatus, t1</code>（t1 = 0）有什麼不同？</summary>
+<p>結果一樣（mstatus 不變、t0 拿到舊值），但第二條在規格上算「寫入」。對 mstatus 沒差；換成唯讀的 mhartid，第一條合法，第二條是非法指令。</p></details>
+<details><summary>2. 處理程式的第一條指令就是 <code>mret</code>（沒改 mepc）。如果 trap 是 <code>ecall</code> 造成的，會發生什麼？</summary>
+<p>mret 回到 mepc，也就是 ecall 本身：又 trap 一次，無窮迴圈。</p></details>
+<details><summary>3. tohost 寫入 7 代表什麼？Spike 會用什麼結束碼？</summary>
+<p>7 = (3 &lt;&lt; 1) | 1：失敗於第 3 項。Spike 的結束碼是 3。</p></details>
+<details><summary>4. mtvec 寫入 <code>0x80000101</code>，接著發生例外，PC 會跳到哪裡？</summary>
+<p>mtvec 只支援 direct 模式，低 2 位元讀回 0：mtvec = 0x80000100，PC 跳到 0x80000100。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step04.html">← Step 4：執行核心</a><span class="off">Step 6：ELF 載入與官方測試（尚未寫成）→</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

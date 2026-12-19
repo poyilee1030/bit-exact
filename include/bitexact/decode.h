@@ -61,6 +61,7 @@ enum class Op : uint8_t {
     FENCE_I,
     ECALL,
     EBREAK,
+    MRET,  // 特權規格：從 M-mode 的 trap 返回（Step 5）
     // Zicsr
     CSRRW,
     CSRRS,

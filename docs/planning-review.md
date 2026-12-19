@@ -131,3 +131,19 @@ Spike（`54903acfd2`）預設回報 `trap_load_address_misaligned`，`tval` 為�
 |---|---|---|---|
 | D10 | `.clang-format` 設 `AllowShortCaseLabelsOnASingleLine: true` | `Hart::step()` 的大 switch 一行一個 case，才能和指令表對照；Google 風格預設會把每個 case 拆成三行 | — |
 | D11 | 未對齊的載入／儲存回報例外，不在模型裡拆成多次存取 | 和 Spike 預設一致，差分比對時不需要額外設定 | 之後若要支援，加一個選項並在 Spike 端用對應的設定 |
+
+## 2026-12-19 查證（Step 5）
+
+工具版本與前幾步相同。這一步的「規格」除了特權規格，還讀了兩份原始碼：
+
+- riscv-tests 的 `env/p/riscv_test.h`（riscv-test-env `6de71edb14`）：開機程式碰 satp、PMP、mnstatus、medeleg、mideleg 之前都先把 mtvec 指到下一行，這些 CSR 不存在也沒關係；但 `DELEGATE_NO_TRAPS` 的 `csrwi mie, 0` 在改 mtvec 之前，所以 mie 一定要存在。ROADMAP 的清單沒有 mie，照原始碼補上。
+- Spike `54903acfd2` 的 `riscv/execute.cc`：mcycle 與 minstret 都照退休的指令數加（「Model a hart whose CPI is 1」），被寫入的計數器那一次不加。本模型照做。
+
+Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mstatus 的 MPP 等欄位才會和本模型一致。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D12 | mtvec 只支援 direct 模式（寫入時低 2 位元清成 0） | 這一步只有例外，例外一律跳 BASE；riscv-tests 寫的 mtvec 都是對齊的位址 | Step 18 做中斷時若需要 vectored，再讓 MODE = 1 存得住 |
+| D13 | tohost 只接受對齊的 32 位元讀寫，其他大小回報存取錯誤 | riscv-tests 只用 `sw`；不猜部分寫入的意思，出錯時馬上看得到 | 遇到用 `sd` 或 `sb` 寫 tohost 的程式再擴充 |
