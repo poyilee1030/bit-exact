@@ -1,0 +1,10 @@
+# 每台機器 checkout 出來都是 LF：Windows 上的 git 預設把 LF 換成 CRLF，
+# shell 腳本帶著 \r 到 Linux 會壞（set -euo pipefail\r）。tests/test_line_endings.sh 守住這條。
+* text=auto eol=lf
+
+# 二進位資料：測試向量、模型權重、ELF。不做換行轉換、不算 diff。
+*.bin binary
+*.elf binary
+*.png binary
+*.npy binary
+*.npz binary

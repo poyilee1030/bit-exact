@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# tests/test_regress.sh — scripts/regress.sh 的結束碼契約。
+#
+# 把 repo 的工作目錄複製到暫存目錄，在副本裡故意弄壞東西再跑副本的 regress.sh，
+# 確認真的失敗會變成結束碼 1、量不到會變成 2，不會被吞成 0。
+# 副本設 REGRESS_INNER=1（不再遞迴跑本測試）與 REGRESS_COMPILERS=gcc（省時間）。
+#
+# 結束碼：0 = 全過、1 = 有情境沒過。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+PASSED=0
+FAILED=0
+
+# fresh_copy <name>：把目前工作目錄裡 git 認得的檔案（含尚未 commit 的）複製成一個新的 git repo。
+fresh_copy() {
+    local dst="$WORK/$1"
+    mkdir -p "$dst"
+    (cd "$ROOT" && git ls-files -co --exclude-standard -z | xargs -0 cp --parents -t "$dst")
+    git -C "$dst" init -q
+    git -C "$dst" add -A
+    echo "$dst"
+}
+
+# expect <name> <want_rc> <dir> <pattern> [env...]
+expect() {
+    local name="$1" want="$2" dir="$3" pat="$4"
+    shift 4
+    local out rc=0
+    out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc "$@" bash "$dir/scripts/regress.sh" 2>&1)" || rc=$?
+    if [[ "$rc" == "$want" ]] && grep -qE -- "$pat" <<<"$out"; then
+        echo "PASS  $name"
+        PASSED=$((PASSED + 1))
+    else
+        echo "FAIL  $name（結束碼 $rc，期待 $want；輸出要有 /$pat/）"
+        sed 's/^/    | /' <<<"$out" | tail -n 25
+        FAILED=$((FAILED + 1))
+    fi
+}
+
+# 1. 沒弄壞 → 0
+d="$(fresh_copy ok)"
+expect "完好的 repo → 結束碼 0" 0 "$d" "^PASS +unit-gcc"
+
+# 2. 建置失敗（語法錯誤）→ 1，指出 build-gcc
+d="$(fresh_copy build_broken)"
+echo 'this is not C++;' >> "$d/src/main.cpp"
+expect "建置失敗 → 結束碼 1" 1 "$d" "^FAIL +build-gcc"
+
+# 3. 單元測試失敗 → 1，指出 unit-gcc 與失敗的測試名
+d="$(fresh_copy test_broken)"
+cat >> "$d/test/test_smoke.cpp" <<'CPP'
+TEST(Smoke, DeliberatelyBroken) { EXPECT_EQ(1, 2); }
+CPP
+expect "單元測試失敗 → 結束碼 1" 1 "$d" "^FAIL +unit-gcc.*DeliberatelyBroken"
+
+# 4. 有檔案是 CRLF → 1，指出 line-endings
+d="$(fresh_copy crlf)"
+printf 'x\r\n' > "$d/crlf.txt"
+git -C "$d" add crlf.txt
+expect "CRLF 檔案 → 結束碼 1" 1 "$d" "^FAIL +line-endings"
+
+# 5. 量不到（找不到 cmake）→ 2
+d="$(fresh_copy no_cmake)"
+expect "找不到 cmake → 結束碼 2" 2 "$d" "cmake" REGRESS_CMAKE=/nonexistent/cmake
+
+echo
+echo "通過 $PASSED、失敗 $FAILED"
+[[ "$FAILED" -eq 0 ]]

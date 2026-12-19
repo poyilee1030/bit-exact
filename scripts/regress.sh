@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# scripts/regress.sh — 一鍵回歸。本機與 CI（.github/workflows/ci.yml）跑的是同一支。
+#
+# 每一項印一行：PASS／FAIL、項目名、細節；最後一行是總結。
+# 每項的完整輸出在 build/regress-logs/<項目>.log，失敗時也印出最後幾行。
+#
+# 結束碼：0 = 全過、1 = 有項目沒過、2 = 無法量測（工具不在）。
+#
+# 環境變數（給 tests/test_regress.sh 用，平常不必設）：
+#   REGRESS_COMPILERS  要建置的編譯器，預設 "gcc clang"
+#   REGRESS_INNER=1    不跑 tests/test_regress.sh（它會在副本裡呼叫本腳本，避免無限遞迴）
+#   REGRESS_CMAKE      cmake 的路徑，預設 cmake
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+COMPILERS="${REGRESS_COMPILERS:-gcc clang}"
+CMAKE="${REGRESS_CMAKE:-cmake}"
+LOGS="$ROOT/build/regress-logs"
+
+if [[ $# -ne 0 ]]; then
+    echo "用法：scripts/regress.sh（不接受參數）" >&2
+    exit 2
+fi
+
+# --- 量不到就是 2：先確認工具都在 -----------------------------------------
+for t in "$CMAKE" ninja ctest git; do
+    if ! command -v "$t" >/dev/null 2>&1; then
+        echo "無法量測：找不到 $t（照 docs/setup.md 安裝，或跑 scripts/check_host_env.sh）" >&2
+        exit 2
+    fi
+done
+
+mkdir -p "$LOGS"
+N_PASS=0
+N_FAIL=0
+FAILED_ITEMS=()
+
+# item <名稱> <指令...>：跑一項，輸出寫到 log，印一行結果。
+# 失敗時 detail 取 log 裡最後一個看起來像錯誤的行，並印出 log 的最後 15 行。
+item() {
+    local name="$1"
+    shift
+    local log="$LOGS/$name.log" start end rc=0
+    start=$(date +%s)
+    "$@" >"$log" 2>&1 || rc=$?
+    end=$(date +%s)
+    if [[ "$rc" -eq 0 ]]; then
+        printf 'PASS  %-24s %ss\n' "$name" "$((end - start))"
+        N_PASS=$((N_PASS + 1))
+    else
+        local detail
+        detail="$(grep -E '(error|Error|FAIL|Failed|含 CR)' "$log" | tail -n 1 | cut -c 1-120 || true)"
+        printf 'FAIL  %-24s 結束碼 %s；%s\n' "$name" "$rc" "${detail:-見 $log}"
+        tail -n 15 "$log" | sed 's/^/        | /'
+        N_FAIL=$((N_FAIL + 1))
+        FAILED_ITEMS+=("$name")
+    fi
+}
+
+# cmake 的 configure + build；編譯器由參數決定。
+build() {
+    local cc="$1" cxx dir="$ROOT/build/regress-$1"
+    case "$cc" in
+        gcc) cxx=g++ ;;
+        clang) cxx=clang++ ;;
+        *) echo "不認得的編譯器：$cc"; return 2 ;;
+    esac
+    "$CMAKE" -S "$ROOT" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER="$cxx" &&
+        "$CMAKE" --build "$dir"
+}
+
+# ctest；失敗時最後一行列出失敗的測試名（ctest 的 "N - 名字 (Failed)"），item() 會撿它當細節。
+unit() {
+    local dir="$ROOT/build/regress-$1" out rc=0
+    out="$(ctest --test-dir "$dir" --output-on-failure 2>&1)" || rc=$?
+    echo "$out"
+    if [[ "$rc" -ne 0 ]]; then
+        echo "FAILED: $(grep -oE '[0-9]+ - [^ ]+ \((Failed|SEGFAULT|Subprocess aborted|Timeout)\)' <<<"$out" | sed -E 's/^[0-9]+ - //' | tr '\n' ' ')"
+    fi
+    return "$rc"
+}
+
+# --- 回歸項目（之後的 Step 往這裡加） ---------------------------------------
+item env-check-tests bash "$ROOT/tests/test_check_host_env.sh"
+item line-endings bash "$ROOT/tests/test_line_endings.sh" "$ROOT"
+for cc in $COMPILERS; do
+    item "build-$cc" build "$cc"
+    if [[ " ${FAILED_ITEMS[*]} " == *" build-$cc "* ]]; then
+        printf 'FAIL  %-24s 建置失敗，沒有測試可跑\n' "unit-$cc"
+        N_FAIL=$((N_FAIL + 1))
+        FAILED_ITEMS+=("unit-$cc")
+    else
+        item "unit-$cc" unit "$cc"
+    fi
+done
+if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
+    item regress-self-test bash "$ROOT/tests/test_regress.sh"
+fi
+
+echo
+echo "通過 $N_PASS、失敗 $N_FAIL${FAILED_ITEMS[*]:+（${FAILED_ITEMS[*]}）}"
+[[ "$N_FAIL" -eq 0 ]] || exit 1
+exit 0

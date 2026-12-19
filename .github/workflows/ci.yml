@@ -1,0 +1,52 @@
+# CI：和本機同一個 Ubuntu 版本（24.04）、跑同一支 scripts/regress.sh。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  regress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # 和 docs/setup.md 第 2 節同一份清單。
+      - name: Install apt packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang libclang-rt-18-dev cmake ninja-build git pkg-config \
+            libgtest-dev \
+            gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
+            device-tree-compiler qemu-system-misc \
+            python3 python3-numpy
+
+      # Spike 建置約 4 分鐘；以建置腳本的內容（含釘住的 commit）當快取鍵。
+      - name: Cache Spike
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/spike
+          key: spike-${{ runner.os }}-${{ hashFiles('scripts/build_spike.sh') }}
+
+      - name: Build Spike
+        run: |
+          scripts/build_spike.sh "$HOME/.local/spike"
+          echo "$HOME/.local/spike/bin" >> "$GITHUB_PATH"
+
+      - name: Check host environment
+        run: scripts/check_host_env.sh
+
+      - name: Regression
+        run: scripts/regress.sh
+
+      - name: Upload regression logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regress-logs
+          path: build/regress-logs/

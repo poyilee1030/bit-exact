@@ -15,7 +15,7 @@ CI 用 GitHub Actions 的 `ubuntu-24.04` runner，版本一致時結果才有可
 ```bash
 sudo apt-get update
 sudo apt-get install -y \
-    build-essential clang cmake ninja-build git pkg-config \
+    build-essential clang libclang-rt-18-dev cmake ninja-build git pkg-config \
     libgtest-dev \
     gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
     device-tree-compiler qemu-system-misc \
@@ -25,6 +25,7 @@ sudo apt-get install -y \
 | 套件 | 用在 |
 |---|---|
 | `build-essential` `clang` `cmake` `ninja-build` | 建置模擬器；GCC 與 clang 兩個編譯器都要建一次 |
+| `libclang-rt-18-dev` | clang 的 sanitizer runtime（ASan、UBSan）；沒裝時 clang 的 Debug 建置在連結時失敗 |
 | `libgtest-dev` `pkg-config` | 單元測試（GoogleTest 用 apt 版，理由見 planning-review 的決策 D2） |
 | `gcc-riscv64-unknown-elf` `binutils-riscv64-unknown-elf` | 交叉編譯 RV32 的測試與韌體（`-march=rv32im -mabi=ilp32`） |
 | `picolibc-riscv64-unknown-elf` | RV32 的 C 函式庫（有 `rv32im/ilp32` 版）；Step 9 預定不用，留作後備 |
