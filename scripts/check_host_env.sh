@@ -105,6 +105,8 @@ if ! have riscv64-unknown-elf-gcc; then
     fail "riscv64-unknown-elf-gcc" "找不到；安裝：$RV_HINT"
 else
     rv_ver="$(riscv64-unknown-elf-gcc --version 2>&1 | first_version)"
+    # 實際編一個最小的 RV32 組語檔：指令存在不代表它能產生 32 位元的程式
+    # （套件名稱的 riscv64 只是預設目標，要靠 -march/-mabi 切到 RV32）。
     tmp="$(mktemp -d)"
     cat > "$tmp/t.S" <<'EOF'
     .globl _start
@@ -113,14 +115,17 @@ _start:
     mul  a1, a0, a0
 1:  j    1b
 EOF
+    # -march=rv32im：32 位元整數指令（I）加乘除法（M）；-mabi=ilp32：int、long、指標都是 32 位元。
+    # -nostdlib：不連 C 函式庫與啟動碼（這個工具鏈本來就沒有 C 函式庫，見 planning-review）。
     if ! riscv64-unknown-elf-gcc -march=rv32im -mabi=ilp32 -nostdlib -o "$tmp/t.elf" "$tmp/t.S" >"$tmp/log" 2>&1; then
         fail "riscv64-unknown-elf-gcc" "${rv_ver:-?}：用 -march=rv32im -mabi=ilp32 編譯失敗：$(head -n 1 "$tmp/log")"
     elif ! have riscv64-unknown-elf-readelf; then
         fail "riscv64-unknown-elf-gcc" "找不到 riscv64-unknown-elf-readelf，無法確認輸出；安裝：$RV_HINT"
     else
+        # readelf -h 印 ELF 檔頭：Class 是 32／64 位元，Machine 是目標 CPU。兩個都要對。
         hdr="$(riscv64-unknown-elf-readelf -h "$tmp/t.elf" 2>&1 || true)"
         if ! grep -qE 'Class:[[:space:]]+ELF32' <<<"$hdr"; then
-            fail "riscv64-unknown-elf-gcc" "${rv_ver:-?}：編出的不是 ELF32（$(grep -E 'Class:' <<<"$hdr" | tr -s ' ' || echo 讀不到 Class)）"
+            fail "riscv64-unknown-elf-gcc" "${rv_ver:-?}：編出的不是 ELF32（是 $(grep -oE 'ELF[0-9]+' <<<"$hdr" | head -n 1 || echo 讀不到)）"
         elif ! grep -qE 'Machine:[[:space:]]+RISC-V' <<<"$hdr"; then
             fail "riscv64-unknown-elf-gcc" "${rv_ver:-?}：編出的 Machine 不是 RISC-V"
         elif [[ -z "$rv_ver" ]] || ! version_ge "$rv_ver" "$MIN_RV_GCC"; then
