@@ -4,6 +4,7 @@
 set -uo pipefail
 OUT=docs/_src/runs/step02
 mkdir -p /tmp/step02
+rm -rf build/dev   # 章裡的起點：build/dev 還不存在（第一次 configure）
 
 {
 cmake -S . -B build/dev -G Ninja

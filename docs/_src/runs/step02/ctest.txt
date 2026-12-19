@@ -1,4 +1,5 @@
-ninja: no work to do.
+[1/2] Building CXX object test/CMakeFiles/bitexact_tests.dir/test_smoke.cpp.o
+[2/2] Linking CXX executable test/bitexact_tests
 Internal ctest changing into directory: /home/claude/bit-exact/build/dev
 Test project /home/claude/bit-exact/build/dev
     Start 1: Smoke.VersionMatchesProject

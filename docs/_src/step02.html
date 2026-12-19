@@ -424,7 +424,8 @@
 <figcaption>圖 2.8　CI 的每一步都對應 repo 裡的一個檔案；它沒有自己的一套測試，只是在一台全新的機器上照 setup.md 做一次、再跑 regress.sh。</figcaption>
 </figure>
 <!--@@excerpt {"src": ".github/workflows/ci.yml", "from": "      # Spike 建置約 4 分鐘", "to": "run: scripts/regress.sh", "hl": ["key: spike-${{ runner.os }}-${{ hashFiles('scripts/build_spike.sh') }}", "run: scripts/regress.sh"], "cap": "快取 Spike，然後跑同一支回歸", "lang": "yaml"}@@-->
-<!--@@ciresult@@-->
+<h3 id="sec-ci-first">8.1　第一次在 CI 上跑：本機過、CI 不過</h3>
+<p>（CI 結果待補）</p>
 
 <!-- ============================================================ -->
 <h2 id="sec-verify">9　自己重現這一章</h2>
