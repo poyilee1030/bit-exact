@@ -596,7 +596,38 @@ od -c /tmp/step02/crlf.sh | head -n 2</code></pre></div>
 </figure>
 <figure class="code" data-src=".github/workflows/ci.yml" data-start="31" data-end="47" data-rev="WORKTREE"><figcaption><span class="src">.github/workflows/ci.yml:31–47</span> — 快取 Spike，然後跑同一支回歸<span class="lang">yaml</span></figcaption><pre><code><span class="ln" data-n="31">      # Spike 建置約 4 分鐘；以建置腳本的內容（含釘住的 commit）當快取鍵。</span><span class="ln" data-n="32">      - name: Cache Spike</span><span class="ln" data-n="33">        uses: actions/cache@v4</span><span class="ln" data-n="34">        with:</span><span class="ln" data-n="35">          path: ~/.local/spike</span><span class="ln hl" data-n="36">          key: spike-${{ runner.os }}-${{ hashFiles(&#x27;scripts/build_spike.sh&#x27;) }}</span><span class="ln" data-n="37"></span><span class="ln" data-n="38">      - name: Build Spike</span><span class="ln" data-n="39">        run: |</span><span class="ln" data-n="40">          scripts/build_spike.sh &quot;$HOME/.local/spike&quot;</span><span class="ln" data-n="41">          echo &quot;$HOME/.local/spike/bin&quot; &gt;&gt; &quot;$GITHUB_PATH&quot;</span><span class="ln" data-n="42"></span><span class="ln" data-n="43">      - name: Check host environment</span><span class="ln" data-n="44">        run: scripts/check_host_env.sh</span><span class="ln" data-n="45"></span><span class="ln" data-n="46">      - name: Regression</span><span class="ln hl" data-n="47">        run: scripts/regress.sh</span></code></pre></figure>
 <h3 id="sec-ci-first">8.1　第一次在 CI 上跑：本機過、CI 不過</h3>
-<p>（CI 結果待補）</p>
+<p>PR #2 第一次跑 CI（run 50509920371），環境檢查全過，回歸卻紅在教學書：</p>
+<div class="out" data-run="step02/ci_first.txt"><div class="out-label">GitHub Actions 的輸出（節錄：只留回歸的前幾項；長的 commit 雜湊縮成 ...，省略了同類的 13 行）</div><pre><code><span class="ol">PASS  env-check-tests          1s</span><span class="ol">PASS  line-endings             0s</span><span class="ol">FAIL  book                     結束碼 1；FAIL  step01.html：模板錯誤：git show 5ebb958965...:docs/examples/step01/hello_tohost.S<span class="mark">①</span></span><span class="ol">        | FAIL  step01.html：行號引用 scripts/check_host_env.sh:9 不含 &#x27;set -euo pipefail&#x27;</span><span class="ol">        | (...)</span><span class="ol">        | fatal: path &#x27;docs/examples/step01/hello_tohost.S&#x27; exists on disk, but not in &#x27;5ebb958965...&#x27;<span class="mark">②</span></span><span class="ol">PASS  build-gcc                2s</span><span class="ol">PASS  unit-gcc                 1s</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">第一章釘在 Step 1 的合併 commit，節錄要用 <code>git show 5ebb958965:路徑</code> 取。本機有完整的 git 歷史，所以過了。</li>
+  <li data-m="②">CI 的 <code>actions/checkout</code> 預設只抓<strong>最新的一個 commit</strong>（淺層 clone），舊 commit 根本不在，檔案「在磁碟上、但不在那個 commit 裡」。</li>
+</ol>
+<figure class="fig" id="fig-2-9">
+<svg viewBox="0 0 1040 220" role="img" aria-label="淺層 clone 與完整 clone 的差別：淺層 clone 只有最新的 commit，第一章釘住的合併 commit 不在裡面，git show 失敗；fetch-depth 0 抓完整歷史後找得到">
+  <text class="s-sm" x="20" y="26">CI 裡的 git 歷史（左邊是舊的）</text>
+  <circle cx="80" cy="70" r="14" class="s-box tool"/><circle cx="200" cy="70" r="14" class="s-box tool"/>
+  <circle cx="320" cy="70" r="16" class="s-box ref"/><circle cx="440" cy="70" r="14" class="s-box tool"/><circle cx="560" cy="70" r="16" class="s-box host"/>
+  <line class="s-dash" x1="94" y1="70" x2="186" y2="70"/><line class="s-dash" x1="214" y1="70" x2="304" y2="70"/>
+  <line class="s-dash" x1="336" y1="70" x2="426" y2="70"/><line class="s-arrow" x1="454" y1="70" x2="544" y2="70"/>
+  <text class="s-mono" x="292" y="106">5ebb958</text><text class="s-sm" x="270" y="126">第一章釘在這裡</text>
+  <text class="s-mono" x="532" y="106">PR 最新</text>
+  <text class="s-bad" x="620" y="64">預設（淺層）：只有最右邊那一個</text>
+  <text class="s-sm" x="620" y="86">git show 5ebb958:… → fatal</text>
+  <text class="s-ok" x="620" y="150">fetch-depth: 0：全部都在</text>
+  <text class="s-sm" x="620" y="172">git show 5ebb958:… → 取得第一章當時的檔案</text>
+  <text class="s-key" x="20" y="200">本機過、CI 不過，原因幾乎都是「我這台機器剛好有」：這次是完整的 git 歷史。</text>
+</svg>
+<figcaption>圖 2.9　淺層 clone 省時間，但教學書的「章停在當時」要讀舊 commit；CI 改成抓完整歷史（決策記在 planning-review 的 D8）。</figcaption>
+</figure>
+<figure class="code" data-src=".github/workflows/ci.yml" data-start="14" data-end="18" data-rev="WORKTREE"><figcaption><span class="src">.github/workflows/ci.yml:14–18</span> — 修正：抓完整歷史<span class="lang">yaml</span></figcaption><pre><code><span class="ln" data-n="14">      - uses: actions/checkout@v4</span><span class="ln" data-n="15">        with:</span><span class="ln" data-n="16">          submodules: recursive</span><span class="ln" data-n="17">          # 完整歷史：教學書的節錄用 git show 取每一章釘住的 commit，淺層 clone 裡沒有那些 commit。</span><span class="ln hl" data-n="18">          fetch-depth: 0</span></code></pre></figure>
+<p>修正後的 CI（run 50510892348）：</p>
+<div class="out" data-run="step02/ci_green.txt"><div class="out-label">GitHub Actions 的輸出（節錄：回歸那一步）</div><pre><code><span class="ol">PASS  env-check-tests          1s</span><span class="ol">PASS  line-endings             0s</span><span class="ol">PASS  book                     0s<span class="mark">①</span></span><span class="ol">PASS  build-gcc                2s</span><span class="ol">PASS  unit-gcc                 1s</span><span class="ol">PASS  build-clang              1s</span><span class="ol">PASS  unit-clang               0s</span><span class="ol">PASS  regress-self-test        11s</span><span class="ol">通過 8、失敗 0<span class="mark">②</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">教學書的檢查過了：釘住的 commit 讀得到。</li>
+  <li data-m="②">和本機一樣是 8 項全過。CI 機器上的 CMake、Ninja、git 版本比本機新（表在 planning-review），結果相同。</li>
+</ol>
+<p>還有一個連帶的坑：第一次的 CI 失敗了，<strong>Spike 的快取沒有被存起來</strong>（actions/cache 只在整個 job 成功時才存），
+所以修正前的每一次 CI 都重建了一次 Spike（約 4 分鐘）。第一次綠燈之後快取才存好。</p>
 
 <!-- ============================================================ -->
 <h2 id="sec-verify">9　自己重現這一章</h2>

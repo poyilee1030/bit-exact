@@ -13,7 +13,7 @@
 | 部分 | 狀態 |
 |---|---|
 | 開發環境檢查（`scripts/check_host_env.sh`） | 完成，本機全過（Step 1） |
-| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；CI 結果見 PR |
+| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸 8 項全過 |
 | RV32I 模擬器 | 尚未開始（Phase 1） |
 | Spike 差分、RV32M、C 程式 | 尚未開始（Phase 2） |
 | NPU 功能模型、架構模型 | 尚未開始（Phase 3、4） |
@@ -27,7 +27,7 @@
 
 ```bash
 scripts/check_host_env.sh        # 環境檢查：每一項 PASS / FAIL / WARN
-scripts/regress.sh               # 一鍵回歸：GCC 與 clang 各建一次（Debug + ASan/UBSan）、跑單元測試
+scripts/regress.sh               # 一鍵回歸：環境檢查的測試、換行、教學書、GCC 與 clang 各建一次（Debug + ASan/UBSan）跑單元測試
 ```
 
 `regress.sh` 的結束碼：0 = 全過、1 = 有項目沒過、2 = 無法量測（工具不在）。

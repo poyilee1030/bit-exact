@@ -1,0 +1,8 @@
+PASS  env-check-tests          1s
+PASS  line-endings             0s
+FAIL  book                     結束碼 1；FAIL  step01.html：模板錯誤：git show 5ebb958965...:docs/examples/step01/hello_tohost.S
+        | FAIL  step01.html：行號引用 scripts/check_host_env.sh:9 不含 'set -euo pipefail'
+        | (...)
+        | fatal: path 'docs/examples/step01/hello_tohost.S' exists on disk, but not in '5ebb958965...'
+PASS  build-gcc                2s
+PASS  unit-gcc                 1s

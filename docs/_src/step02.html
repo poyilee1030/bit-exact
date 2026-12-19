@@ -425,7 +425,38 @@
 </figure>
 <!--@@excerpt {"src": ".github/workflows/ci.yml", "from": "      # Spike 建置約 4 分鐘", "to": "run: scripts/regress.sh", "hl": ["key: spike-${{ runner.os }}-${{ hashFiles('scripts/build_spike.sh') }}", "run: scripts/regress.sh"], "cap": "快取 Spike，然後跑同一支回歸", "lang": "yaml"}@@-->
 <h3 id="sec-ci-first">8.1　第一次在 CI 上跑：本機過、CI 不過</h3>
-<p>（CI 結果待補）</p>
+<p>PR #2 第一次跑 CI（run 50509920371），環境檢查全過，回歸卻紅在教學書：</p>
+<!--@@run {"file": "step02/ci_first.txt", "marks": {"FAIL  book": 1, "fatal: path": 2}, "label": "GitHub Actions 的輸出（節錄：只留回歸的前幾項；長的 commit 雜湊縮成 ...，省略了同類的 13 行）"}@@-->
+<ol class="marks">
+  <li data-m="①">第一章釘在 Step 1 的合併 commit，節錄要用 <code>git show 5ebb958965:路徑</code> 取。本機有完整的 git 歷史，所以過了。</li>
+  <li data-m="②">CI 的 <code>actions/checkout</code> 預設只抓<strong>最新的一個 commit</strong>（淺層 clone），舊 commit 根本不在，檔案「在磁碟上、但不在那個 commit 裡」。</li>
+</ol>
+<figure class="fig" id="fig-2-9">
+<svg viewBox="0 0 1040 220" role="img" aria-label="淺層 clone 與完整 clone 的差別：淺層 clone 只有最新的 commit，第一章釘住的合併 commit 不在裡面，git show 失敗；fetch-depth 0 抓完整歷史後找得到">
+  <text class="s-sm" x="20" y="26">CI 裡的 git 歷史（左邊是舊的）</text>
+  <circle cx="80" cy="70" r="14" class="s-box tool"/><circle cx="200" cy="70" r="14" class="s-box tool"/>
+  <circle cx="320" cy="70" r="16" class="s-box ref"/><circle cx="440" cy="70" r="14" class="s-box tool"/><circle cx="560" cy="70" r="16" class="s-box host"/>
+  <line class="s-dash" x1="94" y1="70" x2="186" y2="70"/><line class="s-dash" x1="214" y1="70" x2="304" y2="70"/>
+  <line class="s-dash" x1="336" y1="70" x2="426" y2="70"/><line class="s-arrow" x1="454" y1="70" x2="544" y2="70"/>
+  <text class="s-mono" x="292" y="106">5ebb958</text><text class="s-sm" x="270" y="126">第一章釘在這裡</text>
+  <text class="s-mono" x="532" y="106">PR 最新</text>
+  <text class="s-bad" x="620" y="64">預設（淺層）：只有最右邊那一個</text>
+  <text class="s-sm" x="620" y="86">git show 5ebb958:… → fatal</text>
+  <text class="s-ok" x="620" y="150">fetch-depth: 0：全部都在</text>
+  <text class="s-sm" x="620" y="172">git show 5ebb958:… → 取得第一章當時的檔案</text>
+  <text class="s-key" x="20" y="200">本機過、CI 不過，原因幾乎都是「我這台機器剛好有」：這次是完整的 git 歷史。</text>
+</svg>
+<figcaption>圖 2.9　淺層 clone 省時間，但教學書的「章停在當時」要讀舊 commit；CI 改成抓完整歷史（決策記在 planning-review 的 D8）。</figcaption>
+</figure>
+<!--@@excerpt {"src": ".github/workflows/ci.yml", "from": "      - uses: actions/checkout@v4", "to": "fetch-depth: 0", "hl": ["fetch-depth: 0"], "cap": "修正：抓完整歷史", "lang": "yaml"}@@-->
+<p>修正後的 CI（run 50510892348）：</p>
+<!--@@run {"file": "step02/ci_green.txt", "marks": {"PASS  book": 1, "通過 8": 2}, "label": "GitHub Actions 的輸出（節錄：回歸那一步）"}@@-->
+<ol class="marks">
+  <li data-m="①">教學書的檢查過了：釘住的 commit 讀得到。</li>
+  <li data-m="②">和本機一樣是 8 項全過。CI 機器上的 CMake、Ninja、git 版本比本機新（表在 planning-review），結果相同。</li>
+</ol>
+<p>還有一個連帶的坑：第一次的 CI 失敗了，<strong>Spike 的快取沒有被存起來</strong>（actions/cache 只在整個 job 成功時才存），
+所以修正前的每一次 CI 都重建了一次 Spike（約 4 分鐘）。第一次綠燈之後快取才存好。</p>
 
 <!-- ============================================================ -->
 <h2 id="sec-verify">9　自己重現這一章</h2>
