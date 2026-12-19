@@ -23,7 +23,11 @@ if [[ $# -ne 0 ]]; then
 fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
-for t in "$CMAKE" ninja ctest git; do
+NEED=("$CMAKE" ninja ctest git python3)
+for cc in $COMPILERS; do
+    case "$cc" in gcc) NEED+=(g++) ;; clang) NEED+=(clang++) ;; esac
+done
+for t in "${NEED[@]}"; do
     if ! command -v "$t" >/dev/null 2>&1; then
         echo "無法量測：找不到 $t（照 docs/setup.md 安裝，或跑 scripts/check_host_env.sh）" >&2
         exit 2
@@ -73,9 +77,11 @@ build() {
 # ctest；失敗時最後一行列出失敗的測試名（ctest 的 "N - 名字 (Failed)"），item() 會撿它當細節。
 unit() {
     local dir="$ROOT/build/regress-$1" out rc=0
-    out="$(ctest --test-dir "$dir" --output-on-failure 2>&1)" || rc=$?
+    # --no-tests=error：一個測試都沒找到時算失敗（ctest 預設回 0，「0 個失敗」會被當成通過）。
+    out="$(ctest --test-dir "$dir" --output-on-failure --no-tests=error 2>&1)" || rc=$?
     echo "$out"
     if [[ "$rc" -ne 0 ]]; then
+        grep -q 'No tests were found' <<<"$out" && echo "FAILED: 一個測試都沒有（gtest_discover_tests 還在嗎？）"
         echo "FAILED: $(grep -oE '[0-9]+ - [^ ]+ \((Failed|SEGFAULT|Subprocess aborted|Timeout)\)' <<<"$out" | sed -E 's/^[0-9]+ - //' | tr '\n' ' ')"
     fi
     return "$rc"

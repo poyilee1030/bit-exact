@@ -468,7 +468,7 @@ od -c /tmp/step02/crlf.sh | head -n 2</code></pre></div>
 </figure>
 <figure class="code" data-src=".gitattributes" data-start="1" data-end="10" data-rev="WORKTREE"><figcaption><span class="src">.gitattributes:1–10</span> — 文字檔一律 LF；二進位檔不轉換<span class="lang">gitattributes</span></figcaption><pre><code><span class="ln" data-n="1"># 每台機器 checkout 出來都是 LF：Windows 上的 git 預設把 LF 換成 CRLF，</span><span class="ln" data-n="2"># shell 腳本帶著 \r 到 Linux 會壞（set -euo pipefail\r）。tests/test_line_endings.sh 守住這條。</span><span class="ln hl" data-n="3">* text=auto eol=lf</span><span class="ln" data-n="4"></span><span class="ln" data-n="5"># 二進位資料：測試向量、模型權重、ELF。不做換行轉換、不算 diff。</span><span class="ln" data-n="6">*.bin binary</span><span class="ln" data-n="7">*.elf binary</span><span class="ln" data-n="8">*.png binary</span><span class="ln" data-n="9">*.npy binary</span><span class="ln" data-n="10">*.npz binary</span></code></pre></figure>
 <p>換行檢查只看 git 追蹤的檔案，跳過標成 binary 的，對每個檔案找 CR：</p>
-<figure class="code" data-src="tests/test_line_endings.sh" data-start="17" data-end="24" data-rev="WORKTREE"><figcaption><span class="src">tests/test_line_endings.sh:17–24</span> — 逐一檢查入庫的文字檔<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="17">while IFS= read -r -d &#x27;&#x27; f; do</span><span class="ln" data-n="18">    # git check-attr：text 屬性被設成 unset（-text 或 binary）的不檢查。</span><span class="ln" data-n="19">    attr=&quot;$(git -C &quot;$REPO&quot; check-attr text -- &quot;$f&quot; | awk -F&#x27;: &#x27; &#x27;{print $3}&#x27;)&quot;</span><span class="ln" data-n="20">    [[ &quot;$attr&quot; == &quot;unset&quot; ]] &amp;&amp; continue</span><span class="ln" data-n="21">    [[ -f &quot;$REPO/$f&quot; ]] || continue</span><span class="ln" data-n="22">    # grep -I 把二進位檔當成不符合；$&#x27;\r&#x27; 是 CR 字元。</span><span class="ln hl" data-n="23">    if grep -Iq $&#x27;\r&#x27; &quot;$REPO/$f&quot;; then bad+=(&quot;$f&quot;); fi</span><span class="ln" data-n="24">done &lt; &lt;(git -C &quot;$REPO&quot; ls-files -z)</span></code></pre></figure>
+<figure class="code" data-src="tests/test_line_endings.sh" data-start="17" data-end="25" data-rev="WORKTREE"><figcaption><span class="src">tests/test_line_endings.sh:17–25</span> — 逐一檢查入庫的文字檔<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="17">while IFS= read -r -d &#x27;&#x27; f; do</span><span class="ln" data-n="18">    # git check-attr：text 屬性被設成 unset（-text 或 binary）的不檢查。</span><span class="ln" data-n="19">    # -z 輸出「路徑\0屬性\0值\0」：檔名裡有 &quot;: &quot; 也不會切錯欄位。</span><span class="ln" data-n="20">    attr=&quot;$(git -C &quot;$REPO&quot; check-attr -z text -- &quot;$f&quot; | tr &#x27;\0&#x27; &#x27;\n&#x27; | sed -n 3p)&quot;</span><span class="ln" data-n="21">    [[ &quot;$attr&quot; == &quot;unset&quot; ]] &amp;&amp; continue</span><span class="ln" data-n="22">    [[ -f &quot;$REPO/$f&quot; ]] || continue</span><span class="ln" data-n="23">    # grep -I 把二進位檔當成不符合；$&#x27;\r&#x27; 是 CR 字元。</span><span class="ln hl" data-n="24">    if grep -Iq $&#x27;\r&#x27; &quot;$REPO/$f&quot;; then bad+=(&quot;$f&quot;); fi</span><span class="ln" data-n="25">done &lt; &lt;(git -C &quot;$REPO&quot; ls-files -z)</span></code></pre></figure>
 <p>這一章自己就踩到一次：錄下來的實跑輸出裡，bash 的錯誤訊息原樣帶著 CR，換行檢查把那個檔案抓了出來。
 所以 6.1 的指令加上 <code>| cat -v</code>，把 CR 顯示成 <code>^M</code> 兩個普通字元再錄。</p>
 
@@ -476,7 +476,7 @@ od -c /tmp/step02/crlf.sh | head -n 2</code></pre></div>
 <h2 id="sec-regress">7　scripts/regress.sh：一鍵回歸</h2>
 <h3 id="sec-regress-run">7.1　先跑一次：完整回歸</h3>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/regress.sh; echo &quot;結束碼：$?&quot;</code></pre></div>
-<div class="out" data-run="step02/regress.txt"><div class="out-label">實跑輸出（第二次以後；build/ 已有快取時建置只要幾秒）</div><pre><code><span class="ol">PASS  env-check-tests          2s<span class="mark">①</span></span><span class="ol">PASS  line-endings             1s</span><span class="ol">FAIL  book                     結束碼 1；FAIL  step02.html：模板錯誤：step02/regress.txt：標記找不到對應的行：[&#x27;book&#x27;, &#x27;build-gcc&#x27;, &#x27;regress-sel<span class="mark">②</span></span><span class="ol">        | 檢查 2 頁、章節鏈 1 章、節錄 86 行</span><span class="ol">        | FAIL  docs/index.html 和模板重建的結果不同（忘了跑 scripts/build_book.py？）</span><span class="ol">        | FAIL  docs/step01.html 和模板重建的結果不同（忘了跑 scripts/build_book.py？）</span><span class="ol">        | FAIL  step02.html：模板錯誤：step02/regress.txt：標記找不到對應的行：[&#x27;book&#x27;, &#x27;build-gcc&#x27;, &#x27;regress-self-test&#x27;, &#x27;unit-clang&#x27;, &#x27;通過 8&#x27;]<span class="mark">③</span></span><span class="ol">PASS  build-gcc                0s</span><span class="ol">PASS  unit-gcc                 0s</span><span class="ol">PASS  build-clang              1s</span><span class="ol">PASS  unit-clang               0s<span class="mark">④</span></span><span class="ol">FAIL  regress-self-test        結束碼 1；    |         | FAIL  step02.html：模板錯誤：step02/regress.txt：標記找不到對應的行：[&#x27;regress-self-tes<span class="mark">⑤</span></span><span class="ol">        |     |         | 檢查 2 頁、章節鏈 1 章、節錄 86 行</span><span class="ol">        |     |         | FAIL  docs/index.html 和模板重建的結果不同（忘了跑 scripts/build_book.py？）</span><span class="ol">        |     |         | FAIL  docs/step01.html 和模板重建的結果不同（忘了跑 scripts/build_book.py？）</span><span class="ol">        |     |         | FAIL  step02.html：模板錯誤：step02/regress.txt：標記找不到對應的行：[&#x27;regress-self-test&#x27;, &#x27;通過 8&#x27;]<span class="mark">⑥</span></span><span class="ol">        |     | PASS  build-gcc                1s</span><span class="ol">        |     | PASS  unit-gcc                 0s</span><span class="ol">        |     | </span><span class="ol">        |     | 通過 4、失敗 1（book）</span><span class="ol">        | PASS  建置失敗 → 結束碼 1</span><span class="ol">        | PASS  單元測試失敗 → 結束碼 1</span><span class="ol">        | warning: in the working copy of &#x27;crlf.txt&#x27;, CRLF will be replaced by LF the next time Git touches it</span><span class="ol">        | PASS  CRLF 檔案 → 結束碼 1</span><span class="ol">        | PASS  找不到 cmake → 結束碼 2</span><span class="ol">        | </span><span class="ol">        | 通過 4、失敗 1</span><span class="ol"></span><span class="ol">通過 6、失敗 2（book regress-self-test）</span><span class="ol">結束碼：1</span></code></pre></div>
+<div class="out" data-run="step02/regress.txt"><div class="out-label">實跑輸出（第二次以後；build/ 已有快取時建置只要幾秒）</div><pre><code><span class="ol">PASS  env-check-tests          1s<span class="mark">①</span></span><span class="ol">PASS  line-endings             2s</span><span class="ol">PASS  book                     1s<span class="mark">②</span></span><span class="ol">PASS  build-gcc                0s<span class="mark">③</span></span><span class="ol">PASS  unit-gcc                 0s</span><span class="ol">PASS  build-clang              0s</span><span class="ol">PASS  unit-clang               0s<span class="mark">④</span></span><span class="ol">PASS  regress-self-test        30s<span class="mark">⑤</span></span><span class="ol"></span><span class="ol">通過 8、失敗 0<span class="mark">⑥</span></span><span class="ol">結束碼：0</span></code></pre></div>
 <ol class="marks">
   <li data-m="①">先跑第一章的環境檢查腳本的測試（假工具那一套），確認檢查腳本本身沒壞。</li>
   <li data-m="②">教學書：連結、節錄逐字比對、模板重建一致（<code>scripts/check_book.py</code>）。</li>
@@ -493,18 +493,18 @@ od -c /tmp/step02/crlf.sh | head -n 2</code></pre></div>
   <rect class="s-box host" x="40" y="20" width="560" height="44" rx="6"/>
   <text class="s-lbl" x="56" y="47">① 不接受參數　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="20" data-expect="if [[ $# -ne 0 ]]; then" data-rev="WORKTREE">第 20–23 行</tspan></tspan></text>
   <rect class="s-box host" x="40" y="80" width="560" height="44" rx="6"/>
-  <text class="s-lbl" x="56" y="107">② 工具都在嗎（cmake、ninja、ctest、git）　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="26" data-expect="for t in &quot;$CMAKE&quot; ninja ctest git; do" data-rev="WORKTREE">第 26–31 行</tspan></tspan></text>
+  <text class="s-lbl" x="56" y="107">② 工具都在嗎（cmake、ninja、ctest、git、python3、編譯器）　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="26" data-expect="NEED=(&quot;$CMAKE&quot; ninja ctest git python3)" data-rev="WORKTREE">第 26–35 行</tspan></tspan></text>
   <rect class="s-box host" x="40" y="140" width="560" height="44" rx="6"/>
-  <text class="s-lbl" x="56" y="167">③ item()：跑一項、寫 log、印一行　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="40" data-expect="item() {" data-rev="WORKTREE">第 40–59 行</tspan></tspan></text>
+  <text class="s-lbl" x="56" y="167">③ item()：跑一項、寫 log、印一行　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="44" data-expect="item() {" data-rev="WORKTREE">第 44–63 行</tspan></tspan></text>
   <rect class="s-box host" x="40" y="200" width="560" height="44" rx="6"/>
-  <text class="s-lbl" x="56" y="227">④ 環境檢查測試、換行、教學書　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="85" data-expect="item env-check-tests" data-rev="WORKTREE">第 85–87 行</tspan></tspan></text>
+  <text class="s-lbl" x="56" y="227">④ 環境檢查測試、換行、教學書　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="91" data-expect="item env-check-tests" data-rev="WORKTREE">第 91–93 行</tspan></tspan></text>
   <rect class="s-box model" x="40" y="260" width="560" height="60" rx="6"/>
-  <text class="s-lbl" x="56" y="285">⑤ 每個編譯器：build-cc → unit-cc　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="88" data-expect="for cc in $COMPILERS; do" data-rev="WORKTREE">第 88–98 行</tspan></tspan></text>
+  <text class="s-lbl" x="56" y="285">⑤ 每個編譯器：build-cc → unit-cc　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="27" data-expect="for cc in $COMPILERS; do" data-rev="WORKTREE">第 27–29 行</tspan></tspan></text>
   <text class="s-sm" x="56" y="308">建置失敗時 unit-cc 直接記為 FAIL，不略過</text>
   <rect class="s-box host" x="40" y="336" width="560" height="44" rx="6"/>
-  <text class="s-lbl" x="56" y="363">⑥ 自我測試（副本裡不再遞迴）　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="99" data-expect="if [[ &quot;${REGRESS_INNER:-0}&quot; != 1 ]]; then" data-rev="WORKTREE">第 99–101 行</tspan></tspan></text>
+  <text class="s-lbl" x="56" y="363">⑥ 自我測試（副本裡不再遞迴）　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="105" data-expect="if [[ &quot;${REGRESS_INNER:-0}&quot; != 1 ]]; then" data-rev="WORKTREE">第 105–107 行</tspan></tspan></text>
   <rect class="s-box host" x="40" y="396" width="560" height="44" rx="6"/>
-  <text class="s-lbl" x="56" y="423">⑦ 印總數、決定結束碼　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="104" data-expect="echo &quot;通過 $N_PASS" data-rev="WORKTREE">第 104–106 行</tspan></tspan></text>
+  <text class="s-lbl" x="56" y="423">⑦ 印總數、決定結束碼　<tspan class="s-key"><tspan data-ref="scripts/regress.sh" data-line="110" data-expect="echo &quot;通過 $N_PASS" data-rev="WORKTREE">第 110–112 行</tspan></tspan></text>
   <line class="s-arrow" x1="320" y1="64" x2="320" y2="78" marker-end="url(#a26)"/>
   <line class="s-arrow" x1="320" y1="124" x2="320" y2="138" marker-end="url(#a26)"/>
   <line class="s-arrow" x1="320" y1="184" x2="320" y2="198" marker-end="url(#a26)"/>
@@ -531,14 +531,14 @@ od -c /tmp/step02/crlf.sh | head -n 2</code></pre></div>
 </svg>
 <figcaption>圖 2.6　回歸腳本和第一章的環境檢查同一個形狀：每一關印一行、記下失敗，全部跑完才決定結束碼。之後每一步都在 ④⑤ 之間加新的項目（riscv-tests、Spike 差分、NPU 向量…）。</figcaption>
 </figure>
-<figure class="code" data-src="scripts/regress.sh" data-start="38" data-end="59" data-rev="WORKTREE"><figcaption><span class="src">scripts/regress.sh:38–59</span> — 每一項的共同處理<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="38"># item &lt;名稱&gt; &lt;指令...&gt;：跑一項，輸出寫到 log，印一行結果。</span><span class="ln" data-n="39"># 失敗時 detail 取 log 裡最後一個看起來像錯誤的行，並印出 log 的最後 15 行。</span><span class="ln" data-n="40">item() {</span><span class="ln" data-n="41">    local name=&quot;$1&quot;</span><span class="ln" data-n="42">    shift</span><span class="ln" data-n="43">    local log=&quot;$LOGS/$name.log&quot; start end rc=0</span><span class="ln" data-n="44">    start=$(date +%s)</span><span class="ln" data-n="45">    # || rc=$?：一項失敗不能讓 set -e 結束整支腳本，要記下結束碼、繼續跑下一項，最後一起報告。</span><span class="ln hl" data-n="46">    &quot;$@&quot; &gt;&quot;$log&quot; 2&gt;&amp;1 || rc=$?</span><span class="ln" data-n="47">    end=$(date +%s)</span><span class="ln" data-n="48">    if [[ &quot;$rc&quot; -eq 0 ]]; then</span><span class="ln" data-n="49">        printf &#x27;PASS  %-24s %ss\n&#x27; &quot;$name&quot; &quot;$((end - start))&quot;</span><span class="ln" data-n="50">        N_PASS=$((N_PASS + 1))</span><span class="ln" data-n="51">    else</span><span class="ln" data-n="52">        local detail</span><span class="ln hl" data-n="53">        detail=&quot;$(grep -E &#x27;(error|Error|FAIL|Failed|含 CR)&#x27; &quot;$log&quot; | tail -n 1 | cut -c 1-120 || true)&quot;</span><span class="ln" data-n="54">        printf &#x27;FAIL  %-24s 結束碼 %s；%s\n&#x27; &quot;$name&quot; &quot;$rc&quot; &quot;${detail:-見 $log}&quot;</span><span class="ln" data-n="55">        tail -n 15 &quot;$log&quot; | sed &#x27;s/^/        | /&#x27;</span><span class="ln" data-n="56">        N_FAIL=$((N_FAIL + 1))</span><span class="ln" data-n="57">        FAILED_ITEMS+=(&quot;$name&quot;)</span><span class="ln" data-n="58">    fi</span><span class="ln" data-n="59">}</span></code></pre></figure>
+<figure class="code" data-src="scripts/regress.sh" data-start="42" data-end="63" data-rev="WORKTREE"><figcaption><span class="src">scripts/regress.sh:42–63</span> — 每一項的共同處理<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="42"># item &lt;名稱&gt; &lt;指令...&gt;：跑一項，輸出寫到 log，印一行結果。</span><span class="ln" data-n="43"># 失敗時 detail 取 log 裡最後一個看起來像錯誤的行，並印出 log 的最後 15 行。</span><span class="ln" data-n="44">item() {</span><span class="ln" data-n="45">    local name=&quot;$1&quot;</span><span class="ln" data-n="46">    shift</span><span class="ln" data-n="47">    local log=&quot;$LOGS/$name.log&quot; start end rc=0</span><span class="ln" data-n="48">    start=$(date +%s)</span><span class="ln" data-n="49">    # || rc=$?：一項失敗不能讓 set -e 結束整支腳本，要記下結束碼、繼續跑下一項，最後一起報告。</span><span class="ln hl" data-n="50">    &quot;$@&quot; &gt;&quot;$log&quot; 2&gt;&amp;1 || rc=$?</span><span class="ln" data-n="51">    end=$(date +%s)</span><span class="ln" data-n="52">    if [[ &quot;$rc&quot; -eq 0 ]]; then</span><span class="ln" data-n="53">        printf &#x27;PASS  %-24s %ss\n&#x27; &quot;$name&quot; &quot;$((end - start))&quot;</span><span class="ln" data-n="54">        N_PASS=$((N_PASS + 1))</span><span class="ln" data-n="55">    else</span><span class="ln" data-n="56">        local detail</span><span class="ln hl" data-n="57">        detail=&quot;$(grep -E &#x27;(error|Error|FAIL|Failed|含 CR)&#x27; &quot;$log&quot; | tail -n 1 | cut -c 1-120 || true)&quot;</span><span class="ln" data-n="58">        printf &#x27;FAIL  %-24s 結束碼 %s；%s\n&#x27; &quot;$name&quot; &quot;$rc&quot; &quot;${detail:-見 $log}&quot;</span><span class="ln" data-n="59">        tail -n 15 &quot;$log&quot; | sed &#x27;s/^/        | /&#x27;</span><span class="ln" data-n="60">        N_FAIL=$((N_FAIL + 1))</span><span class="ln" data-n="61">        FAILED_ITEMS+=(&quot;$name&quot;)</span><span class="ln" data-n="62">    fi</span><span class="ln" data-n="63">}</span></code></pre></figure>
 
 <h3 id="sec-regress-self">7.3　回歸腳本自己怎麼被驗：在副本裡弄壞東西</h3>
 <p>「回歸腳本永遠印 PASS」是最危險的 bug：它讓所有其他檢查失效。所以 <code>tests/test_regress.sh</code> 在暫存目錄 clone 一份 repo，故意弄壞一樣東西，
 跑那份副本的 <code>regress.sh</code>，確認結束碼與 FAIL 那一行都對：</p>
 <figure class="fig" id="fig-2-7">
-<svg viewBox="0 0 1040 300" role="img" aria-label="回歸腳本的自我測試：在副本裡製造五種情況，期待的結束碼與輸出：完好得 0，語法錯誤得 1 且指出 build-gcc，測試失敗得 1 且指出測試名，CRLF 檔案得 1 且指出 line-endings，找不到 cmake 得 2">
-  <rect class="s-box host" x="20" y="30" width="260" height="240" rx="6"/>
+<svg viewBox="0 0 1040 340" role="img" aria-label="回歸腳本的自我測試：在副本裡製造六種情況，期待的結束碼與輸出：完好得 0，語法錯誤得 1 且指出 build-gcc，測試失敗得 1 且指出測試名，CRLF 檔案得 1 且指出 line-endings，沒有任何測試得 1，找不到 cmake 得 2">
+  <rect class="s-box host" x="20" y="30" width="260" height="292" rx="6"/>
   <text class="s-lbl" x="36" y="58">tests/test_regress.sh</text>
   <text class="s-sm" x="36" y="84">每個情境：</text>
   <text class="s-sm" x="36" y="108">1. git clone 一份到暫存目錄</text>
@@ -556,8 +556,10 @@ od -c /tmp/step02/crlf.sh | head -n 2</code></pre></div>
   <rect class="s-box" x="630" y="138" width="390" height="40" rx="4"/><text class="s-bad" x="646" y="163">結束碼 1，FAIL unit-gcc＋測試名</text>
   <rect class="s-box" x="330" y="186" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="211">加一個 CRLF 檔案</text>
   <rect class="s-box" x="630" y="186" width="390" height="40" rx="4"/><text class="s-bad" x="646" y="211">結束碼 1，FAIL line-endings</text>
-  <rect class="s-box" x="330" y="234" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="259">REGRESS_CMAKE 指到不存在</text>
-  <rect class="s-box" x="630" y="234" width="390" height="40" rx="4"/><text class="s-key" x="646" y="259">結束碼 2（量不到，不是沒過）</text>
+  <rect class="s-box" x="330" y="234" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="259">拿掉 gtest_discover_tests</text>
+  <rect class="s-box" x="630" y="234" width="390" height="40" rx="4"/><text class="s-bad" x="646" y="259">結束碼 1，FAIL unit-gcc（0 個測試不算過）</text>
+  <rect class="s-box" x="330" y="282" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="307">REGRESS_CMAKE 指到不存在</text>
+  <rect class="s-box" x="630" y="282" width="390" height="40" rx="4"/><text class="s-key" x="646" y="307">結束碼 2（量不到，不是沒過）</text>
 </svg>
 <figcaption>圖 2.7　每個情境都要「紅得對」：不只結束碼對，FAIL 那一行還要指出是哪一項。用 git clone 而不是單純複製，是因為教學書的檢查要用 git 取第一章釘住的版本。</figcaption>
 </figure>
@@ -566,7 +568,7 @@ od -c /tmp/step02/crlf.sh | head -n 2</code></pre></div>
   <h4>面試怎麼答</h4>
   <p class="q">Q：你怎麼確定 CI 綠燈是真的綠？</p>
   <p>結論：<strong>回歸腳本本身也有測試，而且每一種失敗都實際演練過</strong>。理由：我在副本裡故意製造建置失敗、測試失敗、換行錯誤、工具不在，
-  確認腳本分別回 1、1、1、2，並在 FAIL 那一行指出項目與測試名。代價：自我測試要在副本裡重建一次，回歸多花約 25 秒。</p>
+  還有「一個測試都沒找到」，確認腳本分別回 1、1、1、1、2，並在 FAIL 那一行指出項目與測試名。代價：自我測試要在副本裡重建一次，回歸多花約 25 秒。</p>
 </div>
 
 <!-- ============================================================ -->
@@ -658,6 +660,9 @@ od -c /tmp/step02/crlf.sh | head -n 2</code></pre></div>
   <div><dl><dt>症狀</dt><dd>clang-format 說中文註解太長，要拆行</dd>
   <dt>後果</dt><dd>註解被拆成好幾行，節錄行號全部位移</dd>
   <dt>正解</dt><dd>它用位元組算寬度，中文一字三位元組；<code>.clang-format</code> 設 <code>ReflowComments: false</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>章裡「完整回歸」的實跑輸出是一次失敗的回歸，旁邊的文字卻寫全過</dd>
+  <dt>後果</dt><dd>讀者照著跑、看到的和章裡的不一樣</dd>
+  <dt>正解</dt><dd>錄的時候直接 <code>&gt; regress.txt</code>，shell 先把檔案清空，回歸裡的教學書檢查讀到空檔而失敗；改成先寫暫存檔再搬。輸出塊的標記也改成比對行首，失敗的錄音不會「剛好」對上（自審時抓到）</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>回歸腳本裡寫 <code>build || true</code></dd>
   <dt>後果</dt><dd>建置失敗也是綠燈</dd>
   <dt>正解</dt><dd>用 <code>|| rc=$?</code> 記下結束碼、繼續跑，最後依失敗數回 1</dd></dl></div>
@@ -676,7 +681,7 @@ od -c /tmp/step02/crlf.sh | head -n 2</code></pre></div>
   <li>CMake 定義三個目標：核心邏輯在 <code>bitexact_core</code>，執行檔與測試程式都連它。</li>
   <li>Debug 建置開 ASan + UBSan，而且<strong>第一個錯就中止</strong>；GCC 與 clang 各建一次，警告當錯誤。</li>
   <li>每台機器 checkout 都是 LF；入庫的文字檔有 CR 就 FAIL。</li>
-  <li><code>scripts/regress.sh</code> 一鍵跑完全部，結束碼 0／1／2；它自己的五種失敗都演練過。<strong class="ok">CI 跑的是同一支</strong>。</li>
+  <li><code>scripts/regress.sh</code> 一鍵跑完全部，結束碼 0／1／2；它自己的六種失敗都演練過。<strong class="ok">CI 跑的是同一支</strong>。</li>
 </ul>
 <p><strong>目前的限制</strong>：<code>bitexact</code> 還只會印版本。Step 3 開始寫模擬器的第一個零件：把 32 位元的指令字解成「哪一條指令、哪些暫存器、立即數」的解碼器。</p>
 

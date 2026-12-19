@@ -16,7 +16,8 @@ bad=()
 # -z 與 read -d '' 讓含空白的檔名也正確。
 while IFS= read -r -d '' f; do
     # git check-attr：text 屬性被設成 unset（-text 或 binary）的不檢查。
-    attr="$(git -C "$REPO" check-attr text -- "$f" | awk -F': ' '{print $3}')"
+    # -z 輸出「路徑\0屬性\0值\0」：檔名裡有 ": " 也不會切錯欄位。
+    attr="$(git -C "$REPO" check-attr -z text -- "$f" | tr '\0' '\n' | sed -n 3p)"
     [[ "$attr" == "unset" ]] && continue
     [[ -f "$REPO/$f" ]] || continue
     # grep -I 把二進位檔當成不符合；$'\r' 是 CR 字元。

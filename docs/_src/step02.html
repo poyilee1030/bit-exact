@@ -305,7 +305,7 @@
 <!-- ============================================================ -->
 <h2 id="sec-regress">7　scripts/regress.sh：一鍵回歸</h2>
 <h3 id="sec-regress-run">7.1　先跑一次：完整回歸</h3>
-<!--@@run {"file": "step02/regress.txt", "cmd": "scripts/regress.sh; echo \"結束碼：$?\"", "marks": {"env-check-tests": 1, "book": 2, "build-gcc": 3, "unit-clang": 4, "regress-self-test": 5, "通過 8": 6}, "label": "實跑輸出（第二次以後；build/ 已有快取時建置只要幾秒）"}@@-->
+<!--@@run {"file": "step02/regress.txt", "cmd": "scripts/regress.sh; echo \"結束碼：$?\"", "marks": {"^PASS  env-check-tests": 1, "^PASS  book": 2, "^PASS  build-gcc": 3, "^PASS  unit-clang": 4, "^PASS  regress-self-test": 5, "^通過 8": 6}, "label": "實跑輸出（第二次以後；build/ 已有快取時建置只要幾秒）"}@@-->
 <ol class="marks">
   <li data-m="①">先跑第一章的環境檢查腳本的測試（假工具那一套），確認檢查腳本本身沒壞。</li>
   <li data-m="②">教學書：連結、節錄逐字比對、模板重建一致（<code>scripts/check_book.py</code>）。</li>
@@ -322,7 +322,7 @@
   <rect class="s-box host" x="40" y="20" width="560" height="44" rx="6"/>
   <text class="s-lbl" x="56" y="47">① 不接受參數　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "if [[ $# -ne 0 ]]; then", "to": "re:^fi$", "svg": true}@@--></tspan></text>
   <rect class="s-box host" x="40" y="80" width="560" height="44" rx="6"/>
-  <text class="s-lbl" x="56" y="107">② 工具都在嗎（cmake、ninja、ctest、git）　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "for t in \"$CMAKE\" ninja ctest git; do", "to": "re:^done$", "svg": true}@@--></tspan></text>
+  <text class="s-lbl" x="56" y="107">② 工具都在嗎（cmake、ninja、ctest、git、python3、編譯器）　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "NEED=(\"$CMAKE\" ninja ctest git python3)", "to": "re:^done$", "to_nth": 2, "svg": true}@@--></tspan></text>
   <rect class="s-box host" x="40" y="140" width="560" height="44" rx="6"/>
   <text class="s-lbl" x="56" y="167">③ item()：跑一項、寫 log、印一行　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "item() {", "to": "re:^}$", "svg": true}@@--></tspan></text>
   <rect class="s-box host" x="40" y="200" width="560" height="44" rx="6"/>
@@ -366,8 +366,8 @@
 <p>「回歸腳本永遠印 PASS」是最危險的 bug：它讓所有其他檢查失效。所以 <code>tests/test_regress.sh</code> 在暫存目錄 clone 一份 repo，故意弄壞一樣東西，
 跑那份副本的 <code>regress.sh</code>，確認結束碼與 FAIL 那一行都對：</p>
 <figure class="fig" id="fig-2-7">
-<svg viewBox="0 0 1040 300" role="img" aria-label="回歸腳本的自我測試：在副本裡製造五種情況，期待的結束碼與輸出：完好得 0，語法錯誤得 1 且指出 build-gcc，測試失敗得 1 且指出測試名，CRLF 檔案得 1 且指出 line-endings，找不到 cmake 得 2">
-  <rect class="s-box host" x="20" y="30" width="260" height="240" rx="6"/>
+<svg viewBox="0 0 1040 340" role="img" aria-label="回歸腳本的自我測試：在副本裡製造六種情況，期待的結束碼與輸出：完好得 0，語法錯誤得 1 且指出 build-gcc，測試失敗得 1 且指出測試名，CRLF 檔案得 1 且指出 line-endings，沒有任何測試得 1，找不到 cmake 得 2">
+  <rect class="s-box host" x="20" y="30" width="260" height="292" rx="6"/>
   <text class="s-lbl" x="36" y="58">tests/test_regress.sh</text>
   <text class="s-sm" x="36" y="84">每個情境：</text>
   <text class="s-sm" x="36" y="108">1. git clone 一份到暫存目錄</text>
@@ -385,8 +385,10 @@
   <rect class="s-box" x="630" y="138" width="390" height="40" rx="4"/><text class="s-bad" x="646" y="163">結束碼 1，FAIL unit-gcc＋測試名</text>
   <rect class="s-box" x="330" y="186" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="211">加一個 CRLF 檔案</text>
   <rect class="s-box" x="630" y="186" width="390" height="40" rx="4"/><text class="s-bad" x="646" y="211">結束碼 1，FAIL line-endings</text>
-  <rect class="s-box" x="330" y="234" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="259">REGRESS_CMAKE 指到不存在</text>
-  <rect class="s-box" x="630" y="234" width="390" height="40" rx="4"/><text class="s-key" x="646" y="259">結束碼 2（量不到，不是沒過）</text>
+  <rect class="s-box" x="330" y="234" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="259">拿掉 gtest_discover_tests</text>
+  <rect class="s-box" x="630" y="234" width="390" height="40" rx="4"/><text class="s-bad" x="646" y="259">結束碼 1，FAIL unit-gcc（0 個測試不算過）</text>
+  <rect class="s-box" x="330" y="282" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="307">REGRESS_CMAKE 指到不存在</text>
+  <rect class="s-box" x="630" y="282" width="390" height="40" rx="4"/><text class="s-key" x="646" y="307">結束碼 2（量不到，不是沒過）</text>
 </svg>
 <figcaption>圖 2.7　每個情境都要「紅得對」：不只結束碼對，FAIL 那一行還要指出是哪一項。用 git clone 而不是單純複製，是因為教學書的檢查要用 git 取第一章釘住的版本。</figcaption>
 </figure>
@@ -395,7 +397,7 @@
   <h4>面試怎麼答</h4>
   <p class="q">Q：你怎麼確定 CI 綠燈是真的綠？</p>
   <p>結論：<strong>回歸腳本本身也有測試，而且每一種失敗都實際演練過</strong>。理由：我在副本裡故意製造建置失敗、測試失敗、換行錯誤、工具不在，
-  確認腳本分別回 1、1、1、2，並在 FAIL 那一行指出項目與測試名。代價：自我測試要在副本裡重建一次，回歸多花約 25 秒。</p>
+  還有「一個測試都沒找到」，確認腳本分別回 1、1、1、1、2，並在 FAIL 那一行指出項目與測試名。代價：自我測試要在副本裡重建一次，回歸多花約 25 秒。</p>
 </div>
 
 <!-- ============================================================ -->
@@ -450,7 +452,7 @@
 </figure>
 <!--@@excerpt {"src": ".github/workflows/ci.yml", "from": "      - uses: actions/checkout@v4", "to": "fetch-depth: 0", "hl": ["fetch-depth: 0"], "cap": "修正：抓完整歷史", "lang": "yaml"}@@-->
 <p>修正後的 CI（run 50510892348）：</p>
-<!--@@run {"file": "step02/ci_green.txt", "marks": {"PASS  book": 1, "通過 8": 2}, "label": "GitHub Actions 的輸出（節錄：回歸那一步）"}@@-->
+<!--@@run {"file": "step02/ci_green.txt", "marks": {"^PASS  book": 1, "^通過 8": 2}, "label": "GitHub Actions 的輸出（節錄：回歸那一步）"}@@-->
 <ol class="marks">
   <li data-m="①">教學書的檢查過了：釘住的 commit 讀得到。</li>
   <li data-m="②">和本機一樣是 8 項全過。CI 機器上的 CMake、Ninja、git 版本比本機新（表在 planning-review），結果相同。</li>
@@ -487,6 +489,9 @@
   <div><dl><dt>症狀</dt><dd>clang-format 說中文註解太長，要拆行</dd>
   <dt>後果</dt><dd>註解被拆成好幾行，節錄行號全部位移</dd>
   <dt>正解</dt><dd>它用位元組算寬度，中文一字三位元組；<code>.clang-format</code> 設 <code>ReflowComments: false</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>章裡「完整回歸」的實跑輸出是一次失敗的回歸，旁邊的文字卻寫全過</dd>
+  <dt>後果</dt><dd>讀者照著跑、看到的和章裡的不一樣</dd>
+  <dt>正解</dt><dd>錄的時候直接 <code>&gt; regress.txt</code>，shell 先把檔案清空，回歸裡的教學書檢查讀到空檔而失敗；改成先寫暫存檔再搬。輸出塊的標記也改成比對行首，失敗的錄音不會「剛好」對上（自審時抓到）</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>回歸腳本裡寫 <code>build || true</code></dd>
   <dt>後果</dt><dd>建置失敗也是綠燈</dd>
   <dt>正解</dt><dd>用 <code>|| rc=$?</code> 記下結束碼、繼續跑，最後依失敗數回 1</dd></dl></div>
@@ -505,7 +510,7 @@
   <li>CMake 定義三個目標：核心邏輯在 <code>bitexact_core</code>，執行檔與測試程式都連它。</li>
   <li>Debug 建置開 ASan + UBSan，而且<strong>第一個錯就中止</strong>；GCC 與 clang 各建一次，警告當錯誤。</li>
   <li>每台機器 checkout 都是 LF；入庫的文字檔有 CR 就 FAIL。</li>
-  <li><code>scripts/regress.sh</code> 一鍵跑完全部，結束碼 0／1／2；它自己的五種失敗都演練過。<strong class="ok">CI 跑的是同一支</strong>。</li>
+  <li><code>scripts/regress.sh</code> 一鍵跑完全部，結束碼 0／1／2；它自己的六種失敗都演練過。<strong class="ok">CI 跑的是同一支</strong>。</li>
 </ul>
 <p><strong>目前的限制</strong>：<code>bitexact</code> 還只會印版本。Step 3 開始寫模擬器的第一個零件：把 32 位元的指令字解成「哪一條指令、哪些暫存器、立即數」的解碼器。</p>
 

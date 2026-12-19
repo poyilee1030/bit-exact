@@ -63,6 +63,11 @@ printf 'x\r\n' > "$d/crlf.txt"
 git -C "$d" add crlf.txt
 expect "CRLF 檔案 → 結束碼 1" 1 "$d" "^FAIL +line-endings"
 
+# 4b. 測試清單是空的（有人拿掉了 gtest_discover_tests）→ 1，不能因為「0 個測試失敗」就 PASS
+d="$(fresh_copy no_tests)"
+sed -i '/gtest_discover_tests/d' "$d/test/CMakeLists.txt"
+expect "沒有任何測試 → 結束碼 1" 1 "$d" "^FAIL +unit-gcc"
+
 # 5. 量不到（找不到 cmake）→ 2
 d="$(fresh_copy no_cmake)"
 expect "找不到 cmake → 結束碼 2" 2 "$d" "cmake" REGRESS_CMAKE=/nonexistent/cmake

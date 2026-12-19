@@ -1,30 +1,11 @@
-PASS  env-check-tests          2s
-PASS  line-endings             1s
-FAIL  book                     結束碼 1；FAIL  step02.html：模板錯誤：step02/regress.txt：標記找不到對應的行：['book', 'build-gcc', 'regress-sel
-        | 檢查 2 頁、章節鏈 1 章、節錄 86 行
-        | FAIL  docs/index.html 和模板重建的結果不同（忘了跑 scripts/build_book.py？）
-        | FAIL  docs/step01.html 和模板重建的結果不同（忘了跑 scripts/build_book.py？）
-        | FAIL  step02.html：模板錯誤：step02/regress.txt：標記找不到對應的行：['book', 'build-gcc', 'regress-self-test', 'unit-clang', '通過 8']
+PASS  env-check-tests          1s
+PASS  line-endings             2s
+PASS  book                     1s
 PASS  build-gcc                0s
 PASS  unit-gcc                 0s
-PASS  build-clang              1s
+PASS  build-clang              0s
 PASS  unit-clang               0s
-FAIL  regress-self-test        結束碼 1；    |         | FAIL  step02.html：模板錯誤：step02/regress.txt：標記找不到對應的行：['regress-self-tes
-        |     |         | 檢查 2 頁、章節鏈 1 章、節錄 86 行
-        |     |         | FAIL  docs/index.html 和模板重建的結果不同（忘了跑 scripts/build_book.py？）
-        |     |         | FAIL  docs/step01.html 和模板重建的結果不同（忘了跑 scripts/build_book.py？）
-        |     |         | FAIL  step02.html：模板錯誤：step02/regress.txt：標記找不到對應的行：['regress-self-test', '通過 8']
-        |     | PASS  build-gcc                1s
-        |     | PASS  unit-gcc                 0s
-        |     | 
-        |     | 通過 4、失敗 1（book）
-        | PASS  建置失敗 → 結束碼 1
-        | PASS  單元測試失敗 → 結束碼 1
-        | warning: in the working copy of 'crlf.txt', CRLF will be replaced by LF the next time Git touches it
-        | PASS  CRLF 檔案 → 結束碼 1
-        | PASS  找不到 cmake → 結束碼 2
-        | 
-        | 通過 4、失敗 1
+PASS  regress-self-test        30s
 
-通過 6、失敗 2（book regress-self-test）
-結束碼：1
+通過 8、失敗 0
+結束碼：0

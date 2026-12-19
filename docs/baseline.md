@@ -150,3 +150,13 @@ PASS  regress-self-test        26s
 
 - 第一章 `docs/step01.html` 的整頁版面：使用者 2026-12-19 在瀏覽器裡看過，回覆「還不錯」。
 - 第二章的 9 張 SVG 用 `scripts/render_svgs.py` 轉成 PNG 看過；整頁版面待使用者看。
+
+### Step 2 自審之後（同一個 PR）
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| `{ scripts/regress.sh; } > regress.txt` 能錄下完整回歸 | shell 先清空 `regress.txt`，回歸裡的 `book` 讀到空檔而 FAIL；錯誤訊息又引用了標記文字，標記「剛好」對上，教學書檢查沒抓到 | 先寫暫存檔再 `mv`；輸出塊的標記支援 `^` 比對行首，第二章改用行首標記 |
+| ctest 沒找到測試會失敗 | 預設回 0（「No tests were found」） | `--no-tests=error`；`test_regress.sh` 加「拿掉 gtest_discover_tests」情境，先紅過 |
+
+- `tests/test_regress.sh`：6 個情境全過。
+- `regress.sh` 的「量不到」檢查多了 python3 與各編譯器。

@@ -142,7 +142,9 @@ def render_run(args: dict) -> str:
     for line in lines:
         mark = ""
         for needle, num in marks.items():
-            if needle in line and needle not in used:
+            # "^文字" 表示「行首是這段文字」：避免標記落在引用了同一段文字的錯誤訊息上。
+            hit = line.startswith(needle[1:]) if needle.startswith("^") else needle in line
+            if hit and needle not in used:
                 mark = f'<span class="mark">{CIRCLED[int(num) - 1]}</span>'
                 used.add(needle)
                 break
