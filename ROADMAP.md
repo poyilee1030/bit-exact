@@ -44,7 +44,7 @@ Step 編號跨 Phase 連續。
 - [x] Step 2 — 專案骨架、建置、CI（[docs/step02.html](docs/step02.html)）
 - [x] Step 3 — 指令解碼器（[docs/step03.html](docs/step03.html)）
 - [x] Step 4 — 執行核心、匯流排與記憶體（[docs/step04.html](docs/step04.html)）
-- [ ] Step 5 — CSR、M-mode trap 與 tohost
+- [x] Step 5 — CSR、M-mode trap 與 tohost（[docs/step05.html](docs/step05.html)）
 - [ ] Step 6 — ELF 載入與官方一致性測試
 - [ ] Step 7 — 與 Spike 逐指令比對
 - [ ] Step 8 — RV32M（乘除法）
