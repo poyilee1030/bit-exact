@@ -199,7 +199,7 @@
 <ol class="marks">
   <li data-m="①">每一行三欄：結果、項目、實際版本。版本是<strong>當場讀出來的</strong>，不是寫死的字串。</li>
   <li data-m="②">交叉編譯器這一項不只印版本，還寫了「rv32im/ilp32 → ELF32 RISC-V」：它真的編了一個程式並讀了檔頭（<a href="#sec-check-cross">3.3</a>）。</li>
-  <li data-m="③">Spike 的版本字串是 <code>1.1.1-dev</code>，看不出是哪個 commit；所以 commit 另外記在 <code>docs/planning-review.md</code>。</li>
+  <li data-m="③">Spike 的版本字串是 <code>1.1.1-dev</code>，看不出是哪個 commit。下一行 <code>spike-commit</code> 讀的是 <code>build_spike.sh</code> 在安裝目錄留下的紀錄，確認它就是釘住的那一版（<a href="#sec-spike-build">4.2</a>）。</li>
   <li data-m="④">最後一行的總數，<code>FAIL</code> 是 0 時結束碼是 0。</li>
 </ol>
 <p>你的機器跑出來的版本號可能不同（例如 Ubuntu 24.04 的小版本、Python 版本）：只要是 <code>PASS</code> 就可以開工。
@@ -266,6 +266,9 @@
   </table>
   <p>代價是：<strong>「預期會失敗」的指令要明寫</strong>。例如檢查 <code>spike --help</code> 時，它的結束碼本來就不是 0，所以寫成
   <!--@@ref {"src": "scripts/check_host_env.sh", "text": "spike_ver=\"$(spike --help 2>&1 | head -n 1 || true)\"", "label": "第 {n} 行的 || true"}@@-->，告訴 bash 這裡的失敗是預期的。</p>
+  <p>同樣的道理，所有「問工具版本」的地方都經過 <!--@@ref {"src": "scripts/check_host_env.sh", "text": "version_of() {", "label": "第 {n} 行的 version_of"}@@-->：
+  <code>|| true</code> 包住<strong>指令本身</strong>，不是只包住後面的 <code>grep</code>。否則某個工具的 <code>--version</code> 自己失敗時（例如壞掉的 pyenv 包裝程式回 127），
+  <code>-o pipefail</code> 會把整條管線算失敗、<code>-e</code> 再把整支腳本中斷：沒有 FAIL 那一行、沒有總數，結束碼還是 127。這是自審時抓到的，現在有一條測試守住。</p>
 </div>
 
 <h3 id="sec-check-cross">3.3　交叉編譯器那一關，為什麼要真的編一次</h3>
@@ -436,6 +439,7 @@ GNU <code>sort -V</code>（version sort）會把每一段數字當數字比。�
   <tr><td>記得拉 submodule（少了會找不到 <code>softfloat.h</code>）</td><td><!--@@ref {"src": "scripts/build_spike.sh", "text": "submodule update -q --init"}@@-->做了</td></tr>
   <tr><td>裝 Boost 或處理 configure 的 Boost 錯誤</td><td><!--@@ref {"src": "scripts/build_spike.sh", "text": "--without-boost --without-boost-asio"}@@-->關掉 Boost，只少了用不到的遠端除錯</td></tr>
   <tr><td>重跑會不會又建一次</td><td>不會：<!--@@ref {"src": "scripts/build_spike.sh", "text": "if [[ -x \"$PREFIX/bin/spike\" && -f \"$STAMP\""}@@-->比對記錄的 commit，一樣就直接結束</td></tr>
+  <tr><td>確認 PATH 上的 spike 就是釘住的那一版</td><td>腳本在安裝目錄留下 <code>.spike-commit</code>；環境檢查的 <code>spike-commit</code> 項目拿它和腳本裡釘的 commit 比，不一樣或找不到就 WARN</td></tr>
   <tr><td>把 Spike 加進 PATH</td><td>這一步要自己做，見 <a href="setup.md">docs/setup.md</a> 第 3 節</td></tr>
 </table>
 
@@ -527,6 +531,9 @@ GNU <code>sort -V</code>（version sort）會把每一段數字當數字比。�
   <div><dl><dt>症狀</dt><dd>環境檢查說「交叉編譯器 PASS」，之後卻編出 64 位元的檔案</dd>
   <dt>後果</dt><dd>模擬器載入時才發現格式不對</dd>
   <dt>正解</dt><dd>只檢查指令存在不夠；本章的腳本實際編一次並讀 ELF 檔頭</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>某個工具的 <code>--version</code> 自己失敗，檢查腳本什麼都沒說就結束，結束碼 127</dd>
+  <dt>後果</dt><dd>看起來像腳本壞了，看不出是哪個工具的問題</dd>
+  <dt>正解</dt><dd>原本以為 <code>| first_version</code> 裡的 <code>|| true</code> 就夠；在 <code>pipefail</code> 下要包住指令本身（自審時抓到）</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>腳本寫成 <code>check || echo 跳過</code>，CI 永遠綠燈</dd>
   <dt>後果</dt><dd>真的失敗被吞掉，沒人發現</dd>
   <dt>正解</dt><dd>失敗就是 1、量不到就是 2；「已完成」要用明確條件判斷後才准跳過</dd></dl></div>

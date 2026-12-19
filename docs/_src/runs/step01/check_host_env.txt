@@ -10,6 +10,7 @@ PASS  gtest                        1.14.0
 PASS  riscv64-unknown-elf-gcc      13.2.0（rv32im/ilp32 → ELF32 RISC-V）
 PASS  riscv64-unknown-elf-objdump  2.42
 PASS  spike                        Spike RISC-V ISA Simulator 1.1.1-dev
+PASS  spike-commit                 54903acfd2（scripts/build_spike.sh 釘住的版本）
 PASS  dtc                          1.7.0
 PASS  qemu-system-riscv32          8.2.2
 PASS  python3                      3.13.18

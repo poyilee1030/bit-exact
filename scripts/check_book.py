@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 
-import html
 import re
 import subprocess
 import sys
@@ -129,6 +128,9 @@ def main(argv: list[str]) -> int:
     if not docs.is_dir():
         print(f"無法量測：找不到目錄 {docs}", file=sys.stderr)
         return 2
+    if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-dir"], capture_output=True).returncode != 0:
+        print("無法量測：git 不能用或不在 git repo 裡（節錄要用 git show 取釘住的版本）", file=sys.stderr)
+        return 2
     global FILL_CLASSES
     FILL_CLASSES = css_fill_classes()
     problems: list[str] = []
@@ -197,7 +199,7 @@ def main(argv: list[str]) -> int:
             src, rev = r["data-ref"], r.get("data-rev", "WORKTREE")
             lines = source_lines(src, rev, cache)
             n = int(r.get("data-line", "0"))
-            expect = html.unescape(r.get("data-expect", ""))
+            expect = r.get("data-expect", "")  # HTMLParser 已經把屬性裡的 &amp; 等解碼過
             if lines is None or not (1 <= n <= len(lines)) or expect not in lines[n - 1]:
                 problems.append(f"{name}：行號引用 {src}:{n} 不含 {expect!r}")
 
@@ -207,6 +209,7 @@ def main(argv: list[str]) -> int:
 
     # 7. 模板重建結果一致
     sys.path.insert(0, str(ROOT / "scripts"))
+    sys.dont_write_bytecode = True  # 不要在 scripts/ 留下 __pycache__
     import build_book  # noqa: E402
 
     revs = build_book.load_revs()

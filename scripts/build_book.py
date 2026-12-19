@@ -190,6 +190,7 @@ def build_chapter(name: str, revs: dict[str, str]) -> str:
 
 def main(argv: list[str]) -> int:
     revs = load_revs()
+    freeze = False
     names: list[str] = []
     it = iter(argv)
     for a in it:
@@ -205,7 +206,7 @@ def main(argv: list[str]) -> int:
                 print(f"不是 commit：{commit}", file=sys.stderr)
                 return 2
             revs[ch] = full.stdout.strip()
-            REVS.write_text(json.dumps(revs, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            freeze = True
             names.append(ch)
         elif a.startswith("-"):
             print(__doc__, file=sys.stderr)
@@ -214,13 +215,17 @@ def main(argv: list[str]) -> int:
             names.append(a)
     if not names:
         names = sorted(p.stem for p in SRC.glob("*.html"))
+    # 先全部建置成功，才寫檔與更新 revs.json：釘到一個建不出來的 commit 時，什麼都不改。
     try:
-        for n in names:
-            (OUT / f"{n}.html").write_text(build_chapter(n, revs), encoding="utf-8")
-            print(f"建置 docs/{n}.html（{'釘在 ' + revs[n][:10] if n in revs else '工作目錄'}）")
+        built = {n: build_chapter(n, revs) for n in names}
     except (TemplateError, KeyError, FileNotFoundError) as e:
         print(f"錯誤：{e}", file=sys.stderr)
         return 1
+    for n, text in built.items():
+        (OUT / f"{n}.html").write_text(text, encoding="utf-8")
+        print(f"建置 docs/{n}.html（{'釘在 ' + revs[n][:10] if n in revs else '工作目錄'}）")
+    if freeze:
+        REVS.write_text(json.dumps(revs, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return 0
 
 
