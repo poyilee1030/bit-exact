@@ -23,6 +23,8 @@ constexpr uint32_t kEcallFromM = 11;
 }  // namespace cause
 
 // 進入 trap：mepc = 出事的指令、mcause、mtval；mstatus 的 MPIE ← MIE、MIE ← 0。回傳新的 PC（mtvec）。
+// 和硬體一樣不做任何檢查：程式在設定 mtvec 之前就出事，會跳到重置值 0；那裡沒有東西的話會一直
+// 取指令錯誤、蓋掉第一次的 mcause。執行器要在 step() 回傳 trapped 時記下（或印出）第一次的原因。
 uint32_t enter_trap(CsrFile& csrs, uint32_t pc, uint32_t cause, uint32_t tval);
 
 // MRET：mstatus 的 MIE ← MPIE、MPIE ← 1。回傳新的 PC（mepc）。

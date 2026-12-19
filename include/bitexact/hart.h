@@ -38,12 +38,11 @@ class Hart {
     void set_pc(uint32_t pc) { pc_ = pc; }
 
   private:
-    void write_rd(uint8_t rd, uint32_t value);
-    StepResult raise(uint32_t cause, uint32_t tval);  // 進入 trap，回傳給 step() 的結果
-    bool exec_csr(
-        const Decoded& d,
-        uint32_t
-            rs1_value);  // Zicsr；CSR 不存在或唯讀時回傳 false  // 全模擬器唯一丟掉 x0 寫入的地方
+    void write_rd(uint8_t rd, uint32_t value);  // 全模擬器唯一丟掉 x0 寫入的地方
+    // 進入 trap，回傳給 step() 的結果。
+    StepResult raise(uint32_t cause, uint32_t tval);
+    // 執行 Zicsr 的 6 條指令；CSR 不存在或唯讀時回傳 false（呼叫端報非法指令）。
+    bool exec_csr(const Decoded& d, uint32_t rs1_value);
 
     Bus& bus_;
     CsrFile csrs_;

@@ -296,3 +296,11 @@ PASS  regress-self-test        26s
 - mtvec 只支援 direct 模式（D12）；中斷（Step 18）若需要 vectored 模式再加。
 - tohost 只接受對齊的 32 位元存取，其他大小回報存取錯誤（D13）；偶數非 0 的值（Spike 的系統呼叫）回報「不支援」並停下。
 - `misa` 這一步只有 I；Step 8 加上 M 時要一起改成 0x40001100。
+
+### Step 5 自審之後（同一個 PR）
+
+- 單元測試從 87 個增為 88 個：新增 `CsrInsnTest.WriteFromOutsideAnInstructionDoesNotEatTheNextIncrement`（修正前失敗：minstret 讀到 100 而不是 101）。
+  原因是「這條指令寫過計數器」的紀錄只在退休或例外時清掉，模擬器在兩步之間直接寫計數器也會被當成指令寫的。修正：`step()` 開頭呼叫 `CsrFile::begin_instruction()` 清掉紀錄。
+  上面「新增 33 個」「87 個全過」是自審之前的數字；現在新增 34 個、共 88 個。
+- `hart.h` 裡「唯一丟掉 x0 寫入」的註解被 clang-format 搬到 `exec_csr` 旁邊，放回 `write_rd`。
+- 沒有採納：mtvec 還沒設定就出事時會跳到 0、一直取指令錯誤、蓋掉第一次的 mcause。硬體與 Spike 都是這樣；在 `trap.h` 註明執行器要記下第一次 trap 的原因（Step 6 的 `bitexact run` 會做）。

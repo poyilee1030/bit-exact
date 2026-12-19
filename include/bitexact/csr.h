@@ -42,6 +42,9 @@ class CsrFile {
     // 寫：不存在或唯讀回傳 false。寫進去的值照每個 CSR 的規則合法化（WARL：寫任意值、讀回合法值）。
     bool write(uint16_t addr, uint32_t value);
 
+    // 一條指令開始時呼叫：清掉「這條指令寫過計數器」的紀錄。
+    // 在兩條指令之間從外面寫的計數器（載入器、差分比對）不算任何指令寫的，下一條照常加 1。
+    void begin_instruction() { wrote_mcycle_ = wrote_minstret_ = false; }
     // 一條指令退休（沒有例外地做完）時呼叫：mcycle、minstret 各加 1。
     // 這條指令自己寫了某個計數器的話，那個計數器這次不加（寫進去的值優先）。
     void retire();

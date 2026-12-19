@@ -213,6 +213,16 @@ TEST_F(CsrInsnTest, MinstretSeesOnlyRetiredInstructions) {
     EXPECT_EQ(get(csr::kMinstret), 3u);
 }
 
+TEST_F(CsrInsnTest, WriteFromOutsideAnInstructionDoesNotEatTheNextIncrement) {
+    // 模擬器（之後的載入器、差分比對）在兩步之間直接寫計數器：那不是「這條指令寫的」，
+    // 下一條指令照常加 1。
+    hart.csrs().write(csr::kMinstret, 100);
+    hart.csrs().write(csr::kMcycle, 200);
+    exec(enc::addi(t0, t0, 1));
+    EXPECT_EQ(get(csr::kMinstret), 101u);
+    EXPECT_EQ(get(csr::kMcycle), 201u);
+}
+
 TEST_F(CsrInsnTest, CsrWriteToMinstretWins) {
     hart.set_reg(t0, 100);
     exec(enc::csrrw(x0, csr::kMinstret, t0));

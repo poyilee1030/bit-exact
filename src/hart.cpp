@@ -46,6 +46,8 @@ void Hart::write_rd(uint8_t rd, uint32_t value) {
 }
 
 StepResult Hart::step() {
+    csrs_.begin_instruction();
+
     // 1. 取指令。沒有 C 擴充，指令一定 4 位元組對齊。
     if (pc_ % 4 != 0) return raise(cause::kInstrAddrMisaligned, pc_);
     uint32_t insn = 0;
