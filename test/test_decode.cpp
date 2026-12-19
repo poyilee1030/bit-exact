@@ -117,8 +117,8 @@ TEST(DecodeVectors, EveryOpIsCovered) {
 //   U: imm[31:12]=[31:12]
 //   J: imm[20]=[31] imm[10:1]=[30:21] imm[11]=[20] imm[19:12]=[19:12]
 
-constexpr uint32_t OP_IMM = 0x13, LOAD = 0x03, STORE = 0x23, BRANCH = 0x63, JAL_OP = 0x6F,
-                   LUI_OP = 0x37, OP = 0x33, SYSTEM = 0x73, MISC_MEM = 0x0F, JALR_OP = 0x67;
+constexpr uint32_t OP_IMM = 0x13, STORE = 0x23, BRANCH = 0x63, JAL_OP = 0x6F, LUI_OP = 0x37,
+                   OP = 0x33;
 
 TEST(DecodeImmediate, IFormatSignExtends) {
     // addi x1, x2, imm：imm 欄位 0x800 是 -2048，0x7FF 是 2047，0xFFF 是 -1。

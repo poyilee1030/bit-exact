@@ -1,0 +1,8 @@
+寫入 /tmp/step03/decode.txt：462 筆、47 種指令
+# test/vectors/decode.txt — 由 scripts/gen_decode_vectors.py 產生，不要手改。
+# 標準答案來自 riscv64-unknown-elf-as / riscv64-unknown-elf-objdump -M numeric,no-aliases（-march=rv32i_zicsr_zifencei）。
+# 每行：指令字（十六進位） 助憶符 欄位=值 …；沒列出的欄位對那種格式沒有意義。
+003100b3 add rd=1 rs1=2 rs2=3
+01f00fb3 add rd=31 rs1=0 rs2=31
+001f8033 add rd=0 rs1=31 rs2=1
+和入庫的一樣

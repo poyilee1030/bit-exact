@@ -1,0 +1,4 @@
+00000000  illegal rd=0  rs1=0  rs2=0  imm=0        csr=0x000
+02000033  illegal rd=0  rs1=0  rs2=0  imm=0        csr=0x000
+00003003  illegal rd=0  rs1=0  rs2=0  imm=0        csr=0x000
+30200073  illegal rd=0  rs1=0  rs2=0  imm=0        csr=0x000

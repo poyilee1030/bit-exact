@@ -160,3 +160,41 @@ PASS  regress-self-test        26s
 
 - `tests/test_regress.sh`：6 個情境全過。
 - `regress.sh` 的「量不到」檢查多了 python3 與各編譯器。
+
+---
+
+## Step 3 — 指令解碼器（2026-12-19）
+
+### 驗收
+
+- 向量表：`scripts/gen_decode_vectors.py` 產生 `test/vectors/decode.txt`，462 筆、47 種指令（RV32I 40＋Zicsr 6＋`fence.i`），資料檔 15,611 位元組。
+  兩次產生的 md5 相同（`0fb3810af34dbd29da8c1658110ae365`）。標準答案來自 `riscv64-unknown-elf-as`／`objdump -M numeric,no-aliases`（binutils 2.42）。
+- 解碼測試 13 個全過（Debug + ASan/UBSan，GCC 與 clang）：向量表逐筆、每個 Op 至少一筆、I/S/B/J/U 立即數邊界（每個位元單獨為 1）、暫存器欄位兩端、14 種保留編碼、ECALL/EBREAK 的保留欄位。
+- 回歸 9 項全過（新增 `decode-vectors`：重產向量表並逐位元組比對）。
+
+### 先紅的證據
+
+- 解碼器先寫成永遠回傳 `ILLEGAL` 的空殼：14 個測試中 10 個失敗（剩下的 4 個是「非法編碼要被拒絕」類、煙霧測試）。
+- 「非法編碼」那 4 個另外用突變證明會紅：讓 OP 的 funct7 = 0000001 也被當成基本指令，`DecodeIllegal.ReservedEncodings` 失敗並印出「2000033：……卻解成 add」。突變沒有入庫。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| include/bitexact/decode.h | 65 |
+| src/decode.cpp | 184 |
+| CMakeLists.txt（修改） | 3 |
+| 合計 | 252（預估約 250） |
+
+### 踩坑
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| objdump 的運算元欄只有運算元 | x0 為基底時多一段註解 `# 0 <.text>`，產生腳本解析失敗 | 解析前去掉 `#` 之後的文字 |
+| CSR 立即數版本的 rs1 欄位保留原始位元比較方便 | 向量表（objdump）沒有 rs1，兩邊對不上；那 5 個位元不是暫存器編號 | rs1 留 0、zimm 放 imm（介面寫在 decode.h） |
+| 測試裡的常數表沒用完沒關係 | clang 的 `-Wunused-const-variable` 在 `-Werror` 下失敗，GCC 不報 | 刪掉沒用到的常數 |
+
+### 範圍說明
+
+- `fence.i`（Zifencei）不在 ROADMAP 列的 40＋6 條裡，但 `rv32ui-p-fence_i` 會用到，這一步一起解碼。
+- MRET、WFI 先當非法（Step 5、18）；MUL 等 M 擴充先當非法（Step 8）。
