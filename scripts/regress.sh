@@ -23,7 +23,7 @@ if [[ $# -ne 0 ]]; then
 fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
-NEED=("$CMAKE" ninja ctest git python3)
+NEED=("$CMAKE" ninja ctest git python3 riscv64-unknown-elf-as riscv64-unknown-elf-objdump)
 for cc in $COMPILERS; do
     case "$cc" in gcc) NEED+=(g++) ;; clang) NEED+=(clang++) ;; esac
 done
@@ -87,10 +87,23 @@ unit() {
     return "$rc"
 }
 
+# 重新產生解碼器的向量表，和入庫的那份逐位元組比較：組譯器或產生器變了、表卻沒重產時會紅。
+vectors_fresh() {
+    local tmp
+    tmp="$(mktemp)"
+    python3 "$ROOT/scripts/gen_decode_vectors.py" "$tmp" &&
+        cmp "$tmp" "$ROOT/test/vectors/decode.txt" &&
+        echo "test/vectors/decode.txt 和重新產生的一樣"
+    local rc=$?
+    rm -f "$tmp"
+    return "$rc"
+}
+
 # --- 回歸項目（之後的 Step 往這裡加） ---------------------------------------
 item env-check-tests bash "$ROOT/tests/test_check_host_env.sh"
 item line-endings bash "$ROOT/tests/test_line_endings.sh" "$ROOT"
 item book python3 "$ROOT/scripts/check_book.py" "$ROOT/docs"
+item decode-vectors vectors_fresh
 for cc in $COMPILERS; do
     item "build-$cc" build "$cc"
     # 建置失敗時單元測試不跑，但要明確記成 FAIL（不是略過）：總數裡看得到它沒過。

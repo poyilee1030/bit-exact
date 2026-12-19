@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 3 — 指令解碼器：把 32 個位元拆成一條指令 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step02.html">← Step 2：專案骨架</a><span class="off">Step 4：執行核心（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 3</span>
+  <h1>指令解碼器：把 32 個位元拆成一條指令</h1>
+  <p class="lede">CPU 每一個週期做的第一件事，是看著記憶體裡的一個 32 位元整數，判斷「這是哪一條指令、用哪幾個暫存器、立即數是多少」。
+  這一步寫的就是這件事：<strong class="key">一個不碰任何狀態的純函式 <code>decode()</code></strong>。它的標準答案不是我們自己寫的，而是 GNU 組譯器。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-api">2</a></td><td class="new">include/bitexact/decode.h</td><td>對外介面：<code>enum class Op</code>、<code>struct Decoded</code>、<code>decode()</code>、<code>op_name()</code></td></tr>
+  <tr><td><a href="#sec-tree">4</a></td><td class="new">src/decode.cpp</td><td>照規格的格式圖拆欄位、拼立即數、判斷合不合法</td></tr>
+  <tr><td><a href="#sec-vectors">5</a></td><td class="new">scripts/gen_decode_vectors.py、test/vectors/decode.txt</td><td>用組譯器產生標準答案（462 筆、47 種指令；資料檔 15,611 位元組）</td></tr>
+  <tr><td><a href="#sec-vectors-test">5.2</a></td><td class="new">test/test_decode.cpp</td><td>逐筆比對向量表；照規格位元圖手拼的邊界與非法編碼</td></tr>
+  <tr><td><a href="#sec-run">1.1</a></td><td class="new">docs/examples/step03/decode_demo.cpp</td><td>把命令列給的指令字解碼、印出欄位的小程式</td></tr>
+  <tr><td><a href="#sec-vectors-regress">5.3</a></td><td>scripts/regress.sh</td><td>新增 <code>decode-vectors</code>：重產向量表、和入庫的比對</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4><code>decode(0x00a58593)</code> → <code>addi rd=11 rs1=11 imm=10</code>；不認得的編碼一律 <code>ILLEGAL</code>。</div>
+  <div><h4>這一章的互動雙方</h4>解碼器（我們的 C++）⇄ 組譯器 <code>as</code>／<code>objdump</code>（標準答案）。Step 4 起，Hart 每執行一條指令就呼叫一次 decode。</div>
+  <div><h4>這一步不做</h4>不執行指令（Step 4）、不做 M 擴充（Step 8）、不做壓縮指令；MRET、WFI 先當非法（Step 5、18）。</div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">1　解碼器在模擬器裡的位置</h2>
+<figure class="fig" id="fig-3-1">
+<svg viewBox="0 0 1040 250" role="img" aria-label="解碼器在模擬器裡的位置：Hart 從記憶體取出 32 位元的指令字，交給 decode 拆成 Decoded，再依 Decoded 執行；decode 是純函式，不讀寫暫存器與記憶體">
+  <defs><marker id="a31" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box" x="20" y="60" width="170" height="80" rx="6"/>
+  <text class="s-lbl" x="36" y="88">記憶體</text><text class="s-mono" x="36" y="114">0x00a58593</text>
+  <rect class="s-box model" x="260" y="40" width="300" height="120" rx="6"/>
+  <text class="s-lbl" x="276" y="68">decode(uint32_t)</text>
+  <text class="s-sm" x="276" y="94">這一章：純函式</text>
+  <text class="s-sm" x="276" y="116">不讀寫暫存器、記憶體、任何狀態</text>
+  <text class="s-sm" x="276" y="138">同一個輸入永遠得到同一個輸出</text>
+  <rect class="s-box model" x="630" y="40" width="190" height="120" rx="6"/>
+  <text class="s-lbl" x="646" y="68">Decoded</text>
+  <text class="s-mono" x="646" y="94">op  = ADDI</text><text class="s-mono" x="646" y="116">rd  = 11, rs1 = 11</text><text class="s-mono" x="646" y="138">imm = 10</text>
+  <rect class="s-box" x="870" y="40" width="150" height="120" rx="6" stroke-dasharray="5 4"/>
+  <text class="s-lbl" x="886" y="68">執行</text><text class="s-sm" x="886" y="94">Step 4 的 Hart</text><text class="s-mono" x="886" y="116">x11 += 10</text>
+  <line class="s-arrow" x1="190" y1="100" x2="258" y2="100" marker-end="url(#a31)"/>
+  <line class="s-arrow" x1="560" y1="100" x2="628" y2="100" marker-end="url(#a31)"/>
+  <line class="s-arrow" x1="820" y1="100" x2="868" y2="100" marker-end="url(#a31)"/>
+  <text class="s-sm" x="196" y="90">取指令</text>
+  <text class="s-key" x="20" y="200">把解碼獨立成純函式，它就能單獨測：給一個 32 位元整數、檢查欄位，不需要記憶體、暫存器或一個能跑的 CPU。</text>
+  <text class="s-sm" x="20" y="226">虛線框是還沒寫的部分。</text>
+</svg>
+<figcaption>圖 3.1　取指令 → 解碼 → 執行，是經典五級管線的前三級（IF、ID、EX）。這一章只寫中間那一格。</figcaption>
+</figure>
+
+<h3 id="sec-run">1.1　先跑一次：把四個指令字交給 decode()</h3>
+<p>先用組譯器產生四條指令的機器碼，看看標準答案長什麼樣：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>mkdir -p /tmp/step03
+printf &#x27;addi a1, a1, 10\nsw t0, -4(sp)\nbeq a0, a1, .+16\nlui a0, 0x80000\n&#x27; &gt; /tmp/step03/four.S
+riscv64-unknown-elf-as -march=rv32i -o /tmp/step03/four.o /tmp/step03/four.S
+riscv64-unknown-elf-objdump -d -M numeric,no-aliases /tmp/step03/four.o | tail -n 4</code></pre></div>
+<div class="out" data-run="step03/objdump_four.txt"><div class="out-label">實跑輸出：組譯器的答案（位址、指令字、組語）</div><pre><code><span class="ol">   0:	00a58593          	addi	x11,x11,10</span><span class="ol">   4:	fe512e23          	sw	x5,-4(x2)</span><span class="ol">   8:	00b50863          	beq	x10,x11,18 &lt;.text+0x18&gt;</span><span class="ol">   c:	80000537          	lui	x10,0x80000</span></code></pre></div>
+<p>再把同樣四個指令字交給我們的解碼器（<code>decode_demo.cpp</code> 只是呼叫 <code>decode()</code> 再印出欄位）：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>g++ -std=c++20 -Iinclude -o /tmp/step03/decode_demo \
+    docs/examples/step03/decode_demo.cpp src/decode.cpp
+/tmp/step03/decode_demo 0x00a58593 0xfe512e23 0x00b50863 0x80000537</code></pre></div>
+<div class="out" data-run="step03/decode_demo.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">00a58593  addi    rd=11 rs1=11 rs2=0  imm=10       csr=0x000<span class="mark">①</span></span><span class="ol">fe512e23  sw      rd=0  rs1=2  rs2=5  imm=-4       csr=0x000<span class="mark">②</span></span><span class="ol">00b50863  beq     rd=0  rs1=10 rs2=11 imm=16       csr=0x000<span class="mark">③</span></span><span class="ol">80000537  lui     rd=10 rs1=0  rs2=0  imm=-2147483648 csr=0x000<span class="mark">④</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①"><code>a1</code> 是 <code>x11</code> 的別名；立即數 10。</li>
+  <li data-m="②">儲存指令沒有 rd：<code>sw t0, -4(sp)</code> 的 rs2 是要存的值（<code>t0</code> = x5），rs1 是基底（<code>sp</code> = x2），立即數 -4 被拆成兩段放在指令字裡（<a href="#fig-3-2">圖 3.2</a> 的 S 格式）。</li>
+  <li data-m="③">分支的立即數是「相對於這條指令的位移」16。objdump 印的是絕對位址 <code>18</code>（十六進位）＝ 8 + 16。</li>
+  <li data-m="④"><code>lui</code> 的立即數存成「已經左移 12 位」的值：<code>0x80000 &lt;&lt; 12</code> = <code>0x80000000</code>，當成有號數就是 -2147483648。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-formats">2　六種格式：欄位在固定的位置</h2>
+<figure class="fig" id="fig-3-2">
+<svg viewBox="0 0 1040 400" role="img" aria-label="RV32I 的六種指令格式：R、I、S、B、U、J；opcode 永遠在最低 7 位元，rd、rs1、rs2、funct3 在各格式裡的位置固定，立即數被拆在不同位置">
+<text class="s-sm" x="163.8" y="24" text-anchor="middle">31</text>
+<text class="s-sm" x="328.8" y="24" text-anchor="middle">25</text>
+<text class="s-sm" x="356.2" y="24" text-anchor="middle">24</text>
+<text class="s-sm" x="466.2" y="24" text-anchor="middle">20</text>
+<text class="s-sm" x="493.8" y="24" text-anchor="middle">19</text>
+<text class="s-sm" x="603.8" y="24" text-anchor="middle">15</text>
+<text class="s-sm" x="631.2" y="24" text-anchor="middle">14</text>
+<text class="s-sm" x="686.2" y="24" text-anchor="middle">12</text>
+<text class="s-sm" x="713.8" y="24" text-anchor="middle">11</text>
+<text class="s-sm" x="823.8" y="24" text-anchor="middle">7</text>
+<text class="s-sm" x="851.2" y="24" text-anchor="middle">6</text>
+<text class="s-sm" x="1016.2" y="24" text-anchor="middle">0</text>
+<text class="s-lbl" x="20" y="62">R 格式</text>
+<text class="s-sm" x="20" y="80">add sub sll slt …</text>
+<rect class="s-box guest" x="150.0" y="36" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="246.2" y="61.0" text-anchor="middle">funct7</text>
+<rect class="s-box ref" x="342.5" y="36" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="411.2" y="61.0" text-anchor="middle">rs2</text>
+<rect class="s-box ref" x="480.0" y="36" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="548.8" y="61.0" text-anchor="middle">rs1</text>
+<rect class="s-box guest" x="617.5" y="36" width="82.5" height="40" rx="3"/>
+<text class="s-mono" x="658.8" y="61.0" text-anchor="middle">funct3</text>
+<rect class="s-box ref" x="700.0" y="36" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="768.8" y="61.0" text-anchor="middle">rd</text>
+<rect class="s-box tool" x="837.5" y="36" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="933.8" y="61.0" text-anchor="middle">opcode</text>
+<text class="s-lbl" x="20" y="120">I 格式</text>
+<text class="s-sm" x="20" y="138">addi lw jalr csrrw</text>
+<rect class="s-box model" x="150.0" y="94" width="330.0" height="40" rx="3"/>
+<text class="s-mono" x="315.0" y="119.0" text-anchor="middle">imm[11:0]</text>
+<rect class="s-box ref" x="480.0" y="94" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="548.8" y="119.0" text-anchor="middle">rs1</text>
+<rect class="s-box guest" x="617.5" y="94" width="82.5" height="40" rx="3"/>
+<text class="s-mono" x="658.8" y="119.0" text-anchor="middle">funct3</text>
+<rect class="s-box ref" x="700.0" y="94" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="768.8" y="119.0" text-anchor="middle">rd</text>
+<rect class="s-box tool" x="837.5" y="94" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="933.8" y="119.0" text-anchor="middle">opcode</text>
+<text class="s-lbl" x="20" y="178">S 格式</text>
+<text class="s-sm" x="20" y="196">sb sh sw</text>
+<rect class="s-box model" x="150.0" y="152" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="246.2" y="177.0" text-anchor="middle">imm[11:5]</text>
+<rect class="s-box ref" x="342.5" y="152" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="411.2" y="177.0" text-anchor="middle">rs2</text>
+<rect class="s-box ref" x="480.0" y="152" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="548.8" y="177.0" text-anchor="middle">rs1</text>
+<rect class="s-box guest" x="617.5" y="152" width="82.5" height="40" rx="3"/>
+<text class="s-mono" x="658.8" y="177.0" text-anchor="middle">funct3</text>
+<rect class="s-box model" x="700.0" y="152" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="768.8" y="177.0" text-anchor="middle">imm[4:0]</text>
+<rect class="s-box tool" x="837.5" y="152" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="933.8" y="177.0" text-anchor="middle">opcode</text>
+<text class="s-lbl" x="20" y="236">B 格式</text>
+<text class="s-sm" x="20" y="254">beq bne blt …</text>
+<rect class="s-box model" x="150.0" y="210" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="246.2" y="235.0" text-anchor="middle">imm[12|10:5]</text>
+<rect class="s-box ref" x="342.5" y="210" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="411.2" y="235.0" text-anchor="middle">rs2</text>
+<rect class="s-box ref" x="480.0" y="210" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="548.8" y="235.0" text-anchor="middle">rs1</text>
+<rect class="s-box guest" x="617.5" y="210" width="82.5" height="40" rx="3"/>
+<text class="s-mono" x="658.8" y="235.0" text-anchor="middle">funct3</text>
+<rect class="s-box model" x="700.0" y="210" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="768.8" y="235.0" text-anchor="middle">imm[4:1|11]</text>
+<rect class="s-box tool" x="837.5" y="210" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="933.8" y="235.0" text-anchor="middle">opcode</text>
+<text class="s-lbl" x="20" y="294">U 格式</text>
+<text class="s-sm" x="20" y="312">lui auipc</text>
+<rect class="s-box model" x="150.0" y="268" width="550.0" height="40" rx="3"/>
+<text class="s-mono" x="425.0" y="293.0" text-anchor="middle">imm[31:12]</text>
+<rect class="s-box ref" x="700.0" y="268" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="768.8" y="293.0" text-anchor="middle">rd</text>
+<rect class="s-box tool" x="837.5" y="268" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="933.8" y="293.0" text-anchor="middle">opcode</text>
+<text class="s-lbl" x="20" y="352">J 格式</text>
+<text class="s-sm" x="20" y="370">jal</text>
+<rect class="s-box model" x="150.0" y="326" width="550.0" height="40" rx="3"/>
+<text class="s-mono" x="425.0" y="351.0" text-anchor="middle">imm[20|10:1|11|19:12]</text>
+<rect class="s-box ref" x="700.0" y="326" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="768.8" y="351.0" text-anchor="middle">rd</text>
+<rect class="s-box tool" x="837.5" y="326" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="933.8" y="351.0" text-anchor="middle">opcode</text>
+<text class="s-sm" x="150" y="392">顏色：<tspan class="s-key">立即數</tspan>　暫存器編號（藍框）　功能碼 funct（紫框）　opcode（灰框）</text>
+</svg>
+<figcaption>圖 3.2　RV32I 的六種格式（非特權規格圖 2.4）。opcode 永遠在最低 7 位元；rd、rs1、rs2 在用到它們的格式裡位置都一樣，所以硬體不必先知道是哪條指令就能開始讀暫存器。代價是立即數被拆得很碎。圖由 <code>docs/_src/figs/step03_formats.py</code> 產生。</figcaption>
+</figure>
+
+<h3 id="sec-api">2.1　解碼結果的資料結構</h3>
+<figure class="code" data-src="include/bitexact/decode.h" data-start="73" data-end="83" data-rev="WORKTREE"><figcaption><span class="src">include/bitexact/decode.h:73–83</span> — 所有格式共用一個 struct，沒用到的欄位是 0<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="73">// 解碼結果。沒有用到的欄位是 0。</span><span class="ln" data-n="74">struct Decoded {</span><span class="ln" data-n="75">    Op op = Op::ILLEGAL;</span><span class="ln" data-n="76">    uint8_t rd = 0;  // 目的暫存器 0–31（寫入 x0 要被丟掉，那是執行階段的事）</span><span class="ln" data-n="77">    uint8_t rs1 = 0;  // 來源暫存器 1（CSR 的立即數版本沒有 rs1，那 5 個位元是 zimm，放在 imm）</span><span class="ln" data-n="78">    uint8_t rs2 = 0;  // 來源暫存器 2</span><span class="ln hl" data-n="79">    int32_t imm = 0;  // 已經符號延伸的立即數；LUI／AUIPC 是已左移 12 位的值；</span><span class="ln" data-n="80">        // 移位指令是 shamt；CSR 立即數版本是 5 位元的 zimm（不延伸）；</span><span class="ln" data-n="81">        // FENCE 是 fm|pred|succ 的 12 個位元</span><span class="ln" data-n="82">    uint16_t csr = 0;  // CSR 位址（12 位元）</span><span class="ln" data-n="83">};</span></code></pre></figure>
+<p><code>Op</code> 是 <code>enum class</code>，列出 47 條指令加上 <code>ILLEGAL</code>。和經典 C++ 的 <code>enum</code> 比：</p>
+<div class="cards">
+  <div><h4>經典 enum</h4><p><code>enum Op { ADD, SUB };</code></p><p>名字直接放進外面的命名空間（另一個 enum 也有 <code>ADD</code> 就撞名）；可以默默轉成 <code>int</code>，<code>if (op == 3)</code> 編譯得過。</p></div>
+  <div><h4>enum class（C++11）</h4><p><code>enum class Op : uint8_t { ADD, SUB };</code></p><p>要寫 <code>Op::ADD</code>；不會自動轉成整數，要明寫 <code>static_cast</code>；<code>: uint8_t</code> 指定底層型別，<code>Decoded</code> 因此只佔幾個位元組。</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-imm">3　立即數：拆成好幾段、要符號延伸</h2>
+<p>I、S、U 格式的立即數只是「被切成一兩段」；B 和 J 格式才是真的打散。圖上的每一條線，就是 <code>imm_b()</code> 的一行：</p>
+<figure class="fig" id="fig-3-3">
+<svg viewBox="0 0 1040 300" role="img" aria-label="B 格式立即數的拼法：指令字裡打散的幾段，各自搬到立即數的哪幾位">
+<defs><marker id="a3B" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+<text class="s-lbl" x="20" y="64">指令字</text>
+<text class="s-sm" x="163.8" y="30" text-anchor="middle">31</text>
+<text class="s-sm" x="191.2" y="30" text-anchor="middle">30</text>
+<text class="s-sm" x="328.8" y="30" text-anchor="middle">25</text>
+<text class="s-sm" x="356.2" y="30" text-anchor="middle">24</text>
+<text class="s-sm" x="466.2" y="30" text-anchor="middle">20</text>
+<text class="s-sm" x="493.8" y="30" text-anchor="middle">19</text>
+<text class="s-sm" x="603.8" y="30" text-anchor="middle">15</text>
+<text class="s-sm" x="631.2" y="30" text-anchor="middle">14</text>
+<text class="s-sm" x="686.2" y="30" text-anchor="middle">12</text>
+<text class="s-sm" x="713.8" y="30" text-anchor="middle">11</text>
+<text class="s-sm" x="796.2" y="30" text-anchor="middle">8</text>
+<text class="s-sm" x="823.8" y="30" text-anchor="middle">7</text>
+<text class="s-sm" x="851.2" y="30" text-anchor="middle">6</text>
+<text class="s-sm" x="1016.2" y="30" text-anchor="middle">0</text>
+<rect class="s-box model" x="150.0" y="40" width="27.5" height="40" rx="3"/>
+<text class="s-mono" x="163.8" y="65.0" text-anchor="middle">12</text>
+<rect class="s-box model" x="177.5" y="40" width="165.0" height="40" rx="3"/>
+<text class="s-mono" x="260.0" y="65.0" text-anchor="middle">10:5</text>
+<rect class="s-box ref" x="342.5" y="40" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="411.2" y="65.0" text-anchor="middle">rs2</text>
+<rect class="s-box ref" x="480.0" y="40" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="548.8" y="65.0" text-anchor="middle">rs1</text>
+<rect class="s-box guest" x="617.5" y="40" width="82.5" height="40" rx="3"/>
+<text class="s-mono" x="658.8" y="65.0" text-anchor="middle">f3</text>
+<rect class="s-box model" x="700.0" y="40" width="110.0" height="40" rx="3"/>
+<text class="s-mono" x="755.0" y="65.0" text-anchor="middle">4:1</text>
+<rect class="s-box model" x="810.0" y="40" width="27.5" height="40" rx="3"/>
+<text class="s-mono" x="823.8" y="65.0" text-anchor="middle">11</text>
+<rect class="s-box tool" x="837.5" y="40" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="933.8" y="65.0" text-anchor="middle">opcode</text>
+<text class="s-lbl" x="20" y="214">立即數</text>
+<rect class="s-box model" x="458.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="480.0" y="215" text-anchor="middle">12</text>
+<rect class="s-box model" x="502.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="524.0" y="215" text-anchor="middle">11</text>
+<rect class="s-box model" x="546.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="568.0" y="215" text-anchor="middle">10</text>
+<rect class="s-box model" x="590.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="612.0" y="215" text-anchor="middle">9</text>
+<rect class="s-box model" x="634.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="656.0" y="215" text-anchor="middle">8</text>
+<rect class="s-box model" x="678.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="700.0" y="215" text-anchor="middle">7</text>
+<rect class="s-box model" x="722.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="744.0" y="215" text-anchor="middle">6</text>
+<rect class="s-box model" x="766.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="788.0" y="215" text-anchor="middle">5</text>
+<rect class="s-box model" x="810.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="832.0" y="215" text-anchor="middle">4</text>
+<rect class="s-box model" x="854.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="876.0" y="215" text-anchor="middle">3</text>
+<rect class="s-box model" x="898.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="920.0" y="215" text-anchor="middle">2</text>
+<rect class="s-box model" x="942.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="964.0" y="215" text-anchor="middle">1</text>
+<rect class="s-box " x="986.0" y="190" width="44.0" height="40" rx="2"/>
+<text class="s-sm" x="1008.0" y="215" text-anchor="middle">0</text>
+<line class="s-arrow" x1="461.0" y1="184" x2="499.0" y2="184"/>
+<line class="s-arrow" x1="163.8" y1="82" x2="480.0" y2="188" marker-end="url(#a3B)"/>
+<line class="s-arrow" x1="505.0" y1="184" x2="543.0" y2="184"/>
+<line class="s-arrow" x1="823.8" y1="82" x2="524.0" y2="188" marker-end="url(#a3B)"/>
+<line class="s-arrow" x1="549.0" y1="184" x2="807.0" y2="184"/>
+<line class="s-arrow" x1="260.0" y1="82" x2="678.0" y2="188" marker-end="url(#a3B)"/>
+<line class="s-arrow" x1="813.0" y1="184" x2="983.0" y2="184"/>
+<line class="s-arrow" x1="755.0" y1="82" x2="898.0" y2="188" marker-end="url(#a3B)"/>
+<text class="s-key" x="458.0" y="250">↑ 符號位元：符號延伸到 32 位元</text>
+<text class="s-sm" x="20" y="285">B 格式的立即數：13 位元，最低位永遠是 0（分支目標一定是 2 的倍數）</text>
+</svg>
+<figcaption>圖 3.3　B 格式：指令字的 bit 31 是立即數的 bit 12（符號位元），bit 7 卻是立即數的 bit 11。這樣排是為了讓 imm[10:5] 和 S 格式的 imm[10:5] 在同一個位置，硬體可以共用接線。</figcaption>
+</figure>
+<figure class="code" data-src="src/decode.cpp" data-start="34" data-end="40" data-rev="WORKTREE"><figcaption><span class="src">src/decode.cpp:34–40</span> — B 格式立即數：四段各自搬到該在的位置，再符號延伸<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="34">constexpr int32_t imm_b(uint32_t insn) {</span><span class="ln" data-n="35">    return sign_extend(bits(insn, 31, 31) &lt;&lt; 12 |     // imm[12]   ← [31]</span><span class="ln hl" data-n="36">                           bits(insn, 7, 7) &lt;&lt; 11 |   // imm[11]   ← [7]</span><span class="ln" data-n="37">                           bits(insn, 30, 25) &lt;&lt; 5 |  // imm[10:5] ← [30:25]</span><span class="ln" data-n="38">                           bits(insn, 11, 8) &lt;&lt; 1,    // imm[4:1]  ← [11:8]；imm[0] 永遠是 0</span><span class="ln" data-n="39">                       13);</span><span class="ln" data-n="40">}</span></code></pre></figure>
+<figure class="fig" id="fig-3-4">
+<svg viewBox="0 0 1040 300" role="img" aria-label="J 格式立即數的拼法：指令字裡打散的幾段，各自搬到立即數的哪幾位">
+<defs><marker id="a3J" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+<text class="s-lbl" x="20" y="64">指令字</text>
+<text class="s-sm" x="163.8" y="30" text-anchor="middle">31</text>
+<text class="s-sm" x="191.2" y="30" text-anchor="middle">30</text>
+<text class="s-sm" x="438.8" y="30" text-anchor="middle">21</text>
+<text class="s-sm" x="466.2" y="30" text-anchor="middle">20</text>
+<text class="s-sm" x="493.8" y="30" text-anchor="middle">19</text>
+<text class="s-sm" x="686.2" y="30" text-anchor="middle">12</text>
+<text class="s-sm" x="713.8" y="30" text-anchor="middle">11</text>
+<text class="s-sm" x="823.8" y="30" text-anchor="middle">7</text>
+<text class="s-sm" x="851.2" y="30" text-anchor="middle">6</text>
+<text class="s-sm" x="1016.2" y="30" text-anchor="middle">0</text>
+<rect class="s-box model" x="150.0" y="40" width="27.5" height="40" rx="3"/>
+<text class="s-mono" x="163.8" y="65.0" text-anchor="middle">20</text>
+<rect class="s-box model" x="177.5" y="40" width="275.0" height="40" rx="3"/>
+<text class="s-mono" x="315.0" y="65.0" text-anchor="middle">10:1</text>
+<rect class="s-box model" x="452.5" y="40" width="27.5" height="40" rx="3"/>
+<text class="s-mono" x="466.2" y="65.0" text-anchor="middle">11</text>
+<rect class="s-box model" x="480.0" y="40" width="220.0" height="40" rx="3"/>
+<text class="s-mono" x="590.0" y="65.0" text-anchor="middle">19:12</text>
+<rect class="s-box ref" x="700.0" y="40" width="137.5" height="40" rx="3"/>
+<text class="s-mono" x="768.8" y="65.0" text-anchor="middle">rd</text>
+<rect class="s-box tool" x="837.5" y="40" width="192.5" height="40" rx="3"/>
+<text class="s-mono" x="933.8" y="65.0" text-anchor="middle">opcode</text>
+<text class="s-lbl" x="20" y="214">立即數</text>
+<rect class="s-box model" x="150.0" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="171.0" y="215" text-anchor="middle">20</text>
+<rect class="s-box model" x="191.9" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="212.9" y="215" text-anchor="middle">19</text>
+<rect class="s-box model" x="233.8" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="254.8" y="215" text-anchor="middle">18</text>
+<rect class="s-box model" x="275.7" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="296.7" y="215" text-anchor="middle">17</text>
+<rect class="s-box model" x="317.6" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="338.6" y="215" text-anchor="middle">16</text>
+<rect class="s-box model" x="359.5" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="380.5" y="215" text-anchor="middle">15</text>
+<rect class="s-box model" x="401.4" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="422.4" y="215" text-anchor="middle">14</text>
+<rect class="s-box model" x="443.3" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="464.3" y="215" text-anchor="middle">13</text>
+<rect class="s-box model" x="485.2" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="506.2" y="215" text-anchor="middle">12</text>
+<rect class="s-box model" x="527.1" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="548.1" y="215" text-anchor="middle">11</text>
+<rect class="s-box model" x="569.0" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="590.0" y="215" text-anchor="middle">10</text>
+<rect class="s-box model" x="611.0" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="631.9" y="215" text-anchor="middle">9</text>
+<rect class="s-box model" x="652.9" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="673.8" y="215" text-anchor="middle">8</text>
+<rect class="s-box model" x="694.8" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="715.7" y="215" text-anchor="middle">7</text>
+<rect class="s-box model" x="736.7" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="757.6" y="215" text-anchor="middle">6</text>
+<rect class="s-box model" x="778.6" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="799.5" y="215" text-anchor="middle">5</text>
+<rect class="s-box model" x="820.5" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="841.4" y="215" text-anchor="middle">4</text>
+<rect class="s-box model" x="862.4" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="883.3" y="215" text-anchor="middle">3</text>
+<rect class="s-box model" x="904.3" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="925.2" y="215" text-anchor="middle">2</text>
+<rect class="s-box model" x="946.2" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="967.1" y="215" text-anchor="middle">1</text>
+<rect class="s-box " x="988.1" y="190" width="41.9" height="40" rx="2"/>
+<text class="s-sm" x="1009.0" y="215" text-anchor="middle">0</text>
+<line class="s-arrow" x1="153.0" y1="184" x2="188.9" y2="184"/>
+<line class="s-arrow" x1="163.8" y1="82" x2="171.0" y2="188" marker-end="url(#a3J)"/>
+<line class="s-arrow" x1="194.9" y1="184" x2="524.1" y2="184"/>
+<line class="s-arrow" x1="590.0" y1="82" x2="359.5" y2="188" marker-end="url(#a3J)"/>
+<line class="s-arrow" x1="530.1" y1="184" x2="566.0" y2="184"/>
+<line class="s-arrow" x1="466.2" y1="82" x2="548.1" y2="188" marker-end="url(#a3J)"/>
+<line class="s-arrow" x1="572.0" y1="184" x2="985.1" y2="184"/>
+<line class="s-arrow" x1="315.0" y1="82" x2="778.6" y2="188" marker-end="url(#a3J)"/>
+<text class="s-key" x="150.0" y="250">↑ 符號位元：符號延伸到 32 位元</text>
+<text class="s-sm" x="20" y="285">J 格式的立即數：21 位元，最低位永遠是 0</text>
+</svg>
+<figcaption>圖 3.4　J 格式更碎：imm[19:12] 原地不動，imm[11] 從 bit 20 來，imm[10:1] 從 bit 30:21 來。</figcaption>
+</figure>
+<figure class="code" data-src="src/decode.cpp" data-start="44" data-end="50" data-rev="WORKTREE"><figcaption><span class="src">src/decode.cpp:44–50</span> — J 格式立即數<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="44">constexpr int32_t imm_j(uint32_t insn) {</span><span class="ln" data-n="45">    return sign_extend(bits(insn, 31, 31) &lt;&lt; 20 |      // imm[20]    ← [31]</span><span class="ln" data-n="46">                           bits(insn, 19, 12) &lt;&lt; 12 |  // imm[19:12] ← [19:12]</span><span class="ln" data-n="47">                           bits(insn, 20, 20) &lt;&lt; 11 |  // imm[11]    ← [20]</span><span class="ln" data-n="48">                           bits(insn, 30, 21) &lt;&lt; 1,  // imm[10:1]  ← [30:21]；imm[0] 永遠是 0</span><span class="ln" data-n="49">                       21);</span><span class="ln" data-n="50">}</span></code></pre></figure>
+
+<h3 id="sec-sext">3.1　符號延伸：在 C++ 裡不踩未定義行為</h3>
+<p>12 位元的 <code>0x800</code> 代表 -2048。要把它變成 32 位元的 -2048，最高位的 1 要複製到上面 20 個位元。做法是「先推到最左邊，再算術右移回來」：</p>
+<figure class="fig" id="fig-3-5">
+<svg viewBox="0 0 1040 270" role="img" aria-label="符號延伸的三步：12 位元的 0x800 左移 20 位成為 0x80000000，轉成 int32_t 是負數，算術右移 20 位得到 0xFFFFF800 也就是 -2048">
+  <defs><marker id="a35" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="20" y="30">步驟</text><text class="s-sm" x="330" y="30">32 個位元（左邊是 bit 31）</text><text class="s-sm" x="880" y="30">值</text>
+  <rect class="s-box" x="20" y="44" width="290" height="44" rx="6"/><text class="s-mono" x="36" y="71">uint32_t value = 0x800</text>
+  <text class="s-mono" x="330" y="71">0000 0000 0000 0000 0000 <tspan class="s-key">1</tspan>000 0000 0000</text><text class="s-mono" x="880" y="71">2048</text>
+  <rect class="s-box" x="20" y="104" width="290" height="44" rx="6"/><text class="s-mono" x="36" y="131">value &lt;&lt; (32 - 12)</text>
+  <text class="s-mono" x="330" y="131"><tspan class="s-key">1</tspan>000 0000 0000 0000 0000 0000 0000 0000</text><text class="s-mono" x="880" y="131">0x80000000</text>
+  <rect class="s-box" x="20" y="164" width="290" height="44" rx="6"/><text class="s-mono" x="36" y="191">static_cast&lt;int32_t&gt;(…)</text>
+  <text class="s-mono" x="330" y="191"><tspan class="s-key">1</tspan>000 0000 0000 0000 0000 0000 0000 0000</text><text class="s-mono" x="880" y="191">-2147483648</text>
+  <rect class="s-box model" x="20" y="224" width="290" height="44" rx="6"/><text class="s-mono" x="36" y="251">… &gt;&gt; (32 - 12)</text>
+  <text class="s-mono" x="330" y="251"><tspan class="s-key">1111 1111 1111 1111 1111 1</tspan>000 0000 0000</text><text class="s-ok" x="880" y="251">-2048</text>
+</svg>
+<figcaption>圖 3.5　第二步用無號數左移（沒有溢位問題）；第三步把無號數轉成有號數、再右移。C++20 規定這兩件事都是「照二補數」：轉換取模、有號右移補符號位元。C++17 以前，這兩步分別是「實作定義」，程式不保證可攜。</figcaption>
+</figure>
+<figure class="code" data-src="src/decode.cpp" data-start="18" data-end="23" data-rev="WORKTREE"><figcaption><span class="src">src/decode.cpp:18–23</span> — 一行做完符號延伸<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="18">// 把最低 n 個位元當成 n 位元的二補數，符號延伸成 int32_t。</span><span class="ln" data-n="19">// 先左移把符號位元放到 bit 31，轉成 int32_t（C++20 起無號轉有號是取模，定義好的），</span><span class="ln" data-n="20">// 再算術右移回來（C++20 起有號數右移規定是算術右移）。</span><span class="ln" data-n="21">constexpr int32_t sign_extend(uint32_t value, unsigned n) {</span><span class="ln hl" data-n="22">    return static_cast&lt;int32_t&gt;(value &lt;&lt; (32 - n)) &gt;&gt; (32 - n);</span><span class="ln" data-n="23">}</span></code></pre></figure>
+<p>這裡的 <code>constexpr</code>（C++11）表示「如果參數在編譯期就知道，結果也可以在編譯期算出來」；用在這種小工具函式上，效果和寫成巨集一樣快，但有型別檢查、不會有巨集的副作用。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-tree">4　判斷是哪一條指令：opcode → funct3 → funct7</h2>
+<figure class="fig" id="fig-3-6">
+<svg viewBox="0 0 1040 330" role="img" aria-label="解碼的判斷順序，以三個指令字為例：0x00a58593 的 opcode 是 OP-IMM、funct3 是 000，所以是 ADDI；0x40d65633 的 opcode 是 OP、funct7 是 0100000、funct3 是 101，所以是 SRA；0x02000033 的 opcode 是 OP、funct7 是 0000001，是 M 擴充，這一步當成非法">
+  <defs><marker id="a36" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="20" y="26">指令字</text><text class="s-sm" x="250" y="26">① opcode [6:0]</text><text class="s-sm" x="500" y="26">② funct3 [14:12]</text><text class="s-sm" x="700" y="26">③ funct7 [31:25]</text><text class="s-sm" x="900" y="26">結果</text>
+  <rect class="s-box" x="20" y="40" width="190" height="50" rx="6"/><text class="s-mono" x="36" y="70">0x00a58593</text>
+  <rect class="s-box tool" x="250" y="40" width="210" height="50" rx="6"/><text class="s-mono" x="266" y="70">0010011 OP-IMM</text>
+  <rect class="s-box guest" x="500" y="40" width="160" height="50" rx="6"/><text class="s-mono" x="516" y="70">000</text>
+  <text class="s-sm" x="700" y="56">（ADDI 不看）</text>
+  <rect class="s-box model" x="880" y="40" width="140" height="50" rx="6"/><text class="s-ok" x="896" y="70">ADDI</text>
+  <rect class="s-box" x="20" y="130" width="190" height="50" rx="6"/><text class="s-mono" x="36" y="160">0x40d65633</text>
+  <rect class="s-box tool" x="250" y="130" width="210" height="50" rx="6"/><text class="s-mono" x="266" y="160">0110011 OP</text>
+  <rect class="s-box guest" x="500" y="130" width="160" height="50" rx="6"/><text class="s-mono" x="516" y="160">101</text>
+  <rect class="s-box guest" x="700" y="130" width="140" height="50" rx="6"/><text class="s-mono" x="716" y="160">0100000</text>
+  <rect class="s-box model" x="880" y="130" width="140" height="50" rx="6"/><text class="s-ok" x="896" y="160">SRA</text>
+  <rect class="s-box" x="20" y="220" width="190" height="50" rx="6"/><text class="s-mono" x="36" y="250">0x02000033</text>
+  <rect class="s-box tool" x="250" y="220" width="210" height="50" rx="6"/><text class="s-mono" x="266" y="250">0110011 OP</text>
+  <rect class="s-box guest" x="500" y="220" width="160" height="50" rx="6"/><text class="s-mono" x="516" y="250">000</text>
+  <rect class="s-box guest" x="700" y="220" width="140" height="50" rx="6"/><text class="s-mono" x="716" y="250">0000001</text>
+  <rect class="s-box" x="880" y="220" width="140" height="50" rx="6"/><text class="s-bad" x="896" y="250">ILLEGAL</text>
+  <line class="s-arrow" x1="210" y1="65" x2="248" y2="65" marker-end="url(#a36)"/><line class="s-arrow" x1="460" y1="65" x2="498" y2="65" marker-end="url(#a36)"/><line class="s-arrow" x1="660" y1="65" x2="878" y2="65" marker-end="url(#a36)"/>
+  <line class="s-arrow" x1="210" y1="155" x2="248" y2="155" marker-end="url(#a36)"/><line class="s-arrow" x1="460" y1="155" x2="498" y2="155" marker-end="url(#a36)"/><line class="s-arrow" x1="660" y1="155" x2="698" y2="155" marker-end="url(#a36)"/><line class="s-arrow" x1="840" y1="155" x2="878" y2="155" marker-end="url(#a36)"/>
+  <line class="s-arrow" x1="210" y1="245" x2="248" y2="245" marker-end="url(#a36)"/><line class="s-arrow" x1="460" y1="245" x2="498" y2="245" marker-end="url(#a36)"/><line class="s-arrow" x1="660" y1="245" x2="698" y2="245" marker-end="url(#a36)"/><line class="s-arrow" x1="840" y1="245" x2="878" y2="245" marker-end="url(#a36)"/>
+  <text class="s-key" x="20" y="306">任何一層對不上（保留的 funct3、沒定義的 funct7、不認得的 opcode）都停在 ILLEGAL，其他欄位維持 0。</text>
+</svg>
+<figcaption>圖 3.6　decode() 的 switch 就是這張圖：外層看 opcode，裡面看 funct3，R 格式再看 funct7。第三列的 funct7 = 0000001 是 M 擴充的 MUL，Step 8 才會認得它。</figcaption>
+</figure>
+<figure class="code" data-src="src/decode.cpp" data-start="145" data-end="157" data-rev="WORKTREE"><figcaption><span class="src">src/decode.cpp:145–157</span> — R 格式：funct7 決定是哪一組<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="145">        case kOp: {</span><span class="ln" data-n="146">            // funct7 = 0000000：ADD SLL SLT SLTU XOR SRL OR AND（依 funct3 0–7）</span><span class="ln" data-n="147">            // funct7 = 0100000：只有 SUB（funct3 0）與 SRA（funct3 5）</span><span class="ln" data-n="148">            // 其他 funct7（例如 0000001 是 M 擴充，Step 8 才做）一律非法。</span><span class="ln" data-n="149">            constexpr std::array&lt;Op, 8&gt; base = {Op::ADD, Op::SLL, Op::SLT, Op::SLTU,</span><span class="ln" data-n="150">                                                Op::XOR, Op::SRL, Op::OR,  Op::AND};</span><span class="ln" data-n="151">            Op op = Op::ILLEGAL;</span><span class="ln hl" data-n="152">            if (funct7 == 0x00) op = base[funct3];</span><span class="ln" data-n="153">            if (funct7 == 0x20 &amp;&amp; funct3 == 0) op = Op::SUB;</span><span class="ln hl" data-n="154">            if (funct7 == 0x20 &amp;&amp; funct3 == 5) op = Op::SRA;</span><span class="ln" data-n="155">            if (op != Op::ILLEGAL) d = {op, rd, rs1, rs2, 0, 0};</span><span class="ln" data-n="156">            break;</span><span class="ln" data-n="157">        }</span></code></pre></figure>
+<p>這段用到 <code>std::array&lt;Op, 8&gt;</code>（C++11）：固定長度的陣列，和 <code>Op base[8]</code> 一樣放在堆疊上、一樣快，但知道自己的長度（<code>.size()</code>）、可以整個複製、不會退化成指標。查表取代一長串 <code>if</code>，表的順序就是規格表裡 funct3 的順序。</p>
+
+<h3 id="sec-illegal">4.1　非法指令：保留的編碼一律不認</h3>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>/tmp/step03/decode_demo 0x00000000 0x02000033 0x00003003 0x30200073</code></pre></div>
+<div class="out" data-run="step03/decode_illegal.txt"><div class="out-label">實跑輸出（接在 1.1 之後）</div><pre><code><span class="ol">00000000  illegal rd=0  rs1=0  rs2=0  imm=0        csr=0x000</span><span class="ol">02000033  illegal rd=0  rs1=0  rs2=0  imm=0        csr=0x000</span><span class="ol">00003003  illegal rd=0  rs1=0  rs2=0  imm=0        csr=0x000</span><span class="ol">30200073  illegal rd=0  rs1=0  rs2=0  imm=0        csr=0x000</span></code></pre></div>
+<table>
+  <tr><th style="width:10rem">指令字</th><th>為什麼非法</th><th style="width:14rem">之後</th></tr>
+  <tr><td><code>0x00000000</code></td><td>規格刻意把全 0 定為非法：跳到一塊被清成 0 的記憶體時，CPU 會立刻停下來，而不是往下亂跑</td><td>永遠非法</td></tr>
+  <tr><td><code>0x02000033</code></td><td>OP 的 funct7 = 0000001：M 擴充的 <code>mul</code></td><td>Step 8 支援</td></tr>
+  <tr><td><code>0x00003003</code></td><td>LOAD 的 funct3 = 011：RV64 才有的 <code>ld</code></td><td>永遠非法（只做 RV32）</td></tr>
+  <tr><td><code>0x30200073</code></td><td>SYSTEM 的 <code>mret</code>：特權指令</td><td>Step 5 支援</td></tr>
+</table>
+<p>「不認得就回報非法」很重要：Step 5 會讓非法指令觸發例外，riscv-tests 的 <code>rv32mi-p-illegal</code> 就是在測這件事。如果解碼器把保留的編碼默默當成某條指令，模型會「多做了硬體不會做的事」。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-vectors">5　標準答案從組譯器來</h2>
+<p>測解碼器最直覺的寫法，是自己算幾個指令字、寫成 <code>EXPECT_EQ</code>。問題是：<strong>算指令字的是我，寫解碼器的也是我</strong>，我對 B 格式的誤解會同時出現在兩邊。所以標準答案交給一個獨立的實作：GNU 的組譯器與反組譯器。</p>
+<figure class="fig" id="fig-3-7">
+<svg viewBox="0 0 1040 260" role="img" aria-label="向量表的產生流程：Python 腳本寫出涵蓋每條指令的組語，as 組譯、objdump 反組譯，腳本把 objdump 的文字轉成向量表；C++ 測試讀向量表，逐筆和 decode 的結果比對">
+  <defs><marker id="a37" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box host" x="10" y="40" width="200" height="80" rx="6"/><text class="s-lbl" x="22" y="68">gen_decode_vectors.py</text><text class="s-sm" x="22" y="92">寫出 all.S：每條指令</text><text class="s-sm" x="22" y="110">× 多組運算元與邊界</text>
+  <rect class="s-box tool" x="230" y="40" width="150" height="80" rx="6"/><text class="s-lbl" x="246" y="68">as</text><text class="s-sm" x="246" y="92">組語 → 機器碼</text>
+  <rect class="s-box tool" x="420" y="40" width="190" height="80" rx="6"/><text class="s-lbl" x="436" y="68">objdump</text><text class="s-mono" x="436" y="92">-M numeric,</text><text class="s-mono" x="436" y="110">no-aliases</text>
+  <rect class="s-box host" x="650" y="40" width="170" height="80" rx="6"/><text class="s-lbl" x="666" y="68">轉成表格</text><text class="s-sm" x="666" y="92">暫存器、立即數、</text><text class="s-sm" x="666" y="110">CSR 名稱 → 數字</text>
+  <rect class="s-box ref" x="860" y="40" width="160" height="80" rx="6"/><text class="s-lbl" x="876" y="68">decode.txt</text><text class="s-sm" x="876" y="92">462 筆，入庫</text>
+  <line class="s-arrow" x1="210" y1="80" x2="228" y2="80" marker-end="url(#a37)"/><line class="s-arrow" x1="380" y1="80" x2="418" y2="80" marker-end="url(#a37)"/>
+  <line class="s-arrow" x1="610" y1="80" x2="648" y2="80" marker-end="url(#a37)"/><line class="s-arrow" x1="820" y1="80" x2="858" y2="80" marker-end="url(#a37)"/>
+  <rect class="s-box model" x="560" y="170" width="460" height="70" rx="6"/><text class="s-lbl" x="576" y="198">test/test_decode.cpp</text><text class="s-sm" x="576" y="222">每一筆：decode(指令字) 的 op、rd、rs1、rs2、imm、csr 都要一樣</text>
+  <line class="s-arrow" x1="940" y1="120" x2="940" y2="168" marker-end="url(#a37)"/>
+  <text class="s-sm" x="20" y="180">GNU as 是另一群人照同一份規格寫的；</text>
+  <text class="s-sm" x="20" y="204">我寫錯的地方，它沒有理由跟著錯。</text>
+  <text class="s-key" x="20" y="232">測試照「對方的實作」長，不照自己的實作長。</text>
+</svg>
+<figcaption>圖 3.7　向量表從組譯器長出來；C++ 測試只負責讀表、比對。表入庫，產生腳本可以重跑、結果逐位元組相同。</figcaption>
+</figure>
+
+<h3 id="sec-vectors-run">5.1　先跑一次：重新產生向量表，和入庫的比</h3>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/gen_decode_vectors.py /tmp/step03/decode.txt
+head -n 6 /tmp/step03/decode.txt
+cmp /tmp/step03/decode.txt test/vectors/decode.txt &amp;&amp; echo &quot;和入庫的一樣&quot;</code></pre></div>
+<div class="out" data-run="step03/gen_vectors.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">寫入 /tmp/step03/decode.txt：462 筆、47 種指令<span class="mark">①</span></span><span class="ol"># test/vectors/decode.txt — 由 scripts/gen_decode_vectors.py 產生，不要手改。</span><span class="ol"># 標準答案來自 riscv64-unknown-elf-as / riscv64-unknown-elf-objdump -M numeric,no-aliases（-march=rv32i_zicsr_zifencei）。</span><span class="ol"># 每行：指令字（十六進位） 助憶符 欄位=值 …；沒列出的欄位對那種格式沒有意義。</span><span class="ol">003100b3 add rd=1 rs1=2 rs2=3<span class="mark">②</span></span><span class="ol">01f00fb3 add rd=31 rs1=0 rs2=31</span><span class="ol">001f8033 add rd=0 rs1=31 rs2=1</span><span class="ol">和入庫的一樣<span class="mark">③</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">462 筆、47 種指令：RV32I 的 40 條、Zicsr 的 6 條，加上 riscv-tests 會用到的 <code>fence.i</code>（Zifencei）。</li>
+  <li data-m="②">每行一筆：指令字、助憶符、那種格式有意義的欄位。沒列出的欄位，測試要求 decode 給 0。</li>
+  <li data-m="③">重跑一次、逐位元組相同：產生腳本沒有亂數、沒有時間，表是可重現的。</li>
+</ol>
+<p>邊界值也在表裡：12 位元立即數的 0、±1、2047、-2048 和每一個位元單獨為 1；B、J 格式的每一個位移位元單獨為 1，以及兩端（-4096、4094、-1048576…）。</p>
+
+<h3 id="sec-vectors-test">5.2　測試怎麼比</h3>
+<figure class="code" data-src="test/test_decode.cpp" data-start="76" data-end="101" data-rev="WORKTREE"><figcaption><span class="src">test/test_decode.cpp:76–101</span> — 逐筆比對；失敗時指出第幾行、哪個欄位<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="76">TEST(DecodeVectors, EveryVectorDecodesLikeTheAssembler) {</span><span class="ln" data-n="77">    int bad = 0;</span><span class="ln" data-n="78">    for (const auto&amp; v : load_vectors()) {</span><span class="ln" data-n="79">        Decoded d = decode(v.word);</span><span class="ln" data-n="80">        std::ostringstream where;</span><span class="ln" data-n="81">        where &lt;&lt; &quot;decode.txt 第 &quot; &lt;&lt; v.line &lt;&lt; &quot; 行（&quot; &lt;&lt; std::hex &lt;&lt; v.word &lt;&lt; std::dec &lt;&lt; &quot; &quot;</span><span class="ln" data-n="82">              &lt;&lt; v.mnemonic &lt;&lt; &quot;）&quot;;</span><span class="ln hl" data-n="83">        if (op_name(d.op) != v.mnemonic) {</span><span class="ln" data-n="84">            ADD_FAILURE() &lt;&lt; where.str() &lt;&lt; &quot;：指令是 &quot; &lt;&lt; op_name(d.op);</span><span class="ln" data-n="85">            ++bad;</span><span class="ln" data-n="86">            continue;</span><span class="ln" data-n="87">        }</span><span class="ln" data-n="88">        // 列出的欄位要相等；沒列出的欄位（對這種格式沒有意義）要是 0。</span><span class="ln" data-n="89">        for (const char* name : {&quot;rd&quot;, &quot;rs1&quot;, &quot;rs2&quot;, &quot;imm&quot;, &quot;csr&quot;}) {</span><span class="ln" data-n="90">            auto it = v.fields.find(name);</span><span class="ln hl" data-n="91">            long want = it == v.fields.end() ? 0 : it-&gt;second;</span><span class="ln" data-n="92">            long got = field(d, name);</span><span class="ln" data-n="93">            if (got != want) {</span><span class="ln" data-n="94">                ADD_FAILURE() &lt;&lt; where.str() &lt;&lt; &quot;：&quot; &lt;&lt; name &lt;&lt; &quot; 期待 &quot; &lt;&lt; want &lt;&lt; &quot;，得到 &quot;</span><span class="ln" data-n="95">                              &lt;&lt; got;</span><span class="ln" data-n="96">                ++bad;</span><span class="ln" data-n="97">            }</span><span class="ln" data-n="98">        }</span><span class="ln hl" data-n="99">        if (bad &gt; 20) break;  // 第一個分歧點最重要；全部印出來反而看不到它</span><span class="ln" data-n="100">    }</span><span class="ln" data-n="101">}</span></code></pre></figure>
+<p>失敗時印的是「decode.txt 第 N 行（指令字 助憶符）：欄位 期待 X，得到 Y」。開發時真的遇到一次：CSR 立即數版本（<code>csrrwi</code>）的 rs1，我原本讓解碼器保留原始位元，向量表卻是 0。兩邊各有道理，但介面只能有一種：最後決定 rs1 留 0、5 位元的 zimm 放在 imm（那 5 個位元不是暫存器編號）。</p>
+<p>另外三組測試不靠組譯器，而是照規格的格式圖手拼指令字：每個立即數位元單獨為 1、暫存器欄位兩端、14 種保留編碼。全部 15 個解碼測試：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null
+cmake --build build/dev --target bitexact_tests &gt; /dev/null
+./build/dev/test/bitexact_tests --gtest_filter=&#x27;Decode*&#x27; --gtest_brief=1</code></pre></div>
+<div class="out" data-run="step03/gtest_decode.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 15 tests from 5 test suites ran. (17 ms total)</span><span class="ol">[  PASSED  ] 15 tests.<span class="mark">①</span></span></code></pre></div>
+
+<div class="box" id="what-lambda">
+  <h4>從經典 C++ 接過來：lambda</h4>
+  <p>測試裡第一次出現 lambda：<code>auto sw = [](uint32_t hi7, uint32_t lo5) { return …; };</code>。它是「就地寫一個小函式物件」。同一件事的三種寫法：</p>
+  <figure class="code" data-src="docs/examples/step03/lambda_demo.cpp" data-start="7" data-end="22" data-rev="WORKTREE"><figcaption><span class="src">docs/examples/step03/lambda_demo.cpp:7–22</span> — 函式指標 → functor → lambda<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="7">bool is_odd(int x) { return x % 2 != 0; }</span><span class="ln" data-n="8"></span><span class="ln" data-n="9">// 2. C++98 的 functor：一個多載了 operator() 的類別，可以帶狀態（這裡是門檻 limit）。</span><span class="ln" data-n="10">struct GreaterThan {</span><span class="ln" data-n="11">    int limit;</span><span class="ln" data-n="12">    bool operator()(int x) const { return x &gt; limit; }</span><span class="ln" data-n="13">};</span><span class="ln" data-n="14"></span><span class="ln" data-n="15">int main() {</span><span class="ln" data-n="16">    std::array&lt;int, 6&gt; v = {3, 8, 1, 9, 4, 7};</span><span class="ln" data-n="17">    int limit = 5;</span><span class="ln" data-n="18"></span><span class="ln" data-n="19">    long a = std::count_if(v.begin(), v.end(), is_odd);             // 函式指標</span><span class="ln" data-n="20">    long b = std::count_if(v.begin(), v.end(), GreaterThan{limit});  // functor</span><span class="ln" data-n="21">    // 3. C++11 的 lambda：就地寫一個 functor。[limit] 是「把外面的 limit 複製進來」。</span><span class="ln hl" data-n="22">    long c = std::count_if(v.begin(), v.end(), [limit](int x) { return x &gt; limit; });</span></code></pre></figure>
+  <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>g++ -std=c++20 -o /tmp/step03/lambda_demo docs/examples/step03/lambda_demo.cpp
+/tmp/step03/lambda_demo</code></pre></div>
+<div class="out" data-run="step03/lambda.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">odd=4  &gt;5 (functor)=3  &gt;5 (lambda)=3</span></code></pre></div>
+  <table>
+    <tr><th style="width:12rem">寫法</th><th>能帶狀態嗎</th><th>寫在哪</th></tr>
+    <tr><td>函式指標</td><td>不能（只能用全域變數）</td><td>另外定義一個函式</td></tr>
+    <tr><td>functor（C++98）</td><td>能，用成員變數（<code>limit</code>）</td><td>另外定義一個類別</td></tr>
+    <tr><td>lambda（C++11）</td><td>能，用捕獲清單 <code>[limit]</code>（複製）或 <code>[&amp;limit]</code>（參考）</td><td>就地；編譯器替你產生那個 functor 類別</td></tr>
+  </table>
+  <p><code>[]</code> 是空的捕獲清單：測試裡的 <code>sw</code> 不需要外面的變數。</p>
+</div>
+
+<h3 id="sec-vectors-regress">5.3　回歸多一項：向量表不能過期</h3>
+<figure class="code" data-src="scripts/regress.sh" data-start="90" data-end="100" data-rev="WORKTREE"><figcaption><span class="src">scripts/regress.sh:90–100</span> — 重產、逐位元組比較<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="90"># 重新產生解碼器的向量表，和入庫的那份逐位元組比較：組譯器或產生器變了、表卻沒重產時會紅。</span><span class="ln" data-n="91">vectors_fresh() {</span><span class="ln" data-n="92">    local tmp</span><span class="ln" data-n="93">    tmp=&quot;$(mktemp)&quot;</span><span class="ln" data-n="94">    python3 &quot;$ROOT/scripts/gen_decode_vectors.py&quot; &quot;$tmp&quot; &amp;&amp;</span><span class="ln hl" data-n="95">        cmp &quot;$tmp&quot; &quot;$ROOT/test/vectors/decode.txt&quot; &amp;&amp;</span><span class="ln" data-n="96">        echo &quot;test/vectors/decode.txt 和重新產生的一樣&quot;</span><span class="ln" data-n="97">    local rc=$?</span><span class="ln" data-n="98">    rm -f &quot;$tmp&quot;</span><span class="ln" data-n="99">    return &quot;$rc&quot;</span><span class="ln" data-n="100">}</span></code></pre></figure>
+<p>入庫的資料檔有一個風險：產生它的工具或腳本改了，表卻沒有重產，測試照樣綠燈。<code>decode-vectors</code> 這一項每次重產一份、和入庫的比，不一樣就紅。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-verify">6　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一、二章的環境檢查全過</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄；暫存檔放 <code>/tmp/step03/</code></td></tr>
+</table>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/_src/runs/step03/record.sh</code></pre></div>
+<p>這一章的輸出都不依賴機器：同一個 commit 跑出來應該逐字相同（gtest 的毫秒數除外）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">7　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>分支跳到奇怪的地方，偏移量差了 2048</dd>
+  <dt>後果</dt><dd>B 格式的 imm[11] 拿錯位元</dd>
+  <dt>正解</dt><dd>imm[11] 在指令字的 bit 7，不在 bit 31（bit 31 是 imm[12]）；照圖 3.3 逐段寫，每段一行註解</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>sanitizer 報 <code>left shift of negative value</code></dd>
+  <dt>後果</dt><dd>符號延伸在有號數上左移，C++ 的未定義行為</dd>
+  <dt>正解</dt><dd>先在 <code>uint32_t</code> 上左移，再轉 <code>int32_t</code>、右移</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>GCC 建得過，clang 報 <code>unused variable 'MISC_MEM'</code></dd>
+  <dt>後果</dt><dd>只用一個編譯器時沒人發現</dd>
+  <dt>正解</dt><dd>測試裡宣告了沒用到的常數；clang 的 <code>-Wunused-const-variable</code> 比 GCC 嚴，<code>-Werror</code> 下直接失敗。兩個編譯器各建一次就是為了這種事（本章實際踩到）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>向量表產生腳本在 <code>sb x31,0(x0)</code> 這行解析失敗</dd>
+  <dt>後果</dt><dd>表產生不出來</dd>
+  <dt>正解</dt><dd>objdump 在 x0 為基底時加註解 <code># 0 &lt;.text&gt;</code>；解析前先去掉 <code>#</code> 之後的文字（本章實際踩到）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>MUL 被解成 ADD</dd>
+  <dt>後果</dt><dd>模型做了 M 擴充還沒定義的事，結果默默錯</dd>
+  <dt>正解</dt><dd>R 格式的 funct7 只認 0000000 與 0100000，其他一律非法</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了產生腳本，測試照樣全綠</dd>
+  <dt>後果</dt><dd>入庫的表和腳本對不上，標準答案過期</dd>
+  <dt>正解</dt><dd>回歸的 <code>decode-vectors</code> 每次重產、逐位元組比對</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：RISC-V 的 B 格式立即數為什麼要打散？</p>
+  <p>結論：<strong>為了讓硬體的接線簡單</strong>。理由：rs1、rs2、rd 在所有格式的位置固定，可以在知道指令是什麼之前就去讀暫存器；立即數的同一個位元在不同格式盡量放在同一個位置（例如 B 和 S 的 imm[10:5]），選擇器（mux）比較少；符號位元永遠在 bit 31，符號延伸可以最早開始。代價：軟體（組譯器、模擬器）解碼時要把它拼回來。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼確定解碼器是對的？</p>
+  <p>結論：<strong>標準答案來自獨立的實作</strong>。理由：我用 GNU as 組譯一份涵蓋 47 種指令、462 筆邊界組合的組語，用 objdump 反組譯出欄位當標準答案，解碼器逐筆比對；另外照規格的格式圖手拼每個立即數位元與 14 種保留編碼。邊界：組譯器只能產生合法編碼，非法編碼的測試還是要照規格自己寫；Step 6 再用官方的 riscv-tests 收口。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">8　小結與下一步</h2>
+<ul>
+  <li><code>decode()</code> 是純函式：opcode → funct3 → funct7，任何一層對不上就是 <code>ILLEGAL</code>。</li>
+  <li>五種立即數照規格圖逐段拼回來；符號延伸在無號數上左移、轉有號數再右移，不碰未定義行為。</li>
+  <li><strong class="ok">組譯器產生的 462 筆向量全部解對</strong>；邊界與保留編碼照規格圖手拼。</li>
+</ul>
+<p><strong>目前的限制</strong>：解碼器知道指令是什麼，但沒有人執行它。Step 4 寫 Hart（暫存器與 PC）、匯流排與記憶體，讓指令真的一條一條跑起來。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 指令字 <code>0x80000063</code> 的 opcode 是 BRANCH（beq），立即數是多少？</summary>
+<p>只有 bit 31 是 1，對到 B 格式的 imm[12]，也就是符號位元：-4096。</p></details>
+<details><summary>2. 為什麼 <code>sw</code> 的 Decoded 裡 rd 是 0？</summary>
+<p>S 格式沒有 rd 欄位：bit 11:7 放的是 imm[4:0]。儲存指令不寫任何暫存器。</p></details>
+<details><summary>3. 為什麼不自己算幾個指令字當標準答案就好？</summary>
+<p>算指令字和寫解碼器的是同一個人，對規格的誤解會同時出現在兩邊、互相「證明」對方是對的。組譯器是另一份獨立的實作。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step02.html">← Step 2：專案骨架</a><span class="off">Step 4：執行核心（尚未寫成）→</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+00a58593  addi    rd=11 rs1=11 rs2=0  imm=10       csr=0x000
+fe512e23  sw      rd=0  rs1=2  rs2=5  imm=-4       csr=0x000
+00b50863  beq     rd=0  rs1=10 rs2=11 imm=16       csr=0x000
+80000537  lui     rd=10 rs1=0  rs2=0  imm=-2147483648 csr=0x000

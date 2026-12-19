@@ -108,3 +108,10 @@ CMake、Ninja、git 版本不同不影響建置結果（`check_host_env.sh` 的�
 | D7 | clang 的 sanitizer runtime 用 apt 的 `libclang-rt-18-dev` | Ubuntu 24.04 把它從 `clang` 拆出來；沒裝時 clang 的 Debug 建置在連結時失敗 | 不開 clang 的 sanitizer（不採用） |
 | D8 | CI 的 checkout 用 `fetch-depth: 0` | 教學書的節錄用 `git show <commit>` 取釘住的版本；預設的淺層 clone 裡沒有那些 commit | 只在 CI 跳過教學書檢查（不採用：本機與 CI 要跑同一套） |
 | D9 | `.clang-format` 設 `ReflowComments: false` | clang-format 以位元組算行寬，中文一字三位元組，中文註解會被拆行 | — |
+
+## 2026-12-19 查證（Step 3）
+
+同一天開工，工具版本與 Step 1、2 的查證相同（本機 `scripts/check_host_env.sh` 全過）。
+這一步新依賴的是 binutils 的反組譯格式：`objdump -M numeric,no-aliases`（binutils 2.42）把暫存器印成 `xN`、
+不用虛擬指令；分支與跳躍的目標印成絕對位址；認得的 CSR 印名稱（名稱 → 位址的表在 `scripts/gen_decode_vectors.py`，照特權規格的 CSR 表）。
+升級 binutils 時要重產向量表；回歸的 `decode-vectors` 會在格式改變時紅。

@@ -26,7 +26,9 @@ endif()
 
 # 模擬器的核心邏輯放在靜態函式庫，執行檔與單元測試都連它：同一份程式碼只編一次，
 # 單元測試測到的就是執行檔用的那一份。
-add_library(bitexact_core STATIC src/version.cpp)
+add_library(bitexact_core STATIC
+    src/decode.cpp
+    src/version.cpp)
 # PUBLIC：連到 bitexact_core 的目標（執行檔、測試）也自動拿到 include/ 這個標頭路徑。
 target_include_directories(bitexact_core PUBLIC include)
 # PRIVATE：這個巨集只有編 bitexact_core 自己時看得到。
