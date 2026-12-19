@@ -12,7 +12,7 @@ objdump 參數 -M numeric,no-aliases：暫存器印成 x0–x31（不用 a0、sp
 也不把 addi x0,x0,0 印成 nop 這種虛擬指令，助憶符就是真正的那一條指令。
 
 用法：scripts/gen_decode_vectors.py [輸出檔]   （預設 test/vectors/decode.txt）
-結束碼：0 = 成功、1 = 解析失敗（objdump 的輸出和預期格式不同）、2 = 工具不在。
+結束碼：0 = 成功、1 = 解析失敗（objdump 的輸出和預期格式不同）、2 = 工具不在或做不到。
 """
 
 from __future__ import annotations
@@ -182,9 +182,15 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         src, obj = Path(tmp) / "all.S", Path(tmp) / "all.o"
         src.write_text(asm_source(), encoding="utf-8")
-        subprocess.run([AS, f"-march={MARCH}", "-mabi=ilp32", "-o", str(obj), str(src)], check=True)
-        dump = subprocess.run([OBJDUMP, "-d", "-M", "numeric,no-aliases", str(obj)],
-                              check=True, capture_output=True, text=True).stdout
+        # 組譯或反組譯失敗代表這套工具鏈做不到（例如太舊、不認得 -march），不是解析失敗：回 2。
+        try:
+            subprocess.run([AS, f"-march={MARCH}", "-mabi=ilp32", "-o", str(obj), str(src)],
+                           check=True, capture_output=True, text=True)
+            dump = subprocess.run([OBJDUMP, "-d", "-M", "numeric,no-aliases", str(obj)],
+                                  check=True, capture_output=True, text=True).stdout
+        except subprocess.CalledProcessError as e:
+            print(f"無法產生：{e.cmd[0]} 失敗（結束碼 {e.returncode}）：{e.stderr.strip()[:300]}", file=sys.stderr)
+            return 2
     rows = []
     line_re = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{8})\s+(\S+)\s*(.*)$")
     for line in dump.splitlines():

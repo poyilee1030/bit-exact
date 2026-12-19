@@ -12,6 +12,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "bitexact/decode.h"
 
@@ -166,24 +167,38 @@ TEST(DecodeImmediate, BFormatEachBitAlone) {
 }
 
 TEST(DecodeImmediate, JFormatEachBitAlone) {
-    struct Case {
-        uint32_t insn_bit;
-        int32_t imm;
+    // jal x0：照格式圖，指令字的 bit b 單獨為 1 時，立即數應該是哪個值。
+    //   [30:21] → imm[10:1]、[20] → imm[11]、[19:12] → imm[19:12]、[31] → imm[20]（符號位元）
+    auto want = [](unsigned b) -> int32_t {
+        if (b >= 21 && b <= 30) return 1 << (b - 20);
+        if (b == 20) return 1 << 11;
+        if (b >= 12 && b <= 19) return 1 << b;
+        return -(1 << 20);  // b == 31
     };
-    const std::array<Case, 5> cases = {{
-        {21, 2},         // imm[1]
-        {30, 1024},      // imm[10]
-        {20, 2048},      // imm[11]
-        {12, 4096},      // imm[12]
-        {31, -1048576},  // imm[20]：符號位元
-    }};
-    for (const auto& c : cases) {
-        Decoded d = decode(1u << c.insn_bit | JAL_OP);
+    for (unsigned b = 12; b <= 31; ++b) {
+        Decoded d = decode(1u << b | JAL_OP);
         EXPECT_EQ(d.op, Op::JAL);
-        EXPECT_EQ(d.imm, c.imm) << "指令字的 bit " << c.insn_bit;
+        EXPECT_EQ(d.imm, want(b)) << "指令字的 bit " << b;
     }
     // 全部為 1：-2（最小的負偏移）
     EXPECT_EQ(decode(0xFFFFF000u | JAL_OP).imm, -2);
+}
+
+TEST(DecodeImmediate, IAndSFormatEachBitAlone) {
+    // I：[31:20] → imm[11:0]；S：[31:25] → imm[11:5]、[11:7] → imm[4:0]。bit 31 是符號位元 -2048。
+    for (unsigned k = 0; k <= 11; ++k) {
+        const int32_t want = k == 11 ? -2048 : 1 << k;
+        EXPECT_EQ(decode(1u << (20 + k) | OP_IMM).imm, want) << "I 格式 imm[" << k << "]";
+        const uint32_t s_bit = k <= 4 ? 7 + k : 25 + (k - 5);
+        EXPECT_EQ(decode(1u << s_bit | 2u << 12 | STORE).imm, want) << "S 格式 imm[" << k << "]";
+    }
+}
+
+TEST(DecodeImmediate, UFormatEachBitAlone) {
+    // U：[31:12] → imm[31:12]，低 12 位補 0。
+    for (unsigned b = 12; b <= 31; ++b) {
+        EXPECT_EQ(decode(1u << b | LUI_OP).imm, static_cast<int32_t>(1u << b)) << "bit " << b;
+    }
 }
 
 TEST(DecodeImmediate, UFormatKeepsUpperBits) {

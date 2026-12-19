@@ -5,6 +5,7 @@
 #include "bitexact/decode.h"
 
 #include <array>
+#include <cstddef>
 
 namespace bitexact {
 namespace {
@@ -213,8 +214,9 @@ std::string_view op_name(Op op) {
         "sltu",    "xor",    "srl",   "sra",   "or",    "and",    "fence",  "fence.i",
         "ecall",   "ebreak", "csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci",
     };
-    static_assert(names.size() == static_cast<size_t>(Op::CSRRCI) + 1, "名稱表和 Op 的數目不同");
-    return names[static_cast<size_t>(op)];
+    static_assert(names.size() == static_cast<std::size_t>(Op::CSRRCI) + 1,
+                  "名稱表和 Op 的數目不同");
+    return names[static_cast<std::size_t>(op)];
 }
 
 }  // namespace bitexact

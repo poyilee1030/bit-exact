@@ -11,8 +11,11 @@ int main(int argc, char** argv) {
         auto word = static_cast<uint32_t>(std::strtoul(argv[i], nullptr, 0));
         bitexact::Decoded d = bitexact::decode(word);
         std::string_view name = bitexact::op_name(d.op);
+        // uint8_t、uint16_t 傳進 printf 會先提升成 int；%u、%x 要的是 unsigned，所以明寫轉型。
         std::printf("%08x  %-7.*s rd=%-2u rs1=%-2u rs2=%-2u imm=%-8d csr=0x%03x\n", word,
-                    static_cast<int>(name.size()), name.data(), d.rd, d.rs1, d.rs2, d.imm, d.csr);
+                    static_cast<int>(name.size()), name.data(), static_cast<unsigned>(d.rd),
+                    static_cast<unsigned>(d.rs1), static_cast<unsigned>(d.rs2), d.imm,
+                    static_cast<unsigned>(d.csr));
     }
     return 0;
 }

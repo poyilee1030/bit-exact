@@ -198,3 +198,10 @@ PASS  regress-self-test        26s
 
 - `fence.i`（Zifencei）不在 ROADMAP 列的 40＋6 條裡，但 `rv32ui-p-fence_i` 會用到，這一步一起解碼。
 - MRET、WFI 先當非法（Step 5、18）；MUL 等 M 擴充先當非法（Step 8）。
+
+### Step 3 自審之後（同一個 PR）
+
+- 解碼測試從 13 個增為 15 個：J 格式補齊每一個位移位元（原本只測 5 個），新增 I／S 與 U 格式的「每個位元單獨為 1」。
+  上面「I/S/B/J/U 立即數邊界（每個位元單獨為 1）」那一句，在自審之前只有 B 格式成立；現在五種都成立。
+- 新測試的先紅證據（突變，沒有入庫）：J 的 imm[11] 改從 bit 21 取 → `JFormatEachBitAlone` 失敗；U 的遮罩少了 bit 31 → `UFormatEachBitAlone`、`UFormatKeepsUpperBits` 失敗；S 的 imm[4:0] 少取一位 → `SFormatJoinsTwoPieces`、`IAndSFormatEachBitAlone` 失敗。
+- `regress.sh` 把 RISC-V 的 as／objdump 列入「量不到就回 2」的工具；產生腳本在組譯或反組譯失敗時回 2，不再丟出 Python 的 traceback。

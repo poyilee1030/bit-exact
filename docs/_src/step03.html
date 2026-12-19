@@ -434,7 +434,7 @@
 <h3 id="sec-vectors-test">5.2　測試怎麼比</h3>
 <!--@@excerpt {"src": "test/test_decode.cpp", "from": "TEST(DecodeVectors, EveryVectorDecodesLikeTheAssembler) {", "to": "re:^}$", "hl": ["if (op_name(d.op) != v.mnemonic) {", "long want = it == v.fields.end() ? 0 : it->second;", "if (bad > 20) break;"], "cap": "逐筆比對；失敗時指出第幾行、哪個欄位", "lang": "c++"}@@-->
 <p>失敗時印的是「decode.txt 第 N 行（指令字 助憶符）：欄位 期待 X，得到 Y」。開發時真的遇到一次：CSR 立即數版本（<code>csrrwi</code>）的 rs1，我原本讓解碼器保留原始位元，向量表卻是 0。兩邊各有道理，但介面只能有一種：最後決定 rs1 留 0、5 位元的 zimm 放在 imm（那 5 個位元不是暫存器編號）。</p>
-<p>另外三組測試不靠組譯器，而是照規格的格式圖手拼指令字：每個立即數位元單獨為 1、暫存器欄位兩端、14 種保留編碼。全部 13 個解碼測試：</p>
+<p>另外三組測試不靠組譯器，而是照規格的格式圖手拼指令字：每個立即數位元單獨為 1、暫存器欄位兩端、14 種保留編碼。全部 15 個解碼測試：</p>
 <!--@@run {"file": "step03/gtest_decode.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null\ncmake --build build/dev --target bitexact_tests > /dev/null\n./build/dev/test/bitexact_tests --gtest_filter='Decode*' --gtest_brief=1", "marks": {"PASSED": 1}}@@-->
 
 <div class="box" id="what-lambda">
