@@ -79,3 +79,32 @@ GitHub Actions `ubuntu-24.04` runner 的實際版本：Step 2 的 CI 會跑同�
 | D4 | Step 9 的 C 程式照 ROADMAP 用自寫的最小啟動碼與輸出函式，不用 picolibc | 交叉編譯器本身沒有 C 函式庫；自寫的部分少、行為完全掌握 | picolibc（已裝、有 rv32im 版） |
 | D5 | Spike 建置不用 Boost | 只失去遠端除錯；少裝套件、configure 不會因 Boost 版本失敗 | 需要時裝 `libboost-system-dev` 並拿掉旗標 |
 | D6 | QEMU 不在時只 WARN | ROADMAP 定位為第二參考；Step 7 明確不和 QEMU 逐指令比對 | — |
+
+## 2026-12-19 查證（Step 2）
+
+### GitHub Actions `ubuntu-24.04` runner 的實際版本
+
+來源：PR #2 第一次 CI 的 `scripts/check_host_env.sh` 輸出（run 50509920371）。
+
+| 項目 | runner | 這台開發機 | 備註 |
+|---|---|---|---|
+| Ubuntu | 24.04.5 LTS | 24.04.5 LTS | 相同 |
+| GCC / clang | 13.3.0 / 18.1.3 | 13.3.0 / 18.1.3 | 相同（apt） |
+| CMake | 3.31.6 | 3.28.3 | runner 映像預裝的較新版，排在 apt 之前 |
+| Ninja | 1.13.2 | 1.11.1 | 同上 |
+| git | 2.56.1 | 2.43.0 | 同上 |
+| GoogleTest | 1.14.0 | 1.14.0 | 相同（apt） |
+| RISC-V GCC / binutils | 13.2.0 / 2.42 | 13.2.0 / 2.42 | 相同（apt） |
+| Spike | `54903acfd2` | `54903acfd2` | 相同（同一支建置腳本） |
+| Python / NumPy | 3.12.3 / 1.26.4 | 3.13.18 / 2.5.3 | runner 是 apt 版；開發機的偏差見上一節 |
+
+CMake、Ninja、git 版本不同不影響建置結果（`check_host_env.sh` 的門檻是 CMake ≥ 3.22、Ninja ≥ 1.10）。
+若之後出現只在一邊重現的差異，先看這張表。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D7 | clang 的 sanitizer runtime 用 apt 的 `libclang-rt-18-dev` | Ubuntu 24.04 把它從 `clang` 拆出來；沒裝時 clang 的 Debug 建置在連結時失敗 | 不開 clang 的 sanitizer（不採用） |
+| D8 | CI 的 checkout 用 `fetch-depth: 0` | 教學書的節錄用 `git show <commit>` 取釘住的版本；預設的淺層 clone 裡沒有那些 commit | 只在 CI 跳過教學書檢查（不採用：本機與 CI 要跑同一套） |
+| D9 | `.clang-format` 設 `ReflowComments: false` | clang-format 以位元組算行寬，中文一字三位元組，中文註解會被拆行 | — |

@@ -1,0 +1,39 @@
+# bit-exact：RV32IM 指令集模擬器與 NPU C-Model。
+cmake_minimum_required(VERSION 3.22)
+project(bitexact VERSION 0.1.0 LANGUAGES CXX)
+
+# C++20：<bit>（std::bit_cast、std::countl_zero）與有號數的二補數語意（P1236）都從這版開始。
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Debug / Release / RelWithDebInfo" FORCE)
+endif()
+
+# 警告一律當錯誤：CI 用 GCC 與 clang 各建一次，任一個有警告就失敗。
+add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)
+
+# Debug 開 AddressSanitizer 與 UndefinedBehaviorSanitizer。
+# 模擬器大量做移位與有號／無號轉換；未定義行為會讓模型「在這台電腦上剛好對」，
+# 所以單元測試都在 sanitizer 下跑，而且遇到 UB 就中止（-fno-sanitize-recover）。
+option(BITEXACT_SANITIZE "Debug 建置開 ASan + UBSan" ON)
+if(BITEXACT_SANITIZE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+# 模擬器的核心邏輯放在靜態函式庫，執行檔與單元測試都連它：同一份程式碼只編一次，
+# 單元測試測到的就是執行檔用的那一份。
+add_library(bitexact_core STATIC src/version.cpp)
+# PUBLIC：連到 bitexact_core 的目標（執行檔、測試）也自動拿到 include/ 這個標頭路徑。
+target_include_directories(bitexact_core PUBLIC include)
+# PRIVATE：這個巨集只有編 bitexact_core 自己時看得到。
+target_compile_definitions(bitexact_core PRIVATE BITEXACT_VERSION="${PROJECT_VERSION}")
+
+add_executable(bitexact src/main.cpp)
+target_link_libraries(bitexact PRIVATE bitexact_core)
+
+enable_testing()
+add_subdirectory(test)

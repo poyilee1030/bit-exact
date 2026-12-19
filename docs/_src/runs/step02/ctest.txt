@@ -1,0 +1,10 @@
+[1/2] Building CXX object test/CMakeFiles/bitexact_tests.dir/test_smoke.cpp.o
+[2/2] Linking CXX executable test/bitexact_tests
+Internal ctest changing into directory: /home/claude/bit-exact/build/dev
+Test project /home/claude/bit-exact/build/dev
+    Start 1: Smoke.VersionMatchesProject
+1/1 Test #1: Smoke.VersionMatchesProject ......   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.01 sec

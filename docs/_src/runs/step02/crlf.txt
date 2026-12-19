@@ -1,0 +1,3 @@
+/tmp/step02/crlf.sh: line 2: set: pipefail^M: invalid option name
+0000000   #   !   /   u   s   r   /   b   i   n   /   e   n   v       b
+0000020   a   s   h  \r  \n   s   e   t       -   e   u   o       p   i

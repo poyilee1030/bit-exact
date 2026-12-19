@@ -97,6 +97,23 @@ check_version "cmake"   cmake   "$MIN_CMAKE" "sudo apt install cmake"
 check_version "ninja"   ninja   "$MIN_NINJA" "sudo apt install ninja-build"
 check_version "git"     git     "2.0"        "sudo apt install git"
 
+# --- sanitizer：Debug 建置開 ASan + UBSan，兩個編譯器都要連得起來 -------------
+# clang 的 sanitizer runtime 在另一個套件（libclang-rt-*-dev），沒裝時編譯會過、連結才失敗。
+check_sanitizer() {
+    local name="$1" cxx="$2" hint="$3"
+    have "$cxx" || return 0   # 編譯器本身不在，上面已經 FAIL 過
+    local tmp="$TMP_ROOT/$name"
+    mkdir -p "$tmp"
+    printf 'int main() { return 0; }\n' > "$tmp/t.cpp"
+    if "$cxx" -fsanitize=address,undefined -o "$tmp/t" "$tmp/t.cpp" >"$tmp/log" 2>&1; then
+        pass "$name" "-fsanitize=address,undefined 可以連結"
+    else
+        fail "$name" "-fsanitize=address,undefined 連結失敗（$(grep -m 1 -oE 'cannot find [^ ]+' "$tmp/log" || head -c 80 "$tmp/log")）；安裝：$hint"
+    fi
+}
+check_sanitizer "sanitizer-gcc"   g++     "sudo apt install build-essential"
+check_sanitizer "sanitizer-clang" clang++ "sudo apt install libclang-rt-18-dev（版本號對應 clang 的主版本）"
+
 # --- GoogleTest（apt 的 libgtest-dev，靠 pkg-config 找） --------------------
 if have pkg-config && gtest_ver="$(pkg-config --modversion gtest 2>/dev/null)" && [[ -n "$gtest_ver" ]]; then
     if version_ge "$gtest_ver" "$MIN_GTEST"; then

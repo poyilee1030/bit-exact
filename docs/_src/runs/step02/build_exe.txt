@@ -1,0 +1,15 @@
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Found GTest: /usr/lib/x86_64-linux-gnu/cmake/GTest/GTestConfig.cmake (found suitable version "1.14.0", minimum required is "1.11")  
+-- Configuring done (0.2s)
+-- Generating done (0.0s)
+-- Build files have been written to: /home/claude/bit-exact/build/dev
+[1/4] Building CXX object CMakeFiles/bitexact_core.dir/src/version.cpp.o
+[2/4] Building CXX object CMakeFiles/bitexact.dir/src/main.cpp.o
+[3/4] Linking CXX static library libbitexact_core.a
+[4/4] Linking CXX executable bitexact
+bitexact 0.1.0

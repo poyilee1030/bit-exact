@@ -1,0 +1,11 @@
+PASS  env-check-tests          1s
+PASS  line-endings             2s
+PASS  book                     1s
+PASS  build-gcc                0s
+PASS  unit-gcc                 0s
+PASS  build-clang              0s
+PASS  unit-clang               0s
+PASS  regress-self-test        30s
+
+通過 8、失敗 0
+結束碼：0

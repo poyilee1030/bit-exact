@@ -151,6 +151,13 @@ bin="$(new_fake_bin)"
 make_tool "$bin" python3 'case "$1" in --version) echo "Python 3.12.3";; -c) echo "ModuleNotFoundError: No module named numpy" >&2; exit 1;; esac'
 run_case "NumPy 不在 → FAIL" 1 "$bin" "FAIL +numpy"
 
+# 9b. clang 缺 sanitizer runtime（libclang-rt）→ FAIL，說怎麼裝
+bin="$(new_fake_bin)"
+make_tool "$bin" clang++ '
+case "$*" in *-fsanitize*) echo "ld: cannot find libclang_rt.asan-x86_64.a" >&2; exit 1;; esac
+echo "Ubuntu clang version 18.1.3 (1ubuntu1)"'
+run_case "clang 連不到 sanitizer runtime → FAIL" 1 "$bin" \
+    "FAIL +sanitizer-clang" "libclang-rt"
 # 9c. 某個工具的 --version 本身失敗（例如壞掉的 pyenv shim）→ 那一項 FAIL、照樣跑完、結束碼 1
 bin="$(new_fake_bin)"
 make_tool "$bin" python3 'echo "pyenv: python3: version not installed" >&2; exit 127'

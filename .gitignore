@@ -1,2 +1,10 @@
+# 建置輸出（scripts/regress.sh 也寫在這裡）
 /build/
+/build-*/
+compile_commands.json
+# 編輯器與系統
+.vscode/
+.idea/
+*.swp
+.DS_Store
 __pycache__/

@@ -1,0 +1,5 @@
+docs/examples/step02/ub_demo.cpp:16:13: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+docs/examples/step02/ub_demo.cpp:17:22: runtime error: shift exponent 32 is too large for 32-bit type 'unsigned int'
+a + 1 = -2147483648
+1u << 32 = 1
+結束碼：0

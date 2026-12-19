@@ -1,0 +1,10 @@
+# 以 Google 風格為底，縮排 4、行寬 100。
+BasedOnStyle: Google
+IndentWidth: 4
+ColumnLimit: 100
+AccessModifierOffset: -2
+AllowShortFunctionsOnASingleLine: Inline
+DerivePointerAlignment: false
+PointerAlignment: Left
+# 中文註解以位元組計算寬度會被誤判太長；註解不自動重排。
+ReflowComments: false

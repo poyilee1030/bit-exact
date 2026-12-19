@@ -96,3 +96,67 @@ PASS  未知參數 → 結束碼 2
 
 - `tests/test_check_host_env.sh`：15 個情境全過（新增 4 個，都先紅過：版本指令失敗、spike 沒有釘版本紀錄、spike 是釘住的 commit、objdump 讀不出版本）。
 - 本機 `check_host_env.sh` 多了 `spike-commit` 一項：`54903acfd2`，PASS。
+
+---
+
+## Step 2 — 專案骨架、建置、CI（2026-12-19）
+
+### 回歸（本機）
+
+指令：`scripts/regress.sh`，結束碼 0。
+
+```text
+PASS  env-check-tests          2s
+PASS  line-endings             2s
+PASS  book                     1s
+PASS  build-gcc                0s
+PASS  unit-gcc                 0s
+PASS  build-clang              0s
+PASS  unit-clang               0s
+PASS  regress-self-test        26s
+
+通過 8、失敗 0
+```
+
+### 回歸（CI，GitHub Actions `ubuntu-24.04`）
+
+- run 50509920371：環境檢查全過；回歸 `book` 與 `regress-self-test` FAIL（淺層 clone 裡沒有第一章釘住的 commit）。
+- run 50510892348（加 `fetch-depth: 0` 之後）：環境檢查全過、回歸 8 項全過，和本機相同。runner 的版本表在 planning-review。
+
+### 先紅的證據
+
+| 測試 | 怎麼紅的 |
+|---|---|
+| `test/test_smoke.cpp` | 先寫成期待 `"9.9.9"`，ctest 1 項 Failed，再改成 `"0.1.0"` |
+| `tests/test_regress.sh` 5 個情境 | `regress.sh` 寫好之前全部失敗（結束碼 127） |
+| `tests/test_line_endings.sh` | 故意加一個 CRLF 的 `crlf_demo.txt` → 結束碼 1 並列出檔名 |
+| `tests/test_check_host_env.sh`「clang 連不到 sanitizer runtime」 | sanitizer 檢查寫好之前 FAIL |
+
+`tests/test_check_host_env.sh` 目前 16 個情境全過（Step 1 的 15 個＋sanitizer 一個）。
+
+### 踩坑
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 裝了 `clang` 就能用 `-fsanitize` | Ubuntu 24.04 的 sanitizer runtime 在 `libclang-rt-18-dev`；GCC 過、clang 在連結時找不到 `libclang_rt.asan-x86_64.a` | setup.md、CI 加套件；環境檢查加 `sanitizer-gcc`、`sanitizer-clang` |
+| CI 的 checkout 和本機的 clone 一樣 | `actions/checkout` 預設淺層 clone，只有最新 commit；第一章釘住的 commit 不在 | `fetch-depth: 0`（決策 D8） |
+| CI 失敗也會存快取 | `actions/cache` 只在 job 成功時存；第一次綠燈之前每次都重建 Spike（約 4 分鐘） | 不用處理，記下來 |
+| 錄實跑輸出不會有 CR | bash 的錯誤訊息原樣帶著 CR，換行檢查抓到錄下的檔案 | 錄之前經過 `cat -v` |
+| `cp --parents` 能把工作目錄蓋到 clone 上 | clone 裡已有的 dotfile 報「File exists」 | 改用 `tar` 搬 |
+| clang-format 的行寬照字數算 | 照位元組算，中文註解被拆行 | `ReflowComments: false`（決策 D9） |
+| UBSan 會把每個 UB 都回報 | 加了 `-fno-sanitize-recover=all` 時只回報第一個就中止，而且 `-O2` 下哪個先被回報不一定照原始碼順序 | 教學章的示範用預設（回報後繼續）；專案維持第一個錯就中止 |
+
+### 其他
+
+- 第一章 `docs/step01.html` 的整頁版面：使用者 2026-12-19 在瀏覽器裡看過，回覆「還不錯」。
+- 第二章的 9 張 SVG 用 `scripts/render_svgs.py` 轉成 PNG 看過；整頁版面待使用者看。
+
+### Step 2 自審之後（同一個 PR）
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| `{ scripts/regress.sh; } > regress.txt` 能錄下完整回歸 | shell 先清空 `regress.txt`，回歸裡的 `book` 讀到空檔而 FAIL；錯誤訊息又引用了標記文字，標記「剛好」對上，教學書檢查沒抓到 | 先寫暫存檔再 `mv`；輸出塊的標記支援 `^` 比對行首，第二章改用行首標記 |
+| ctest 沒找到測試會失敗 | 預設回 0（「No tests were found」） | `--no-tests=error`；`test_regress.sh` 加「拿掉 gtest_discover_tests」情境，先紅過 |
+
+- `tests/test_regress.sh`：6 個情境全過。
+- `regress.sh` 的「量不到」檢查多了 python3 與各編譯器。
