@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bit-exact 教學書：從零寫一個 RISC-V 模擬器與 NPU C-Model</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<header class="chapter-head" id="top">
+  <span class="badge">目錄</span>
+  <h1>bit-exact 教學書：從零寫一個 RISC-V 模擬器與 NPU C-Model</h1>
+  <p class="lede">這本書跟著 <code>bit-exact</code> 這個 repo 一步一步長出來：<strong>一個 Step 一個 PR，一個 PR 一章</strong>。
+  每一章講的是那一步真的寫了什麼、真的跑出什麼、真的踩到什麼坑。</p>
+</header>
+
+<h2 id="reader">這本書寫給誰</h2>
+<table>
+  <tr><th style="width:12rem">讀者的起點</th><th>這本書的做法</th></tr>
+  <tr><td>寫過 C++，習慣的是 C++11 以前的寫法（例如寫 Qt 應用程式）</td><td>用到 C++11 之後的寫法（<code>auto</code>、<code>enum class</code>、<code>std::array</code>、lambda、<code>constexpr</code>…）時，在第一次出現的地方從舊寫法接過來講</td></tr>
+  <tr><td>念過計算機結構（五級管線），但很久沒用</td><td>需要的硬體概念（暫存器、指令編碼、記憶體映射、中斷）在用到的那一章從頭交代</td></tr>
+  <tr><td>沒碰過 RISC-V；玩過 STM32 與 PlatformIO</td><td>RISC-V 的規格當作「讀規格寫模型」的練習題，一條一條從規格長出測試</td></tr>
+  <tr><td>想轉到 C-Model 或晶片驗證</td><td>每章結尾有「面試怎麼答」：題目只問那一章真的做過、量過的東西</td></tr>
+</table>
+
+<h2 id="how">怎麼讀、怎麼跑</h2>
+<p>每一章講到程式的小節，第一件事都是「先跑一次」：一個綠色左邊條的<strong>指令塊</strong>（右上角有複製按鈕），
+接著是灰色的<strong>輸出塊</strong>（錄下來的實跑結果）。全書的指令都在 <strong class="key">repo 根目錄</strong>執行：</p>
+<!--@@cmd {"cmd": "git clone https://github.com/poyilee1030/bit-exact.git\ncd bit-exact", "where": "任何目錄（只做一次）"}@@-->
+<p>每一章停在它那個 Step 合併時的樣子，之後不回頭改。要得到和章裡一樣的輸出，先 <code>git checkout</code> 到那一章寫的 commit。
+開發環境的安裝步驟在 <a href="setup.md">docs/setup.md</a>。</p>
+
+<h2 id="legend">色彩＝執行者</h2>
+<p>全書的圖都用同一套顏色：顏色代表「這段程式是誰在跑」。</p>
+<div class="legend">
+  <span class="host">主機上的腳本（shell、Python，跑在 x86）</span>
+  <span class="model">我們寫的 C++ 模型</span>
+  <span class="guest">RV32 程式（測試、韌體），跑在模擬器裡</span>
+  <span class="ref">參考答案（Spike、riscv-tests、NumPy）</span>
+  <span class="tool">外部工具（編譯器、apt 套件）</span>
+  <span class="npu">NPU 硬體模型</span>
+</div>
+
+<h2 id="chapters">章節</h2>
+<h3>Phase 0 — 環境與專案骨架</h3>
+<div class="toc">
+  <a class="card" href="step01.html"><span class="badge">STEP 1</span><h3>環境盤點：先把每一個工具查清楚</h3>
+    <p>交叉編譯器、參考模擬器 Spike、riscv-tests 各自扮演什麼角色；一支不說謊的環境檢查腳本。</p></a>
+  <div class="card todo"><span class="badge">STEP 2</span><h3>專案骨架、建置、CI</h3><p>尚未寫成。</p></div>
+</div>
+<p>之後的 Phase（RV32I 模擬器、Spike 差分、NPU 功能模型與架構模型、系統整合）照 <a href="../ROADMAP.md">ROADMAP</a> 的順序加入。</p>
+
+</div>
+<!--@@js@@-->
+</body>
+</html>
