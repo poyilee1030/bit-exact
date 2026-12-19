@@ -33,6 +33,10 @@ WANT_UBUNTU=24.04
 
 N_FAIL=0
 N_WARN=0
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# 暫存檔都放這裡；腳本不管從哪裡結束都會清掉。
+TMP_ROOT="$(mktemp -d)"
+trap 'rm -rf "$TMP_ROOT"' EXIT
 
 pass() { printf 'PASS  %-28s %s\n' "$1" "$2"; }
 warn() { printf 'WARN  %-28s %s\n' "$1" "$2"; N_WARN=$((N_WARN + 1)); }
@@ -42,6 +46,11 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 # 從一段文字裡取出第一個 x.y 或 x.y.z 形式的版本號。
 first_version() { grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1 || true; }
+
+# version_of <指令> [參數]：印出那個指令自報的版本號，讀不到就印空字串。
+# 版本指令本身失敗時（例如壞掉的 pyenv shim 結束碼 127）不能讓 set -e 中斷整支腳本，
+# 所以 || true 要包住指令本身，不只是包住後面的 grep。
+version_of() { { "$@" 2>&1 || true; } | first_version; }
 
 # version_ge A B：A >= B 時成功。
 version_ge() {
@@ -56,7 +65,7 @@ check_version() {
         return
     fi
     local ver
-    ver="$("$cmd" "$flag" 2>&1 | first_version)"
+    ver="$(version_of "$cmd" "$flag")"
     if [[ -z "$ver" ]]; then
         fail "$name" "讀不出 $cmd 的版本"
     elif version_ge "$ver" "$min"; then
@@ -93,15 +102,14 @@ check_version "git"     git     "2.0"        "sudo apt install git"
 check_sanitizer() {
     local name="$1" cxx="$2" hint="$3"
     have "$cxx" || return 0   # 編譯器本身不在，上面已經 FAIL 過
-    local tmp
-    tmp="$(mktemp -d)"
+    local tmp="$TMP_ROOT/$name"
+    mkdir -p "$tmp"
     printf 'int main() { return 0; }\n' > "$tmp/t.cpp"
     if "$cxx" -fsanitize=address,undefined -o "$tmp/t" "$tmp/t.cpp" >"$tmp/log" 2>&1; then
         pass "$name" "-fsanitize=address,undefined 可以連結"
     else
         fail "$name" "-fsanitize=address,undefined 連結失敗（$(grep -m 1 -oE 'cannot find [^ ]+' "$tmp/log" || head -c 80 "$tmp/log")）；安裝：$hint"
     fi
-    rm -rf "$tmp"
 }
 check_sanitizer "sanitizer-gcc"   g++     "sudo apt install build-essential"
 check_sanitizer "sanitizer-clang" clang++ "sudo apt install libclang-rt-18-dev（版本號對應 clang 的主版本）"
@@ -122,8 +130,11 @@ RV_HINT="sudo apt install gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf"
 if ! have riscv64-unknown-elf-gcc; then
     fail "riscv64-unknown-elf-gcc" "找不到；安裝：$RV_HINT"
 else
-    rv_ver="$(riscv64-unknown-elf-gcc --version 2>&1 | first_version)"
-    tmp="$(mktemp -d)"
+    rv_ver="$(version_of riscv64-unknown-elf-gcc --version)"
+    # 實際編一個最小的 RV32 組語檔：指令存在不代表它能產生 32 位元的程式
+    # （套件名稱的 riscv64 只是預設目標，要靠 -march/-mabi 切到 RV32）。
+    tmp="$TMP_ROOT/rv"
+    mkdir -p "$tmp"
     cat > "$tmp/t.S" <<'EOF'
     .globl _start
 _start:
@@ -131,14 +142,17 @@ _start:
     mul  a1, a0, a0
 1:  j    1b
 EOF
+    # -march=rv32im：32 位元整數指令（I）加乘除法（M）；-mabi=ilp32：int、long、指標都是 32 位元。
+    # -nostdlib：不連 C 函式庫與啟動碼（這個工具鏈本來就沒有 C 函式庫，見 planning-review）。
     if ! riscv64-unknown-elf-gcc -march=rv32im -mabi=ilp32 -nostdlib -o "$tmp/t.elf" "$tmp/t.S" >"$tmp/log" 2>&1; then
         fail "riscv64-unknown-elf-gcc" "${rv_ver:-?}：用 -march=rv32im -mabi=ilp32 編譯失敗：$(head -n 1 "$tmp/log")"
     elif ! have riscv64-unknown-elf-readelf; then
         fail "riscv64-unknown-elf-gcc" "找不到 riscv64-unknown-elf-readelf，無法確認輸出；安裝：$RV_HINT"
     else
+        # readelf -h 印 ELF 檔頭：Class 是 32／64 位元，Machine 是目標 CPU。兩個都要對。
         hdr="$(riscv64-unknown-elf-readelf -h "$tmp/t.elf" 2>&1 || true)"
         if ! grep -qE 'Class:[[:space:]]+ELF32' <<<"$hdr"; then
-            fail "riscv64-unknown-elf-gcc" "${rv_ver:-?}：編出的不是 ELF32（$(grep -E 'Class:' <<<"$hdr" | tr -s ' ' || echo 讀不到 Class)）"
+            fail "riscv64-unknown-elf-gcc" "${rv_ver:-?}：編出的不是 ELF32（是 $(grep -oE 'ELF[0-9]+' <<<"$hdr" | head -n 1 || echo 讀不到)）"
         elif ! grep -qE 'Machine:[[:space:]]+RISC-V' <<<"$hdr"; then
             fail "riscv64-unknown-elf-gcc" "${rv_ver:-?}：編出的 Machine 不是 RISC-V"
         elif [[ -z "$rv_ver" ]] || ! version_ge "$rv_ver" "$MIN_RV_GCC"; then
@@ -147,10 +161,14 @@ EOF
             pass "riscv64-unknown-elf-gcc" "$rv_ver（rv32im/ilp32 → ELF32 RISC-V）"
         fi
     fi
-    rm -rf "$tmp"
 fi
 if have riscv64-unknown-elf-objdump; then
-    pass "riscv64-unknown-elf-objdump" "$(riscv64-unknown-elf-objdump --version 2>&1 | head -n 1 | first_version)"
+    od_ver="$(version_of riscv64-unknown-elf-objdump --version)"
+    if [[ -n "$od_ver" ]]; then
+        pass "riscv64-unknown-elf-objdump" "$od_ver"
+    else
+        fail "riscv64-unknown-elf-objdump" "讀不出版本；重新安裝：$RV_HINT"
+    fi
 else
     fail "riscv64-unknown-elf-objdump" "找不到；安裝：$RV_HINT"
 fi
@@ -160,12 +178,24 @@ if have spike; then
     # spike --help 的第一行是版本，但結束碼不是 0。
     spike_ver="$(spike --help 2>&1 | head -n 1 || true)"
     pass "spike" "${spike_ver:-（讀不到版本）}"
+    # Spike 的版本字串看不出 commit，所以 build_spike.sh 在安裝目錄留了 .spike-commit。
+    # 和腳本裡釘的 commit 比：不一樣或找不到就 WARN（Step 7 的逐指令比對要用釘住的那一版）。
+    spike_pin="$(grep -oE 'SPIKE_COMMIT="[0-9a-f]+"' "$ROOT/scripts/build_spike.sh" | cut -d'"' -f2 || true)"
+    spike_real="$(readlink -f "$(command -v spike)")"
+    spike_stamp="$(dirname "$(dirname "$spike_real")")/.spike-commit"
+    if [[ ! -f "$spike_stamp" ]]; then
+        warn "spike-commit" "找不到 $spike_stamp：這個 spike 不是 scripts/build_spike.sh 建的，無法確認版本"
+    elif [[ "$(cat "$spike_stamp")" != "$spike_pin" ]]; then
+        warn "spike-commit" "$(cut -c 1-10 "$spike_stamp") ≠ 釘住的 ${spike_pin:0:10}；重跑 scripts/build_spike.sh"
+    else
+        pass "spike-commit" "${spike_pin:0:10}（scripts/build_spike.sh 釘住的版本）"
+    fi
 else
     fail "spike" "找不到；Spike 要從原始碼建置，步驟見 docs/setup.md 的「Spike」一節"
 fi
 check_version "dtc" dtc "1.4" "sudo apt install device-tree-compiler"
 if have qemu-system-riscv32; then
-    pass "qemu-system-riscv32" "$(qemu-system-riscv32 --version 2>&1 | head -n 1 | first_version)"
+    pass "qemu-system-riscv32" "$(version_of qemu-system-riscv32 --version)"
 else
     warn "qemu-system-riscv32" "找不到（第二參考，非必要）；安裝：sudo apt install qemu-system-misc"
 fi

@@ -58,3 +58,12 @@ scripts/check_host_env.sh
 ```
 
 每一項印 `PASS`／`FAIL`／`WARN` 與版本；`FAIL` 會寫出怎麼裝。結束碼 0 = 全過。
+
+## 6. 教學書工具（選用）
+
+`docs/*.html` 由 `scripts/build_book.py` 從 `docs/_src/` 產生，`scripts/check_book.py` 驗收。
+沒有瀏覽器時可以用 `scripts/render_svgs.py` 把章裡的圖轉成 PNG 檢查，需要：
+
+```bash
+sudo apt-get install -y librsvg2-bin fonts-noto-cjk
+```

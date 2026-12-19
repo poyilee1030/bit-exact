@@ -61,3 +61,38 @@ PASS  未知參數 → 結束碼 2
 | `make -C isa XLEN=32` 就能建出 RV32 測試 | 預設也建 `-v-`（虛擬記憶體）版，需要 C 標頭而失敗 | Step 6 只建 `-p-` 目標 |
 | `gcc-riscv64-unknown-elf` 自帶 C 函式庫 | 沒有：`#include <string.h>` 找不到；picolibc 要另裝，且 `printf` 要程式自己提供 `stdout` | Step 9 照 ROADMAP 自寫最小函式庫（決策 D4） |
 | 測試的假 PATH 用 `command -v` 找真的 coreutils 就好 | 開發機的 shell 可能把 `rm` 之類包一層 wrapper；`env -i` 之後 wrapper 失效，`rm: command not found` | 測試只從 `/usr/bin:/bin` 取基本工具 |
+| 用 `-Ttext=0x80000000` 就能讓程式放在 Spike 的 RAM | 連結器把第一個段落對齊到 4 KB 分頁，往前推到 `0x7ffff000`，Spike 回報「Memory address 0x7ffff000 is invalid」 | 教學用的小程式加 `-Wl,-N`（與 `-Wl,--no-warn-rwx-segments`）；riscv-tests 有自己的 link.ld，不受影響 |
+
+### Spike 建置腳本
+
+- `scripts/build_spike.sh /tmp/spike-test-prefix`：結束碼 0，耗時 3 分 45 秒（real；4 核心）。
+- 同一個 prefix 再跑一次：印「spike 已建好」，結束碼 0（冪等）。
+
+### Spike 行為（之後 Step 5–7 的對照）
+
+- 寫 `tohost = 1`：Spike 結束碼 0。寫 `tohost = 7`：印 `*** FAILED *** (tohost = 3)`，結束碼 3。
+- `--log-commits` 先印開機 ROM 在 `0x1000` 的 5 條指令，再跳到 ELF 入口。
+
+### 教學書的讀者（2026-12-19，使用者回答）
+
+| 項目 | 回答 |
+|---|---|
+| C++ | 用過，大多是經典 C++（C++11 以前），寫應用程式（例如 Qt App），很少往底層做 |
+| RISC-V | 沒碰過 |
+| 相關技術 | 懂皮毛：用 vibe coding 做過 STM32 專案、用過 VS Code + PlatformIO；沒聽過 CMSIS-NN |
+| 目的 | 轉領域：C-Model 或晶片驗證，目前都不懂 |
+| 計算機結構 | 學校念過（經典 5 級管線），快忘光了 → 從原理講起 |
+| 寫法偏好 | 盡量多畫圖解釋，文字只是輔助 |
+
+### 教學書工具
+
+- `scripts/build_book.py`：從 `docs/_src/*.html` 模板產生 `docs/*.html`；節錄、行號引用從原始檔逐字取（釘版本後用 `git show <commit>:<path>`）。
+- `scripts/check_book.py`：死鏈與錨點、章節鏈互連、節錄逐字比對、行號引用、SVG 結構契約、模板重建一致。
+  （incremental-html-textbook skill 提到的 `check_book.py` 不在手邊，這是本 repo 自己寫的等價版本。）
+- 第一章 `check_book.py`：檢查 2 頁、節錄 81 行，全過。故意改壞一行節錄、拿掉一個 SVG 文字的 class、改壞一個錨點，三者都被抓到（結束碼 1）。
+- 渲染：開發機沒有可用的瀏覽器（Playwright 下載瀏覽器被網路擋下），7 張 SVG 用 `rsvg-convert` 套上解析後的 CSS 轉成 PNG 看過；整頁版面沒有在瀏覽器裡看過。
+
+### Step 1 自審之後（同一個 PR）
+
+- `tests/test_check_host_env.sh`：15 個情境全過（新增 4 個，都先紅過：版本指令失敗、spike 沒有釘版本紀錄、spike 是釘住的 commit、objdump 讀不出版本）。
+- 本機 `check_host_env.sh` 多了 `spike-commit` 一項：`54903acfd2`，PASS。

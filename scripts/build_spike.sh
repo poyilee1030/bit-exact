@@ -19,6 +19,7 @@ fi
 PREFIX="${1:-$HOME/.local/spike}"
 STAMP="$PREFIX/.spike-commit"
 
+# 冪等：已經建好同一個 commit 就直接結束（CI 的快取也靠這個判斷）。
 if [[ -x "$PREFIX/bin/spike" && -f "$STAMP" && "$(cat "$STAMP")" == "$SPIKE_COMMIT" ]]; then
     echo "spike 已建好：$PREFIX/bin/spike（commit $SPIKE_COMMIT）"
     exit 0
@@ -35,6 +36,8 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "下載 riscv-isa-sim @ $SPIKE_COMMIT"
+# 不用 git clone 最新版：上游每天都在改，釘住 commit 才能重現。
+# init + fetch 指定的 commit，--depth 1 只抓那一個版本，不抓整段歷史。
 git -C "$WORK" init -q src
 git -C "$WORK/src" remote add origin "$SPIKE_REPO"
 git -C "$WORK/src" fetch -q --depth 1 origin "$SPIKE_COMMIT"

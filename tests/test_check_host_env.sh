@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="$ROOT/scripts/check_host_env.sh"
 
 # 假 PATH 裡要放的基本工具（腳本本身會用到的 coreutils 等）。
-BASIC_TOOLS=(bash sh env cat grep sed awk sort head tail tr cut mktemp rm mkdir dirname basename uname printf wc)
+BASIC_TOOLS=(bash sh env cat grep sed awk sort head tail tr cut mktemp rm mkdir dirname basename uname printf wc readlink ln mv)
 
 PASSED=0
 FAILED=0
@@ -158,6 +158,27 @@ case "$*" in *-fsanitize*) echo "ld: cannot find libclang_rt.asan-x86_64.a" >&2;
 echo "Ubuntu clang version 18.1.3 (1ubuntu1)"'
 run_case "clang 連不到 sanitizer runtime → FAIL" 1 "$bin" \
     "FAIL +sanitizer-clang" "libclang-rt"
+# 9c. 某個工具的 --version 本身失敗（例如壞掉的 pyenv shim）→ 那一項 FAIL、照樣跑完、結束碼 1
+bin="$(new_fake_bin)"
+make_tool "$bin" python3 'echo "pyenv: python3: version not installed" >&2; exit 127'
+run_case "版本指令失敗 → FAIL 但跑完全部" 1 "$bin" \
+    "FAIL +python3" "^FAIL [0-9]+、WARN"
+
+# 9d. spike 不是 build_spike.sh 建的釘住版本（旁邊沒有 .spike-commit）→ WARN
+bin="$(new_fake_bin)"
+run_case "spike 沒有釘版本紀錄 → WARN" 0 "$bin" "WARN +spike-commit"
+
+# 9e. spike 旁邊的 .spike-commit 和釘的版本一樣 → PASS
+bin="$(new_fake_bin)"
+pin="$(grep -oE 'SPIKE_COMMIT="[0-9a-f]+"' "$ROOT/scripts/build_spike.sh" | cut -d'"' -f2)"
+mkdir -p "$bin/sp/bin"; mv "$bin/spike" "$bin/sp/bin/spike"; ln -s "$bin/sp/bin/spike" "$bin/spike"
+echo "$pin" > "$bin/sp/.spike-commit"
+run_case "spike 是釘住的 commit → PASS" 0 "$bin" "PASS +spike-commit"
+
+# 9f. objdump 讀不出版本 → FAIL
+bin="$(new_fake_bin)"
+make_tool "$bin" riscv64-unknown-elf-objdump 'echo "weird output"'
+run_case "objdump 讀不出版本 → FAIL" 1 "$bin" "FAIL +riscv64-unknown-elf-objdump"
 
 # 10. 用法錯誤 → 2
 out_rc=0
