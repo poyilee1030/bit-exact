@@ -83,6 +83,7 @@ unit() {
 # --- 回歸項目（之後的 Step 往這裡加） ---------------------------------------
 item env-check-tests bash "$ROOT/tests/test_check_host_env.sh"
 item line-endings bash "$ROOT/tests/test_line_endings.sh" "$ROOT"
+item book python3 "$ROOT/scripts/check_book.py" "$ROOT/docs"
 for cc in $COMPILERS; do
     item "build-$cc" build "$cc"
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$cc "* ]]; then

@@ -14,12 +14,12 @@ trap 'rm -rf "$WORK"' EXIT
 PASSED=0
 FAILED=0
 
-# fresh_copy <name>：把目前工作目錄裡 git 認得的檔案（含尚未 commit 的）複製成一個新的 git repo。
+# fresh_copy <name>：本地 clone 一份（保留歷史：教學章的節錄要用 git show 取釘住的 commit），
+# 再把目前工作目錄裡 git 認得的檔案（含尚未 commit 的修改）蓋上去。
 fresh_copy() {
     local dst="$WORK/$1"
-    mkdir -p "$dst"
+    git clone -q --shared "$ROOT" "$dst"
     (cd "$ROOT" && git ls-files -co --exclude-standard -z | xargs -0 cp --parents -t "$dst")
-    git -C "$dst" init -q
     git -C "$dst" add -A
     echo "$dst"
 }
