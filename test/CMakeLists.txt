@@ -3,10 +3,38 @@ find_package(GTest 1.11 REQUIRED)
 include(GoogleTest)
 
 add_executable(bitexact_tests
+    test_bus.cpp
     test_decode.cpp
+    test_hart.cpp
     test_smoke.cpp)
 # 測試讀的資料檔（scripts/ 產生的向量表）放在 test/vectors/。
 target_compile_definitions(bitexact_tests PRIVATE BITEXACT_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors")
+# 驗收用的組語（test/asm/*.S）：用交叉工具鏈組譯、連結到 0x80000000，再 objcopy 成純二進位，
+# test_hart.cpp 直接把它載進 RAM。找不到工具鏈就停下來：沒有它，驗收測試沒辦法跑。
+find_program(RV_GCC riscv64-unknown-elf-gcc)
+find_program(RV_OBJCOPY riscv64-unknown-elf-objcopy)
+if(NOT RV_GCC OR NOT RV_OBJCOPY)
+    message(FATAL_ERROR "找不到 riscv64-unknown-elf-gcc / -objcopy；跑 scripts/check_host_env.sh 看怎麼安裝")
+endif()
+set(ASM_OUT ${CMAKE_CURRENT_BINARY_DIR}/asm)
+set(ASM_BINS)
+foreach(name sum_1_to_10)
+    set(src ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S)
+    add_custom_command(
+        OUTPUT ${ASM_OUT}/${name}.bin
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}
+        COMMAND ${RV_GCC} -march=rv32i -mabi=ilp32 -nostdlib -Wl,-Ttext=0x80000000
+                -o ${ASM_OUT}/${name}.elf ${src}
+        COMMAND ${RV_OBJCOPY} -O binary ${ASM_OUT}/${name}.elf ${ASM_OUT}/${name}.bin
+        DEPENDS ${src}
+        COMMENT "組譯 test/asm/${name}.S"
+        VERBATIM)
+    list(APPEND ASM_BINS ${ASM_OUT}/${name}.bin)
+endforeach()
+add_custom_target(bitexact_asm DEPENDS ${ASM_BINS})
+add_dependencies(bitexact_tests bitexact_asm)
+target_compile_definitions(bitexact_tests PRIVATE BITEXACT_ASM_DIR="${ASM_OUT}")
+
 target_link_libraries(bitexact_tests PRIVATE bitexact_core GTest::gtest_main)
 # 每個 TEST 在 ctest 裡是一項，失敗時 ctest 直接列出名字。
 gtest_discover_tests(bitexact_tests)

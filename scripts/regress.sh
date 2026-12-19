@@ -23,7 +23,8 @@ if [[ $# -ne 0 ]]; then
 fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
-NEED=("$CMAKE" ninja ctest git python3 riscv64-unknown-elf-as riscv64-unknown-elf-objdump)
+NEED=("$CMAKE" ninja ctest git python3 riscv64-unknown-elf-as riscv64-unknown-elf-gcc
+      riscv64-unknown-elf-objdump riscv64-unknown-elf-objcopy)
 for cc in $COMPILERS; do
     case "$cc" in gcc) NEED+=(g++) ;; clang) NEED+=(clang++) ;; esac
 done
