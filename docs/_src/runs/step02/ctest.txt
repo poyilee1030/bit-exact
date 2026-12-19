@@ -1,0 +1,9 @@
+ninja: no work to do.
+Internal ctest changing into directory: /home/claude/bit-exact/build/dev
+Test project /home/claude/bit-exact/build/dev
+    Start 1: Smoke.VersionMatchesProject
+1/1 Test #1: Smoke.VersionMatchesProject ......   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.01 sec

@@ -19,7 +19,8 @@ FAILED=0
 fresh_copy() {
     local dst="$WORK/$1"
     git clone -q --shared "$ROOT" "$dst"
-    (cd "$ROOT" && git ls-files -co --exclude-standard -z | xargs -0 cp --parents -t "$dst")
+    # 用 tar 搬（cp --parents 遇到 clone 已有的 dotfile 會報 File exists）。
+    (cd "$ROOT" && git ls-files -co --exclude-standard -z | tar --null -T - -cf -) | tar -xf - -C "$dst"
     git -C "$dst" add -A
     echo "$dst"
 }

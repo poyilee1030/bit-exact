@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 2 — 專案骨架：一個指令建置與測試，CI 跑同一支腳本 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step01.html">← Step 1：環境盤點</a><span class="off">Step 3：指令解碼器（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 2</span>
+  <h1>專案骨架：一個指令建置與測試，CI 跑同一支腳本</h1>
+  <p class="lede">這一步寫下第一段 C++，但重點不是程式本身，而是包住程式的那一圈：<strong>CMake 建置、GoogleTest 單元測試、
+  sanitizer、換行統一、一鍵回歸腳本、GitHub Actions</strong>。之後 17 步都只往這個骨架裡加東西，而每一次修改都會經過同一套檢查。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:20rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-cmake">2</a></td><td class="new">CMakeLists.txt</td><td>C++20、警告當錯誤、Debug 開 sanitizer；定義函式庫與執行檔兩個目標</td></tr>
+  <tr><td><a href="#sec-cpp">3</a></td><td class="new">src/main.cpp、src/version.cpp、include/bitexact/version.h</td><td>最小的程式：<code>bitexact --version</code></td></tr>
+  <tr><td><a href="#sec-gtest">4</a></td><td class="new">test/CMakeLists.txt、test/test_smoke.cpp</td><td>GoogleTest 的煙霧測試，接進 ctest</td></tr>
+  <tr><td><a href="#sec-san">5</a></td><td class="new">docs/examples/step02/ub_demo.cpp</td><td>示範 sanitizer 抓到的兩種未定義行為</td></tr>
+  <tr><td><a href="#sec-san-env">5.4</a></td><td>scripts/check_host_env.sh、docs/setup.md</td><td>多檢查一項：兩個編譯器都連得到 sanitizer runtime</td></tr>
+  <tr><td><a href="#sec-lf">6</a></td><td class="new">.gitattributes、tests/test_line_endings.sh</td><td>每台機器 checkout 出來都是 LF；入庫的文字檔不能有 CR</td></tr>
+  <tr><td><a href="#sec-regress">7</a></td><td class="new">scripts/regress.sh、tests/test_regress.sh</td><td>一鍵回歸：每項一行、結束碼 0／1／2；以及它自己的測試</td></tr>
+  <tr><td><a href="#sec-ci">8</a></td><td class="new">.github/workflows/ci.yml</td><td>GitHub Actions：Ubuntu 24.04、跑同一支 regress.sh</td></tr>
+  <tr><td>—</td><td class="new">README.md、.clang-format、.gitignore</td><td>專案說明（照實寫進度）、程式碼格式、忽略建置輸出</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>一個 <code>scripts/regress.sh</code>：兩個編譯器、sanitizer 下的單元測試、換行、教學書全部檢查一次；本機與 CI 跑的是同一支。</div>
+  <div><h4>這一章的互動雙方</h4>回歸腳本（主機）⇄ CMake／Ninja／ctest（外部工具）⇄ 我們的 C++；GitHub Actions ⇄ 同一支回歸腳本。</div>
+  <div><h4>這一步不做</h4>不寫任何指令的實作（Phase 1）、不做程式碼覆蓋率（之後需要時再加）。</div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">1　為什麼骨架要在寫模型之前</h2>
+<p>這個 repo 的承諾是「逐位元正確」。下面四件事任何一件沒顧好，模型都可能<strong>在你的電腦上剛好對、換一台就錯</strong>，而且沒有人發現：</p>
+<figure class="fig" id="fig-2-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="四個風險與骨架裡對應的防線：編譯器差異由 GCC 與 clang 各建一次擋住，未定義行為由 sanitizer 擋住，Windows 換行由 gitattributes 與換行檢查擋住，本機與 CI 不一致由同一支 regress.sh 擋住">
+  <defs><marker id="a21" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="20" y="26">風險（會讓模型「剛好對」）</text><text class="s-sm" x="560" y="26">骨架裡的防線（這一章）</text>
+  <rect class="s-box" x="20" y="40" width="440" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="64">只用一個編譯器</text><text class="s-sm" x="36" y="85">某個編譯器才有的寬容或警告被忽略</text>
+  <a href="#sec-regress"><rect class="s-box host" x="560" y="40" width="460" height="56" rx="6"/>
+  <text class="s-lbl" x="576" y="64">GCC 與 clang 各建一次、-Werror</text><text class="s-sm" x="576" y="85">regress.sh 的 build-gcc、build-clang（第 7 節）</text></a>
+  <rect class="s-box" x="20" y="112" width="440" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="136">C++ 的未定義行為（UB）</text><text class="s-sm" x="36" y="157">有號溢位、過大的移位量：結果看編譯器心情</text>
+  <a href="#sec-san"><rect class="s-box model" x="560" y="112" width="460" height="56" rx="6"/>
+  <text class="s-lbl" x="576" y="136">Debug 建置開 ASan + UBSan</text><text class="s-sm" x="576" y="157">單元測試都在 sanitizer 下跑（第 5 節）</text></a>
+  <rect class="s-box" x="20" y="184" width="440" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="208">Windows 的 CRLF 換行</text><text class="s-sm" x="36" y="229">shell 腳本帶著 \r 到 Linux 就壞</text>
+  <a href="#sec-lf"><rect class="s-box host" x="560" y="184" width="460" height="56" rx="6"/>
+  <text class="s-lbl" x="576" y="208">.gitattributes ＋ 換行檢查</text><text class="s-sm" x="576" y="229">checkout 一律 LF；入庫檔案有 CR 就 FAIL（第 6 節）</text></a>
+  <rect class="s-box" x="20" y="256" width="440" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="280">本機與 CI 各跑一套</text><text class="s-sm" x="36" y="301">「我這裡會過」，CI 測的卻是另一件事</text>
+  <a href="#sec-ci"><rect class="s-box ref" x="560" y="256" width="460" height="56" rx="6"/>
+  <text class="s-lbl" x="576" y="280">CI 跑同一支 scripts/regress.sh</text><text class="s-sm" x="576" y="301">同一個 Ubuntu 版本、同一份 apt 清單（第 8 節）</text></a>
+  <line class="s-arrow" x1="460" y1="68" x2="558" y2="68" marker-end="url(#a21)"/>
+  <line class="s-arrow" x1="460" y1="140" x2="558" y2="140" marker-end="url(#a21)"/>
+  <line class="s-arrow" x1="460" y1="212" x2="558" y2="212" marker-end="url(#a21)"/>
+  <line class="s-arrow" x1="460" y1="284" x2="558" y2="284" marker-end="url(#a21)"/>
+</svg>
+<figcaption>圖 2.1　每一個風險在骨架裡都有一道對應的防線；右邊的方框可點，跳到講它的小節。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-cmake">2　CMake 怎麼把 C++ 組成執行檔</h2>
+
+<div class="box" id="what-cmake">
+  <h4>先認識：CMake、Ninja、目標（target）</h4>
+  <p>寫 Qt 時，<code>qmake</code> 讀 <code>.pro</code> 檔、產生 Makefile，再由 <code>make</code> 編譯。<strong>CMake</strong> 是同一個角色：
+  讀 <code>CMakeLists.txt</code>、產生建置檔；<strong>Ninja</strong> 取代 make 去實際呼叫編譯器（比 make 快、輸出精簡）。現在的 Qt 6 也改用 CMake 了。</p>
+  <table>
+    <tr><th style="width:12rem">CMake 的概念</th><th>意思</th><th style="width:16rem">這個 repo</th></tr>
+    <tr><td>目標（target）</td><td>一個要產生的東西：函式庫或執行檔，帶著自己的原始檔、標頭路徑、編譯參數</td><td><code>bitexact_core</code>、<code>bitexact</code>、<code>bitexact_tests</code></td></tr>
+    <tr><td>configure（<code>cmake -S . -B dir</code>）</td><td>讀 CMakeLists.txt、找編譯器與套件、產生 <code>build.ninja</code></td><td>只在第一次或改了 CMakeLists.txt 時跑</td></tr>
+    <tr><td>build（<code>cmake --build dir</code>）</td><td>叫 Ninja 照 <code>build.ninja</code> 編譯、連結；只重編改過的檔案</td><td>每次改程式碼後</td></tr>
+    <tr><td>PUBLIC／PRIVATE</td><td>設定只給自己用（PRIVATE），還是連到我的目標也一起拿到（PUBLIC）</td><td>見 <a href="#fig-2-2">圖 2.2</a></td></tr>
+  </table>
+</div>
+
+<h3 id="sec-cmake-run">2.1　先跑一次：configure，然後只建 bitexact 執行檔</h3>
+<!--@@run {"file": "step02/build_exe.txt", "cmd": "cmake -S . -B build/dev -G Ninja\ncmake --build build/dev --target bitexact\n./build/dev/bitexact --version", "marks": {"The CXX compiler identification": 1, "Found GTest": 2, "Build files have been written": 3, "Linking CXX static library": 4, "bitexact 0.1.0": 5}, "label": "實跑輸出（build/dev 不存在時的第一次）"}@@-->
+<ol class="marks">
+  <li data-m="①">configure 找到編譯器。沒指定時用系統預設的 <code>c++</code>（這裡是 GCC 13）；回歸腳本會用 <code>-DCMAKE_CXX_COMPILER</code> 分別指定 g++ 與 clang++。</li>
+  <li data-m="②">找到 apt 裝的 GoogleTest 1.14。configure 讀的是整個專案，包括測試的部分，所以這裡就會找。</li>
+  <li data-m="③">configure 結束，<code>build/dev/build.ninja</code> 已經產生。到這裡還沒有編譯任何東西。</li>
+  <li data-m="④"><code>--target bitexact</code> 只建執行檔需要的東西：先編 <code>version.cpp</code>、包成靜態函式庫，再編 <code>main.cpp</code>、連結。測試程式沒有被建。</li>
+  <li data-m="⑤">執行檔印出版本。這個字串來自 CMakeLists.txt 的 <code>project(... VERSION 0.1.0)</code>（<a href="#sec-cpp">第 3 節</a>）。</li>
+</ol>
+
+<h3 id="sec-cmake-targets">2.2　三個目標，誰連到誰</h3>
+<figure class="fig" id="fig-2-2">
+<svg viewBox="0 0 1040 300" role="img" aria-label="CMake 目標的依賴圖：bitexact 執行檔與 bitexact_tests 測試程式都連到 bitexact_core 靜態函式庫，測試程式另外連 GoogleTest；include 路徑由 bitexact_core 以 PUBLIC 傳給兩者，版本巨集以 PRIVATE 只給自己">
+  <defs><marker id="a22" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box model" x="360" y="160" width="320" height="110" rx="6"/>
+  <text class="s-lbl" x="376" y="188">bitexact_core（靜態函式庫）</text>
+  <text class="s-mono" x="376" y="212">src/version.cpp</text>
+  <text class="s-sm" x="376" y="236">PUBLIC：include/ 標頭路徑</text>
+  <text class="s-sm" x="376" y="258">PRIVATE：BITEXACT_VERSION="0.1.0"</text>
+  <rect class="s-box model" x="60" y="30" width="300" height="80" rx="6"/>
+  <text class="s-lbl" x="76" y="58">bitexact（執行檔）</text><text class="s-mono" x="76" y="84">src/main.cpp</text>
+  <rect class="s-box model" x="680" y="30" width="300" height="80" rx="6"/>
+  <text class="s-lbl" x="696" y="58">bitexact_tests（測試程式）</text><text class="s-mono" x="696" y="84">test/test_smoke.cpp</text>
+  <rect class="s-box tool" x="760" y="180" width="240" height="70" rx="6"/>
+  <text class="s-lbl" x="776" y="208">GTest::gtest_main</text><text class="s-sm" x="776" y="230">apt 的 libgtest-dev，提供 main()</text>
+  <line class="s-arrow" x1="210" y1="110" x2="420" y2="158" marker-end="url(#a22)"/>
+  <line class="s-arrow" x1="830" y1="110" x2="620" y2="158" marker-end="url(#a22)"/>
+  <line class="s-arrow" x1="880" y1="110" x2="880" y2="178" marker-end="url(#a22)"/>
+  <text class="s-sm" x="180" y="146">連結（拿到 include/）</text>
+  <text class="s-sm" x="650" y="146">連結（拿到 include/）</text>
+  <text class="s-key" x="60" y="292">同一份 version.cpp 只編一次，執行檔用的和測試測到的是同一個 .a 檔</text>
+</svg>
+<figcaption>圖 2.2　箭頭是「連結到」。核心邏輯放在 bitexact_core，執行檔和測試程式都連它；之後每一步新增的 .cpp（解碼器、Hart、匯流排…）都加進這個函式庫。</figcaption>
+</figure>
+<!--@@excerpt {"src": "CMakeLists.txt", "from": "# 模擬器的核心邏輯放在靜態函式庫", "to": "target_link_libraries(bitexact PRIVATE bitexact_core)", "hl": ["target_include_directories(bitexact_core PUBLIC include)", "target_link_libraries(bitexact PRIVATE bitexact_core)"], "cap": "三個目標裡的兩個（第三個在 test/CMakeLists.txt）", "lang": "cmake"}@@-->
+
+<h3 id="sec-cmake-flags">2.3　專案層級的設定：C++20 與警告當錯誤</h3>
+<!--@@excerpt {"src": "CMakeLists.txt", "from": "# C++20：", "to": "add_compile_options(-Wall", "hl": ["set(CMAKE_CXX_STANDARD 20)", "add_compile_options(-Wall"], "cap": "語言版本、建置類型、警告", "lang": "cmake"}@@-->
+<table>
+  <tr><th style="width:16rem">設定</th><th>為什麼</th></tr>
+  <tr><td><code>CMAKE_CXX_STANDARD 20</code>、<code>EXTENSIONS OFF</code></td><td>C++20 起，有號整數規定用二補數表示，<code>&lt;bit&gt;</code> 有 <code>std::bit_cast</code>；關掉 GNU 擴充，GCC 與 clang 才吃一樣的語言</td></tr>
+  <tr><td>預設 <code>Debug</code></td><td>沒指定時用 Debug：sanitizer 只在 Debug 開，開發時預設就要有它</td></tr>
+  <tr><td><code>-Wconversion -Wsign-conversion</code></td><td>模擬器到處是 <code>uint32_t</code> 與 <code>int32_t</code> 互轉；隱性轉換一律要寫出來，寫成 <code>static_cast</code> 才看得到</td></tr>
+  <tr><td><code>-Werror</code></td><td>警告就是錯誤：CI 用兩個編譯器各建一次，任一個有警告就紅</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-cpp">3　第一段 C++：bitexact --version</h2>
+<p>這一步的程式只有三個檔案、一個功能，但已經用到三個 C++11 之後才有的東西。先看程式，再看說明框：</p>
+<!--@@excerpt {"src": "include/bitexact/version.h", "from": "// 版本字串", "to": "}  // namespace bitexact", "hl": ["#pragma once", "std::string_view version();"], "cap": "對外的介面", "lang": "c++"}@@-->
+<!--@@excerpt {"src": "src/main.cpp", "from": "int main(int argc, char** argv) {", "to": "re:^}$", "hl": ["if (argc == 2 && std::string_view(argv[1]) == \"--version\") {", "std::printf(\"bitexact %.*s\\n\""], "cap": "命令列：只認 --version", "lang": "c++"}@@-->
+
+<div class="box" id="what-string-view">
+  <h4>從經典 C++ 接過來：<code>std::string_view</code>、<code>#pragma once</code>、<code>static_cast</code></h4>
+  <table>
+    <tr><th style="width:13rem">你熟的寫法</th><th style="width:15rem">這裡的寫法</th><th>差別</th></tr>
+    <tr><td><code>const char*</code>（或 Qt 的 <code>QLatin1String</code>）</td><td><code>std::string_view</code>（C++17）</td><td>「指標＋長度」，不配置記憶體、不複製；<code>==</code> 比內容，不像 <code>char*</code> 比的是位址。代價：它不擁有那段字元，指向的東西要活得比它久</td></tr>
+    <tr><td><code>const std::string&amp;</code></td><td><code>std::string_view</code></td><td>傳字串常數給 <code>const std::string&amp;</code> 會先建一個暫時的 <code>std::string</code>；<code>string_view</code> 不會</td></tr>
+    <tr><td><code>#ifndef X_H / #define X_H / #endif</code></td><td><code>#pragma once</code></td><td>同樣避免重複 include，少了忘記改巨集名稱的風險；GCC、clang、MSVC 都支援</td></tr>
+    <tr><td><code>(int)x</code></td><td><code>static_cast&lt;int&gt;(x)</code></td><td>只做「合理」的數值轉換，不會悄悄去掉 const 或把指標轉成整數；搜尋得到。<code>-Wconversion</code> 下，隱性轉換一律要寫成這樣</td></tr>
+  </table>
+  <p>兩個陷阱都寫在程式註解裡：<code>argv[1] == "--version"</code> 比的是指標位址；<code>string_view</code> 結尾不一定有 <code>'\0'</code>，所以要用 <code>%.*s</code> 印。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-gtest">4　單元測試：GoogleTest 與 ctest</h2>
+<h3 id="sec-gtest-run">4.1　先跑一次：建測試程式、用 ctest 跑</h3>
+<p>接在 <a href="#sec-cmake-run">2.1</a> 之後（<code>build/dev</code> 已經 configure 過）：</p>
+<!--@@run {"file": "step02/ctest.txt", "cmd": "cmake --build build/dev --target bitexact_tests\nctest --test-dir build/dev", "marks": {"Linking CXX executable test/bitexact_tests": 1, "Start 1: Smoke.VersionMatchesProject": 2, "100% tests passed": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">測試程式只要編 <code>test_smoke.cpp</code> 再連結：<code>bitexact_core</code> 在 2.1 已經建好，Ninja 不會重編。</li>
+  <li data-m="②">ctest 看到的測試名是 <code>測試組.測試名</code>，由 <code>TEST(Smoke, VersionMatchesProject)</code> 而來。</li>
+  <li data-m="③">一個測試、全過。回歸腳本靠 ctest 的結束碼判斷（全過是 0）。</li>
+</ol>
+
+<h3 id="sec-gtest-how">4.2　一個 TEST 怎麼變成 ctest 的一項</h3>
+<figure class="fig" id="fig-2-3">
+<svg viewBox="0 0 1040 230" role="img" aria-label="從 TEST 巨集到 ctest：test_smoke.cpp 編成 bitexact_tests，gtest_discover_tests 在建置後執行它列出所有測試，ctest 為每一個測試各執行一次並收集結果">
+  <defs><marker id="a23" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box model" x="20" y="40" width="220" height="80" rx="6"/>
+  <text class="s-lbl" x="36" y="68">test_smoke.cpp</text><text class="s-mono" x="36" y="94">TEST(Smoke, …)</text>
+  <rect class="s-box model" x="290" y="40" width="220" height="80" rx="6"/>
+  <text class="s-lbl" x="306" y="68">bitexact_tests</text><text class="s-sm" x="306" y="94">連 gtest_main 的執行檔</text>
+  <rect class="s-box tool" x="560" y="40" width="220" height="80" rx="6"/>
+  <text class="s-lbl" x="576" y="68">gtest_discover_tests</text><text class="s-mono" x="576" y="94">--gtest_list_tests</text>
+  <rect class="s-box tool" x="830" y="40" width="190" height="80" rx="6"/>
+  <text class="s-lbl" x="846" y="68">ctest</text><text class="s-sm" x="846" y="94">每個測試各跑一次</text>
+  <line class="s-arrow" x1="240" y1="80" x2="288" y2="80" marker-end="url(#a23)"/>
+  <line class="s-arrow" x1="510" y1="80" x2="558" y2="80" marker-end="url(#a23)"/>
+  <line class="s-arrow" x1="780" y1="80" x2="828" y2="80" marker-end="url(#a23)"/>
+  <text class="s-sm" x="246" y="70">編譯</text><text class="s-sm" x="516" y="70">建置後</text><text class="s-sm" x="786" y="70">清單</text>
+  <text class="s-sm" x="20" y="160">結果：ctest 的一項 ＝ 一個 TEST。失敗時 ctest 直接列出 <tspan class="s-key">Smoke.VersionMatchesProject</tspan> 這種名字，</text>
+  <text class="s-sm" x="20" y="184">回歸腳本把它撿出來放在 FAIL 那一行（<tspan class="s-key">第 7 節</tspan>），不必打開記錄檔才知道哪一個壞了。</text>
+</svg>
+<figcaption>圖 2.3　gtest_discover_tests 在建置後執行測試程式、問它有哪些測試，再一個一個登記給 ctest。</figcaption>
+</figure>
+<!--@@excerpt {"src": "test/test_smoke.cpp", "from": "// TEST(測試組, 測試名)", "to": "re:^}$", "hl": ["EXPECT_EQ(bitexact::version(), \"0.1.0\");"], "cap": "煙霧測試：建置、GoogleTest、ctest、sanitizer 串得起來", "lang": "c++"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-san">5　sanitizer：讓「剛好對」現形</h2>
+
+<div class="box" id="what-ub">
+  <h4>先認識：未定義行為（UB）與 sanitizer</h4>
+  <p>C++ 規格裡有些事寫明「行為未定義」（undefined behavior，UB）：例如有號整數溢位、移位量大於等於位元寬。
+  發生 UB 時，<strong>編譯器可以假設它不會發生</strong>，於是產生的程式可能印出「看起來合理」的值、可能印出別的值、也可能在加了 <code>-O2</code> 之後行為改變。
+  模擬器天天在做 32 位元的移位與有號／無號轉換，正好是 UB 的高發區。</p>
+  <p><strong>sanitizer</strong> 是編譯器的選項：編譯時在每個可能出事的運算旁邊插入檢查碼，執行時一出事就印出檔名、行號與原因。</p>
+  <table>
+    <tr><th style="width:15rem">sanitizer</th><th>抓什麼</th></tr>
+    <tr><td>UBSan（<code>-fsanitize=undefined</code>）</td><td>有號溢位、過大的移位量、除以 0、不對齊的指標…</td></tr>
+    <tr><td>ASan（<code>-fsanitize=address</code>）</td><td>陣列越界、使用已釋放的記憶體、記憶體洩漏</td></tr>
+  </table>
+</div>
+
+<h3 id="sec-san-run">5.1　先跑一次：同一個程式，沒開與開了 sanitizer</h3>
+<!--@@excerpt {"src": "docs/examples/step02/ub_demo.cpp", "from": "int main(int argc, char** argv) {", "to": "re:^}$", "hl": ["int32_t sum = a + 1;", "uint32_t sh = 1u << shift;"], "cap": "兩行 UB", "lang": "c++"}@@-->
+<!--@@run {"file": "step02/ub_plain.txt", "cmd": "mkdir -p /tmp/step02\ng++ -std=c++20 -O2 -o /tmp/step02/ub_plain docs/examples/step02/ub_demo.cpp\n/tmp/step02/ub_plain", "marks": {"a + 1 = -2147483648": 1, "1u << 32 = 1": 2}, "label": "實跑輸出：沒開 sanitizer"}@@-->
+<!--@@run {"file": "step02/ub_san.txt", "cmd": "g++ -std=c++20 -O2 -fsanitize=undefined \\\n    -o /tmp/step02/ub_san docs/examples/step02/ub_demo.cpp\n/tmp/step02/ub_san; echo \"結束碼：$?\"", "marks": {"signed integer overflow": 3, "shift exponent 32": 4}, "label": "實跑輸出：開了 UBSan"}@@-->
+<ol class="marks">
+  <li data-m="①">沒開 sanitizer：<code>0x7FFFFFFF + 1</code> 印出 <code>-2147483648</code>。在這台機器上「剛好」像二補數回繞，看起來沒問題。</li>
+  <li data-m="②"><code>1u &lt;&lt; 32</code> 印出 1：x86 的移位指令只看移位量的低 5 位元，32 被當成 0。RISC-V 的 <code>sll</code> 也只看低 5 位元，<strong>但這是規格寫的行為</strong>；C++ 的 <code>&lt;&lt;</code> 沒有保證，換個編譯器或最佳化等級可能不一樣。模擬器要照規格自己取低 5 位元。</li>
+  <li data-m="③">UBSan 指出第 16 行：有號溢位，連數值都印出來。</li>
+  <li data-m="④">第 17 行：移位量 32 對 32 位元的型別太大。</li>
+</ol>
+<p>上面的示範用 UBSan 的預設值：回報之後繼續執行，所以兩個錯都看得到、結束碼還是 0。專案的 CMakeLists.txt 多加了
+<code>-fno-sanitize-recover=all</code>：<strong>第一個錯就中止程式</strong>，單元測試因此失敗，CI 才會紅。</p>
+
+<h3 id="sec-san-how">5.2　sanitizer 怎麼做到的</h3>
+<figure class="fig" id="fig-2-4">
+<svg viewBox="0 0 1040 260" role="img" aria-label="sanitizer 的運作：編譯時在加法與移位旁插入檢查，執行時檢查不通過就印出檔名行號與原因；專案設定 no-sanitize-recover，第一個錯誤就中止，ctest 記為失敗">
+  <defs><marker id="a24" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box model" x="20" y="40" width="250" height="110" rx="6"/>
+  <text class="s-lbl" x="36" y="68">原始碼</text><text class="s-mono" x="36" y="96">sum = a + 1;</text><text class="s-mono" x="36" y="120">sh = 1u &lt;&lt; shift;</text>
+  <rect class="s-box tool" x="330" y="40" width="330" height="110" rx="6"/>
+  <text class="s-lbl" x="346" y="68">-fsanitize=undefined 編出來的</text>
+  <text class="s-mono" x="346" y="96">若 a + 1 溢位 → 回報(16)</text>
+  <text class="s-mono" x="346" y="120">若 shift &gt;= 32 → 回報(17)</text>
+  <text class="s-sm" x="346" y="142">每個運算旁多了幾條檢查指令</text>
+  <rect class="s-box" x="720" y="30" width="300" height="60" rx="6"/>
+  <text class="s-lbl" x="736" y="56">預設：回報後繼續</text><text class="s-sm" x="736" y="78">兩個錯都印，結束碼 0（5.1 的示範）</text>
+  <rect class="s-box" x="720" y="110" width="300" height="60" rx="6"/>
+  <text class="s-lbl" x="736" y="136">-fno-sanitize-recover=all</text><text class="s-bad" x="736" y="158">第一個錯就中止 → 測試失敗</text>
+  <line class="s-arrow" x1="270" y1="95" x2="328" y2="95" marker-end="url(#a24)"/>
+  <line class="s-arrow" x1="660" y1="80" x2="718" y2="62" marker-end="url(#a24)"/>
+  <line class="s-arrow" x1="660" y1="110" x2="718" y2="138" marker-end="url(#a24)"/>
+  <text class="s-sm" x="20" y="205">代價：程式變慢、變大（檢查碼與 ASan 的影子記憶體），所以只在 Debug 開；Step 10 量效能時用 Release。</text>
+  <text class="s-key" x="20" y="232">這個專案選右下那條：UB 不是警告，是會讓模型在別台電腦上答錯的 bug。</text>
+</svg>
+<figcaption>圖 2.4　sanitizer 不改變程式的邏輯，只是在危險的運算旁邊加上檢查；選擇「第一個錯就中止」，UB 才不會被一行訊息帶過。</figcaption>
+</figure>
+<!--@@excerpt {"src": "CMakeLists.txt", "from": "# Debug 開 AddressSanitizer", "to": "re:^endif\\(\\)$", "to_nth": 1, "hl": ["add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)"], "cap": "Debug 建置開 ASan 與 UBSan", "lang": "cmake"}@@-->
+
+<h3 id="sec-san-sim">5.3　模擬器會碰到哪些 UB</h3>
+<table>
+  <tr><th style="width:15rem">模擬器裡的動作</th><th style="width:17rem">C++ 直接寫的 UB</th><th>之後的寫法（Step 3 起）</th></tr>
+  <tr><td><code>ADD</code> 兩個暫存器</td><td><code>int32_t</code> 相加溢位</td><td>先轉 <code>uint32_t</code> 運算（無號數溢位是定義好的回繞），再轉回</td></tr>
+  <tr><td><code>SLL</code> 移位</td><td>移位量 ≥ 32</td><td>照規格先 <code>&amp; 0x1F</code> 取低 5 位元</td></tr>
+  <tr><td><code>SRA</code> 算術右移</td><td>C++20 以前，有號數右移是「實作定義」</td><td>C++20 規定是算術右移；用 <code>int32_t</code> 右移</td></tr>
+  <tr><td><code>DIV</code> 的 <code>-2^31 / -1</code></td><td>結果放不下，UB（x86 上會當掉）</td><td>Step 8 照規格的表先判斷這個情況</td></tr>
+</table>
+
+<h3 id="sec-san-env">5.4　clang 少了 sanitizer runtime：環境檢查多一項</h3>
+<p>第一次在這台機器跑回歸時，GCC 的 Debug 建置過了，clang 的卻在連結時失敗：</p>
+<pre class="out"><code><span class="ol">/usr/bin/ld: cannot find /usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a: No such file or directory</span></code></pre>
+<p>原本以為裝了 <code>clang</code> 就能用 <code>-fsanitize</code>；Ubuntu 24.04 把 clang 的 sanitizer runtime 放在另一個套件 <code>libclang-rt-18-dev</code>。
+處理方式：setup.md 與 CI 的 apt 清單加上它，環境檢查加一項「兩個編譯器都能連結 <code>-fsanitize=address,undefined</code>」：</p>
+<!--@@excerpt {"src": "scripts/check_host_env.sh", "from": "# --- sanitizer：", "to": "check_sanitizer \"sanitizer-clang\"", "hl": ["if \"$cxx\" -fsanitize=address,undefined -o \"$tmp/t\" \"$tmp/t.cpp\""], "cap": "實際連結一個最小程式", "lang": "bash"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-lf">6　換行一律 LF</h2>
+<h3 id="sec-lf-run">6.1　先跑一次：一個 CRLF 換行的 shell 腳本會怎樣</h3>
+<!--@@run {"file": "step02/crlf.txt", "cmd": "printf '#!/usr/bin/env bash\\r\\nset -euo pipefail\\r\\necho hello\\r\\n' > /tmp/step02/crlf.sh\nbash /tmp/step02/crlf.sh 2>&1 | cat -v\nod -c /tmp/step02/crlf.sh | head -n 2", "marks": {"pipefail^M": 1, "\\r  \\n": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">bash 把行尾的 CR 當成選項名稱的一部分：它找的是 <code>pipefail\r</code>（<code>cat -v</code> 把 CR 顯示成 <code>^M</code>）。在終端機上 CR 看不見，訊息只會是莫名其妙的「invalid option name」。</li>
+  <li data-m="②"><code>od -c</code> 逐位元組印出檔案：每行結尾是 <code>\r \n</code> 兩個位元組。</li>
+</ol>
+
+<figure class="fig" id="fig-2-5">
+<svg viewBox="0 0 1040 280" role="img" aria-label="換行的兩種寫法與 git 的轉換：Windows 的 CRLF 是 0x0D 0x0A，Linux 的 LF 是 0x0A；沒有 gitattributes 時，Windows 上的 git checkout 會把 LF 轉成 CRLF，加了 text=auto eol=lf 之後每台機器都 checkout 出 LF">
+  <text class="s-sm" x="20" y="28">一行「set -e」在兩種換行下的位元組</text>
+  <rect class="s-box" x="20" y="40" width="44" height="40" rx="3"/><text class="s-mono" x="34" y="65">s</text>
+  <rect class="s-box" x="64" y="40" width="44" height="40" rx="3"/><text class="s-mono" x="78" y="65">e</text>
+  <rect class="s-box" x="108" y="40" width="44" height="40" rx="3"/><text class="s-mono" x="122" y="65">t</text>
+  <rect class="s-box" x="152" y="40" width="44" height="40" rx="3"/><text class="s-mono" x="162" y="65">␠</text>
+  <rect class="s-box" x="196" y="40" width="44" height="40" rx="3"/><text class="s-mono" x="210" y="65">-</text>
+  <rect class="s-box" x="240" y="40" width="44" height="40" rx="3"/><text class="s-mono" x="254" y="65">e</text>
+  <rect class="s-box npu" x="284" y="40" width="64" height="40" rx="3"/><text class="s-mono" x="294" y="65">0x0D</text>
+  <rect class="s-box ref" x="348" y="40" width="64" height="40" rx="3"/><text class="s-mono" x="358" y="65">0x0A</text>
+  <text class="s-bad" x="430" y="58">CRLF（Windows）</text><text class="s-sm" x="430" y="76">bash 看到的最後一個字元是 \r</text>
+  <rect class="s-box" x="20" y="96" width="44" height="40" rx="3"/><text class="s-mono" x="34" y="121">s</text>
+  <rect class="s-box" x="64" y="96" width="44" height="40" rx="3"/><text class="s-mono" x="78" y="121">e</text>
+  <rect class="s-box" x="108" y="96" width="44" height="40" rx="3"/><text class="s-mono" x="122" y="121">t</text>
+  <rect class="s-box" x="152" y="96" width="44" height="40" rx="3"/><text class="s-mono" x="162" y="121">␠</text>
+  <rect class="s-box" x="196" y="96" width="44" height="40" rx="3"/><text class="s-mono" x="210" y="121">-</text>
+  <rect class="s-box" x="240" y="96" width="44" height="40" rx="3"/><text class="s-mono" x="254" y="121">e</text>
+  <rect class="s-box ref" x="284" y="96" width="64" height="40" rx="3"/><text class="s-mono" x="294" y="121">0x0A</text>
+  <text class="s-ok" x="430" y="114">LF（Linux）</text><text class="s-sm" x="430" y="132">這個 repo 入庫的每個文字檔都是這樣</text>
+  <rect class="s-box tool" x="20" y="170" width="320" height="90" rx="6"/>
+  <text class="s-lbl" x="36" y="196">repo 裡存的</text><text class="s-mono" x="36" y="222">LF</text><text class="s-sm" x="36" y="244">tests/test_line_endings.sh 確保沒有 CR</text>
+  <rect class="s-box" x="400" y="170" width="290" height="90" rx="6"/>
+  <text class="s-lbl" x="416" y="196">Windows checkout</text><text class="s-bad" x="416" y="222">沒有 .gitattributes：CRLF</text><text class="s-ok" x="416" y="244">有 eol=lf：LF</text>
+  <rect class="s-box" x="730" y="170" width="290" height="90" rx="6"/>
+  <text class="s-lbl" x="746" y="196">Linux／CI checkout</text><text class="s-ok" x="746" y="222">LF</text><text class="s-sm" x="746" y="244">一律不轉換</text>
+  <line class="s-arrow" x1="340" y1="215" x2="398" y2="215"/>
+  <line class="s-dash" x1="690" y1="215" x2="728" y2="215"/>
+</svg>
+<figcaption>圖 2.5　CR（0x0D）是 Windows 換行多出來的那個位元組。.gitattributes 的 eol=lf 讓每台機器 checkout 出來都只有 LF；換行檢查確保 repo 裡本來就沒有 CR。</figcaption>
+</figure>
+<!--@@excerpt {"src": ".gitattributes", "from": "# 每台機器", "to": "*.npz binary", "hl": ["* text=auto eol=lf"], "cap": "文字檔一律 LF；二進位檔不轉換", "lang": "gitattributes"}@@-->
+<p>換行檢查只看 git 追蹤的檔案，跳過標成 binary 的，對每個檔案找 CR：</p>
+<!--@@excerpt {"src": "tests/test_line_endings.sh", "from": "while IFS= read -r -d '' f; do", "to": "done < <(git -C \"$REPO\" ls-files -z)", "hl": ["if grep -Iq $'\\r' \"$REPO/$f\"; then bad+=(\"$f\"); fi"], "cap": "逐一檢查入庫的文字檔", "lang": "bash"}@@-->
+<p>這一章自己就踩到一次：錄下來的實跑輸出裡，bash 的錯誤訊息原樣帶著 CR，換行檢查把那個檔案抓了出來。
+所以 6.1 的指令加上 <code>| cat -v</code>，把 CR 顯示成 <code>^M</code> 兩個普通字元再錄。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-regress">7　scripts/regress.sh：一鍵回歸</h2>
+<h3 id="sec-regress-run">7.1　先跑一次：完整回歸</h3>
+<!--@@run {"file": "step02/regress.txt", "cmd": "scripts/regress.sh; echo \"結束碼：$?\"", "marks": {"env-check-tests": 1, "book": 2, "build-gcc": 3, "unit-clang": 4, "regress-self-test": 5, "通過 8": 6}, "label": "實跑輸出（第二次以後；build/ 已有快取時建置只要幾秒）"}@@-->
+<ol class="marks">
+  <li data-m="①">先跑第一章的環境檢查腳本的測試（假工具那一套），確認檢查腳本本身沒壞。</li>
+  <li data-m="②">教學書：連結、節錄逐字比對、模板重建一致（<code>scripts/check_book.py</code>）。</li>
+  <li data-m="③">用 GCC 建置 Debug（含 sanitizer），接著跑單元測試。</li>
+  <li data-m="④">用 clang 再建一次、再測一次。</li>
+  <li data-m="⑤">回歸腳本自己的測試：在副本裡故意弄壞東西，確認回歸會紅（<a href="#sec-regress-self">7.3</a>）。</li>
+  <li data-m="⑥">每項一行，最後一行總數；全過時結束碼 0。每項的完整輸出在 <code>build/regress-logs/項目名.log</code>。</li>
+</ol>
+
+<h3 id="sec-regress-flow">7.2　回歸腳本從頭到尾</h3>
+<figure class="fig" id="fig-2-6">
+<svg viewBox="0 0 1040 470" role="img" aria-label="regress.sh 的流程：檢查參數與工具，失敗回 2；接著依序跑環境檢查測試、換行、教學書，再對每個編譯器建置與跑單元測試，最後跑自我測試；每項由 item 函式記錄結果，全部跑完後依失敗數回 0 或 1">
+  <defs><marker id="a26" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box host" x="40" y="20" width="560" height="44" rx="6"/>
+  <text class="s-lbl" x="56" y="47">① 不接受參數　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "if [[ $# -ne 0 ]]; then", "to": "re:^fi$", "svg": true}@@--></tspan></text>
+  <rect class="s-box host" x="40" y="80" width="560" height="44" rx="6"/>
+  <text class="s-lbl" x="56" y="107">② 工具都在嗎（cmake、ninja、ctest、git）　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "for t in \"$CMAKE\" ninja ctest git; do", "to": "re:^done$", "svg": true}@@--></tspan></text>
+  <rect class="s-box host" x="40" y="140" width="560" height="44" rx="6"/>
+  <text class="s-lbl" x="56" y="167">③ item()：跑一項、寫 log、印一行　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "item() {", "to": "re:^}$", "svg": true}@@--></tspan></text>
+  <rect class="s-box host" x="40" y="200" width="560" height="44" rx="6"/>
+  <text class="s-lbl" x="56" y="227">④ 環境檢查測試、換行、教學書　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "item env-check-tests", "to": "item book", "svg": true}@@--></tspan></text>
+  <rect class="s-box model" x="40" y="260" width="560" height="60" rx="6"/>
+  <text class="s-lbl" x="56" y="285">⑤ 每個編譯器：build-cc → unit-cc　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "for cc in $COMPILERS; do", "to": "re:^done$", "svg": true}@@--></tspan></text>
+  <text class="s-sm" x="56" y="308">建置失敗時 unit-cc 直接記為 FAIL，不略過</text>
+  <rect class="s-box host" x="40" y="336" width="560" height="44" rx="6"/>
+  <text class="s-lbl" x="56" y="363">⑥ 自我測試（副本裡不再遞迴）　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "if [[ \"${REGRESS_INNER:-0}\" != 1 ]]; then", "to": "re:^fi$", "svg": true}@@--></tspan></text>
+  <rect class="s-box host" x="40" y="396" width="560" height="44" rx="6"/>
+  <text class="s-lbl" x="56" y="423">⑦ 印總數、決定結束碼　<tspan class="s-key"><!--@@ref {"src": "scripts/regress.sh", "text": "echo \"通過 $N_PASS", "to": "exit 0", "svg": true}@@--></tspan></text>
+  <line class="s-arrow" x1="320" y1="64" x2="320" y2="78" marker-end="url(#a26)"/>
+  <line class="s-arrow" x1="320" y1="124" x2="320" y2="138" marker-end="url(#a26)"/>
+  <line class="s-arrow" x1="320" y1="184" x2="320" y2="198" marker-end="url(#a26)"/>
+  <line class="s-arrow" x1="320" y1="244" x2="320" y2="258" marker-end="url(#a26)"/>
+  <line class="s-arrow" x1="320" y1="320" x2="320" y2="334" marker-end="url(#a26)"/>
+  <line class="s-arrow" x1="320" y1="380" x2="320" y2="394" marker-end="url(#a26)"/>
+  <text class="s-sm" x="640" y="20">結束方式</text>
+  <rect class="s-box" x="660" y="40" width="340" height="70" rx="6"/>
+  <text class="s-mono" x="676" y="66">exit 2　用法錯誤或工具不在</text>
+  <text class="s-sm" x="676" y="90">「量不到」，不是「沒過」</text>
+  <line class="s-arrow" x1="600" y1="42" x2="658" y2="60" marker-end="url(#a26)"/>
+  <line class="s-arrow" x1="600" y1="102" x2="658" y2="88" marker-end="url(#a26)"/>
+  <rect class="s-box" x="660" y="200" width="340" height="120" rx="6"/>
+  <text class="s-sm" x="676" y="226">④～⑥ 每一項都經過 item()：</text>
+  <text class="s-sm" x="676" y="250">失敗時記下結束碼、<tspan class="s-key">繼續跑下一項</tspan>，</text>
+  <text class="s-sm" x="676" y="274">在 FAIL 那一行印出最像原因的一行</text>
+  <text class="s-sm" x="676" y="298">與 log 的最後 15 行</text>
+  <rect class="s-box" x="660" y="384" width="340" height="36" rx="6"/>
+  <text class="s-mono" x="676" y="407">exit 1　任一項 FAIL</text>
+  <rect class="s-box" x="660" y="428" width="340" height="36" rx="6"/>
+  <text class="s-mono" x="676" y="451">exit 0　全部 PASS</text>
+  <line class="s-arrow" x1="600" y1="412" x2="658" y2="402" marker-end="url(#a26)"/>
+  <line class="s-arrow" x1="600" y1="428" x2="658" y2="444" marker-end="url(#a26)"/>
+</svg>
+<figcaption>圖 2.6　回歸腳本和第一章的環境檢查同一個形狀：每一關印一行、記下失敗，全部跑完才決定結束碼。之後每一步都在 ④⑤ 之間加新的項目（riscv-tests、Spike 差分、NPU 向量…）。</figcaption>
+</figure>
+<!--@@excerpt {"src": "scripts/regress.sh", "from": "# item <名稱> <指令...>", "to": "re:^}$", "hl": ["\"$@\" >\"$log\" 2>&1 || rc=$?", "detail=\"$(grep -E"], "cap": "每一項的共同處理", "lang": "bash"}@@-->
+
+<h3 id="sec-regress-self">7.3　回歸腳本自己怎麼被驗：在副本裡弄壞東西</h3>
+<p>「回歸腳本永遠印 PASS」是最危險的 bug：它讓所有其他檢查失效。所以 <code>tests/test_regress.sh</code> 在暫存目錄 clone 一份 repo，故意弄壞一樣東西，
+跑那份副本的 <code>regress.sh</code>，確認結束碼與 FAIL 那一行都對：</p>
+<figure class="fig" id="fig-2-7">
+<svg viewBox="0 0 1040 300" role="img" aria-label="回歸腳本的自我測試：在副本裡製造五種情況，期待的結束碼與輸出：完好得 0，語法錯誤得 1 且指出 build-gcc，測試失敗得 1 且指出測試名，CRLF 檔案得 1 且指出 line-endings，找不到 cmake 得 2">
+  <rect class="s-box host" x="20" y="30" width="260" height="240" rx="6"/>
+  <text class="s-lbl" x="36" y="58">tests/test_regress.sh</text>
+  <text class="s-sm" x="36" y="84">每個情境：</text>
+  <text class="s-sm" x="36" y="108">1. git clone 一份到暫存目錄</text>
+  <text class="s-sm" x="36" y="132">2. 蓋上目前未 commit 的修改</text>
+  <text class="s-sm" x="36" y="156">3. 弄壞一樣東西</text>
+  <text class="s-sm" x="36" y="180">4. 跑副本的 regress.sh</text>
+  <text class="s-sm" x="36" y="204">（只用 GCC、不再遞迴）</text>
+  <text class="s-sm" x="36" y="228">5. 比對結束碼與輸出</text>
+  <text class="s-sm" x="340" y="30">弄壞什麼</text><text class="s-sm" x="640" y="30">期待</text>
+  <rect class="s-box" x="330" y="42" width="290" height="40" rx="4"/><text class="s-sm" x="346" y="67">什麼都不改</text>
+  <rect class="s-box" x="630" y="42" width="390" height="40" rx="4"/><text class="s-ok" x="646" y="67">結束碼 0，PASS unit-gcc</text>
+  <rect class="s-box" x="330" y="90" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="115">main.cpp 加一行語法錯誤</text>
+  <rect class="s-box" x="630" y="90" width="390" height="40" rx="4"/><text class="s-bad" x="646" y="115">結束碼 1，FAIL build-gcc</text>
+  <rect class="s-box" x="330" y="138" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="163">加一個 EXPECT_EQ(1, 2)</text>
+  <rect class="s-box" x="630" y="138" width="390" height="40" rx="4"/><text class="s-bad" x="646" y="163">結束碼 1，FAIL unit-gcc＋測試名</text>
+  <rect class="s-box" x="330" y="186" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="211">加一個 CRLF 檔案</text>
+  <rect class="s-box" x="630" y="186" width="390" height="40" rx="4"/><text class="s-bad" x="646" y="211">結束碼 1，FAIL line-endings</text>
+  <rect class="s-box" x="330" y="234" width="290" height="40" rx="4"/><text class="s-mono" x="346" y="259">REGRESS_CMAKE 指到不存在</text>
+  <rect class="s-box" x="630" y="234" width="390" height="40" rx="4"/><text class="s-key" x="646" y="259">結束碼 2（量不到，不是沒過）</text>
+</svg>
+<figcaption>圖 2.7　每個情境都要「紅得對」：不只結束碼對，FAIL 那一行還要指出是哪一項。用 git clone 而不是單純複製，是因為教學書的檢查要用 git 取第一章釘住的版本。</figcaption>
+</figure>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼確定 CI 綠燈是真的綠？</p>
+  <p>結論：<strong>回歸腳本本身也有測試，而且每一種失敗都實際演練過</strong>。理由：我在副本裡故意製造建置失敗、測試失敗、換行錯誤、工具不在，
+  確認腳本分別回 1、1、1、2，並在 FAIL 那一行指出項目與測試名。代價：自我測試要在副本裡重建一次，回歸多花約 25 秒。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-ci">8　GitHub Actions：CI 跑同一支腳本</h2>
+<figure class="fig" id="fig-2-8">
+<svg viewBox="0 0 1040 250" role="img" aria-label="CI 的步驟：取出程式碼、安裝和 setup.md 同一份的 apt 套件、取 Spike 快取、必要時建置 Spike、跑環境檢查、跑 regress.sh，失敗時上傳記錄檔">
+  <defs><marker id="a28" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="20" y="24">GitHub 的 ubuntu-24.04 runner，每次 push 到 PR 或 main 時從零開始</text>
+  <rect class="s-box tool" x="20" y="40" width="130" height="70" rx="6"/><text class="s-lbl" x="34" y="68">checkout</text><text class="s-sm" x="34" y="92">含 submodule</text>
+  <rect class="s-box tool" x="170" y="40" width="150" height="70" rx="6"/><text class="s-lbl" x="184" y="68">apt install</text><text class="s-sm" x="184" y="92">＝setup.md 的清單</text>
+  <rect class="s-box ref" x="340" y="40" width="150" height="70" rx="6"/><text class="s-lbl" x="354" y="68">Spike 快取</text><text class="s-sm" x="354" y="92">鍵：建置腳本的雜湊</text>
+  <rect class="s-box ref" x="510" y="40" width="150" height="70" rx="6"/><text class="s-lbl" x="524" y="68">build_spike.sh</text><text class="s-sm" x="524" y="92">有快取就直接結束</text>
+  <rect class="s-box host" x="680" y="40" width="160" height="70" rx="6"/><text class="s-lbl" x="694" y="68">check_host_env</text><text class="s-sm" x="694" y="92">第一章的腳本</text>
+  <rect class="s-box host" x="860" y="40" width="160" height="70" rx="6"/><text class="s-lbl" x="874" y="68">regress.sh</text><text class="s-sm" x="874" y="92">和本機同一支</text>
+  <line class="s-arrow" x1="150" y1="75" x2="168" y2="75" marker-end="url(#a28)"/>
+  <line class="s-arrow" x1="320" y1="75" x2="338" y2="75" marker-end="url(#a28)"/>
+  <line class="s-arrow" x1="490" y1="75" x2="508" y2="75" marker-end="url(#a28)"/>
+  <line class="s-arrow" x1="660" y1="75" x2="678" y2="75" marker-end="url(#a28)"/>
+  <line class="s-arrow" x1="840" y1="75" x2="858" y2="75" marker-end="url(#a28)"/>
+  <rect class="s-box" x="860" y="150" width="160" height="70" rx="6"/><text class="s-lbl" x="874" y="178">上傳 log</text><text class="s-sm" x="874" y="202">只在失敗時</text>
+  <line class="s-dash" x1="940" y1="110" x2="940" y2="148"/>
+  <text class="s-key" x="20" y="160">本機與 CI 的差別只有「機器是新的」：</text>
+  <text class="s-sm" x="20" y="184">apt 清單、Spike 的 commit、回歸腳本都是同一份；</text>
+  <text class="s-sm" x="20" y="208">本機過、CI 不過，代表 repo 漏了某個「我這台機器剛好有」的東西。</text>
+</svg>
+<figcaption>圖 2.8　CI 的每一步都對應 repo 裡的一個檔案；它沒有自己的一套測試，只是在一台全新的機器上照 setup.md 做一次、再跑 regress.sh。</figcaption>
+</figure>
+<!--@@excerpt {"src": ".github/workflows/ci.yml", "from": "      # Spike 建置約 4 分鐘", "to": "run: scripts/regress.sh", "hl": ["key: spike-${{ runner.os }}-${{ hashFiles('scripts/build_spike.sh') }}", "run: scripts/regress.sh"], "cap": "快取 Spike，然後跑同一支回歸", "lang": "yaml"}@@-->
+<!--@@ciresult@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-verify">9　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過（含這一章新增的 sanitizer 兩項）</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄；暫存檔放 <code>/tmp/step02/</code>，建置輸出放 <code>build/</code></td></tr>
+</table>
+<!--@@cmd {"cmd": "bash docs/_src/runs/step02/record.sh"}@@-->
+<p>跑出來和章裡不一樣時：建置的秒數、絕對路徑、編譯器版本會不同；UBSan 訊息的行號、<code>a + 1</code> 與 <code>1u &lt;&lt; 32</code> 的值、回歸的項目與結束碼應該一樣。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>clang 的 Debug 建置在連結時找不到 <code>libclang_rt.asan-x86_64.a</code></dd>
+  <dt>後果</dt><dd>只有 GCC 的建置過，第二個編譯器的檢查形同虛設</dd>
+  <dt>正解</dt><dd>原本以為裝 <code>clang</code> 就夠；另裝 <code>libclang-rt-18-dev</code>，環境檢查加一項（本章實際踩到）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>set: pipefail: invalid option name</code></dd>
+  <dt>後果</dt><dd>腳本在 Linux 上第一行就壞</dd>
+  <dt>正解</dt><dd>檔案是 CRLF 換行；<code>.gitattributes</code> 加 <code>eol=lf</code>，已入庫的用 <code>git add --renormalize .</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>錄下來的輸出檔被換行檢查抓到含 CR</dd>
+  <dt>後果</dt><dd>回歸紅燈，看起來和程式無關</dd>
+  <dt>正解</dt><dd>程式的錯誤訊息原樣帶著 CR；錄之前經過 <code>cat -v</code>（本章實際踩到）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>回歸腳本的自我測試報 <code>cp: cannot create regular file '.clang-format': File exists</code></dd>
+  <dt>後果</dt><dd>副本沒蓋上最新修改，自我測試測的是舊版</dd>
+  <dt>正解</dt><dd>原本用 <code>cp --parents</code> 把檔案蓋到 clone 上；改用 <code>tar</code> 搬（本章實際踩到）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>clang-format 說中文註解太長，要拆行</dd>
+  <dt>後果</dt><dd>註解被拆成好幾行，節錄行號全部位移</dd>
+  <dt>正解</dt><dd>它用位元組算寬度，中文一字三位元組；<code>.clang-format</code> 設 <code>ReflowComments: false</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>回歸腳本裡寫 <code>build || true</code></dd>
+  <dt>後果</dt><dd>建置失敗也是綠燈</dd>
+  <dt>正解</dt><dd>用 <code>|| rc=$?</code> 記下結束碼、繼續跑，最後依失敗數回 1</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：模型的單元測試為什麼要在 sanitizer 下跑？</p>
+  <p>結論：因為 C-Model 的正確性不能依賴「這個編譯器剛好這樣做」。理由：有號溢位、過大的移位量在 C++ 是未定義行為，
+  在 x86 上常常剛好得到和硬體一樣的答案，換個最佳化等級就變；UBSan 在出事的那一行停下來。邊界：sanitizer 會讓程式變慢，所以只在 Debug 開，量效能用 Release。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結與下一步</h2>
+<ul>
+  <li>CMake 定義三個目標：核心邏輯在 <code>bitexact_core</code>，執行檔與測試程式都連它。</li>
+  <li>Debug 建置開 ASan + UBSan，而且<strong>第一個錯就中止</strong>；GCC 與 clang 各建一次，警告當錯誤。</li>
+  <li>每台機器 checkout 都是 LF；入庫的文字檔有 CR 就 FAIL。</li>
+  <li><code>scripts/regress.sh</code> 一鍵跑完全部，結束碼 0／1／2；它自己的五種失敗都演練過。<strong class="ok">CI 跑的是同一支</strong>。</li>
+</ul>
+<p><strong>目前的限制</strong>：<code>bitexact</code> 還只會印版本。Step 3 開始寫模擬器的第一個零件：把 32 位元的指令字解成「哪一條指令、哪些暫存器、立即數」的解碼器。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. <code>cmake --build build/dev --target bitexact</code> 為什麼沒有建測試程式？</summary>
+<p><code>--target</code> 只建那個目標與它依賴的東西：<code>bitexact</code> 依賴 <code>bitexact_core</code>，不依賴 <code>bitexact_tests</code>。</p></details>
+<details><summary>2. 示範程式沒開 sanitizer 時 <code>0x7FFFFFFF + 1</code> 印出 <code>-2147483648</code>，那為什麼還說它是 bug？</summary>
+<p>有號溢位是未定義行為：編譯器可以假設它不會發生，換一個編譯器或最佳化等級可能得到別的結果。模擬器要寫成先轉無號數再運算，結果才由規格保證。</p></details>
+<details><summary>3. 回歸腳本找不到 <code>ninja</code> 時，結束碼是幾？為什麼不是 1？</summary>
+<p>2。1 代表「量了、有東西沒過」；找不到工具代表「根本量不到」。兩者要分開，否則 CI 設定壞掉時看起來會像程式有 bug，或者被當成某種跳過。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step01.html">← Step 1：環境盤點</a><span class="off">Step 3：指令解碼器（尚未寫成）→</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

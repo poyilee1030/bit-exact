@@ -42,6 +42,7 @@ item() {
     shift
     local log="$LOGS/$name.log" start end rc=0
     start=$(date +%s)
+    # || rc=$?：一項失敗不能讓 set -e 結束整支腳本，要記下結束碼、繼續跑下一項，最後一起報告。
     "$@" >"$log" 2>&1 || rc=$?
     end=$(date +%s)
     if [[ "$rc" -eq 0 ]]; then
@@ -86,6 +87,7 @@ item line-endings bash "$ROOT/tests/test_line_endings.sh" "$ROOT"
 item book python3 "$ROOT/scripts/check_book.py" "$ROOT/docs"
 for cc in $COMPILERS; do
     item "build-$cc" build "$cc"
+    # 建置失敗時單元測試不跑，但要明確記成 FAIL（不是略過）：總數裡看得到它沒過。
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$cc "* ]]; then
         printf 'FAIL  %-24s 建置失敗，沒有測試可跑\n' "unit-$cc"
         N_FAIL=$((N_FAIL + 1))

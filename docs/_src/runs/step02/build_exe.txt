@@ -1,0 +1,5 @@
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /home/claude/bit-exact/build/dev
+ninja: no work to do.
+bitexact 0.1.0

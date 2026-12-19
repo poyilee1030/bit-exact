@@ -6,3 +6,5 @@ AccessModifierOffset: -2
 AllowShortFunctionsOnASingleLine: Inline
 DerivePointerAlignment: false
 PointerAlignment: Left
+# 中文註解以位元組計算寬度會被誤判太長；註解不自動重排。
+ReflowComments: false

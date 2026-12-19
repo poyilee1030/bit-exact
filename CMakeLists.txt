@@ -24,9 +24,12 @@ if(BITEXACT_SANITIZE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_link_options(-fsanitize=address,undefined)
 endif()
 
-# 模擬器的核心邏輯放在函式庫，執行檔與單元測試都連它。
+# 模擬器的核心邏輯放在靜態函式庫，執行檔與單元測試都連它：同一份程式碼只編一次，
+# 單元測試測到的就是執行檔用的那一份。
 add_library(bitexact_core STATIC src/version.cpp)
+# PUBLIC：連到 bitexact_core 的目標（執行檔、測試）也自動拿到 include/ 這個標頭路徑。
 target_include_directories(bitexact_core PUBLIC include)
+# PRIVATE：這個巨集只有編 bitexact_core 自己時看得到。
 target_compile_definitions(bitexact_core PRIVATE BITEXACT_VERSION="${PROJECT_VERSION}")
 
 add_executable(bitexact src/main.cpp)
