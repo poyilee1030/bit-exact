@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,15 @@ TEST_F(HartTest, X0StaysZero) {
     EXPECT_EQ(hart.reg(x0), 0u);
     exec(enc::jal(x0, 8));  // 「j」：連結到 x0 等於不連結
     EXPECT_EQ(hart.reg(x0), 0u);
+}
+
+TEST_F(HartTest, RegisterIndexOutOfRangeThrows) {
+    // 暫存器只有 x0–x31。超出範圍是呼叫端的程式錯誤（例如之後的 ELF 載入器、差分比對），
+    // 要當場失敗，不能寫到陣列外面，也不能被截成 8 位元後寫到別的暫存器（261 → x5）。
+    EXPECT_THROW(hart.set_reg(32, 1), std::out_of_range);
+    EXPECT_THROW(hart.set_reg(261, 1), std::out_of_range);
+    EXPECT_EQ(hart.reg(5), 0u);
+    EXPECT_THROW(static_cast<void>(hart.reg(32)), std::out_of_range);
 }
 
 // ---------- R 型 ALU ----------

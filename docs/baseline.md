@@ -246,3 +246,11 @@ PASS  regress-self-test        26s
 - CSR 指令在 Step 5 之前一律當非法指令（cause 2），ECALL／EBREAK 只回報 cause 11／3，不跳 `mtvec`。
 - `FENCE`、`FENCE.I` 當成 nop：單一 hart、沒有快取。
 - `.clang-format` 加了 `AllowShortCaseLabelsOnASingleLine`（決策 D10），`src/decode.cpp` 跟著重新排版（只有空白與換行，行為不變；第 3 章節錄釘在舊 commit，不受影響）。
+
+### Step 4 自審之後（同一個 PR）
+
+- 單元測試從 54 個增為 55 個：新增 `HartTest.RegisterIndexOutOfRangeThrows`。`reg()` 改用 `x_.at(i)`、`set_reg()` 先檢查編號再轉 `uint8_t`，超過 31 都丟 `std::out_of_range`（原本 `set_reg(261, v)` 會被截成 5、寫到 x5）。
+  新測試在修正前失敗。上面「新增 38 個」「54 個全過」是自審之前的數字；現在新增 39 個、共 55 個。
+- `run_sum.cpp` 打不開檔案、檔案是空的或大於 RAM 時印出原因、回 2（原本會在空的 RAM 上跑出一個看不懂的非法指令例外）。
+- `docs/_src/runs/step04/record.sh` 每一段先寫暫存檔，結束碼和預期一樣才換掉入庫的輸出；`mkdir` 移進第一段，和章裡的貼上執行塊逐字相同。
+- 沒有採納：沒有交叉工具鏈時 CMake 設定直接失敗。測試是預設建置的一部分，驗收測試不能在少了工具時默默跳過；錯誤訊息指向 `scripts/check_host_env.sh`。

@@ -1,5 +1,7 @@
 #include "bitexact/hart.h"
 
+#include <stdexcept>
+
 namespace bitexact {
 
 namespace {
@@ -38,6 +40,8 @@ unsigned access_size(Op op) {
 Hart::Hart(Bus& bus, uint32_t reset_pc) : bus_(bus), pc_(reset_pc) {}
 
 void Hart::set_reg(unsigned i, uint32_t value) {
+    // 先檢查再轉成 uint8_t：不然 261 會被截成 5，寫到 x5。
+    if (i >= x_.size()) throw std::out_of_range("Hart::set_reg: 暫存器編號超過 31");
     write_rd(static_cast<uint8_t>(i), value);
 }
 

@@ -117,7 +117,7 @@
 <figcaption>圖 4.2　驗收程式的流程。紫色是在模型上跑的 RISC-V 程式（guest），不是我們的 C++。</figcaption>
 </figure>
 <p>把組譯好的程式轉成純二進位、載進 RAM、讓 Hart 一步一步跑（<code>run_sum.cpp</code> 只是在每一步之後印出結果）：</p>
-<!--@@run {"file": "step04/run_sum.txt", "cmd": "riscv64-unknown-elf-objcopy -O binary /tmp/step04/sum.elf /tmp/step04/sum.bin\ng++ -std=c++20 -Iinclude -o /tmp/step04/run_sum docs/examples/step04/run_sum.cpp \\\n    src/hart.cpp src/bus.cpp src/ram.cpp src/decode.cpp\n/tmp/step04/run_sum /tmp/step04/sum.bin", "marks": {"^   1": 1, "跳回": 2, "^  31": 3, "停在": 4}}@@-->
+<!--@@run {"file": "step04/run_sum.txt", "cmd": "riscv64-unknown-elf-objcopy -O binary /tmp/step04/sum.elf /tmp/step04/sum.bin &&\ng++ -std=c++20 -Iinclude -o /tmp/step04/run_sum docs/examples/step04/run_sum.cpp \\\n    src/hart.cpp src/bus.cpp src/ram.cpp src/decode.cpp &&\n/tmp/step04/run_sum /tmp/step04/sum.bin", "marks": {"^   1": 1, "跳回": 2, "^  31": 3, "停在": 4}}@@-->
 <ol class="marks">
   <li data-m="①">第一步從 <code>0x80000000</code> 開始：這是 Hart 的重置位址（reset vector），和 Spike 一樣。</li>
   <li data-m="②">分支不寫暫存器，改的是 PC：<code>bne</code> 跳回 <code>loop</code>（<code>0x8000000c</code>）。</li>
@@ -493,7 +493,7 @@
 </svg>
 <figcaption>圖 4.11　「在我的電腦上是對的」最危險的一種：答案正確，理由錯誤。</figcaption>
 </figure>
-<!--@@run {"file": "step04/shift.txt", "cmd": "g++ -std=c++20 -o /tmp/step04/shift docs/examples/step04/shift_demo.cpp\n/tmp/step04/shift 33\ng++ -std=c++20 -fsanitize=undefined -fno-sanitize-recover=all \\\n    -o /tmp/step04/shift_ub docs/examples/step04/shift_demo.cpp\n/tmp/step04/shift_ub 33", "marks": {"1 << 33        = 2": 1, "runtime error": 2}}@@-->
+<!--@@run {"file": "step04/shift.txt", "cmd": "g++ -std=c++20 -o /tmp/step04/shift docs/examples/step04/shift_demo.cpp &&\n/tmp/step04/shift 33 &&\ng++ -std=c++20 -fsanitize=undefined -fno-sanitize-recover=all \\\n    -o /tmp/step04/shift_ub docs/examples/step04/shift_demo.cpp &&\n/tmp/step04/shift_ub 33", "marks": {"1 << 33        = 2": 1, "runtime error": 2}}@@-->
 <ol class="marks">
   <li data-m="①">沒開 sanitizer：未定義的那一行碰巧印出 2。</li>
   <li data-m="②">開了 UBSan：同一行當場中止。Step 2 讓 Debug 建置與單元測試一律開 sanitizer，就是為了這種「碰巧對」：<code>test_hart</code> 的 <code>ShiftRegister</code> 用了移位量 33 和 36，少寫 <code>&amp; 31</code> 在 sanitizer 下會直接失敗。</li>
@@ -645,14 +645,14 @@
 <svg viewBox="0 0 1040 290" role="img" aria-label="測試對照表：每一類指令有哪些測試，以及挑的邊界值">
   <g>
   <rect class="s-box model" x="20" y="20" width="490" height="250" rx="6"/>
-  <text class="s-lbl" x="36" y="46">test_hart（28 項 + 驗收 1 項）</text>
+  <text class="s-lbl" x="36" y="46">test_hart（29 項 + 驗收 1 項）</text>
   <text class="s-sm" x="36" y="74">ALU（R／I 型）：0x7FFFFFFF+1、0x80000000−1、-1、±2048 立即數</text>
   <text class="s-sm" x="36" y="96">移位：量 0、31、32、33、36、0xFFFFFFE0（高位被忽略）</text>
   <text class="s-sm" x="36" y="118">有號／無號：SLT、SLTU、SLTI、SLTIU 各挑答案不同的值</text>
   <text class="s-sm" x="36" y="140">分支：6 種 × 跳／不跳；往前、往後、最遠 ±4 KiB</text>
   <text class="s-sm" x="36" y="162">跳躍：連結值、清最低位、rd = rs1、目標未對齊</text>
   <text class="s-sm" x="36" y="184">載入／儲存：符號延伸、小端序、只寫該寫的位元組</text>
-  <text class="s-sm" x="36" y="206">x0：ALU、LUI、載入、JAL、set_reg 寫 x0 都無效</text>
+  <text class="s-sm" x="36" y="206">x0：寫 x0 都無效；set_reg／reg 的編號超過 31 丟例外</text>
   <text class="s-sm" x="36" y="228">例外：cause 0–7、11 各至少一次，tval 與「什麼都沒改」</text>
   <text class="s-sm" x="36" y="250">驗收：組譯的 1 加到 10，a0 = 55、33 步</text>
   <rect class="s-box model" x="530" y="20" width="490" height="150" rx="6"/>
@@ -667,9 +667,9 @@
   <text class="s-sm" x="546" y="262">再寫實作讓它綠（第 2 章的流程）。</text>
   </g>
 </svg>
-<figcaption>圖 4.16　這一步新增的 38 項測試。加上第 3 章的解碼測試與 smoke test，單元測試共 54 項。</figcaption>
+<figcaption>圖 4.16　這一步新增的 39 項測試。加上第 3 章的解碼測試與 smoke test，單元測試共 55 項。</figcaption>
 </figure>
-<!--@@run {"file": "step04/gtest_step4.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null\ncmake --build build/dev --target bitexact_tests > /dev/null\n./build/dev/test/bitexact_tests --gtest_filter='Hart*:Ram*:SystemBus*' --gtest_brief=1", "marks": {"PASSED": 1}}@@-->
+<!--@@run {"file": "step04/gtest_step4.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev --target bitexact_tests > /dev/null &&\n./build/dev/test/bitexact_tests --gtest_filter='Hart*:Ram*:SystemBus*' --gtest_brief=1", "marks": {"PASSED": 1}}@@-->
 
 <h3 id="sec-accept">4.2　驗收：建置時自動組譯</h3>
 <figure class="fig" id="fig-4-17">

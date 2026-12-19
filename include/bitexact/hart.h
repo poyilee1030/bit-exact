@@ -39,7 +39,8 @@ class Hart {
     // 執行一條指令：取指令 → 解碼 → 執行 → 更新 PC。
     StepResult step();
 
-    uint32_t reg(unsigned i) const { return x_[i]; }
+    // i 超過 31 時丟 std::out_of_range（呼叫端的程式錯誤）。
+    uint32_t reg(unsigned i) const { return x_.at(i); }
     void set_reg(unsigned i, uint32_t value);  // 寫 x0 會被丟掉，和指令寫回一樣
     uint32_t pc() const { return pc_; }
     void set_pc(uint32_t pc) { pc_ = pc; }

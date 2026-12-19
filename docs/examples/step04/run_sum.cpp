@@ -18,11 +18,20 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::ifstream f(argv[1], std::ios::binary);
+    if (!f) {
+        std::fprintf(stderr, "打不開 %s\n", argv[1]);
+        return 2;
+    }
     const std::vector<uint8_t> image{std::istreambuf_iterator<char>(f),
                                      std::istreambuf_iterator<char>()};
 
     // 組裝一台最小的機器：64 KiB RAM 放在 0x80000000，Hart 從那裡開始。
     bitexact::Ram ram(64 * 1024);
+    if (image.size() < 4 || image.size() > ram.size()) {
+        std::fprintf(stderr, "%s 有 %zu 位元組：要至少 4、最多 %u\n", argv[1], image.size(),
+                     ram.size());
+        return 2;
+    }
     ram.load(0, image);
     bitexact::SystemBus bus;
     bus.map(0x80000000u, ram);
