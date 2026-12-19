@@ -36,6 +36,30 @@
 
 Step 編號跨 Phase 連續。
 
+### 進度
+
+完成一個 Step 就在這裡打勾，並附上 PR 與教學章。
+
+- [x] Step 1 — 環境盤點與版本查證（[docs/step01.html](docs/step01.html)）
+- [ ] Step 2 — 專案骨架、建置、CI
+- [ ] Step 3 — 指令解碼器
+- [ ] Step 4 — 執行核心、匯流排與記憶體
+- [ ] Step 5 — CSR、M-mode trap 與 tohost
+- [ ] Step 6 — ELF 載入與官方一致性測試
+- [ ] Step 7 — 與 Spike 逐指令比對
+- [ ] Step 8 — RV32M（乘除法）
+- [ ] Step 9 — 跑真正的 C 程式
+- [ ] Step 10 — 效能基線與優化
+- [ ] Step 11 — 張量與量化
+- [ ] Step 12 — 卷積與 depthwise 卷積
+- [ ] Step 13 — 其他層與一個小 CNN 端到端
+- [ ] Step 14 — NPU 規格
+- [ ] Step 15 — MAC 陣列的週期模型
+- [ ] Step 16 — 切塊、緩衝區與 DMA
+- [ ] Step 17 — NPU 接上匯流排
+- [ ] Step 18 — 韌體驅動與中斷
+- [ ] Step 19 — 一鍵回歸與問題定位
+
 另有兩份規劃文件（Step 1 建立）：
 - `docs/planning-review.md` — 版本查證來源、決策記錄與後備方案
 - `docs/baseline.md` — append-only 的驗收數字與踩坑紀錄
@@ -115,9 +139,9 @@ Step 編號跨 Phase 連續。
 9. **可重建性。** 標準：「這台電腦今晚壞掉，新機器照 repo 能重建開發環境」。第三方程式碼釘死版本（`riscv-tests` 與 Spike 用 git submodule 或腳本抓固定的 commit；apt 套件記下版本）；環境步驟寫在 `docs/setup.md`，由 `scripts/check_host_env.sh` 驗證。
 10. **CI 與本機同一個環境。** GitHub Actions 用和本機相同的 Ubuntu 版本；CI 跑的回歸就是 `scripts/` 裡的同一支腳本，不另寫一套。
 
-## 版本查證（待 Step 1 查證）
+## 版本查證（Step 1 已查證，結果在 `docs/planning-review.md`）
 
-以下是預計使用的工具，**版本號一律在 Step 1 當天查證後填入** `docs/planning-review.md`，這裡不寫憑記憶的版本。
+以下是預計使用的工具。**實際版本、來源與決策記在** `docs/planning-review.md`（2026-12-19 查證），這裡不寫版本號。
 
 | 項目 | 預計 | 要查的事 |
 |---|---|---|

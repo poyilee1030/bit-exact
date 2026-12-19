@@ -1,0 +1,81 @@
+# 規劃查證：版本來源、決策記錄與後備方案
+
+規則（ROADMAP 工作流程第 1 條）：寫進文件的版本號要標查證時點與來源；
+訓練資料裡的版本知識一律當過期。每個 Step 開工當天重查，在這份文件追加。
+
+## 2026-12-19 查證（Step 1）
+
+查證機器：Claude 的雲端開發機（Ubuntu 24.04.5 LTS，x86_64）。
+「來源」欄的 `apt-cache policy` 指 Ubuntu noble 官方套件庫當天的候選版本，
+`git ls-remote`／`git log` 指上游 GitHub repo 當天的狀態。
+
+| 項目 | 版本（2026-12 時點） | 來源 |
+|---|---|---|
+| Ubuntu | 24.04.5 LTS | `lsb_release -ds` |
+| GCC / G++ | 13.3.0（`g++ 4:13.2.0-7ubuntu1` 套件） | `gcc --version`、`dpkg -l g++` |
+| clang | 18.1.3 | `clang --version` |
+| CMake | 3.28.3 | `cmake --version`、`dpkg -l cmake` |
+| Ninja | 1.11.1 | `ninja --version` |
+| GoogleTest | 1.14.0（`libgtest-dev 1.14.0-1`） | `apt-cache policy libgtest-dev`、`pkg-config --modversion gtest` |
+| RISC-V 交叉編譯器 | GCC 13.2.0（`gcc-riscv64-unknown-elf 13.2.0-11ubuntu1+12`） | `apt-cache policy`、`riscv64-unknown-elf-gcc --version` |
+| RISC-V binutils | 2.42（`binutils-riscv64-unknown-elf 2.42-1ubuntu1+6`） | `apt-cache policy` |
+| picolibc（RV32 C 函式庫） | 1.8.6（`picolibc-riscv64-unknown-elf 1.8.6-2`） | `apt-cache policy` |
+| device-tree-compiler | 1.7.0 | `dtc --version` |
+| QEMU | 8.2.2（`qemu-system-misc 1:8.2.2+ds-0ubuntu1.20`） | `qemu-system-riscv32 --version` |
+| Spike | `riscv-isa-sim` @ `54903acfd2d03341609eda9ceb103e01ccc0ec0b`（2026-12-18），自稱 1.1.1-dev | GitHub master 當天的最新 commit |
+| riscv-tests | @ `d11abcf43810c3f3abcb3e033d4b7de165cd07e7`（2026-12-18） | GitHub master 當天的最新 commit；子模組 `env` @ `6de71edb` |
+| Python | 本機 3.13.18（見下方「這台機器的偏差」）；apt 的 `python3` 是 3.12.3 | `python3 --version`、`dpkg -l python3` |
+| NumPy | 本機 2.5.3（pip）；apt 的 `python3-numpy` 待 CI 實跑確認 | `python3 -c 'import numpy'` |
+
+GitHub Actions `ubuntu-24.04` runner 的實際版本：Step 2 的 CI 會跑同一支
+`check_host_env.sh`，以那次 CI 的輸出為準追加到這裡（比讀映像說明文件更直接）。
+
+### 實測確認的事
+
+- **交叉編譯器編得出 RV32**：`riscv64-unknown-elf-gcc -march=rv32im -mabi=ilp32 -nostdlib` 編一個 `.S`，
+  `readelf -h` 顯示 `Class: ELF32`、`Machine: RISC-V`。`check_host_env.sh` 每次都實際編一次，不是只看指令在不在。
+- **libgcc 有 rv32im/ilp32 版**：`-print-libgcc-file-name` → `/usr/lib/gcc/riscv64-unknown-elf/13.2.0/rv32im/ilp32/libgcc.a`。
+- **RV32 的 C 函式庫**：`gcc-riscv64-unknown-elf` 本身**沒有** C 函式庫（`#include <string.h>` 找不到）。
+  `picolibc-riscv64-unknown-elf` 有 `rv32im/ilp32` 的 multilib，用 `--specs=picolibc.specs` 可以連結，
+  但 `printf` 要求程式自己定義 `stdout`。→ 對 Step 9 的影響見決策 D4。
+- **Spike 的 `--log-commits` 格式**（`spike --isa=rv32im --log-commits rv32ui-p-add`，輸出在 stderr）：
+
+  ```text
+  core   0: 3 0x00001000 (0x00000297) x5  0x00001000
+  core   0: 3 0x0000100c (0x0182a283) x5  0x80000000 mem 0x00001018
+  core   0: 3 0x00001010 (0x00028067)
+  core   0: 3 0x80000050 (0x00000093) x1  0x00000000
+  ```
+
+  欄位：hart 編號、特權模式（3 = M）、PC、指令字、寫入的暫存器與值、記憶體存取位址（載入只印位址，
+  儲存另印值）。**Spike 先跑一段位於 `0x1000` 的 boot ROM**，才跳到 ELF 入口 `0x80000000`；
+  Step 7 的比對要從入口點之後開始。寫入 `x0` 的指令也會印（例如 `x0 0x00000000`）。
+- **riscv-tests 的 RV32 建置**：`make -C isa XLEN=32` 預設也會建 `-v-`（虛擬記憶體版）而失敗
+  （需要 C 標頭）。Step 6 只建 `-p-` 的目標（`rv32ui-p-*`、`rv32mi-p-*`、`rv32um-p-*`）。
+  rv32ui 用 `-march=rv32g -mabi=ilp32` 編譯（不含 C 擴充）。
+- **Spike 的建置**：`configure` 預設要 Boost.Asio，Ubuntu 只裝 `libboost-regex-dev` 時會失敗
+  （「Could not find a version of the Boost::Asio library!」）。加 `--without-boost --without-boost-asio
+  --without-boost-regex` 可以建置，只失去遠端除錯（`--rbb-port`）。另外 `berkeley-softfloat-3`
+  是 submodule，少了它 `make` 找不到 `softfloat.h`。兩件事都寫進 `scripts/build_spike.sh`。
+
+### 這台機器的偏差
+
+- 查證用的雲端機的 `python3` 是 3.13.18、NumPy 2.5.3（不是 apt 套件）。apt 的 `python3` 是 3.12.3。
+  `check_host_env.sh` 的門檻是 Python ≥ 3.10、NumPy ≥ 1.24，兩邊都過。
+  若之後 NumPy 版本差異影響結果（例如捨入函式的行為），在對應 Step 記下並以 CI 的 apt 版為準。
+
+### 授權
+
+- riscv-tests：BSD 3-Clause（Regents of the University of California）。只當作測試輸入，不修改。
+- Spike：BSD 3-Clause。只建置成執行檔當參考答案，不複製程式碼進本 repo。
+
+## 決策記錄
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D1 | 工具鏈全用 Ubuntu 24.04 apt 套件，不另裝 xPack | 新機器與 CI 都一行 `apt-get install`；版本由發行版釘住 | apt 版缺功能時改用 xPack 並釘版本 |
+| D2 | GoogleTest 用 apt 的 `libgtest-dev`（1.14.0），CMake 以 `find_package(GTest)` 找 | 建置時不需要網路；CI runner 用同一個 apt 版本 | `FetchContent` 釘 tag `v1.14.0` |
+| D3 | Spike 用 `scripts/build_spike.sh` 建置釘住的 commit；riscv-tests 用 git submodule（Step 6） | Spike 要編譯、裝到 prefix，submodule 解決不了安裝；riscv-tests 只是原始碼，submodule 最直接 | riscv-tests 也改成腳本抓 |
+| D4 | Step 9 的 C 程式照 ROADMAP 用自寫的最小啟動碼與輸出函式，不用 picolibc | 交叉編譯器本身沒有 C 函式庫；自寫的部分少、行為完全掌握 | picolibc（已裝、有 rv32im 版） |
+| D5 | Spike 建置不用 Boost | 只失去遠端除錯；少裝套件、configure 不會因 Boost 版本失敗 | 需要時裝 `libboost-system-dev` 並拿掉旗標 |
+| D6 | QEMU 不在時只 WARN | ROADMAP 定位為第二參考；Step 7 明確不和 QEMU 逐指令比對 | — |

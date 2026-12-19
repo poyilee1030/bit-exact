@@ -1,0 +1,59 @@
+# 開發環境建置（新機器從零開始）
+
+目標：照這份做完，`scripts/check_host_env.sh` 全部 PASS（結束碼 0）。
+版本號與它們的查證來源在 [`planning-review.md`](planning-review.md)；這裡只寫步驟。
+
+以下指令都在 **repo 根目錄**執行（`git clone` 之後 `cd bit-exact`）。
+
+## 1. 作業系統
+
+Ubuntu 24.04 LTS。Windows 上用 WSL2（`wsl --install -d Ubuntu-24.04`），或實體機。
+CI 用 GitHub Actions 的 `ubuntu-24.04` runner，版本一致時結果才有可比性。
+
+## 2. apt 套件
+
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+    build-essential clang cmake ninja-build git pkg-config \
+    libgtest-dev \
+    gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
+    device-tree-compiler qemu-system-misc \
+    python3 python3-numpy
+```
+
+| 套件 | 用在 |
+|---|---|
+| `build-essential` `clang` `cmake` `ninja-build` | 建置模擬器；GCC 與 clang 兩個編譯器都要建一次 |
+| `libgtest-dev` `pkg-config` | 單元測試（GoogleTest 用 apt 版，理由見 planning-review 的決策 D2） |
+| `gcc-riscv64-unknown-elf` `binutils-riscv64-unknown-elf` | 交叉編譯 RV32 的測試與韌體（`-march=rv32im -mabi=ilp32`） |
+| `picolibc-riscv64-unknown-elf` | RV32 的 C 函式庫（有 `rv32im/ilp32` 版）；Step 9 預定不用，留作後備 |
+| `device-tree-compiler` | 建置 Spike 與執行 Spike 都要 `dtc` |
+| `qemu-system-misc` | 提供 `qemu-system-riscv32`（第二參考，非必要） |
+| `python3` `python3-numpy` | 向量產生器、比對工具、NPU 的標準答案 |
+
+## 3. Spike（從原始碼建置）
+
+Ubuntu 沒有 Spike 的套件，用腳本建置釘住的 commit（約 5–10 分鐘）：
+
+```bash
+scripts/build_spike.sh "$HOME/.local/spike"
+echo 'export PATH="$HOME/.local/spike/bin:$PATH"' >> ~/.bashrc
+export PATH="$HOME/.local/spike/bin:$PATH"
+spike --help 2>&1 | head -n 1      # Spike RISC-V ISA Simulator 1.1.1-dev
+```
+
+腳本是冪等的：已經建好同一個 commit 就直接結束。要升級時改腳本裡的 `SPIKE_COMMIT`。
+
+## 4. riscv-tests
+
+Step 6 以 git submodule 加入 `third_party/riscv-tests`（釘 commit），clone 時加 `--recursive`
+或事後 `git submodule update --init --recursive`。Step 1 還不需要。
+
+## 5. 驗證
+
+```bash
+scripts/check_host_env.sh
+```
+
+每一項印 `PASS`／`FAIL`／`WARN` 與版本；`FAIL` 會寫出怎麼裝。結束碼 0 = 全過。

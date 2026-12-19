@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# tests/test_check_host_env.sh — scripts/check_host_env.sh 的行為測試。
+#
+# 不依賴這台機器裝了什麼：每個情境都建一個只含假工具的 PATH，
+# 假工具是幾行 shell，印出指定的版本字串。
+#
+# 結束碼：0 = 全過、1 = 有情境沒過。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$ROOT/scripts/check_host_env.sh"
+
+# 假 PATH 裡要放的基本工具（腳本本身會用到的 coreutils 等）。
+BASIC_TOOLS=(bash sh env cat grep sed awk sort head tail tr cut mktemp rm mkdir dirname basename uname printf wc)
+
+PASSED=0
+FAILED=0
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+# make_tool <dir> <name> <body>：在 dir 裡寫一支可執行的假工具。
+make_tool() {
+    local dir="$1" name="$2" body="$3"
+    printf '#!/bin/sh\n%s\n' "$body" > "$dir/$name"
+    chmod +x "$dir/$name"
+}
+
+# new_fake_bin：建一個「全部工具都在、版本夠新」的假 PATH，印出目錄。
+new_fake_bin() {
+    local dir
+    dir="$(mktemp -d "$WORK/bin.XXXX")"
+    local t real
+    for t in "${BASIC_TOOLS[@]}"; do
+        real="$(PATH=/usr/bin:/bin type -P "$t" || true)"
+        if [[ -n "$real" ]]; then ln -s "$real" "$dir/$t"; fi
+    done
+    make_tool "$dir" lsb_release 'case "$1" in -rs) echo 24.04;; -ds) echo "Ubuntu 24.04.1 LTS";; *) echo 24.04;; esac'
+    make_tool "$dir" gcc         'echo "gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0"'
+    make_tool "$dir" g++         'echo "g++ (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0"'
+    make_tool "$dir" clang       'echo "Ubuntu clang version 18.1.3 (1ubuntu1)"'
+    make_tool "$dir" clang++     'echo "Ubuntu clang version 18.1.3 (1ubuntu1)"'
+    make_tool "$dir" cmake       'echo "cmake version 3.28.3"'
+    make_tool "$dir" ninja       'echo "1.11.1"'
+    make_tool "$dir" git         'echo "git version 2.43.0"'
+    make_tool "$dir" pkg-config  'if [ "$1" = "--modversion" ] && [ "$2" = "gtest" ]; then echo 1.14.0; else exit 1; fi'
+    make_tool "$dir" dtc         'echo "Version: DTC 1.7.0"'
+    make_tool "$dir" python3     'case "$1" in --version) echo "Python 3.12.3";; -c) echo 1.26.4;; esac'
+    # 交叉編譯器：真的「產生」一個輸出檔（-o 後面那個參數）。
+    make_tool "$dir" riscv64-unknown-elf-gcc '
+if [ "$1" = "--version" ]; then echo "riscv64-unknown-elf-gcc () 13.2.0"; exit 0; fi
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+[ -n "$out" ] && echo fake > "$out"
+exit 0'
+    make_tool "$dir" riscv64-unknown-elf-readelf '
+echo "ELF Header:"
+echo "  Class:                             ELF32"
+echo "  Machine:                           RISC-V"'
+    make_tool "$dir" riscv64-unknown-elf-objdump 'echo "GNU objdump (GNU Binutils) 2.42"'
+    make_tool "$dir" spike       'echo "Spike RISC-V ISA Simulator 1.1.1-dev" >&2; exit 1'
+    make_tool "$dir" qemu-system-riscv32 'echo "QEMU emulator version 8.2.2"'
+    echo "$dir"
+}
+
+# run_case <name> <expected_exit> <bin_dir> [pattern ...]
+# pattern 以 "!" 開頭表示「輸出不得包含」。
+run_case() {
+    local name="$1" want="$2" bin="$3"
+    shift 3
+    local out rc=0
+    out="$(env -i HOME="$WORK" PATH="$bin" "$bin/bash" "$SCRIPT" 2>&1)" || rc=$?
+    local ok=1
+    if [[ "$rc" != "$want" ]]; then
+        echo "  結束碼 $rc，期待 $want"
+        ok=0
+    fi
+    local p
+    for p in "$@"; do
+        if [[ "$p" == !* ]]; then
+            if grep -qE -- "${p:1}" <<<"$out"; then echo "  輸出不應包含：${p:1}"; ok=0; fi
+        else
+            if ! grep -qE -- "$p" <<<"$out"; then echo "  輸出缺少：$p"; ok=0; fi
+        fi
+    done
+    if [[ "$ok" == 1 ]]; then
+        echo "PASS  $name"
+        PASSED=$((PASSED + 1))
+    else
+        echo "FAIL  $name"
+        sed 's/^/    | /' <<<"$out"
+        FAILED=$((FAILED + 1))
+    fi
+}
+
+# 1. 全部工具都在、版本夠新 → 0
+bin="$(new_fake_bin)"
+run_case "全部工具都在 → 結束碼 0" 0 "$bin" \
+    "PASS +gcc +13\.3\.0" "PASS +riscv64-unknown-elf-gcc" "PASS +spike" "!^FAIL  "
+
+# 2. 少了 riscv64-unknown-elf-gcc → FAIL、1、說怎麼裝
+bin="$(new_fake_bin)"
+rm "$bin/riscv64-unknown-elf-gcc"
+run_case "少了交叉編譯器 → FAIL、結束碼 1" 1 "$bin" \
+    "FAIL +riscv64-unknown-elf-gcc" "apt install .*gcc-riscv64-unknown-elf"
+
+# 3. 交叉編譯器在、但編不出 ELF32 → FAIL
+bin="$(new_fake_bin)"
+make_tool "$bin" riscv64-unknown-elf-readelf '
+echo "  Class:                             ELF64"
+echo "  Machine:                           RISC-V"'
+run_case "交叉編譯器編不出 ELF32 → FAIL" 1 "$bin" \
+    "FAIL +riscv64-unknown-elf-gcc.*ELF32"
+
+# 3b. 交叉編譯器在、但編譯失敗 → FAIL（不是只看指令存在）
+bin="$(new_fake_bin)"
+make_tool "$bin" riscv64-unknown-elf-gcc 'if [ "$1" = "--version" ]; then echo "riscv64-unknown-elf-gcc () 13.2.0"; exit 0; fi; echo "error: unsupported" >&2; exit 1'
+run_case "交叉編譯器編譯失敗 → FAIL" 1 "$bin" \
+    "FAIL +riscv64-unknown-elf-gcc"
+
+# 4. Spike 不在 → FAIL，指向 docs/setup.md
+bin="$(new_fake_bin)"
+rm "$bin/spike"
+run_case "Spike 不在 → FAIL、指向 setup.md" 1 "$bin" \
+    "FAIL +spike" "docs/setup\.md"
+
+# 5. 版本太舊 → FAIL，印出實際版本
+bin="$(new_fake_bin)"
+make_tool "$bin" cmake 'echo "cmake version 3.10.2"'
+run_case "CMake 太舊 → FAIL、印出實際版本" 1 "$bin" \
+    "FAIL +cmake +3\.10\.2"
+
+# 6. GoogleTest 不在 → FAIL
+bin="$(new_fake_bin)"
+make_tool "$bin" pkg-config 'exit 1'
+run_case "GoogleTest 不在 → FAIL" 1 "$bin" \
+    "FAIL +gtest" "libgtest-dev"
+
+# 7. QEMU 不在 → 只是 WARN，結束碼仍為 0（第二參考，非必要）
+bin="$(new_fake_bin)"
+rm "$bin/qemu-system-riscv32"
+run_case "QEMU 不在 → WARN、結束碼 0" 0 "$bin" \
+    "WARN +qemu-system-riscv32" "!^FAIL  "
+
+# 8. 不是 Ubuntu 24.04 → WARN
+bin="$(new_fake_bin)"
+make_tool "$bin" lsb_release 'case "$1" in -rs) echo 22.04;; *) echo "Ubuntu 22.04.4 LTS";; esac'
+run_case "Ubuntu 版本不同 → WARN" 0 "$bin" "WARN +os"
+
+# 9. NumPy 不在 → FAIL
+bin="$(new_fake_bin)"
+make_tool "$bin" python3 'case "$1" in --version) echo "Python 3.12.3";; -c) echo "ModuleNotFoundError: No module named numpy" >&2; exit 1;; esac'
+run_case "NumPy 不在 → FAIL" 1 "$bin" "FAIL +numpy"
+
+# 10. 用法錯誤 → 2
+out_rc=0
+bash "$SCRIPT" --no-such-flag >/dev/null 2>&1 || out_rc=$?
+if [[ "$out_rc" == 2 ]]; then
+    echo "PASS  未知參數 → 結束碼 2"; PASSED=$((PASSED + 1))
+else
+    echo "FAIL  未知參數 → 結束碼 $out_rc，期待 2"; FAILED=$((FAILED + 1))
+fi
+
+echo
+echo "通過 $PASSED、失敗 $FAILED"
+if [[ "$FAILED" -ne 0 ]]; then exit 1; fi
+exit 0
