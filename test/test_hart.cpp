@@ -46,16 +46,31 @@ class HartTest : public ::testing::Test {
         EXPECT_EQ(hart.pc(), pc0 + 4);
         return hart.reg(t2);
     }
-    // 例外發生時：PC 不動、暫存器不動。
+    // 例外發生時：進入 trap（mepc = 出事的指令、mcause、mtval，PC 跳到 mtvec）。
+    // 檢查完把 PC 放回出事的指令，讓測試接著在同一個位址放下一條指令（像處理程式直接返回）。
     void expect_trap(const StepResult& r, uint32_t c, uint32_t tval, uint32_t pc_before) {
         EXPECT_TRUE(r.trapped);
         EXPECT_EQ(r.cause, c);
         EXPECT_EQ(r.tval, tval);
-        EXPECT_EQ(hart.pc(), pc_before);
+        EXPECT_EQ(hart.pc(), kHandler);
+        EXPECT_EQ(csr(bitexact::csr::kMepc), pc_before);
+        EXPECT_EQ(csr(bitexact::csr::kMcause), c);
+        EXPECT_EQ(csr(bitexact::csr::kMtval), tval);
+        hart.set_pc(pc_before);
     }
+    uint32_t csr(uint16_t addr) {
+        uint32_t v = 0;
+        EXPECT_TRUE(hart.csrs().read(addr, v)) << std::hex << addr;
+        return v;
+    }
+
+    // 處理程式的位址：和程式、資料都不重疊。
+    static constexpr uint32_t kHandler = kCode + 0x8000;
 
     FakeBus bus;
     Hart hart{bus};
+
+    HartTest() { hart.csrs().write(bitexact::csr::kMtvec, kHandler); }
 };
 
 // ---------- 重置狀態與 x0 ----------
@@ -378,8 +393,14 @@ TEST_F(HartTest, BusFaultsBecomeAccessFaults) {
 TEST_F(HartTest, MisalignedPcTrapsBeforeFetch) {
     hart.set_pc(kCode + 2);
     bus.log.clear();
-    expect_trap(hart.step(), cause::kInstrAddrMisaligned, kCode + 2, kCode + 2);
+    const StepResult r = hart.step();
+    EXPECT_TRUE(r.trapped);
+    EXPECT_EQ(r.cause, cause::kInstrAddrMisaligned);
+    EXPECT_EQ(csr(bitexact::csr::kMtval), kCode + 2);
+    EXPECT_EQ(hart.pc(), kHandler);
     EXPECT_TRUE(bus.log.empty());
+    // mepc 的低 2 位元固定是 0（沒有 C 擴充），所以記不住 kCode + 2；真實程式也到不了這個狀態：
+    // 跳躍和分支在跳之前就會因為目標未對齊而報例外。
 }
 
 // ---------- 系統類指令 ----------
@@ -389,11 +410,6 @@ TEST_F(HartTest, IllegalInstructionReportsInstructionWord) {
     expect_trap(exec(0xFFFFFFFF), cause::kIllegalInstr, 0xFFFFFFFF, kCode);
     const uint32_t mul = enc::r(0x01, t1, t0, 0, t2, 0x33);  // M 擴充：Step 8 才做
     expect_trap(exec(mul), cause::kIllegalInstr, mul, kCode);
-}
-
-TEST_F(HartTest, CsrInstructionsAreIllegalUntilStep5) {
-    const uint32_t csrrw = enc::i(0x300, t0, 1, t2, 0x73);  // csrrw t2, mstatus, t0
-    expect_trap(exec(csrrw), cause::kIllegalInstr, csrrw, kCode);
 }
 
 TEST_F(HartTest, EcallEbreak) {

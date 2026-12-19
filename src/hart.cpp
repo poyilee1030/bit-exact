@@ -6,10 +6,6 @@ namespace bitexact {
 
 namespace {
 
-StepResult trap(uint32_t c, uint32_t tval) {
-    return {true, c, tval};
-}
-
 // 把 8／16 位元的值做符號延伸。先轉成同寬的有號型別，再放大到 int32_t，最後轉回 uint32_t：
 // 每一步都是 C++20 定義好的轉換，不碰未定義行為。
 uint32_t sext8(uint32_t v) {
@@ -51,9 +47,9 @@ void Hart::write_rd(uint8_t rd, uint32_t value) {
 
 StepResult Hart::step() {
     // 1. 取指令。沒有 C 擴充，指令一定 4 位元組對齊。
-    if (pc_ % 4 != 0) return trap(cause::kInstrAddrMisaligned, pc_);
+    if (pc_ % 4 != 0) return raise(cause::kInstrAddrMisaligned, pc_);
     uint32_t insn = 0;
-    if (bus_.read(pc_, 4, insn) != MemResult::Ok) return trap(cause::kInstrAccessFault, pc_);
+    if (bus_.read(pc_, 4, insn) != MemResult::Ok) return raise(cause::kInstrAccessFault, pc_);
 
     // 2. 解碼，讀出來源暫存器。之後的運算都用 uint32_t：加減在無號數上定義好了（繞回），
     // 移位只要移位量在 0..31 也定義好了。
@@ -77,14 +73,14 @@ StepResult Hart::step() {
 
         case Op::JAL: {
             const uint32_t target = pc_ + imm;
-            if (!jump_to(target)) return trap(cause::kInstrAddrMisaligned, target);
+            if (!jump_to(target)) return raise(cause::kInstrAddrMisaligned, target);
             write_rd(d.rd, pc_ + 4);
             break;
         }
         case Op::JALR: {
             // 目標先算好（用的是 rs1 的舊值），再寫 rd：rd 和 rs1 可能是同一個暫存器。
             const uint32_t target = (a + imm) & ~1u;  // 規格：最低位元清成 0
-            if (!jump_to(target)) return trap(cause::kInstrAddrMisaligned, target);
+            if (!jump_to(target)) return raise(cause::kInstrAddrMisaligned, target);
             write_rd(d.rd, pc_ + 4);
             break;
         }
@@ -104,7 +100,7 @@ StepResult Hart::step() {
                 case Op::BLTU: taken = a < b; break;
                 default: taken = a >= b; break;  // BGEU
             }
-            if (taken && !jump_to(pc_ + imm)) return trap(cause::kInstrAddrMisaligned, pc_ + imm);
+            if (taken && !jump_to(pc_ + imm)) return raise(cause::kInstrAddrMisaligned, pc_ + imm);
             break;
         }
 
@@ -115,10 +111,10 @@ StepResult Hart::step() {
         case Op::LHU: {
             const uint32_t addr = a + imm;
             const unsigned size = access_size(d.op);
-            if (addr % size != 0) return trap(cause::kLoadAddrMisaligned, addr);
+            if (addr % size != 0) return raise(cause::kLoadAddrMisaligned, addr);
             uint32_t v = 0;
             if (bus_.read(addr, size, v) != MemResult::Ok)
-                return trap(cause::kLoadAccessFault, addr);
+                return raise(cause::kLoadAccessFault, addr);
             // 匯流排只給「零延伸」的位元組；要不要補符號位是指令的事，所以在 Hart 做。
             if (d.op == Op::LB) v = sext8(v);
             if (d.op == Op::LH) v = sext16(v);
@@ -131,9 +127,9 @@ StepResult Hart::step() {
         case Op::SW: {
             const uint32_t addr = a + imm;
             const unsigned size = access_size(d.op);
-            if (addr % size != 0) return trap(cause::kStoreAddrMisaligned, addr);
+            if (addr % size != 0) return raise(cause::kStoreAddrMisaligned, addr);
             if (bus_.write(addr, size, b) != MemResult::Ok)
-                return trap(cause::kStoreAccessFault, addr);
+                return raise(cause::kStoreAccessFault, addr);
             break;
         }
 
@@ -161,21 +157,53 @@ StepResult Hart::step() {
         case Op::FENCE:
         case Op::FENCE_I: break;  // 單一 hart、沒有快取：記憶體順序本來就是程式順序
 
-        case Op::ECALL: return trap(cause::kEcallFromM, 0);
-        case Op::EBREAK: return trap(cause::kBreakpoint, pc_);
+        case Op::ECALL: return raise(cause::kEcallFromM, 0);
+        case Op::EBREAK: return raise(cause::kBreakpoint, pc_);
+        case Op::MRET: next = leave_trap(csrs_); break;
 
         case Op::CSRRW:
         case Op::CSRRS:
         case Op::CSRRC:
         case Op::CSRRWI:
         case Op::CSRRSI:
-        case Op::CSRRCI:  // CSR 在 Step 5 才有；在那之前當成非法指令
-        case Op::ILLEGAL: return trap(cause::kIllegalInstr, insn);
+        case Op::CSRRCI:
+            if (!exec_csr(d, a)) return raise(cause::kIllegalInstr, insn);
+            break;
+
+        case Op::ILLEGAL: return raise(cause::kIllegalInstr, insn);
     }
 
-    // 4. 沒有例外才更新 PC。
+    // 4. 沒有例外：這條指令退休（計數器加 1），更新 PC。
+    csrs_.retire();
     pc_ = next;
     return {};
+}
+
+StepResult Hart::raise(uint32_t c, uint32_t tval) {
+    csrs_.discard();                        // 沒有退休：計數器不加
+    pc_ = enter_trap(csrs_, pc_, c, tval);  // mepc = 出事的指令，PC 跳到 mtvec
+    return {true, c, tval};
+}
+
+bool Hart::exec_csr(const Decoded& d, uint32_t rs1_value) {
+    const bool imm_form = d.op == Op::CSRRWI || d.op == Op::CSRRSI || d.op == Op::CSRRCI;
+    const bool swap = d.op == Op::CSRRW || d.op == Op::CSRRWI;
+    const uint32_t src = imm_form ? static_cast<uint32_t>(d.imm) : rs1_value;
+    // 「要不要寫」看的是 rs1 欄位（或 zimm）是不是 0，不是它的值：csrrs t0, mhartid, t1 即使
+    // t1 = 0 也算寫入，對唯讀 CSR 是非法指令。CSRRW／CSRRWI 永遠寫。
+    const bool writes = swap || (imm_form ? d.imm != 0 : d.rs1 != 0);
+
+    uint32_t old = 0;
+    if (!csrs_.read(d.csr, old)) return false;  // 不存在的 CSR
+    if (writes) {
+        const bool set = d.op == Op::CSRRS || d.op == Op::CSRRSI;
+        uint32_t now = old & ~src;                   // CSRRC：把 src 為 1 的位元清掉
+        if (set) now = old | src;                    // CSRRS：把 src 為 1 的位元設成 1
+        if (swap) now = src;                         // CSRRW：整個換掉
+        if (!csrs_.write(d.csr, now)) return false;  // 唯讀
+    }
+    write_rd(d.rd, old);  // 先寫 CSR 再寫 rd：失敗時 rd 不動
+    return true;
 }
 
 }  // namespace bitexact

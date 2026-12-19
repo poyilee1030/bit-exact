@@ -28,9 +28,12 @@ endif()
 # 單元測試測到的就是執行檔用的那一份。
 add_library(bitexact_core STATIC
     src/bus.cpp
+    src/csr.cpp
     src/decode.cpp
     src/hart.cpp
     src/ram.cpp
+    src/tohost.cpp
+    src/trap.cpp
     src/version.cpp)
 # PUBLIC：連到 bitexact_core 的目標（執行檔、測試）也自動拿到 include/ 這個標頭路徑。
 target_include_directories(bitexact_core PUBLIC include)
