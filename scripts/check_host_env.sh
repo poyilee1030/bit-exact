@@ -162,16 +162,20 @@ EOF
         fi
     fi
 fi
-if have riscv64-unknown-elf-objdump; then
-    od_ver="$(version_of riscv64-unknown-elf-objdump --version)"
-    if [[ -n "$od_ver" ]]; then
-        pass "riscv64-unknown-elf-objdump" "$od_ver"
+# objdump 產生解碼向量（Step 3）；objcopy 把組譯好的測試程式轉成純二進位（Step 4）。
+for bin in objdump objcopy; do
+    tool="riscv64-unknown-elf-$bin"
+    if have "$tool"; then
+        b_ver="$(version_of "$tool" --version)"
+        if [[ -n "$b_ver" ]]; then
+            pass "$tool" "$b_ver"
+        else
+            fail "$tool" "讀不出版本；重新安裝：$RV_HINT"
+        fi
     else
-        fail "riscv64-unknown-elf-objdump" "讀不出版本；重新安裝：$RV_HINT"
+        fail "$tool" "找不到；安裝：$RV_HINT"
     fi
-else
-    fail "riscv64-unknown-elf-objdump" "找不到；安裝：$RV_HINT"
-fi
+done
 
 # --- 參考模擬器 ------------------------------------------------------------
 if have spike; then

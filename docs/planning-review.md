@@ -115,3 +115,19 @@ CMake、Ninja、git 版本不同不影響建置結果（`check_host_env.sh` 的�
 這一步新依賴的是 binutils 的反組譯格式：`objdump -M numeric,no-aliases`（binutils 2.42）把暫存器印成 `xN`、
 不用虛擬指令；分支與跳躍的目標印成絕對位址；認得的 CSR 印名稱（名稱 → 位址的表在 `scripts/gen_decode_vectors.py`，照特權規格的 CSR 表）。
 升級 binutils 時要重產向量表；回歸的 `decode-vectors` 會在格式改變時紅。
+
+## 2026-12-19 查證（Step 4）
+
+同一天開工，工具版本與前幾步相同（本機 `scripts/check_host_env.sh` 全過）。
+這一步新用到 `riscv64-unknown-elf-objcopy`（binutils 2.42）把 ELF 轉成純二進位，環境檢查與回歸腳本都加上它。
+
+查證了一件規格允許兩種做法的事：未對齊的載入／儲存。非特權規格允許硬體自己處理，也允許回報例外；
+Spike（`54903acfd2`）預設回報 `trap_load_address_misaligned`，`tval` 為出錯的位址。
+本模型照 Spike：cause 4／6、tval = 位址，Step 6 跑官方測試、Step 7 和 Spike 逐指令比對時才對得上。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D10 | `.clang-format` 設 `AllowShortCaseLabelsOnASingleLine: true` | `Hart::step()` 的大 switch 一行一個 case，才能和指令表對照；Google 風格預設會把每個 case 拆成三行 | — |
+| D11 | 未對齊的載入／儲存回報例外，不在模型裡拆成多次存取 | 和 Spike 預設一致，差分比對時不需要額外設定 | 之後若要支援，加一個選項並在 Spike 端用對應的設定 |

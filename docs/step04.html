@@ -1,0 +1,960 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 4 — 執行核心、匯流排與記憶體：讓指令一條一條跑起來 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step03.html">← Step 3：指令解碼器</a><span class="off">Step 5：CSR、trap 與 tohost（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 4</span>
+  <h1>執行核心、匯流排與記憶體：讓指令一條一條跑起來</h1>
+  <p class="lede">上一章的解碼器知道「這是哪一條指令」，但沒有人去做。這一章寫三樣東西：
+  <strong class="key">Hart</strong>（暫存器、PC、<code>step()</code>）、<strong class="key">Bus</strong>（把位址送到對的裝置）、<strong class="key">Ram</strong>（一塊位元組陣列）。
+  章末，一段手寫的組語在我們的模擬器上把 1 加到 10，得到 55。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-classes">2</a></td><td class="new">include/bitexact/device.h、bus.h、ram.h</td><td>三個介面：<code>Device</code>（裝置）、<code>Bus</code>／<code>SystemBus</code>（匯流排與位址解碼）、<code>Ram</code></td></tr>
+  <tr><td><a href="#sec-decode-addr">2.1</a></td><td class="new">src/bus.cpp、src/ram.cpp</td><td>位址 → 裝置；小端序的讀寫</td></tr>
+  <tr><td><a href="#sec-step">3</a></td><td class="new">include/bitexact/hart.h、src/hart.cpp</td><td>暫存器檔、PC、<code>step()</code>：取指令 → 解碼 → 執行 → 更新 PC</td></tr>
+  <tr><td><a href="#sec-test">4</a></td><td class="new">test/test_hart.cpp、test_bus.cpp、encode.h、fake_bus.h</td><td>假匯流排上逐條測指令；照規格格式圖拼指令字</td></tr>
+  <tr><td><a href="#sec-accept">4.2</a></td><td class="new">test/asm/sum_1_to_10.S、test/CMakeLists.txt</td><td>驗收程式；建置時用交叉工具鏈組譯成純二進位</td></tr>
+  <tr><td><a href="#sec-run">1.1</a></td><td class="new">docs/examples/step04/run_sum.cpp、shift_demo.cpp</td><td>一步一步印出執行過程；移位的未定義行為示範</td></tr>
+  <tr><td><a href="#sec-accept">4.2</a></td><td>scripts/check_host_env.sh、regress.sh</td><td>多檢查 <code>riscv64-unknown-elf-objcopy</code>（把 ELF 轉成純二進位要用）</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4><code>hart.step()</code> 執行一條指令；連跑 33 步，<code>a0</code>（x10）從 0 變成 55。</div>
+  <div><h4>這一章的互動雙方</h4>Hart（發起存取）⇄ Bus（查表、算位移）⇄ Device（真的存資料）。測試時把 Bus 換成一個會記帳的假匯流排。</div>
+  <div><h4>這一步不做</h4>不做 CSR 與 trap 處理（Step 5：例外只「回報」，不跳去處理程式）、不載入 ELF（Step 6）、不做 M 擴充（Step 8）。</div>
+</div>
+
+<div class="legend"><span class="model">我們寫的模型（C++）</span><span class="guest">在模型上跑的 RISC-V 程式</span><span class="tool">工具鏈／測試輔助</span><span class="npu">NPU（Step 17 之後）</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">1　三個角色：Hart、Bus、Device</h2>
+<figure class="fig" id="fig-4-1">
+<svg viewBox="0 0 1040 340" role="img" aria-label="Hart 經由 Bus 讀寫裝置。Bus 有一張位址範圍對裝置的表；這一章只有 Ram，tohost、console、NPU 是之後的步驟加上去的裝置">
+  <defs><marker id="a41" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box model" x="20" y="40" width="230" height="200" rx="6"/>
+  <text class="s-lbl" x="36" y="68">Hart（發起存取）</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="96">x0 … x31  32 個暫存器</text>
+  <text class="s-mono" x="36" y="120">pc</text>
+  <text class="s-mono" x="36" y="150">step()：</text>
+  <text class="s-sm" x="52" y="172">取指令、讀寫資料</text>
+  <text class="s-sm" x="52" y="192">都只說「位址 + 幾個位元組」</text>
+  <text class="s-sm" x="36" y="224">不知道後面接了什麼</text>
+  <rect class="s-box model" x="350" y="40" width="330" height="200" rx="6"/>
+  <text class="s-lbl" x="366" y="68">SystemBus（位址解碼）</text>
+  <text class="s-sm" x="366" y="92">一張表：位址範圍 → 裝置</text>
+  <text class="s-mono" x="366" y="120">0x80000000–0x8000FFFF → Ram</text>
+  <text class="s-mono" x="366" y="144" opacity=".55">（Step 5）tohost</text>
+  <text class="s-mono" x="366" y="168" opacity=".55">（Step 9）console</text>
+  <text class="s-mono" x="366" y="192" opacity=".55">（Step 17）NPU</text>
+  <text class="s-sm" x="366" y="224">查不到 → AccessFault</text>
+  <rect class="s-box model" x="770" y="40" width="250" height="56" rx="6"/>
+  <text class="s-lbl" x="786" y="66">Ram</text><text class="s-sm" x="786" y="86">位元組陣列，小端序</text>
+  <rect class="s-box" x="770" y="110" width="250" height="36" rx="6" stroke-dasharray="5 4"/>
+  <text class="s-sm" x="786" y="133">tohost：程式回報結束（Step 5）</text>
+  <rect class="s-box" x="770" y="156" width="250" height="36" rx="6" stroke-dasharray="5 4"/>
+  <text class="s-sm" x="786" y="179">console：印字（Step 9）</text>
+  <rect class="s-box npu" x="770" y="202" width="250" height="36" rx="6" stroke-dasharray="5 4"/>
+  <text class="s-sm" x="786" y="225">NPU 暫存器（Step 17）</text>
+  <line class="s-arrow" x1="250" y1="140" x2="348" y2="140" marker-end="url(#a41)"/>
+  <text class="s-mono" x="258" y="130">read/write</text>
+  <text class="s-mono" x="258" y="160">(addr,size)</text>
+  <line class="s-arrow" x1="680" y1="116" x2="768" y2="70" marker-end="url(#a41)"/>
+  <line class="s-dash" x1="680" y1="140" x2="768" y2="128"/>
+  <line class="s-dash" x1="680" y1="164" x2="768" y2="174"/>
+  <line class="s-dash" x1="680" y1="188" x2="768" y2="220"/>
+  <text class="s-mono" x="690" y="98">offset</text>
+  <text class="s-key" x="20" y="282">之後每加一種周邊，都只是「寫一個新的 Device、在表裡加一行」；Hart 一行都不用改。</text>
+  <text class="s-sm" x="20" y="308">虛線框是之後的步驟才加的裝置。initiator／target 是匯流排的術語：發起存取的一方、回應存取的一方。</text>
+</svg>
+<figcaption>圖 4.1　這一章的三個角色。真的晶片也長這樣：CPU 核心經由匯流排（AXI、AHB、TileLink…）存取記憶體與周邊；每個周邊佔一段位址，叫做 memory-mapped I/O。</figcaption>
+</figure>
+
+<h3 id="sec-run">1.1　先跑一次：把 1 加到 10</h3>
+<p>驗收程式只有 7 條指令。先用交叉工具鏈組譯，看看它長什麼樣：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>mkdir -p /tmp/step04
+riscv64-unknown-elf-gcc -march=rv32i -mabi=ilp32 -nostdlib -Wl,-Ttext=0x80000000 \
+    -o /tmp/step04/sum.elf test/asm/sum_1_to_10.S
+riscv64-unknown-elf-objdump -d /tmp/step04/sum.elf | tail -n 10</code></pre></div>
+<div class="out" data-run="step04/objdump_sum.txt"><div class="out-label">實跑輸出：組譯後的程式（li 是 addi 的別名，j 是 jal x0 的別名）</div><pre><code><span class="ol">80000004:	00100293          	li	t0,1</span><span class="ol">80000008:	00b00313          	li	t1,11</span><span class="ol"></span><span class="ol">8000000c &lt;loop&gt;:</span><span class="ol">8000000c:	00550533          	add	a0,a0,t0</span><span class="ol">80000010:	00128293          	addi	t0,t0,1</span><span class="ol">80000014:	fe629ce3          	bne	t0,t1,8000000c &lt;loop&gt;</span><span class="ol"></span><span class="ol">80000018 &lt;done&gt;:</span><span class="ol">80000018:	0000006f          	j	80000018 &lt;done&gt;</span></code></pre></div>
+<figure class="fig" id="fig-4-2">
+<svg viewBox="0 0 1040 300" role="img" aria-label="加總程式的流程：三條初始化指令，然後是三條指令的迴圈，bne 在 t0 不等於 11 時跳回 loop，最後停在 done 自己跳自己。右邊是每一圈結束時 a0 與 t0 的值">
+  <defs><marker id="a42" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="20" width="300" height="70" rx="6"/>
+  <text class="s-lbl" x="36" y="44">初始化（3 條）</text>
+  <text class="s-mono" x="36" y="66">a0 = 0　t0 = 1　t1 = 11</text>
+  <rect class="s-box guest" x="20" y="120" width="300" height="96" rx="6"/>
+  <text class="s-lbl" x="36" y="144">loop（每圈 3 條）</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="166">add  a0, a0, t0   總和 += i</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="186">addi t0, t0, 1    i += 1</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="206">bne  t0, t1, loop</text>
+  <rect class="s-box guest" x="20" y="246" width="300" height="40" rx="6"/>
+  <text xml:space="preserve" class="s-mono" x="36" y="271">done: j done   ← 測試看到 PC 到這裡就停</text>
+  <line class="s-arrow" x1="170" y1="90" x2="170" y2="118" marker-end="url(#a42)"/>
+  <path class="s-arrow" d="M320,200 C380,200 380,130 322,130" marker-end="url(#a42)"/>
+  <text class="s-sm" x="372" y="170">t0 ≠ 11：跳回</text>
+  <line class="s-arrow" x1="170" y1="216" x2="170" y2="244" marker-end="url(#a42)"/>
+  <text class="s-sm" x="180" y="236">t0 = 11：往下走</text>
+  <text class="s-lbl" x="500" y="44">每一圈結束時</text>
+  <text xml:space="preserve" class="s-mono" x="500" y="72">圈   1  2  3   4   5   6   7   8   9  10</text>
+  <text xml:space="preserve" class="s-mono" x="500" y="96">a0   1  3  6  10  15  21  28  36  45  <tspan class="s-ok">55</tspan></text>
+  <text xml:space="preserve" class="s-mono" x="500" y="120">t0   2  3  4   5   6   7   8   9  10  11</text>
+  <text class="s-sm" x="500" y="160">總共執行 3 + 3 × 10 = 33 條指令。</text>
+  <text class="s-sm" x="500" y="184">第 10 圈的 bne 看到 t0 = 11 = t1，不跳，PC 走到 done。</text>
+  <text class="s-key" x="500" y="230">驗收條件：PC 停在 done 時，a0（就是 x10）= 55。</text>
+</svg>
+<figcaption>圖 4.2　驗收程式的流程。紫色是在模型上跑的 RISC-V 程式（guest），不是我們的 C++。</figcaption>
+</figure>
+<p>把組譯好的程式轉成純二進位、載進 RAM、讓 Hart 一步一步跑（<code>run_sum.cpp</code> 只是在每一步之後印出結果）：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>riscv64-unknown-elf-objcopy -O binary /tmp/step04/sum.elf /tmp/step04/sum.bin &amp;&amp;
+g++ -std=c++20 -Iinclude -o /tmp/step04/run_sum docs/examples/step04/run_sum.cpp \
+    src/hart.cpp src/bus.cpp src/ram.cpp src/decode.cpp &amp;&amp;
+/tmp/step04/run_sum /tmp/step04/sum.bin</code></pre></div>
+<div class="out" data-run="step04/run_sum.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">step  pc          指令字      op    結果</span><span class="ol">   1  0x80000000  0x00000513  addi  a0 = 0<span class="mark">①</span></span><span class="ol">   2  0x80000004  0x00100293  addi  t0 = 1</span><span class="ol">   3  0x80000008  0x00b00313  addi  t1 = 11</span><span class="ol">   4  0x8000000c  0x00550533  add   a0 = 1</span><span class="ol">   5  0x80000010  0x00128293  addi  t0 = 2</span><span class="ol">   6  0x80000014  0xfe629ce3  bne   跳回 → pc = 0x8000000c<span class="mark">②</span></span><span class="ol">  ⋮   （第 2 到第 9 圈，省略）</span><span class="ol">  31  0x8000000c  0x00550533  add   a0 = 55<span class="mark">③</span></span><span class="ol">  32  0x80000010  0x00128293  addi  t0 = 11</span><span class="ol">  33  0x80000014  0xfe629ce3  bne   不跳 → pc = 0x80000018</span><span class="ol">停在 0x80000018，共 33 步；a0 = 55<span class="mark">④</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">第一步從 <code>0x80000000</code> 開始：這是 Hart 的重置位址（reset vector），和 Spike 一樣。</li>
+  <li data-m="②">分支不寫暫存器，改的是 PC：<code>bne</code> 跳回 <code>loop</code>（<code>0x8000000c</code>）。</li>
+  <li data-m="③">第 10 圈的 <code>add</code> 把總和加到 55。</li>
+  <li data-m="④">共 33 步，和圖 4.2 算的一樣。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-classes">2　類別設計：Hart 只認識介面</h2>
+<figure class="fig" id="fig-4-3">
+<svg viewBox="0 0 1040 400" role="img" aria-label="類別圖：Device 是抽象類別，Ram 繼承它；Bus 是抽象類別，SystemBus 與測試用的 FakeBus 繼承它；Hart 持有一個 Bus 的參考；SystemBus 持有多個 Device 指標">
+  <defs>
+    <marker id="a43" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker>
+    <marker id="t43" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="12" markerHeight="12" orient="auto"><path d="M1,1 L13,7 L1,13 z" fill="var(--panel)" stroke="#8b95a3" stroke-width="1.5"/></marker>
+  </defs>
+  <!-- Hart -->
+  <rect class="s-box model" x="20" y="150" width="220" height="130" rx="6"/>
+  <text class="s-lbl" x="36" y="176">Hart</text>
+  <line class="s-dash" x1="20" y1="186" x2="240" y2="186"/>
+  <text class="s-mono" x="36" y="208">Bus&amp; bus_</text>
+  <text class="s-mono" x="36" y="228">array&lt;uint32_t,32&gt; x_</text>
+  <text class="s-mono" x="36" y="248">uint32_t pc_</text>
+  <text class="s-mono" x="36" y="268">step()</text>
+  <!-- Bus -->
+  <rect class="s-box model" x="330" y="40" width="220" height="100" rx="6"/>
+  <text class="s-lbl" x="346" y="64">Bus　«抽象»</text>
+  <line class="s-dash" x1="330" y1="74" x2="550" y2="74"/>
+  <text class="s-mono" x="346" y="98">read(addr,size,&amp;v) = 0</text>
+  <text class="s-mono" x="346" y="120">write(addr,size,v) = 0</text>
+  <!-- SystemBus -->
+  <rect class="s-box model" x="330" y="250" width="220" height="110" rx="6"/>
+  <text class="s-lbl" x="346" y="274">SystemBus</text>
+  <line class="s-dash" x1="330" y1="284" x2="550" y2="284"/>
+  <text class="s-mono" x="346" y="306">vector&lt;Region&gt;</text>
+  <text class="s-mono" x="346" y="326">map(base, Device&amp;)</text>
+  <text class="s-mono" x="346" y="346">read / write override</text>
+  <!-- FakeBus -->
+  <rect class="s-box tool" x="20" y="20" width="220" height="100" rx="6"/>
+  <text class="s-lbl" x="36" y="44">FakeBus（只在測試）</text>
+  <line class="s-dash" x1="20" y1="54" x2="240" y2="54"/>
+  <text class="s-mono" x="36" y="76">map&lt;addr,byte&gt; mem</text>
+  <text class="s-mono" x="36" y="96">vector&lt;Access&gt; log</text>
+  <text class="s-mono" x="36" y="114">set&lt;addr&gt; faults</text>
+  <!-- Device -->
+  <rect class="s-box model" x="650" y="40" width="250" height="120" rx="6"/>
+  <text class="s-lbl" x="666" y="64">Device　«抽象»</text>
+  <line class="s-dash" x1="650" y1="74" x2="900" y2="74"/>
+  <text class="s-mono" x="666" y="98">size() = 0</text>
+  <text class="s-mono" x="666" y="118">read(offset,size,&amp;v) = 0</text>
+  <text class="s-mono" x="666" y="138">write(offset,size,v) = 0</text>
+  <!-- Ram -->
+  <rect class="s-box model" x="650" y="250" width="250" height="110" rx="6"/>
+  <text class="s-lbl" x="666" y="274">Ram</text>
+  <line class="s-dash" x1="650" y1="284" x2="900" y2="284"/>
+  <text class="s-mono" x="666" y="306">vector&lt;uint8_t&gt; bytes_</text>
+  <text class="s-mono" x="666" y="326">load(offset, bytes)</text>
+  <text class="s-mono" x="666" y="346">read / write override</text>
+  <rect class="s-box" x="930" y="250" width="100" height="110" rx="6" stroke-dasharray="5 4"/>
+  <text class="s-sm" x="942" y="280">之後：</text><text class="s-sm" x="942" y="302">tohost</text><text class="s-sm" x="942" y="322">console</text><text class="s-sm" x="942" y="342">NPU</text>
+  <!-- inheritance -->
+  <line class="s-arrow" x1="440" y1="250" x2="440" y2="142" marker-end="url(#t43)"/>
+  <line class="s-arrow" x1="240" y1="70" x2="328" y2="80" marker-end="url(#t43)"/>
+  <line class="s-arrow" x1="775" y1="250" x2="775" y2="162" marker-end="url(#t43)"/>
+  <line class="s-dash" x1="980" y1="250" x2="880" y2="162"/>
+  <!-- association -->
+  <line class="s-arrow" x1="240" y1="200" x2="328" y2="120" marker-end="url(#a43)"/>
+  <text class="s-sm" x="282" y="196">只認識 Bus</text>
+  <line class="s-arrow" x1="550" y1="300" x2="648" y2="140" marker-end="url(#a43)"/>
+  <text class="s-sm" x="566" y="210">Device*（多個）</text>
+  <text class="s-sm" x="20" y="320">空心三角 = 繼承（is-a）</text>
+  <text class="s-sm" x="20" y="342">實心箭頭 = 持有參考／指標（knows）</text>
+  <text class="s-key" x="20" y="386">測試時把 FakeBus 接給 Hart，正式執行時接 SystemBus：Hart 的程式碼完全一樣。</text>
+</svg>
+<figcaption>圖 4.3　類別圖。<code>= 0</code> 是純虛擬函式：抽象類別只規定「要有這些函式」，自己不能被建立。</figcaption>
+</figure>
+<p>兩個介面都只有讀和寫。差別在位址：<code>Bus</code> 收到的是完整的 32 位元位址，<code>Device</code> 收到的是「相對於自己起點的位移」。裝置不知道自己被放在哪裡，所以同一個 <code>Ram</code> 類別可以放在任何位址、放好幾份。</p>
+<figure class="code" data-src="include/bitexact/device.h" data-start="14" data-end="23" data-rev="WORKTREE"><figcaption><span class="src">include/bitexact/device.h:14–23</span> — 裝置介面：大小、讀、寫<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="14">class Device {</span><span class="ln" data-n="15">  public:</span><span class="ln" data-n="16">    virtual ~Device() = default;</span><span class="ln" data-n="17">    // 這個裝置佔多少位元組的位址空間。</span><span class="ln" data-n="18">    virtual uint32_t size() const = 0;</span><span class="ln" data-n="19">    // size 是 1、2 或 4 位元組；值放在 value 的低位（小端序：offset 的那個位元組是最低位）。</span><span class="ln" data-n="20">    // 呼叫者保證 [offset, offset + size) 在裝置範圍內。</span><span class="ln hl" data-n="21">    virtual MemResult read(uint32_t offset, unsigned size, uint32_t&amp; value) = 0;</span><span class="ln" data-n="22">    virtual MemResult write(uint32_t offset, unsigned size, uint32_t value) = 0;</span><span class="ln" data-n="23">};</span></code></pre></figure>
+<figure class="code" data-src="include/bitexact/bus.h" data-start="14" data-end="20" data-rev="WORKTREE"><figcaption><span class="src">include/bitexact/bus.h:14–20</span> — 匯流排介面：和裝置一樣的讀寫，但收完整位址<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="14">class Bus {</span><span class="ln" data-n="15">  public:</span><span class="ln" data-n="16">    virtual ~Bus() = default;</span><span class="ln" data-n="17">    // addr 是完整的 32 位元位址；size 是 1、2 或 4。對齊與否由呼叫者（Hart）先檢查。</span><span class="ln" data-n="18">    virtual MemResult read(uint32_t addr, unsigned size, uint32_t&amp; value) = 0;</span><span class="ln" data-n="19">    virtual MemResult write(uint32_t addr, unsigned size, uint32_t value) = 0;</span><span class="ln" data-n="20">};</span></code></pre></figure>
+
+<div class="box" id="what-override">
+  <h4>從經典 C++ 接過來：<code>override</code> 與 <code>= default</code></h4>
+  <p>Qt 寫過 <code>paintEvent</code> 的話，虛擬函式不陌生。C++11 多了兩個小關鍵字，都是「讓編譯器幫你抓錯」：</p>
+  <table>
+    <tr><th style="width:14rem">寫法</th><th>意思</th><th style="width:20rem">沒寫會怎樣</th></tr>
+    <tr><td><code>MemResult read(…) override;</code></td><td>宣告「我要覆寫基底類別的虛擬函式」</td><td>參數寫錯一點（例如 <code>uint32_t&amp; value</code> 少了 <code>&amp;</code>），就變成一個新的函式，基底的版本沒被覆寫，編譯照過、執行時呼叫到錯的那個。有 <code>override</code> 時編譯直接失敗。</td></tr>
+    <tr><td><code>virtual ~Device() = default;</code></td><td>虛擬解構子，內容交給編譯器產生</td><td>經由 <code>Device*</code> 刪除一個 <code>Ram</code> 時，<code>Ram</code> 的解構子不會被呼叫（<code>bytes_</code> 漏掉）。有虛擬函式的基底類別，解構子都要是 virtual。</td></tr>
+    <tr><td><code>virtual uint32_t size() const = 0;</code></td><td>純虛擬（C++98 就有）：子類別一定要實作</td><td>—</td></tr>
+  </table>
+</div>
+
+<div class="box" id="what-ref">
+  <h4>從經典 C++ 接過來：成員是參考 <code>Bus&amp; bus_</code>，不是指標</h4>
+  <p>Hart 一出生就要有匯流排，而且一輩子不換。參考剛好表達這兩件事：<strong>不能是空的、不能改指向</strong>。用指標的話，每次存取前都該檢查 <code>nullptr</code>，也可能被誰偷偷換掉。代價是 Hart 不能被指定（<code>hart1 = hart2</code> 編不過），但模擬器本來就不需要複製一個 Hart。</p>
+  <p>Hart 不擁有匯流排、SystemBus 也不擁有裝置：<code>main()</code> 依序建立 Ram → SystemBus → Hart，離開時反過來解構，誰都不會用到已經消失的物件（<a href="#sec-run">1.1</a> 的 <code>run_sum.cpp</code> 就是這個順序）。</p>
+</div>
+
+<h3 id="sec-decode-addr">2.1　位址解碼：找到裝置、換算成位移</h3>
+<figure class="fig" id="fig-4-4">
+<svg viewBox="0 0 1040 380" role="img" aria-label="32 位元位址空間：Ram 放在 0x80000000，大小 64 KiB；其他位址沒有裝置，存取會得到 AccessFault。存取 0x80000010 時，匯流排找到 Ram，換算成位移 0x10 交給 Ram。下方是兩個半開區間重疊的判斷條件">
+  <defs><marker id="a44" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">32 位元位址空間（4 GiB，不照比例）</text>
+  <rect class="s-box" x="20" y="44" width="1000" height="50" rx="4"/>
+  <rect class="s-box model" x="500" y="44" width="120" height="50" rx="2" style="fill:var(--panel)"/>
+  <text class="s-lbl" x="536" y="75">Ram</text>
+  <text class="s-sm" x="200" y="75">沒有裝置 → AccessFault</text>
+  <text class="s-sm" x="700" y="75">沒有裝置 → AccessFault</text>
+  <text class="s-mono" x="20" y="114">0x00000000</text>
+  <text class="s-mono" x="460" y="114">0x80000000</text>
+  <text class="s-mono" x="600" y="114">0x80010000</text>
+  <text class="s-mono" x="940" y="114">0xFFFFFFFF</text>
+  <!-- zoom -->
+  <line class="s-dash" x1="500" y1="94" x2="380" y2="150"/>
+  <line class="s-dash" x1="620" y1="94" x2="740" y2="150"/>
+  <rect class="s-box model" x="380" y="150" width="360" height="60" rx="4"/>
+  <rect class="s-box" x="410" y="150" width="24" height="60" style="fill:var(--c-model);opacity:.35"/>
+  <text class="s-mono" x="388" y="232">base = 0x80000000</text>
+  <text class="s-mono" x="560" y="232">size = 0x10000</text>
+  <line class="s-arrow" x1="190" y1="180" x2="406" y2="180" marker-end="url(#a44)"/>
+  <text class="s-mono" x="20" y="170">read(0x80000010, 4)</text>
+  <text class="s-sm" x="20" y="194">① 找到包住 [addr, addr+4) 的區域</text>
+  <line class="s-arrow" x1="740" y1="180" x2="848" y2="180" marker-end="url(#a44)"/>
+  <rect class="s-box model" x="850" y="150" width="170" height="60" rx="4"/>
+  <text class="s-mono" x="862" y="174">Ram::read(</text><text xml:space="preserve" class="s-mono" x="862" y="196">  0x10, 4)</text>
+  <text class="s-sm" x="750" y="168">② offset =</text>
+  <text class="s-sm" x="750" y="200">addr − base</text>
+  <!-- overlap -->
+  <text class="s-lbl" x="20" y="276">map() 拒絕重疊：兩個半開區間 [a, a_end)、[b, b_end) 重疊 ⇔ a &lt; b_end 而且 b &lt; a_end</text>
+  <rect class="s-box model" x="40" y="296" width="200" height="26" rx="3"/><text class="s-mono" x="50" y="314">[0x1000, 0x1100)</text>
+  <rect class="s-box" x="200" y="330" width="200" height="26" rx="3" style="stroke:var(--bad)"/><text class="s-mono" x="210" y="348">[0x10FF, 0x11FF)</text>
+  <text class="s-bad" x="420" y="348">重疊一個位元組 → 丟例外</text>
+  <rect class="s-box" x="600" y="296" width="200" height="26" rx="3" style="stroke:var(--ok)"/><text class="s-mono" x="610" y="314">[0x1100, 0x1200)</text>
+  <text class="s-ok" x="820" y="314">剛好接上 → 可以</text>
+</svg>
+<figcaption>圖 4.4　位址解碼。存取要「整段」落在某個裝置裡才算數：<code>0x8000FFFE</code> 讀 4 個位元組會跨出 Ram，也是 AccessFault。</figcaption>
+</figure>
+<figure class="code" data-src="src/bus.cpp" data-start="27" data-end="38" data-rev="WORKTREE"><figcaption><span class="src">src/bus.cpp:27–38</span> — 找區域、換算位移<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="27">SystemBus::Region* SystemBus::find(uint32_t addr, unsigned size) {</span><span class="ln" data-n="28">    for (Region&amp; r : regions_) {</span><span class="ln hl" data-n="29">        if (addr &gt;= r.base &amp;&amp; end_of(addr, size) &lt;= end_of(r.base, r.size)) return &amp;r;</span><span class="ln" data-n="30">    }</span><span class="ln" data-n="31">    return nullptr;</span><span class="ln" data-n="32">}</span><span class="ln" data-n="33"></span><span class="ln" data-n="34">MemResult SystemBus::read(uint32_t addr, unsigned size, uint32_t&amp; value) {</span><span class="ln" data-n="35">    Region* r = find(addr, size);</span><span class="ln" data-n="36">    if (r == nullptr) return MemResult::AccessFault;</span><span class="ln hl" data-n="37">    return r-&gt;dev-&gt;read(addr - r-&gt;base, size, value);  // 裝置只看到相對位移</span><span class="ln" data-n="38">}</span></code></pre></figure>
+<p>為什麼終點要用 64 位元算？裝置可以放在位址空間的最頂端：</p>
+<figure class="fig" id="fig-4-5">
+<svg viewBox="0 0 1040 150" role="img" aria-label="放在 0xFFFFFFF0、大小 0x10 的裝置，終點 base 加 size 等於 2 的 32 次方，用 32 位元算會繞回 0，讓範圍檢查全部出錯；用 64 位元算才正確">
+  <text xml:space="preserve" class="s-mono" x="20" y="34">base = 0xFFFFFFF0,  size = 0x10</text>
+  <text class="s-mono" x="20" y="70">32 位元：base + size = 0x00000000</text>
+  <text class="s-bad" x="420" y="70">繞回 0：「addr + 4 ≤ 終點」永遠不成立，整個裝置都存取不到</text>
+  <text class="s-mono" x="20" y="104">64 位元：base + size = 0x1_00000000</text>
+  <text class="s-ok" x="420" y="104">正確：0xFFFFFFFC 讀 4 個位元組剛好在範圍內</text>
+  <text class="s-sm" x="20" y="136">src/bus.cpp 的 end_of() 先把 base 放大成 uint64_t 再加；test_bus 的 DeviceAtTopOfAddressSpace 專門測這個角落。</text>
+</svg>
+<figcaption>圖 4.5　無號數不會「溢位」（不是未定義行為），但會繞回；繞回在這裡就是 bug。</figcaption>
+</figure>
+
+<h3 id="sec-ram">2.2　Ram：小端序</h3>
+<figure class="fig" id="fig-4-6">
+<svg viewBox="0 0 1040 280" role="img" aria-label="小端序：32 位元的值 0x11223344 存進位址 0x1000，最低位元組 0x44 放在最低位址 0x1000，0x11 放在 0x1003。從 0x1003 讀一個位元組得到 0x11，從 0x1002 讀兩個位元組得到 0x1122">
+  <defs><marker id="a46" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="136">暫存器裡的值</text>
+  <rect class="s-box model" x="20" y="48" width="100" height="40" rx="3"/><text class="s-mono" x="52" y="73">11</text>
+  <rect class="s-box model" x="120" y="48" width="100" height="40" rx="3"/><text class="s-mono" x="152" y="73">22</text>
+  <rect class="s-box model" x="220" y="48" width="100" height="40" rx="3"/><text class="s-mono" x="252" y="73">33</text>
+  <rect class="s-box model" x="320" y="48" width="100" height="40" rx="3"/><text class="s-mono" x="352" y="73">44</text>
+  <text class="s-sm" x="20" y="106">bit 31</text><text class="s-sm" x="380" y="106">bit 0</text>
+  <text class="s-lbl" x="560" y="136">記憶體（位址由低到高）</text>
+  <rect class="s-box model" x="560" y="48" width="110" height="40" rx="3"/><text class="s-mono" x="600" y="73">44</text>
+  <rect class="s-box model" x="670" y="48" width="110" height="40" rx="3"/><text class="s-mono" x="710" y="73">33</text>
+  <rect class="s-box model" x="780" y="48" width="110" height="40" rx="3"/><text class="s-mono" x="820" y="73">22</text>
+  <rect class="s-box model" x="890" y="48" width="110" height="40" rx="3"/><text class="s-mono" x="930" y="73">11</text>
+  <text class="s-mono" x="580" y="106">0x1000</text><text class="s-mono" x="690" y="106">0x1001</text><text class="s-mono" x="800" y="106">0x1002</text><text class="s-mono" x="910" y="106">0x1003</text>
+  <path class="s-arrow" d="M370,48 C420,10 560,10 610,46" marker-end="url(#a46)"/>
+  <path class="s-arrow" d="M70,48 C150,0 880,0 940,46" marker-end="url(#a46)"/>
+  <text class="s-key" x="440" y="170">小端序（little-endian）：最低位址放最低位元組</text>
+  <text class="s-mono" x="560" y="206">從 0x1003 讀 1 個位元組 → 0x11</text>
+  <text class="s-mono" x="560" y="230">從 0x1002 讀 2 個位元組 → 0x1122</text>
+  <text class="s-mono" x="560" y="254">從 0x1000 讀 4 個位元組 → 0x11223344</text>
+  <text class="s-sm" x="20" y="206">RISC-V 規定小端序（x86、ARM 平常也是）。</text>
+  <text class="s-sm" x="20" y="230">Ram 一個位元組一個位元組地拼，不用 memcpy：</text>
+  <text class="s-sm" x="20" y="254">結果不受「跑模擬器的電腦」是哪種位元組順序影響。</text>
+</svg>
+<figcaption>圖 4.6　小端序。第 3 章說的 bit-exact，從這裡開始也包括「位元組放在哪個位址」。</figcaption>
+</figure>
+<figure class="code" data-src="src/ram.cpp" data-start="13" data-end="28" data-rev="WORKTREE"><figcaption><span class="src">src/ram.cpp:13–28</span> — 讀：第 k 個位元組放到 8k 位元的位置；寫：只寫 size 個位元組<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="13">MemResult Ram::read(uint32_t offset, unsigned size, uint32_t&amp; value) {</span><span class="ln" data-n="14">    if (uint64_t{offset} + size &gt; bytes_.size()) return MemResult::AccessFault;</span><span class="ln" data-n="15">    value = 0;</span><span class="ln" data-n="16">    for (unsigned k = 0; k &lt; size; ++k) {</span><span class="ln hl" data-n="17">        value |= uint32_t{bytes_[offset + k]} &lt;&lt; (8 * k);  // 小端序：低位址 = 低位元組</span><span class="ln" data-n="18">    }</span><span class="ln" data-n="19">    return MemResult::Ok;</span><span class="ln" data-n="20">}</span><span class="ln" data-n="21"></span><span class="ln" data-n="22">MemResult Ram::write(uint32_t offset, unsigned size, uint32_t value) {</span><span class="ln" data-n="23">    if (uint64_t{offset} + size &gt; bytes_.size()) return MemResult::AccessFault;</span><span class="ln" data-n="24">    for (unsigned k = 0; k &lt; size; ++k) {</span><span class="ln hl" data-n="25">        bytes_[offset + k] = static_cast&lt;uint8_t&gt;(value &gt;&gt; (8 * k));  // 只寫 size 個位元組</span><span class="ln" data-n="26">    }</span><span class="ln" data-n="27">    return MemResult::Ok;</span><span class="ln" data-n="28">}</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-step">3　<code>step()</code>：一條指令的一生</h2>
+<p>還記得計算機結構課的五級管線嗎？一條指令要經過 IF（取指令）、ID（解碼、讀暫存器）、EX（運算）、MEM（存取記憶體）、WB（寫回暫存器）。硬體讓好幾條指令同時在不同級；指令集模擬器（ISS）不管時間，一次 <code>step()</code> 就把一條指令從頭做到尾。</p>
+<figure class="fig" id="fig-4-7">
+<svg viewBox="0 0 1040 330" role="img" aria-label="上半部：五級管線，三條指令在時間上重疊，每個週期每一級各處理一條指令。下半部：指令集模擬器，每次 step 把一條指令的五件事做完才換下一條，沒有週期的概念">
+  <text class="s-lbl" x="20" y="30">硬體：五級管線（每格是一個時脈週期）</text>
+  <text class="s-sm" x="20" y="62">指令 1</text><text class="s-sm" x="20" y="96">指令 2</text><text class="s-sm" x="20" y="130">指令 3</text>
+  <g>
+    <rect class="s-box model" x="90" y="44" width="80" height="28" rx="3"/><text class="s-mono" x="118" y="63">IF</text>
+    <rect class="s-box model" x="170" y="44" width="80" height="28" rx="3"/><text class="s-mono" x="198" y="63">ID</text>
+    <rect class="s-box model" x="250" y="44" width="80" height="28" rx="3"/><text class="s-mono" x="278" y="63">EX</text>
+    <rect class="s-box model" x="330" y="44" width="80" height="28" rx="3"/><text class="s-mono" x="355" y="63">MEM</text>
+    <rect class="s-box model" x="410" y="44" width="80" height="28" rx="3"/><text class="s-mono" x="438" y="63">WB</text>
+    <rect class="s-box model" x="170" y="78" width="80" height="28" rx="3"/><text class="s-mono" x="198" y="97">IF</text>
+    <rect class="s-box model" x="250" y="78" width="80" height="28" rx="3"/><text class="s-mono" x="278" y="97">ID</text>
+    <rect class="s-box model" x="330" y="78" width="80" height="28" rx="3"/><text class="s-mono" x="358" y="97">EX</text>
+    <rect class="s-box model" x="410" y="78" width="80" height="28" rx="3"/><text class="s-mono" x="435" y="97">MEM</text>
+    <rect class="s-box model" x="490" y="78" width="80" height="28" rx="3"/><text class="s-mono" x="518" y="97">WB</text>
+    <rect class="s-box model" x="250" y="112" width="80" height="28" rx="3"/><text class="s-mono" x="278" y="131">IF</text>
+    <rect class="s-box model" x="330" y="112" width="80" height="28" rx="3"/><text class="s-mono" x="358" y="131">ID</text>
+    <rect class="s-box model" x="410" y="112" width="80" height="28" rx="3"/><text class="s-mono" x="438" y="131">EX</text>
+    <rect class="s-box model" x="490" y="112" width="80" height="28" rx="3"/><text class="s-mono" x="515" y="131">MEM</text>
+    <rect class="s-box model" x="570" y="112" width="80" height="28" rx="3"/><text class="s-mono" x="598" y="131">WB</text>
+  </g>
+  <text class="s-sm" x="680" y="70">同一個週期裡，五級各忙各的：</text>
+  <text class="s-sm" x="680" y="92">產出率接近每週期一條指令。</text>
+  <text class="s-sm" x="680" y="114">代價是 hazard（資料相依、分支）要額外處理。</text>
+  <text class="s-lbl" x="20" y="190">指令集模擬器（這一章）：一次 step() 做完一條</text>
+  <text class="s-sm" x="20" y="222">step 1</text><text class="s-sm" x="20" y="256">step 2</text><text class="s-sm" x="20" y="290">step 3</text>
+  <rect class="s-box model" x="90" y="204" width="400" height="28" rx="3"/><text class="s-mono" x="104" y="223">IF → ID → EX → MEM → WB（一次呼叫）</text>
+  <rect class="s-box model" x="490" y="238" width="400" height="28" rx="3"/><text class="s-mono" x="504" y="257">IF → ID → EX → MEM → WB</text>
+  <rect class="s-box model" x="890" y="272" width="130" height="28" rx="3"/><text class="s-mono" x="904" y="291">…</text>
+  <text class="s-key" x="20" y="322">ISS 只保證「每條指令做完之後，暫存器和記憶體跟規格說的一樣」（指令準確），不模擬時間（不是週期準確）。</text>
+</svg>
+<figcaption>圖 4.7　五級管線和指令集模擬器。沒有重疊，就沒有 hazard：上一條指令寫回之後，下一條才讀暫存器。</figcaption>
+</figure>
+
+<p>下面這張流程圖的每一格，右邊的行號都連到 <code>src/hart.cpp</code> 的實際位置：</p>
+<figure class="fig" id="fig-4-8">
+<svg viewBox="0 0 1040 470" role="img" aria-label="step 的流程：檢查 PC 對齊、經匯流排取指令、解碼、讀來源暫存器、依 Op 執行、沒有例外才更新 PC。任何一步發現例外，就直接回傳 trap，暫存器、記憶體、PC 都不變">
+  <defs><marker id="a48" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="20" y="64">IF</text><text class="s-sm" x="20" y="184">ID</text><text class="s-sm" x="20" y="304">EX／MEM／WB</text><text class="s-sm" x="20" y="414">PC</text>
+  <rect class="s-box model" x="120" y="20" width="520" height="56" rx="6"/>
+  <text class="s-lbl" x="136" y="46">① PC 是 4 的倍數嗎？　<tspan class="s-key"><tspan data-ref="src/hart.cpp" data-line="54" data-expect="if (pc_ % 4 != 0) return trap(cause::kInstrAddrMisaligned, pc_);" data-rev="WORKTREE">第 54 行</tspan></tspan></text>
+  <text class="s-sm" x="136" y="66">沒有 C 擴充（壓縮指令），指令一定 4 位元組對齊</text>
+  <rect class="s-box model" x="120" y="96" width="520" height="56" rx="6"/>
+  <text class="s-lbl" x="136" y="122">② bus_.read(pc_, 4, insn)　<tspan class="s-key"><tspan data-ref="src/hart.cpp" data-line="56" data-expect="if (bus_.read(pc_, 4, insn) != MemResult::Ok)" data-rev="WORKTREE">第 56 行</tspan></tspan></text>
+  <text class="s-sm" x="136" y="142">取指令也是一次普通的匯流排讀取</text>
+  <rect class="s-box model" x="120" y="172" width="520" height="56" rx="6"/>
+  <text class="s-lbl" x="136" y="198">③ decode(insn)，讀 rs1、rs2　<tspan class="s-key"><tspan data-ref="src/hart.cpp" data-line="60" data-expect="const Decoded d = decode(insn);" data-rev="WORKTREE">第 60–64 行</tspan></tspan></text>
+  <text class="s-sm" x="136" y="218">第 3 章的純函式；next 先假設是 pc + 4</text>
+  <rect class="s-box model" x="120" y="248" width="520" height="96" rx="6"/>
+  <text class="s-lbl" x="136" y="274">④ switch (d.op)：每一種指令一個 case　<tspan class="s-key"><tspan data-ref="src/hart.cpp" data-line="74" data-expect="switch (d.op) {" data-rev="WORKTREE">第 74–174 行</tspan></tspan></text>
+  <text class="s-sm" x="136" y="298">ALU：算完 write_rd</text>
+  <text class="s-sm" x="136" y="318">載入／儲存：先查對齊，再經匯流排</text>
+  <text class="s-sm" x="136" y="338">跳躍／分支：改 next</text>
+  <rect class="s-box model" x="120" y="384" width="520" height="56" rx="6"/>
+  <text class="s-lbl" x="136" y="410">⑤ pc_ = next　<tspan class="s-key"><tspan data-ref="src/hart.cpp" data-line="177" data-expect="pc_ = next;" data-rev="WORKTREE">第 177 行</tspan></tspan></text>
+  <text class="s-sm" x="136" y="430">走到這裡代表這條指令沒有例外</text>
+  <line class="s-arrow" x1="380" y1="76" x2="380" y2="94" marker-end="url(#a48)"/>
+  <line class="s-arrow" x1="380" y1="152" x2="380" y2="170" marker-end="url(#a48)"/>
+  <line class="s-arrow" x1="380" y1="228" x2="380" y2="246" marker-end="url(#a48)"/>
+  <line class="s-arrow" x1="380" y1="344" x2="380" y2="382" marker-end="url(#a48)"/>
+  <!-- trap exits -->
+  <rect class="s-box" x="760" y="150" width="260" height="170" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-lbl" x="776" y="176">return trap(cause, tval)</text>
+  <text class="s-sm" x="776" y="202">直接離開 step()：</text>
+  <text class="s-sm" x="776" y="224">暫存器沒寫、記憶體沒寫、</text>
+  <text class="s-sm" x="776" y="246">PC 還停在出事的指令上</text>
+  <text class="s-sm" x="776" y="276">Step 5 會在這裡改成：</text>
+  <text class="s-sm" x="776" y="298">寫 mepc、mcause，跳到 mtvec</text>
+  <path class="s-dash" d="M640,48 C720,48 720,170 758,180" style="stroke:var(--bad)"/>
+  <path class="s-dash" d="M640,124 C700,124 700,190 758,200" style="stroke:var(--bad)"/>
+  <path class="s-dash" d="M640,300 C700,300 700,260 758,260" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="650" y="40">未對齊 → 0</text>
+  <text class="s-bad" x="648" y="112">取不到 → 1</text>
+  <text class="s-bad" x="646" y="326">非法、ecall…</text>
+</svg>
+<figcaption>圖 4.8　<code>step()</code> 的流程。紅色虛線是例外：只要提早 <code>return</code>，後面的寫回、更新 PC 都不會發生，所以「例外的指令什麼都沒改」是結構保證的。</figcaption>
+</figure>
+<figure class="code" data-src="src/hart.cpp" data-start="52" data-end="64" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:52–64</span> — 取指令、解碼、先把兩個來源暫存器讀出來<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="52">StepResult Hart::step() {</span><span class="ln" data-n="53">    // 1. 取指令。沒有 C 擴充，指令一定 4 位元組對齊。</span><span class="ln" data-n="54">    if (pc_ % 4 != 0) return trap(cause::kInstrAddrMisaligned, pc_);</span><span class="ln" data-n="55">    uint32_t insn = 0;</span><span class="ln" data-n="56">    if (bus_.read(pc_, 4, insn) != MemResult::Ok) return trap(cause::kInstrAccessFault, pc_);</span><span class="ln" data-n="57"></span><span class="ln" data-n="58">    // 2. 解碼，讀出來源暫存器。之後的運算都用 uint32_t：加減在無號數上定義好了（繞回），</span><span class="ln" data-n="59">    // 移位只要移位量在 0..31 也定義好了。</span><span class="ln" data-n="60">    const Decoded d = decode(insn);</span><span class="ln hl" data-n="61">    const uint32_t a = x_[d.rs1];</span><span class="ln hl" data-n="62">    const uint32_t b = x_[d.rs2];</span><span class="ln" data-n="63">    const uint32_t imm = static_cast&lt;uint32_t&gt;(d.imm);</span><span class="ln" data-n="64">    uint32_t next = pc_ + 4;</span></code></pre></figure>
+<p>兩個來源暫存器在 switch 之前就讀好放進 <code>a</code>、<code>b</code>。這不只是少打字：之後寫回 rd 時，即使 rd 和 rs1 是同一個暫存器，<code>a</code> 仍是舊值（<a href="#sec-jump">3.4</a> 會用到）。</p>
+
+<div class="box" id="what-switch">
+  <h4>從經典 C++ 接過來：<code>enum class</code> 的 switch 不寫 <code>default</code></h4>
+  <p>外層的 <code>switch (d.op)</code> 把 48 種 <code>Op</code> 全部列出來，故意不寫 <code>default</code>。<code>-Wall</code> 裡的 <code>-Wswitch</code> 會檢查「enum 的每個值都有 case」：Step 8 加入 <code>Op::MUL</code> 時，如果忘了在這裡處理，編譯直接失敗（我們開了 <code>-Werror</code>）。寫了 <code>default</code>，新的指令就會默默掉進 default，變成一個執行期才發現的 bug。</p>
+</div>
+
+<h3 id="sec-x0">3.1　x0：寫入在一個地方丟掉</h3>
+<figure class="fig" id="fig-4-9">
+<svg viewBox="0 0 1040 230" role="img" aria-label="所有會寫暫存器的指令都經過 write_rd；write_rd 檢查 rd 是不是 0，是 0 就丟掉，不是才寫進 x_ 陣列">
+  <defs><marker id="a49" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <g>
+    <rect class="s-box model" x="20" y="20" width="200" height="30" rx="4"/><text class="s-mono" x="34" y="40">ALU：add、slli…</text>
+    <rect class="s-box model" x="20" y="60" width="200" height="30" rx="4"/><text class="s-mono" x="34" y="80">LUI、AUIPC</text>
+    <rect class="s-box model" x="20" y="100" width="200" height="30" rx="4"/><text class="s-mono" x="34" y="120">載入：lw、lb…</text>
+    <rect class="s-box model" x="20" y="140" width="200" height="30" rx="4"/><text class="s-mono" x="34" y="160">JAL、JALR 的連結</text>
+    <rect class="s-box model" x="20" y="180" width="200" height="30" rx="4"/><text class="s-mono" x="34" y="200">set_reg()（測試）</text>
+  </g>
+  <line class="s-arrow" x1="220" y1="35" x2="368" y2="108" marker-end="url(#a49)"/>
+  <line class="s-arrow" x1="220" y1="75" x2="368" y2="112" marker-end="url(#a49)"/>
+  <line class="s-arrow" x1="220" y1="115" x2="368" y2="115" marker-end="url(#a49)"/>
+  <line class="s-arrow" x1="220" y1="155" x2="368" y2="118" marker-end="url(#a49)"/>
+  <line class="s-arrow" x1="220" y1="195" x2="368" y2="122" marker-end="url(#a49)"/>
+  <rect class="s-box model" x="370" y="80" width="230" height="70" rx="6"/>
+  <text class="s-lbl" x="386" y="108">write_rd(rd, value)</text>
+  <text class="s-mono" x="386" y="132">if (rd != 0)</text>
+  <line class="s-arrow" x1="600" y1="100" x2="718" y2="70" marker-end="url(#a49)"/>
+  <text class="s-ok" x="620" y="74">rd ≠ 0</text>
+  <rect class="s-box model" x="720" y="40" width="300" height="56" rx="6"/>
+  <text class="s-mono" x="736" y="64">x_[rd] = value</text><text class="s-sm" x="736" y="84">暫存器檔只有這裡會被指令寫</text>
+  <line class="s-arrow" x1="600" y1="132" x2="718" y2="160" marker-end="url(#a49)"/>
+  <text class="s-bad" x="620" y="168">rd = 0</text>
+  <rect class="s-box" x="720" y="134" width="300" height="56" rx="6" stroke-dasharray="5 4"/>
+  <text class="s-mono" x="736" y="158">丟掉</text><text class="s-sm" x="736" y="178">x_[0] 從建構起就是 0，永遠不變</text>
+</svg>
+<figcaption>圖 4.9　x0 的規則（讀永遠得到 0、寫被忽略）只寫在一個地方。另一種做法是「每條指令寫完再把 x0 清回 0」，結果一樣，但每加一條指令就多一個忘記的機會。</figcaption>
+</figure>
+<figure class="code" data-src="src/hart.cpp" data-start="48" data-end="50" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:48–50</span> — 全模擬器唯一丟掉 x0 寫入的地方<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="48">void Hart::write_rd(uint8_t rd, uint32_t value) {</span><span class="ln" data-n="49">    if (rd != 0) x_[rd] = value;  // x0 永遠是 0：寫進來的值在這裡丟掉</span><span class="ln" data-n="50">}</span></code></pre></figure>
+<p>為什麼要有一個永遠是 0 的暫存器？很多常用的動作都能用它湊出來，不用另外定義指令：<code>mv a, b</code> 是 <code>addi a, b, 0</code>，<code>j label</code> 是 <code>jal x0, label</code>（連結寫到 x0 等於不要），<code>nop</code> 是 <code>addi x0, x0, 0</code>。</p>
+
+<h3 id="sec-signed">3.2　有號與無號：同樣 32 個位元，兩種讀法</h3>
+<figure class="fig" id="fig-4-10">
+<svg viewBox="0 0 1040 330" role="img" aria-label="上半部：0xFFFFFFFF 當有號數是 -1，當無號數是 4294967295，所以 SLT 和 SLTU 跟 1 比會得到相反的答案。下半部：0x80000000 右移 4 位，SRL 在左邊補 0 得到 0x08000000，SRA 補符號位得到 0xF8000000">
+  <rect class="s-box model" x="20" y="24" width="300" height="40" rx="4"/>
+  <text xml:space="preserve" class="s-mono" x="40" y="49">1111 1111 … 1111  (0xFFFFFFFF)</text>
+  <text xml:space="preserve" class="s-mono" x="360" y="38">當 int32_t  → -1</text>
+  <text class="s-mono" x="360" y="62">當 uint32_t → 4294967295</text>
+  <text xml:space="preserve" class="s-mono" x="640" y="38">slt  rd, x, 1 → 1（-1 &lt; 1）</text>
+  <text class="s-mono" x="640" y="62">sltu rd, x, 1 → 0（很大 ≥ 1）</text>
+  <text class="s-sm" x="20" y="96">暫存器本身沒有型別；是指令決定怎麼解讀。BLT／BGE／SLT／SLTI 有號，BLTU／BGEU／SLTU／SLTIU 無號。</text>
+  <text class="s-lbl" x="20" y="146">0x80000000 右移 4 位</text>
+  <g>
+    <text class="s-mono" x="20" y="180">原本</text>
+    <rect class="s-box model" x="130" y="162" width="26" height="26" rx="2"/><text class="s-mono" x="139" y="180">1</text>
+    <rect class="s-box" x="156" y="162" width="26" height="26" rx="2"/><text class="s-mono" x="165" y="180">0</text>
+    <rect class="s-box" x="182" y="162" width="26" height="26" rx="2"/><text class="s-mono" x="191" y="180">0</text>
+    <rect class="s-box" x="208" y="162" width="26" height="26" rx="2"/><text class="s-mono" x="217" y="180">0</text>
+    <rect class="s-box" x="234" y="162" width="26" height="26" rx="2"/><text class="s-mono" x="243" y="180">0</text>
+    <text class="s-mono" x="270" y="180">0000 … 0000</text>
+    <text class="s-mono" x="20" y="226">SRL</text>
+    <rect class="s-box" x="130" y="208" width="26" height="26" rx="2" style="stroke:var(--key);fill:var(--key);fill-opacity:.22"/><text class="s-mono" x="139" y="226">0</text>
+    <rect class="s-box" x="156" y="208" width="26" height="26" rx="2" style="stroke:var(--key);fill:var(--key);fill-opacity:.22"/><text class="s-mono" x="165" y="226">0</text>
+    <rect class="s-box" x="182" y="208" width="26" height="26" rx="2" style="stroke:var(--key);fill:var(--key);fill-opacity:.22"/><text class="s-mono" x="191" y="226">0</text>
+    <rect class="s-box" x="208" y="208" width="26" height="26" rx="2" style="stroke:var(--key);fill:var(--key);fill-opacity:.22"/><text class="s-mono" x="217" y="226">0</text>
+    <rect class="s-box model" x="234" y="208" width="26" height="26" rx="2"/><text class="s-mono" x="243" y="226">1</text>
+    <text class="s-mono" x="270" y="226">0000 … 0000 = 0x08000000</text>
+    <text class="s-mono" x="20" y="272">SRA</text>
+    <rect class="s-box model" x="130" y="254" width="26" height="26" rx="2" style="stroke:var(--key);fill:var(--key);fill-opacity:.22"/><text class="s-mono" x="139" y="272">1</text>
+    <rect class="s-box model" x="156" y="254" width="26" height="26" rx="2" style="stroke:var(--key);fill:var(--key);fill-opacity:.22"/><text class="s-mono" x="165" y="272">1</text>
+    <rect class="s-box model" x="182" y="254" width="26" height="26" rx="2" style="stroke:var(--key);fill:var(--key);fill-opacity:.22"/><text class="s-mono" x="191" y="272">1</text>
+    <rect class="s-box model" x="208" y="254" width="26" height="26" rx="2" style="stroke:var(--key);fill:var(--key);fill-opacity:.22"/><text class="s-mono" x="217" y="272">1</text>
+    <rect class="s-box model" x="234" y="254" width="26" height="26" rx="2"/><text class="s-mono" x="243" y="272">1</text>
+    <text class="s-mono" x="270" y="272">0000 … 0000 = 0xF8000000</text>
+  </g>
+  <text class="s-sm" x="640" y="226">邏輯右移（logical）：左邊補 0</text>
+  <text class="s-sm" x="640" y="272">算術右移（arithmetic）：左邊補符號位</text>
+  <text class="s-sm" x="640" y="294">= 有號數除以 16、往負無限大取整</text>
+  <text class="s-sm" x="20" y="316">有底色的格子是右移時從左邊補進來的位元。</text>
+</svg>
+<figcaption>圖 4.10　SLT／SLTU 和 SRL／SRA：位元一樣，解讀不同。測試裡每一對都挑了「有號、無號答案不一樣」的值。</figcaption>
+</figure>
+<p>C++ 這邊的寫法：暫存器一律存 <code>uint32_t</code>，要有號解讀時才轉成 <code>int32_t</code>：</p>
+<figure class="code" data-src="src/hart.cpp" data-start="150" data-end="159" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:150–159</span> — R 型 ALU：無號數上算，有號比較與算術右移才轉 int32_t<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="150">        case Op::ADD: write_rd(d.rd, a + b); break;</span><span class="ln" data-n="151">        case Op::SUB: write_rd(d.rd, a - b); break;</span><span class="ln" data-n="152">        case Op::SLL: write_rd(d.rd, a &lt;&lt; (b &amp; 31)); break;  // 移位量只看低 5 位元</span><span class="ln hl" data-n="153">        case Op::SLT: write_rd(d.rd, as_signed(a) &lt; as_signed(b) ? 1 : 0); break;</span><span class="ln" data-n="154">        case Op::SLTU: write_rd(d.rd, a &lt; b ? 1 : 0); break;</span><span class="ln" data-n="155">        case Op::XOR: write_rd(d.rd, a ^ b); break;</span><span class="ln" data-n="156">        case Op::SRL: write_rd(d.rd, a &gt;&gt; (b &amp; 31)); break;</span><span class="ln hl" data-n="157">        case Op::SRA: write_rd(d.rd, static_cast&lt;uint32_t&gt;(as_signed(a) &gt;&gt; (b &amp; 31))); break;</span><span class="ln" data-n="158">        case Op::OR: write_rd(d.rd, a | b); break;</span><span class="ln" data-n="159">        case Op::AND: write_rd(d.rd, a &amp; b); break;</span></code></pre></figure>
+
+<div class="box" id="what-cpp20-int">
+  <h4>從經典 C++ 接過來：C++20 把哪些「看編譯器」的事定下來了</h4>
+  <table>
+    <tr><th style="width:16rem">寫法</th><th style="width:15rem">C++17 以前</th><th>C++20</th></tr>
+    <tr><td><code>static_cast&lt;int32_t&gt;(0xFFFFFFFFu)</code></td><td>實作定義（各家編譯器自己決定）</td><td>定義好：取模 2<sup>32</sup>，得到 -1</td></tr>
+    <tr><td><code>int32_t(-16) &gt;&gt; 2</code></td><td>實作定義</td><td>定義好：算術右移，得到 -4</td></tr>
+    <tr><td><code>0x7FFFFFFF + 1</code>（int）</td><td colspan="2">未定義行為：有號溢位到今天都還是 UB，所以加減一律在 <code>uint32_t</code> 上做</td></tr>
+    <tr><td><code>x &lt;&lt; 33</code>（<code>x</code> 是 uint32_t）</td><td colspan="2">未定義行為：移位量 ≥ 型別寬度。RISC-V 規定只看低 5 位元，所以模擬器自己 <code>&amp; 31</code></td></tr>
+  </table>
+  <p>這也是為什麼 Step 2 一開始就把建置標準定在 C++20。</p>
+</div>
+
+<p>最後一列值得實際看一次。少寫 <code>&amp; 31</code> 時，在 x86 上測試可能照樣通過：</p>
+<figure class="fig" id="fig-4-11">
+<svg viewBox="0 0 1040 200" role="img" aria-label="rs2 等於 33，二進位最低 5 位元是 00001，所以 SLL 只移 1 位。C++ 寫 x 左移 33 是未定義行為；x86 的移位指令剛好也只看低 5 位元，所以不開 sanitizer 時結果碰巧一樣">
+  <text class="s-mono" x="20" y="36">rs2 = 33 = 0b1</text>
+  <rect class="s-box" x="126" y="20" width="50" height="24" rx="3" style="stroke:var(--key);fill:none"/>
+  <text class="s-mono" x="132" y="36">00001</text>
+  <text class="s-sm" x="190" y="36">← 規格：只看低 5 位元（框起來的部分）= 1，所以移 1 位</text>
+  <rect class="s-box model" x="20" y="64" width="480" height="110" rx="6"/>
+  <text class="s-lbl" x="36" y="90">模擬器寫 a &lt;&lt; (b &amp; 31)</text>
+  <text class="s-ok" x="36" y="116">C++ 有定義，每台電腦都得到 1 &lt;&lt; 1 = 2</text>
+  <text class="s-sm" x="36" y="140">bit-exact：答案由規格決定</text>
+  <rect class="s-box" x="540" y="64" width="480" height="110" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-lbl" x="556" y="90">少寫 &amp; 31：a &lt;&lt; b</text>
+  <text class="s-bad" x="556" y="116">C++ 未定義行為</text>
+  <text class="s-sm" x="556" y="140">x86 的 shl 自己只看低 5 位元，碰巧也是 2：測試綠燈</text>
+  <text class="s-sm" x="556" y="162">換到別的 CPU、別的最佳化等級，答案可能不同</text>
+</svg>
+<figcaption>圖 4.11　「在我的電腦上是對的」最危險的一種：答案正確，理由錯誤。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>g++ -std=c++20 -o /tmp/step04/shift docs/examples/step04/shift_demo.cpp &amp;&amp;
+/tmp/step04/shift 33 &amp;&amp;
+g++ -std=c++20 -fsanitize=undefined -fno-sanitize-recover=all \
+    -o /tmp/step04/shift_ub docs/examples/step04/shift_demo.cpp &amp;&amp;
+/tmp/step04/shift_ub 33</code></pre></div>
+<div class="out" data-run="step04/shift.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">1 &lt;&lt; (33 &amp; 31) = 2</span><span class="ol">1 &lt;&lt; 33        = 2<span class="mark">①</span></span><span class="ol">docs/examples/step04/shift_demo.cpp:14:47: runtime error: shift exponent 33 is too large for 32-bit type &#x27;unsigned int&#x27;<span class="mark">②</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">沒開 sanitizer：未定義的那一行碰巧印出 2。</li>
+  <li data-m="②">開了 UBSan：同一行當場中止。Step 2 讓 Debug 建置與單元測試一律開 sanitizer，就是為了這種「碰巧對」：<code>test_hart</code> 的 <code>ShiftRegister</code> 用了移位量 33 和 36，少寫 <code>&amp; 31</code> 在 sanitizer 下會直接失敗。</li>
+</ol>
+
+<h3 id="sec-load">3.3　載入與儲存：匯流排搬位元組，Hart 決定意思</h3>
+<figure class="fig" id="fig-4-12">
+<svg viewBox="0 0 1040 290" role="img" aria-label="記憶體裡的位元組 0x80 經匯流排送到 Hart 時是零延伸的 0x00000080。LBU 直接用；LB 把 bit 7 複製到 bit 31 到 8，得到 0xFFFFFF80。匯流排不知道是哪一條指令，只管幾個位元組">
+  <defs><marker id="a412" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box model" x="20" y="60" width="140" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="84">記憶體</text><text class="s-mono" x="36" y="106">… 80 …</text>
+  <line class="s-arrow" x1="160" y1="88" x2="248" y2="88" marker-end="url(#a412)"/>
+  <rect class="s-box model" x="250" y="50" width="250" height="76" rx="6"/>
+  <text class="s-lbl" x="266" y="74">Bus::read(addr, 1, v)</text>
+  <text class="s-mono" x="266" y="98">v = 0x00000080</text>
+  <text class="s-sm" x="266" y="118">只知道「1 個位元組」，一律零延伸</text>
+  <line class="s-arrow" x1="500" y1="76" x2="598" y2="44" marker-end="url(#a412)"/>
+  <line class="s-arrow" x1="500" y1="100" x2="598" y2="140" marker-end="url(#a412)"/>
+  <rect class="s-box model" x="600" y="20" width="420" height="50" rx="6"/>
+  <text class="s-mono" x="616" y="42">LBU：照用</text>
+  <text class="s-mono" x="616" y="62">rd = 0x00000080 = 128</text>
+  <rect class="s-box model" x="600" y="110" width="420" height="70" rx="6"/>
+  <text class="s-mono" x="616" y="132">LB：bit 7 是 1 → 往左複製到 bit 31</text>
+  <text class="s-mono" x="616" y="152">rd = 0xFFFFFF80 = -128</text>
+  <text class="s-sm" x="616" y="172">sext8(v)：先轉 int8_t，再放大成 int32_t</text>
+  <text class="s-key" x="20" y="226">分工：匯流排與裝置只搬位元組（幾個、在哪）；要不要補符號位，是指令的語意，所以在 Hart。</text>
+  <text class="s-sm" x="20" y="252">好處：之後加的 NPU、console 都不用知道 LB 和 LBU 的差別。測試用的假匯流排也故意「笨」：只拼位元組，</text>
+  <text class="s-sm" x="20" y="274">所以 LB 讀到負數時，符號延伸一定是 Hart 做的。</text>
+</svg>
+<figcaption>圖 4.12　LB 和 LBU 讀同一個位元組，得到不同的 32 位元值。LH／LHU 一樣，只是延伸的是 bit 15。</figcaption>
+</figure>
+<figure class="code" data-src="src/hart.cpp" data-start="111" data-end="127" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:111–127</span> — 載入：算位址 → 查對齊 → 匯流排 → 符號延伸 → 寫回<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="111">        case Op::LB:</span><span class="ln" data-n="112">        case Op::LH:</span><span class="ln" data-n="113">        case Op::LW:</span><span class="ln" data-n="114">        case Op::LBU:</span><span class="ln" data-n="115">        case Op::LHU: {</span><span class="ln" data-n="116">            const uint32_t addr = a + imm;</span><span class="ln" data-n="117">            const unsigned size = access_size(d.op);</span><span class="ln hl" data-n="118">            if (addr % size != 0) return trap(cause::kLoadAddrMisaligned, addr);</span><span class="ln" data-n="119">            uint32_t v = 0;</span><span class="ln" data-n="120">            if (bus_.read(addr, size, v) != MemResult::Ok)</span><span class="ln" data-n="121">                return trap(cause::kLoadAccessFault, addr);</span><span class="ln" data-n="122">            // 匯流排只給「零延伸」的位元組；要不要補符號位是指令的事，所以在 Hart 做。</span><span class="ln hl" data-n="123">            if (d.op == Op::LB) v = sext8(v);</span><span class="ln hl" data-n="124">            if (d.op == Op::LH) v = sext16(v);</span><span class="ln" data-n="125">            write_rd(d.rd, v);</span><span class="ln" data-n="126">            break;</span><span class="ln" data-n="127">        }</span></code></pre></figure>
+<p>對齊：<code>lw</code> 的位址要是 4 的倍數、<code>lh</code> 要是 2 的倍數。規格允許硬體自己處理未對齊的存取，也允許回報例外；我們選擇回報（cause 4／6），和參考模擬器 Spike 的預設一樣，Step 6 跑官方測試時才對得上。</p>
+<figure class="fig" id="fig-4-13">
+<svg viewBox="0 0 1040 200" role="img" aria-label="儲存只改到該寫的位元組：記憶體原本是 AA AA AA AA，sb 把 0x12345678 的最低位元組 78 寫到 0x1001，只有那一格變；sh 寫兩格；sw 寫四格">
+  <text class="s-mono" x="20" y="30">t1 = 0x12345678，記憶體 0x1000–0x1003 原本都是 AA</text>
+  <g>
+    <text class="s-mono" x="20" y="74">sb t1, 1(t0)</text>
+    <rect class="s-box" x="200" y="54" width="70" height="30" rx="3"/><text class="s-mono" x="224" y="74">AA</text>
+    <rect class="s-box model" x="270" y="54" width="70" height="30" rx="3" style="stroke:var(--key)"/><text class="s-mono" x="294" y="74">78</text>
+    <rect class="s-box" x="340" y="54" width="70" height="30" rx="3"/><text class="s-mono" x="364" y="74">AA</text>
+    <rect class="s-box" x="410" y="54" width="70" height="30" rx="3"/><text class="s-mono" x="434" y="74">AA</text>
+    <text class="s-mono" x="510" y="74">= 0xAAAA78AA（size 1）</text>
+    <text class="s-mono" x="20" y="118">sh t1, 2(t0)</text>
+    <rect class="s-box" x="200" y="98" width="70" height="30" rx="3"/><text class="s-mono" x="224" y="118">AA</text>
+    <rect class="s-box" x="270" y="98" width="70" height="30" rx="3"/><text class="s-mono" x="294" y="118">AA</text>
+    <rect class="s-box model" x="340" y="98" width="70" height="30" rx="3" style="stroke:var(--key)"/><text class="s-mono" x="364" y="118">78</text>
+    <rect class="s-box model" x="410" y="98" width="70" height="30" rx="3" style="stroke:var(--key)"/><text class="s-mono" x="434" y="118">56</text>
+    <text class="s-mono" x="510" y="118">= 0x5678AAAA（size 2）</text>
+    <text class="s-mono" x="20" y="162">sw t1, 0(t0)</text>
+    <rect class="s-box model" x="200" y="142" width="70" height="30" rx="3" style="stroke:var(--key)"/><text class="s-mono" x="224" y="162">78</text>
+    <rect class="s-box model" x="270" y="142" width="70" height="30" rx="3" style="stroke:var(--key)"/><text class="s-mono" x="294" y="162">56</text>
+    <rect class="s-box model" x="340" y="142" width="70" height="30" rx="3" style="stroke:var(--key)"/><text class="s-mono" x="364" y="162">34</text>
+    <rect class="s-box model" x="410" y="142" width="70" height="30" rx="3" style="stroke:var(--key)"/><text class="s-mono" x="434" y="162">12</text>
+    <text class="s-mono" x="510" y="162">= 0x12345678（size 4）</text>
+  </g>
+  <text class="s-sm" x="222" y="194">0x1000　　　0x1001　　　0x1002　　　0x1003</text>
+</svg>
+<figcaption>圖 4.13　儲存把暫存器的低 8／16／32 位元交給匯流排，裝置只寫那幾個位元組。常見的錯誤是「讀出整個字、改一格、寫回整個字」：對 RAM 結果一樣，對有副作用的周邊（讀一次就清掉的狀態暫存器）就錯了。</figcaption>
+</figure>
+
+<h3 id="sec-jump">3.4　跳躍與分支：目標先算好，再寫連結</h3>
+<figure class="fig" id="fig-4-14">
+<svg viewBox="0 0 1040 330" role="img" aria-label="JALR 的目標是 rs1 加立即數之後把最低位元清成 0。當 rd 和 rs1 是同一個暫存器時，如果先寫 rd 再算目標，會用到被覆蓋的值而跳錯；正確順序是先用舊值算目標、確認對齊，最後才寫 rd 和 PC">
+  <text class="s-lbl" x="20" y="30">JALR 的目標：(rs1 + imm) &amp; ~1</text>
+  <text xml:space="preserve" class="s-mono" x="20" y="58">rs1 + imm = 0x80000201  →  &amp; ~1  →  0x80000200</text>
+  <text class="s-sm" x="20" y="80">最低位元直接清掉，不算未對齊；但清完之後 bit 1 還是 1（例如 …202），就是未對齊 → 例外 0。</text>
+  <text class="s-lbl" x="20" y="126">jalr t0, 8(t0)　——　rd 和 rs1 都是 t0，t0 原本 = 0x80000400，這條指令在 0x80000000</text>
+  <rect class="s-box" x="20" y="144" width="490" height="150" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="36" y="170">錯誤順序</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="196">1. t0 = pc + 4       → t0 = 0x80000004</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="220">2. target = t0 + 8   → 0x8000000c</text>
+  <text class="s-bad" x="36" y="250">跳到 0x8000000c：用了剛被蓋掉的 t0</text>
+  <text class="s-sm" x="36" y="276">函式回傳 jalr x0, 0(ra) 不會踩到，所以容易漏</text>
+  <rect class="s-box model" x="530" y="144" width="490" height="150" rx="6"/>
+  <text class="s-ok" x="546" y="170">正確順序（src/hart.cpp）</text>
+  <text xml:space="preserve" class="s-mono" x="546" y="196">1. target = a + 8    → 0x80000408（a 是舊值）</text>
+  <text class="s-mono" x="546" y="220">2. 未對齊？→ 例外，t0 不動</text>
+  <text xml:space="preserve" class="s-mono" x="546" y="244">3. t0 = pc + 4       → 0x80000004</text>
+  <text class="s-mono" x="546" y="268">4. next = target</text>
+  <text class="s-sm" x="20" y="320">a 在 switch 之前就讀好了（圖 4.8 的 ③），所以「先算目標」不用額外的暫存變數也能保證用舊值。</text>
+</svg>
+<figcaption>圖 4.14　JALR 的兩個細節：清最低位元、rd 等於 rs1。JAL 和分支的目標是 PC 加立即數，同樣要先檢查對齊再寫連結。</figcaption>
+</figure>
+<figure class="code" data-src="src/hart.cpp" data-start="84" data-end="90" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:84–90</span> — JALR：先算目標、查對齊，最後才寫 rd<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="84">        case Op::JALR: {</span><span class="ln" data-n="85">            // 目標先算好（用的是 rs1 的舊值），再寫 rd：rd 和 rs1 可能是同一個暫存器。</span><span class="ln hl" data-n="86">            const uint32_t target = (a + imm) &amp; ~1u;  // 規格：最低位元清成 0</span><span class="ln" data-n="87">            if (!jump_to(target)) return trap(cause::kInstrAddrMisaligned, target);</span><span class="ln hl" data-n="88">            write_rd(d.rd, pc_ + 4);</span><span class="ln" data-n="89">            break;</span><span class="ln" data-n="90">        }</span></code></pre></figure>
+<p><code>jump_to</code> 是 step() 裡的一個小 lambda（第 3 章介紹過）：目標對齊就改 <code>next</code> 並回傳 true，否則回傳 false 讓呼叫端報例外。分支的目標檢查只在「真的要跳」時做：不跳的分支即使目標未對齊也沒事。</p>
+
+<h3 id="sec-trap">3.5　例外：這一步只回報，不處理</h3>
+<figure class="code" data-src="include/bitexact/hart.h" data-start="16" data-end="33" data-rev="WORKTREE"><figcaption><span class="src">include/bitexact/hart.h:16–33</span> — 例外編號（特權規格的 mcause 表）與 step() 的回傳值<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="16">namespace cause {</span><span class="ln" data-n="17">constexpr uint32_t kInstrAddrMisaligned = 0;</span><span class="ln" data-n="18">constexpr uint32_t kInstrAccessFault = 1;</span><span class="ln hl" data-n="19">constexpr uint32_t kIllegalInstr = 2;</span><span class="ln" data-n="20">constexpr uint32_t kBreakpoint = 3;</span><span class="ln" data-n="21">constexpr uint32_t kLoadAddrMisaligned = 4;</span><span class="ln" data-n="22">constexpr uint32_t kLoadAccessFault = 5;</span><span class="ln" data-n="23">constexpr uint32_t kStoreAddrMisaligned = 6;</span><span class="ln" data-n="24">constexpr uint32_t kStoreAccessFault = 7;</span><span class="ln" data-n="25">constexpr uint32_t kEcallFromM = 11;</span><span class="ln" data-n="26">}  // namespace cause</span><span class="ln" data-n="27"></span><span class="ln" data-n="28">// step() 的結果。發生例外時 trapped = true，暫存器與記憶體都沒有被這條指令改動，PC 也還停在它身上。</span><span class="ln" data-n="29">struct StepResult {</span><span class="ln" data-n="30">    bool trapped = false;</span><span class="ln" data-n="31">    uint32_t cause = 0;  // cause:: 裡的編號</span><span class="ln" data-n="32">    uint32_t tval = 0;  // 附帶的值：出錯的位址、非法的指令字…（之後寫進 mtval）</span><span class="ln" data-n="33">};</span></code></pre></figure>
+<table>
+  <tr><th style="width:12rem">情況</th><th style="width:6rem">cause</th><th>tval 放什麼</th></tr>
+  <tr><td>跳到未對齊的位址</td><td>0</td><td>那個目標位址（指令本身沒執行，rd 不寫）</td></tr>
+  <tr><td>取指令時匯流排出錯</td><td>1</td><td>PC</td></tr>
+  <tr><td>非法指令（含 CSR，Step 5 才有）</td><td>2</td><td>指令字本身</td></tr>
+  <tr><td><code>ebreak</code></td><td>3</td><td>PC</td></tr>
+  <tr><td>載入／儲存未對齊</td><td>4／6</td><td>算出來的位址</td></tr>
+  <tr><td>載入／儲存時匯流排出錯</td><td>5／7</td><td>算出來的位址</td></tr>
+  <tr><td><code>ecall</code></td><td>11</td><td>0</td></tr>
+</table>
+<p><code>StepResult</code> 帶著這三個值回到呼叫端，Hart 自己什麼都不做。Step 5 加上 CSR 之後，同一個地方會改成「把 PC 存進 <code>mepc</code>、cause 存進 <code>mcause</code>、tval 存進 <code>mtval</code>，跳到 <code>mtvec</code>」：例外偵測這一半這一章已經寫好、測好了。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">4　測試：假匯流排 + 照規格拼指令字</h2>
+<figure class="fig" id="fig-4-15">
+<svg viewBox="0 0 1040 330" role="img" aria-label="測試的組成：encode.h 照規格格式圖把欄位拼成指令字，放進 FakeBus 的記憶體；Hart 執行一步；斷言檢查 Hart 的暫存器、PC，以及 FakeBus 記下的每次存取。encode.h 不使用解碼器的程式碼，期望值照規格文字算">
+  <defs><marker id="a415" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box tool" x="20" y="30" width="250" height="110" rx="6"/>
+  <text class="s-lbl" x="36" y="56">test/encode.h</text>
+  <text class="s-mono" x="36" y="80">enc::lb(t2, t0, 1)</text>
+  <text class="s-sm" x="36" y="102">欄位 → 指令字（和解碼反方向）</text>
+  <text class="s-sm" x="36" y="122">照規格格式圖寫，不用 decode.cpp</text>
+  <line class="s-arrow" x1="270" y1="85" x2="358" y2="85" marker-end="url(#a415)"/>
+  <text class="s-mono" x="276" y="76">0x00128383</text>
+  <rect class="s-box tool" x="360" y="30" width="300" height="160" rx="6"/>
+  <text class="s-lbl" x="376" y="56">test/fake_bus.h：FakeBus</text>
+  <text xml:space="preserve" class="s-mono" x="376" y="82">mem    稀疏記憶體（map）</text>
+  <text xml:space="preserve" class="s-mono" x="376" y="104">log    每次存取的紀錄</text>
+  <text class="s-mono" x="376" y="126">faults 指定哪些位址出錯</text>
+  <text class="s-sm" x="376" y="152">只拼位元組，不做符號延伸</text>
+  <text class="s-sm" x="376" y="172">用位址分辨取指令（≥ 0x80000000）與資料</text>
+  <rect class="s-box model" x="760" y="60" width="260" height="100" rx="6"/>
+  <text class="s-lbl" x="776" y="86">Hart（被測物）</text>
+  <text class="s-mono" x="776" y="112">hart.step()</text>
+  <text class="s-sm" x="776" y="136">和正式執行同一份程式碼</text>
+  <line class="s-arrow" x1="758" y1="100" x2="662" y2="100" marker-end="url(#a415)"/>
+  <line class="s-arrow" x1="662" y1="130" x2="758" y2="130" marker-end="url(#a415)"/>
+  <text class="s-sm" x="680" y="92">read/write</text>
+  <rect class="s-box tool" x="360" y="230" width="660" height="80" rx="6"/>
+  <text class="s-lbl" x="376" y="256">斷言（期望值照規格文字算）</text>
+  <text class="s-mono" x="376" y="282">hart.reg(t2) == 0xFFFFFF80　hart.pc() == pc + 4</text>
+  <text class="s-mono" x="376" y="302">log 裡只有一次資料讀取，size == 1</text>
+  <line class="s-dash" x1="510" y1="190" x2="510" y2="228"/>
+  <line class="s-dash" x1="890" y1="160" x2="890" y2="228"/>
+  <text class="s-key" x="20" y="200">三方獨立：</text>
+  <text class="s-sm" x="20" y="224">指令字由 encode.h 拼、</text>
+  <text class="s-sm" x="20" y="246">期望值由規格算、</text>
+  <text class="s-sm" x="20" y="268">記憶體由 FakeBus 記帳。</text>
+  <text class="s-sm" x="20" y="290">任何一方寫錯，另外兩方會抓到。</text>
+</svg>
+<figcaption>圖 4.15　Hart 的單元測試。FakeBus 能做到 SystemBus 做不到的事：記下每一次存取（驗證 SB 只送出 1 個位元組）、讓指定位址出錯（驗證 access fault）。</figcaption>
+</figure>
+<figure class="code" data-src="test/fake_bus.h" data-start="23" data-end="30" data-rev="WORKTREE"><figcaption><span class="src">test/fake_bus.h:23–30</span> — 假匯流排的讀：記帳、檢查要不要出錯、照小端序拼位元組<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="23">    bitexact::MemResult read(uint32_t addr, unsigned size, uint32_t&amp; value) override {</span><span class="ln" data-n="24">        log.push_back({false, addr, size, 0});</span><span class="ln" data-n="25">        if (faults_any(addr, size)) return bitexact::MemResult::AccessFault;</span><span class="ln" data-n="26">        value = 0;</span><span class="ln hl" data-n="27">        for (unsigned k = 0; k &lt; size; ++k) value |= uint32_t{peek(addr + k)} &lt;&lt; (8 * k);</span><span class="ln" data-n="28">        log.back().value = value;</span><span class="ln" data-n="29">        return bitexact::MemResult::Ok;</span><span class="ln" data-n="30">    }</span></code></pre></figure>
+<p>一個典型的測試：記憶體放 <code>80 7F 01 80</code>，用八種載入指令讀，檢查結果和匯流排上的存取大小：</p>
+<figure class="code" data-src="test/test_hart.cpp" data-start="284" data-end="307" data-rev="WORKTREE"><figcaption><span class="src">test/test_hart.cpp:284–307</span> — 載入的符號延伸：同一個位元組，LB 和 LBU 得到不同的值<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="284">TEST_F(HartTest, LoadsSignAndZeroExtend) {</span><span class="ln" data-n="285">    bus.poke32(kData, 0x80017F80);  // 位元組（低到高）：80 7F 01 80</span><span class="ln" data-n="286">    hart.set_reg(t0, kData);</span><span class="ln" data-n="287">    struct {</span><span class="ln" data-n="288">        uint32_t insn;</span><span class="ln" data-n="289">        uint32_t want;</span><span class="ln" data-n="290">        unsigned size;</span><span class="ln" data-n="291">    } cases[] = {</span><span class="ln hl" data-n="292">        {enc::lb(t2, t0, 0), 0xFFFFFF80u, 1}, {enc::lbu(t2, t0, 0), 0x00000080u, 1},</span><span class="ln" data-n="293">        {enc::lb(t2, t0, 1), 0x0000007Fu, 1}, {enc::lbu(t2, t0, 3), 0x00000080u, 1},</span><span class="ln" data-n="294">        {enc::lh(t2, t0, 2), 0xFFFF8001u, 2}, {enc::lhu(t2, t0, 2), 0x00008001u, 2},</span><span class="ln" data-n="295">        {enc::lh(t2, t0, 0), 0x00007F80u, 2}, {enc::lw(t2, t0, 0), 0x80017F80u, 4},</span><span class="ln" data-n="296">    };</span><span class="ln" data-n="297">    for (const auto&amp; c : cases) {</span><span class="ln" data-n="298">        bus.log.clear();</span><span class="ln" data-n="299">        hart.set_reg(t2, 0x55555555);</span><span class="ln" data-n="300">        exec(c.insn);</span><span class="ln" data-n="301">        EXPECT_EQ(hart.reg(t2), c.want) &lt;&lt; std::hex &lt;&lt; c.insn;</span><span class="ln" data-n="302">        const auto d = bus.data_accesses(kCode);</span><span class="ln" data-n="303">        ASSERT_EQ(d.size(), 1u);</span><span class="ln" data-n="304">        EXPECT_FALSE(d[0].write);</span><span class="ln hl" data-n="305">        EXPECT_EQ(d[0].size, c.size);  // 位元組數交給匯流排，符號延伸 Hart 自己做</span><span class="ln" data-n="306">    }</span><span class="ln" data-n="307">}</span></code></pre></figure>
+<p><code>TEST_F</code> 是 GoogleTest 的「共用場景」寫法：每個測試開始前建立一個新的 <code>HartTest</code> 物件（裡面有一個 FakeBus 和接在它上面的 Hart），測試之間互不影響。</p>
+
+<h3 id="sec-test-map">4.1　測了什麼</h3>
+<figure class="fig" id="fig-4-16">
+<svg viewBox="0 0 1040 290" role="img" aria-label="測試對照表：每一類指令有哪些測試，以及挑的邊界值">
+  <g>
+  <rect class="s-box model" x="20" y="20" width="490" height="250" rx="6"/>
+  <text class="s-lbl" x="36" y="46">test_hart（29 項 + 驗收 1 項）</text>
+  <text class="s-sm" x="36" y="74">ALU（R／I 型）：0x7FFFFFFF+1、0x80000000−1、-1、±2048 立即數</text>
+  <text class="s-sm" x="36" y="96">移位：量 0、31、32、33、36、0xFFFFFFE0（高位被忽略）</text>
+  <text class="s-sm" x="36" y="118">有號／無號：SLT、SLTU、SLTI、SLTIU 各挑答案不同的值</text>
+  <text class="s-sm" x="36" y="140">分支：6 種 × 跳／不跳；往前、往後、最遠 ±4 KiB</text>
+  <text class="s-sm" x="36" y="162">跳躍：連結值、清最低位、rd = rs1、目標未對齊</text>
+  <text class="s-sm" x="36" y="184">載入／儲存：符號延伸、小端序、只寫該寫的位元組</text>
+  <text class="s-sm" x="36" y="206">x0：寫 x0 都無效；set_reg／reg 的編號超過 31 丟例外</text>
+  <text class="s-sm" x="36" y="228">例外：cause 0–7、11 各至少一次，tval 與「什麼都沒改」</text>
+  <text class="s-sm" x="36" y="250">驗收：組譯的 1 加到 10，a0 = 55、33 步</text>
+  <rect class="s-box model" x="530" y="20" width="490" height="150" rx="6"/>
+  <text class="s-lbl" x="546" y="46">test_bus（9 項）</text>
+  <text class="s-sm" x="546" y="74">Ram：小端序、部分寫入保留其他位元組、初始為 0、load 越界丟例外</text>
+  <text class="s-sm" x="546" y="96">位址解碼：送到對的裝置、傳的是位移</text>
+  <text class="s-sm" x="546" y="118">沒有裝置、跨出範圍 → AccessFault</text>
+  <text class="s-sm" x="546" y="140">位址空間最頂端；map 拒絕重疊、越界、大小 0</text>
+  <rect class="s-box" x="530" y="190" width="490" height="80" rx="6"/>
+  <text class="s-lbl" x="546" y="216">每個測試都看過它失敗</text>
+  <text class="s-sm" x="546" y="242">先寫測試、接上什麼都不做的空殼實作，確認會紅，</text>
+  <text class="s-sm" x="546" y="262">再寫實作讓它綠（第 2 章的流程）。</text>
+  </g>
+</svg>
+<figcaption>圖 4.16　這一步新增的 39 項測試。加上第 3 章的解碼測試與 smoke test，單元測試共 55 項。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null &amp;&amp;
+cmake --build build/dev --target bitexact_tests &gt; /dev/null &amp;&amp;
+./build/dev/test/bitexact_tests --gtest_filter=&#x27;Hart*:Ram*:SystemBus*&#x27; --gtest_brief=1</code></pre></div>
+<div class="out" data-run="step04/gtest_step4.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 39 tests from 4 test suites ran. (3 ms total)</span><span class="ol">[  PASSED  ] 39 tests.<span class="mark">①</span></span></code></pre></div>
+
+<h3 id="sec-accept">4.2　驗收：建置時自動組譯</h3>
+<figure class="fig" id="fig-4-17">
+<svg viewBox="0 0 1040 210" role="img" aria-label="驗收程式的流程：組語檔經 riscv64-unknown-elf-gcc 連結到 0x80000000 得到 ELF，objcopy 抽出純二進位，測試把它載進 Ram 的位移 0，也就是位址 0x80000000，Hart 執行到 done，檢查 x10 等於 55">
+  <defs><marker id="a417" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="40" width="150" height="60" rx="6"/><text class="s-mono" x="32" y="66">sum_1_to_10.S</text><text class="s-sm" x="32" y="88">手寫組語</text>
+  <rect class="s-box tool" x="230" y="40" width="190" height="60" rx="6"/><text class="s-mono" x="242" y="66">riscv64-…-gcc</text><text class="s-sm" x="242" y="88">-Ttext=0x80000000</text>
+  <rect class="s-box tool" x="480" y="40" width="150" height="60" rx="6"/><text class="s-mono" x="492" y="66">objcopy</text><text class="s-sm" x="492" y="88">-O binary</text>
+  <rect class="s-box model" x="690" y="40" width="150" height="60" rx="6"/><text class="s-mono" x="702" y="66">Ram.load(0, …)</text><text class="s-sm" x="702" y="88">= 0x80000000</text>
+  <rect class="s-box model" x="890" y="40" width="130" height="60" rx="6"/><text class="s-mono" x="902" y="66">step() × 33</text><text class="s-ok" x="902" y="88">x10 = 55</text>
+  <line class="s-arrow" x1="170" y1="70" x2="228" y2="70" marker-end="url(#a417)"/>
+  <line class="s-arrow" x1="420" y1="70" x2="478" y2="70" marker-end="url(#a417)"/>
+  <line class="s-arrow" x1="630" y1="70" x2="688" y2="70" marker-end="url(#a417)"/>
+  <line class="s-arrow" x1="840" y1="70" x2="888" y2="70" marker-end="url(#a417)"/>
+  <text class="s-mono" x="430" y="56">.elf</text><text class="s-mono" x="640" y="56">.bin</text>
+  <text class="s-sm" x="20" y="140">ELF 檔有標頭、區段表、符號；純二進位只剩「從 0x80000000 開始的位元組」，所以 Ram 從位移 0 放進去就對了。</text>
+  <text class="s-sm" x="20" y="164">為什麼不直接讀 ELF？那是 Step 6 的工作（ELF 載入器）。這一步只需要一段放在固定位址的程式。</text>
+  <text class="s-sm" x="20" y="188">gcc 與 objcopy 兩步由 CMake 在建置測試前自動執行；改了 .S 檔，ninja 會重新組譯。</text>
+</svg>
+<figcaption>圖 4.17　從組語到驗收。紫色的組語是 guest 程式，灰色是工具鏈，黃色是我們的模型。</figcaption>
+</figure>
+<figure class="code" data-src="test/CMakeLists.txt" data-start="21" data-end="36" data-rev="WORKTREE"><figcaption><span class="src">test/CMakeLists.txt:21–36</span> — add_custom_command：建置測試之前先組譯<span class="lang">cmake</span></figcaption><pre><code><span class="ln" data-n="21">foreach(name sum_1_to_10)</span><span class="ln" data-n="22">    set(src ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S)</span><span class="ln" data-n="23">    add_custom_command(</span><span class="ln" data-n="24">        OUTPUT ${ASM_OUT}/${name}.bin</span><span class="ln" data-n="25">        COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}</span><span class="ln" data-n="26">        COMMAND ${RV_GCC} -march=rv32i -mabi=ilp32 -nostdlib -Wl,-Ttext=0x80000000</span><span class="ln" data-n="27">                -o ${ASM_OUT}/${name}.elf ${src}</span><span class="ln hl" data-n="28">        COMMAND ${RV_OBJCOPY} -O binary ${ASM_OUT}/${name}.elf ${ASM_OUT}/${name}.bin</span><span class="ln" data-n="29">        DEPENDS ${src}</span><span class="ln" data-n="30">        COMMENT &quot;組譯 test/asm/${name}.S&quot;</span><span class="ln" data-n="31">        VERBATIM)</span><span class="ln" data-n="32">    list(APPEND ASM_BINS ${ASM_OUT}/${name}.bin)</span><span class="ln" data-n="33">endforeach()</span><span class="ln" data-n="34">add_custom_target(bitexact_asm DEPENDS ${ASM_BINS})</span><span class="ln hl" data-n="35">add_dependencies(bitexact_tests bitexact_asm)</span><span class="ln" data-n="36">target_compile_definitions(bitexact_tests PRIVATE BITEXACT_ASM_DIR=&quot;${ASM_OUT}&quot;)</span></code></pre></figure>
+<figure class="code" data-src="test/test_hart.cpp" data-start="420" data-end="446" data-rev="WORKTREE"><figcaption><span class="src">test/test_hart.cpp:420–446</span> — 驗收測試：載入、跑到 done、檢查 a0<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="420">TEST(HartProgram, SumOneToTen) {</span><span class="ln" data-n="421">    const auto image = read_file(std::string(BITEXACT_ASM_DIR) + &quot;/sum_1_to_10.bin&quot;);</span><span class="ln" data-n="422">    ASSERT_GE(image.size(), 8u);</span><span class="ln" data-n="423">    ASSERT_EQ(image.size() % 4, 0u);</span><span class="ln" data-n="424"></span><span class="ln" data-n="425">    bitexact::Ram ram(64 * 1024);</span><span class="ln" data-n="426">    ram.load(0, image);</span><span class="ln" data-n="427">    bitexact::SystemBus bus;</span><span class="ln" data-n="428">    bus.map(kCode, ram);</span><span class="ln" data-n="429">    Hart hart(bus);</span><span class="ln" data-n="430"></span><span class="ln" data-n="431">    // 最後一個字是 `j done`（jal x0, 0 = 0x0000006f）：PC 走到那裡就算跑完。</span><span class="ln" data-n="432">    const uint32_t done = kCode + static_cast&lt;uint32_t&gt;(image.size()) - 4;</span><span class="ln" data-n="433">    uint32_t last = 0;</span><span class="ln" data-n="434">    ASSERT_EQ(ram.read(done - kCode, 4, last), bitexact::MemResult::Ok);</span><span class="ln" data-n="435">    ASSERT_EQ(last, 0x0000006Fu);</span><span class="ln" data-n="436"></span><span class="ln" data-n="437">    int steps = 0;</span><span class="ln" data-n="438">    while (hart.pc() != done &amp;&amp; steps &lt; 1000) {</span><span class="ln" data-n="439">        const StepResult r = hart.step();</span><span class="ln" data-n="440">        ASSERT_FALSE(r.trapped) &lt;&lt; &quot;cause &quot; &lt;&lt; r.cause &lt;&lt; &quot; at pc 0x&quot; &lt;&lt; std::hex &lt;&lt; hart.pc();</span><span class="ln" data-n="441">        ++steps;</span><span class="ln" data-n="442">    }</span><span class="ln" data-n="443">    EXPECT_EQ(hart.pc(), done);</span><span class="ln hl" data-n="444">    EXPECT_EQ(hart.reg(10), 55u);  // a0</span><span class="ln" data-n="445">    EXPECT_EQ(steps, 3 + 3 * 10);  // 3 條初始化 + 迴圈 10 圈 × 3 條</span><span class="ln" data-n="446">}</span></code></pre></figure>
+<p>因為建置需要 <code>riscv64-unknown-elf-objcopy</code>，環境檢查（第 1 章）與回歸腳本（第 2 章）各多檢查一項；找不到時 CMake 直接停下並指向 <code>scripts/check_host_env.sh</code>。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-verify">5　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過（這一章起多檢查 objcopy）</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄；暫存檔放 <code>/tmp/step04/</code></td></tr>
+</table>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/_src/runs/step04/record.sh</code></pre></div>
+<p>這一章的輸出不依賴機器：同一個 commit 跑出來應該逐字相同（gtest 的毫秒數除外）。<code>shift_demo</code> 不開 sanitizer 那一行是未定義行為，在非 x86 的機器上可能印出別的數字，這正是那一節要說的事。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">6　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd><code>jalr t0, 8(t0)</code> 跳到奇怪的地方</dd>
+  <dt>後果</dt><dd>先寫了 rd，目標用到被蓋掉的 rs1</dd>
+  <dt>正解</dt><dd>來源暫存器在執行前讀好；目標算完、檢查完對齊，最後才寫 rd（圖 4.14）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>少寫 <code>&amp; 31</code>，測試在 x86 上照樣綠燈</dd>
+  <dt>後果</dt><dd>C++ 未定義行為，碰巧和規格同答案</dd>
+  <dt>正解</dt><dd>移位量照規格遮成 0..31；單元測試一律在 UBSan 下跑，移位量挑 33、36 這種會踩到的值</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>lb</code> 讀到 0x80 得到 128</dd>
+  <dt>後果</dt><dd>少了符號延伸，負數變正數</dd>
+  <dt>正解</dt><dd>匯流排一律零延伸，LB／LH 在 Hart 裡 <code>sext8</code>／<code>sext16</code>；測試資料放最高位元是 1 的位元組</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>SLTIU 寫成有號比較，測試還是全過</dd>
+  <dt>後果</dt><dd>測試值在有號、無號下答案一樣，分不出來</dd>
+  <dt>正解</dt><dd>每一對有號／無號指令都要有「兩種解讀答案不同」的測試值，例如 <code>sltiu x, 0xFFFFFFFF, 1</code> 應為 0（本章實際踩到：第一版測試漏了這種值）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>分支測「最遠往前 +4094」卻收到例外 0</dd>
+  <dt>後果</dt><dd>B 型立即數編得出 +4094，但目標要 4 位元組對齊</dd>
+  <dt>正解</dt><dd>沒有 C 擴充時，最遠能跳的對齊位置是 +4092；+4094 本來就該是未對齊例外（本章實際踩到：測試寫錯，實作是對的）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>位址空間最頂端的裝置完全讀不到</dd>
+  <dt>後果</dt><dd><code>base + size</code> 用 32 位元算繞回 0</dd>
+  <dt>正解</dt><dd>區間終點用 <code>uint64_t</code>（圖 4.5）</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：指令集模擬器（ISS）和週期準確（cycle-accurate）模型差在哪？各用在哪裡？</p>
+  <p>結論：<strong>ISS 保證每條指令做完後的架構狀態正確，不模擬時間</strong>。理由：ISS 一次 step 做完一條指令，沒有管線、快取、匯流排延遲，所以快（每秒數千萬條），適合跑軟體、當驗證的參考答案（golden model）；週期準確模型要模擬每一級管線、每一個等待週期，慢很多，用來估效能、對照 RTL 的時序。邊界：ISS 對「這段程式要跑幾個週期」答不出來，週期準確模型也不保證比 ISS 更「對」，兩者回答的是不同的問題。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：為什麼 Hart 經由抽象的 Bus 存取記憶體，而不是直接拿一個陣列？</p>
+  <p>結論：<strong>為了可替換：測試時接假匯流排，加周邊時不改核心</strong>。理由：Hart 只依賴介面（依賴反轉），單元測試能接一個記錄每次存取、能注入錯誤的 FakeBus；之後的 tohost、console、NPU 都是新的 Device，在位址表加一行就接上。代價：每次存取多一次虛擬函式呼叫，對 ISS 來說可以接受；真的要快時，可以在 Bus 後面為 RAM 開捷徑（很多模擬器叫 fast path 或 DMI），但介面不變。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">7　小結與下一步</h2>
+<ul>
+  <li>Hart 只認識 <code>Bus</code> 介面；<code>SystemBus</code> 把位址換成「裝置 + 位移」；<code>Ram</code> 一個位元組一個位元組地照小端序讀寫。</li>
+  <li><code>step()</code>：查對齊 → 取指令 → 解碼 → 執行 → 更新 PC；任何一步出事就提早回傳例外，什麼都不改。</li>
+  <li>x0 在 <code>write_rd</code> 一處丟掉；運算在 <code>uint32_t</code> 上做，有號比較與算術右移才轉 <code>int32_t</code>；移位量照規格 <code>&amp; 31</code>。</li>
+  <li><strong class="ok">RV32I 每一類指令都有單元測試、都紅過；手寫組語在模擬器上算出 1 + 2 + … + 10 = 55</strong>。</li>
+</ul>
+<p><strong>目前的限制</strong>：例外只回報，沒有人處理；程式也沒辦法告訴模擬器「我跑完了」，只能靠測試盯著 PC。Step 5 加上 CSR（<code>mstatus</code>、<code>mtvec</code>、<code>mepc</code>、<code>mcause</code>…）、trap 的進入與 <code>mret</code>，以及 tohost 裝置：程式寫一個值就能結束模擬，和 Spike 一樣。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. <code>t0 = 0xFFFFFFF0</code>，<code>t1 = 0x10</code>。<code>blt t0, t1, L</code> 和 <code>bltu t0, t1, L</code> 各跳不跳？</summary>
+<p><code>blt</code> 有號：-16 &lt; 16，跳。<code>bltu</code> 無號：4294967280 &lt; 16 不成立，不跳。</p></details>
+<details><summary>2. 記憶體 0x1000 起是 <code>FE FF 00 00</code>（位址由低到高）。<code>lh</code> 和 <code>lhu</code> 讀 0x1000 各得到多少？</summary>
+<p>小端序拼成 0xFFFE。<code>lh</code> 符號延伸成 0xFFFFFFFE（-2）；<code>lhu</code> 是 0x0000FFFE（65534）。</p></details>
+<details><summary>3. <code>lw a0, 2(a1)</code>，<code>a1 = 0x80000000</code>，會發生什麼？a0 會變嗎？</summary>
+<p>位址 0x80000002 不是 4 的倍數：載入位址未對齊例外，cause 4、tval 0x80000002。例外的指令什麼都不改，a0 不變、PC 停在這條指令上。</p></details>
+<details><summary>4. 為什麼 Device 的 read 收「位移」而不是完整位址？</summary>
+<p>裝置不需要知道自己被放在哪裡：同一個類別可以放在任何位址、放好幾份。位址解碼只有匯流排做，改位址表時裝置的程式碼不用動。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step03.html">← Step 3：指令解碼器</a><span class="off">Step 5：CSR、trap 與 tohost（尚未寫成）→</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

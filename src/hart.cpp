@@ -1,0 +1,181 @@
+#include "bitexact/hart.h"
+
+#include <stdexcept>
+
+namespace bitexact {
+
+namespace {
+
+StepResult trap(uint32_t c, uint32_t tval) {
+    return {true, c, tval};
+}
+
+// 把 8／16 位元的值做符號延伸。先轉成同寬的有號型別，再放大到 int32_t，最後轉回 uint32_t：
+// 每一步都是 C++20 定義好的轉換，不碰未定義行為。
+uint32_t sext8(uint32_t v) {
+    return static_cast<uint32_t>(int32_t{static_cast<int8_t>(v)});
+}
+uint32_t sext16(uint32_t v) {
+    return static_cast<uint32_t>(int32_t{static_cast<int16_t>(v)});
+}
+
+int32_t as_signed(uint32_t v) {
+    return static_cast<int32_t>(v);
+}
+
+// 載入／儲存一次搬幾個位元組：B（byte）1、H（halfword）2、W（word）4。
+unsigned access_size(Op op) {
+    switch (op) {
+        case Op::LW:
+        case Op::SW: return 4;
+        case Op::LH:
+        case Op::LHU:
+        case Op::SH: return 2;
+        default: return 1;
+    }
+}
+
+}  // namespace
+
+Hart::Hart(Bus& bus, uint32_t reset_pc) : bus_(bus), pc_(reset_pc) {}
+
+void Hart::set_reg(unsigned i, uint32_t value) {
+    // 先檢查再轉成 uint8_t：不然 261 會被截成 5，寫到 x5。
+    if (i >= x_.size()) throw std::out_of_range("Hart::set_reg: 暫存器編號超過 31");
+    write_rd(static_cast<uint8_t>(i), value);
+}
+
+void Hart::write_rd(uint8_t rd, uint32_t value) {
+    if (rd != 0) x_[rd] = value;  // x0 永遠是 0：寫進來的值在這裡丟掉
+}
+
+StepResult Hart::step() {
+    // 1. 取指令。沒有 C 擴充，指令一定 4 位元組對齊。
+    if (pc_ % 4 != 0) return trap(cause::kInstrAddrMisaligned, pc_);
+    uint32_t insn = 0;
+    if (bus_.read(pc_, 4, insn) != MemResult::Ok) return trap(cause::kInstrAccessFault, pc_);
+
+    // 2. 解碼，讀出來源暫存器。之後的運算都用 uint32_t：加減在無號數上定義好了（繞回），
+    // 移位只要移位量在 0..31 也定義好了。
+    const Decoded d = decode(insn);
+    const uint32_t a = x_[d.rs1];
+    const uint32_t b = x_[d.rs2];
+    const uint32_t imm = static_cast<uint32_t>(d.imm);
+    uint32_t next = pc_ + 4;
+
+    // 跳躍／分支：目標未對齊就報例外，而且 rd 和 PC 都不能動。
+    auto jump_to = [&](uint32_t target) -> bool {
+        if (target % 4 != 0) return false;
+        next = target;
+        return true;
+    };
+
+    // 3. 執行。每一種 Op 都列出來、沒有 default：之後新增 Op 而忘了這裡，編譯器會警告（-Wswitch）。
+    switch (d.op) {
+        case Op::LUI: write_rd(d.rd, imm); break;
+        case Op::AUIPC: write_rd(d.rd, pc_ + imm); break;
+
+        case Op::JAL: {
+            const uint32_t target = pc_ + imm;
+            if (!jump_to(target)) return trap(cause::kInstrAddrMisaligned, target);
+            write_rd(d.rd, pc_ + 4);
+            break;
+        }
+        case Op::JALR: {
+            // 目標先算好（用的是 rs1 的舊值），再寫 rd：rd 和 rs1 可能是同一個暫存器。
+            const uint32_t target = (a + imm) & ~1u;  // 規格：最低位元清成 0
+            if (!jump_to(target)) return trap(cause::kInstrAddrMisaligned, target);
+            write_rd(d.rd, pc_ + 4);
+            break;
+        }
+
+        case Op::BEQ:
+        case Op::BNE:
+        case Op::BLT:
+        case Op::BGE:
+        case Op::BLTU:
+        case Op::BGEU: {
+            bool taken = false;
+            switch (d.op) {
+                case Op::BEQ: taken = a == b; break;
+                case Op::BNE: taken = a != b; break;
+                case Op::BLT: taken = as_signed(a) < as_signed(b); break;
+                case Op::BGE: taken = as_signed(a) >= as_signed(b); break;
+                case Op::BLTU: taken = a < b; break;
+                default: taken = a >= b; break;  // BGEU
+            }
+            if (taken && !jump_to(pc_ + imm)) return trap(cause::kInstrAddrMisaligned, pc_ + imm);
+            break;
+        }
+
+        case Op::LB:
+        case Op::LH:
+        case Op::LW:
+        case Op::LBU:
+        case Op::LHU: {
+            const uint32_t addr = a + imm;
+            const unsigned size = access_size(d.op);
+            if (addr % size != 0) return trap(cause::kLoadAddrMisaligned, addr);
+            uint32_t v = 0;
+            if (bus_.read(addr, size, v) != MemResult::Ok)
+                return trap(cause::kLoadAccessFault, addr);
+            // 匯流排只給「零延伸」的位元組；要不要補符號位是指令的事，所以在 Hart 做。
+            if (d.op == Op::LB) v = sext8(v);
+            if (d.op == Op::LH) v = sext16(v);
+            write_rd(d.rd, v);
+            break;
+        }
+
+        case Op::SB:
+        case Op::SH:
+        case Op::SW: {
+            const uint32_t addr = a + imm;
+            const unsigned size = access_size(d.op);
+            if (addr % size != 0) return trap(cause::kStoreAddrMisaligned, addr);
+            if (bus_.write(addr, size, b) != MemResult::Ok)
+                return trap(cause::kStoreAccessFault, addr);
+            break;
+        }
+
+        case Op::ADDI: write_rd(d.rd, a + imm); break;
+        case Op::SLTI: write_rd(d.rd, as_signed(a) < as_signed(imm) ? 1 : 0); break;
+        case Op::SLTIU: write_rd(d.rd, a < imm ? 1 : 0); break;  // imm 已符號延伸，再當無號數比
+        case Op::XORI: write_rd(d.rd, a ^ imm); break;
+        case Op::ORI: write_rd(d.rd, a | imm); break;
+        case Op::ANDI: write_rd(d.rd, a & imm); break;
+        case Op::SLLI: write_rd(d.rd, a << imm); break;  // 解碼器保證 shamt 在 0..31
+        case Op::SRLI: write_rd(d.rd, a >> imm); break;
+        case Op::SRAI: write_rd(d.rd, static_cast<uint32_t>(as_signed(a) >> imm)); break;
+
+        case Op::ADD: write_rd(d.rd, a + b); break;
+        case Op::SUB: write_rd(d.rd, a - b); break;
+        case Op::SLL: write_rd(d.rd, a << (b & 31)); break;  // 移位量只看低 5 位元
+        case Op::SLT: write_rd(d.rd, as_signed(a) < as_signed(b) ? 1 : 0); break;
+        case Op::SLTU: write_rd(d.rd, a < b ? 1 : 0); break;
+        case Op::XOR: write_rd(d.rd, a ^ b); break;
+        case Op::SRL: write_rd(d.rd, a >> (b & 31)); break;
+        case Op::SRA: write_rd(d.rd, static_cast<uint32_t>(as_signed(a) >> (b & 31))); break;
+        case Op::OR: write_rd(d.rd, a | b); break;
+        case Op::AND: write_rd(d.rd, a & b); break;
+
+        case Op::FENCE:
+        case Op::FENCE_I: break;  // 單一 hart、沒有快取：記憶體順序本來就是程式順序
+
+        case Op::ECALL: return trap(cause::kEcallFromM, 0);
+        case Op::EBREAK: return trap(cause::kBreakpoint, pc_);
+
+        case Op::CSRRW:
+        case Op::CSRRS:
+        case Op::CSRRC:
+        case Op::CSRRWI:
+        case Op::CSRRSI:
+        case Op::CSRRCI:  // CSR 在 Step 5 才有；在那之前當成非法指令
+        case Op::ILLEGAL: return trap(cause::kIllegalInstr, insn);
+    }
+
+    // 4. 沒有例外才更新 PC。
+    pc_ = next;
+    return {};
+}
+
+}  // namespace bitexact

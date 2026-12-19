@@ -205,3 +205,52 @@ PASS  regress-self-test        26s
   上面「I/S/B/J/U 立即數邊界（每個位元單獨為 1）」那一句，在自審之前只有 B 格式成立；現在五種都成立。
 - 新測試的先紅證據（突變，沒有入庫）：J 的 imm[11] 改從 bit 21 取 → `JFormatEachBitAlone` 失敗；U 的遮罩少了 bit 31 → `UFormatEachBitAlone`、`UFormatKeepsUpperBits` 失敗；S 的 imm[4:0] 少取一位 → `SFormatJoinsTwoPieces`、`IAndSFormatEachBitAlone` 失敗。
 - `regress.sh` 把 RISC-V 的 as／objdump 列入「量不到就回 2」的工具；產生腳本在組譯或反組譯失敗時回 2，不再丟出 Python 的 traceback。
+
+## Step 4 — 執行核心、匯流排與記憶體（2026-12-19）
+
+### 驗收
+
+- 單元測試 54 個全過（Debug + ASan/UBSan，GCC 與 clang）；這一步新增 38 個：`HartTest` 28、`HartProgram` 1、`Ram` 4、`SystemBus` 5。
+- 驗收程式 `test/asm/sum_1_to_10.S`（7 條指令、28 位元組）由 CMake 用 `riscv64-unknown-elf-gcc -march=rv32i -nostdlib -Wl,-Ttext=0x80000000` 組譯、`objcopy -O binary` 轉成純二進位，載進 RAM 執行：33 步停在 `done`，`x10 = 55`。
+- 回歸 9 項全過（項目不變；`regress.sh` 與 `check_host_env.sh` 多檢查 `riscv64-unknown-elf-gcc`／`objcopy`）。
+- 未對齊的載入／儲存回報例外（cause 4／6，tval = 位址），和 Spike `54903acfd2` 預設一致：在 Spike 上跑 `lw a0, 1(t1)` 得到 `trap_load_address_misaligned`、`tval` 為該位址。
+
+### 先紅的證據
+
+- 先接上空殼實作（`step()` 什麼都不做、`SystemBus` 一律回 AccessFault、`Ram` 讀回 0）：38 個新測試中 37 個失敗。
+- 剩下的 `HartTest.ResetState` 在空殼下就會過（建構子是骨架的一部分），另外用突變證明會紅：重置 PC 改成 `reset_pc + 4` → 失敗。
+- 實作完成後的突變（沒有入庫），每個都至少讓一個測試紅：x0 不丟、JALR 不清最低位、JALR 先寫 rd、SRA 當 SRL、BLT 當無號、LB／LH 不延伸、儲存不查對齊、AUIPC 不加 PC、SLL／SRL 不遮移位量（UBSan 報 `shift exponent 33 is too large`，測試程式中止）。
+- 「SLTIU 當有號比較」的突變第一次沒有任何測試紅：原本的測試值在有號、無號下答案一樣。補上四組答案不同的值後才紅（見踩坑）。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| include/bitexact/device.h、bus.h、ram.h、hart.h | 12 + 26 + 16 + 37 = 91 |
+| src/bus.cpp、ram.cpp、hart.cpp | 36 + 28 + 141 = 205 |
+| 合計 | 296（預估約 350） |
+
+測試另計：`test_hart.cpp`、`test_bus.cpp`、`encode.h`、`fake_bus.h`。
+
+### 踩坑
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 分支測試的「最遠往前」用 B 型立即數的上限 +4094 | 目標必須 4 位元組對齊（沒有 C 擴充），+4094 會觸發指令位址未對齊例外；實作對，測試錯 | 測試改成 +4092，註解寫明原因 |
+| SLTIU 的測試挑幾個一般值就夠 | 測試值在有號、無號下答案相同，「SLTIU 當有號比較」的錯誤抓不到 | 每一對有號／無號指令都補上答案不同的值 |
+| 少寫 `& 31` 會被一般的測試抓到 | x86 的移位指令本身只看低 5 位元，不開 sanitizer 時 `1u << 33` 碰巧得到 2 | 單元測試一律在 UBSan 下跑；章裡用 `shift_demo.cpp` 示範 |
+| 空殼建構子用不到參數沒關係 | `-Wunused-parameter` 在 `-Werror` 下編譯失敗，跑到的是舊的執行檔 | 突變時看清楚建置有沒有成功再看測試結果 |
+
+### 範圍說明
+
+- CSR 指令在 Step 5 之前一律當非法指令（cause 2），ECALL／EBREAK 只回報 cause 11／3，不跳 `mtvec`。
+- `FENCE`、`FENCE.I` 當成 nop：單一 hart、沒有快取。
+- `.clang-format` 加了 `AllowShortCaseLabelsOnASingleLine`（決策 D10），`src/decode.cpp` 跟著重新排版（只有空白與換行，行為不變；第 3 章節錄釘在舊 commit，不受影響）。
+
+### Step 4 自審之後（同一個 PR）
+
+- 單元測試從 54 個增為 55 個：新增 `HartTest.RegisterIndexOutOfRangeThrows`。`reg()` 改用 `x_.at(i)`、`set_reg()` 先檢查編號再轉 `uint8_t`，超過 31 都丟 `std::out_of_range`（原本 `set_reg(261, v)` 會被截成 5、寫到 x5）。
+  新測試在修正前失敗。上面「新增 38 個」「54 個全過」是自審之前的數字；現在新增 39 個、共 55 個。
+- `run_sum.cpp` 打不開檔案、檔案是空的或大於 RAM 時印出原因、回 2（原本會在空的 RAM 上跑出一個看不懂的非法指令例外）。
+- `docs/_src/runs/step04/record.sh` 每一段先寫暫存檔，結束碼和預期一樣才換掉入庫的輸出；`mkdir` 移進第一段，和章裡的貼上執行塊逐字相同。
+- 沒有採納：沒有交叉工具鏈時 CMake 設定直接失敗。測試是預設建置的一部分，驗收測試不能在少了工具時默默跳過；錯誤訊息指向 `scripts/check_host_env.sh`。

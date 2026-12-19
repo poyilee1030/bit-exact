@@ -1,0 +1,3 @@
+1 << (33 & 31) = 2
+1 << 33        = 2
+docs/examples/step04/shift_demo.cpp:14:47: runtime error: shift exponent 33 is too large for 32-bit type 'unsigned int'

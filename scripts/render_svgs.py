@@ -23,6 +23,7 @@ style = "<style>text{font-family:'Noto Sans CJK TC',sans-serif}" + "\n".join(rul
 style = resolve(style)
 doc = html_path.read_text(encoding="utf-8")
 for i, svg in enumerate(re.findall(r"<svg.*?</svg>", doc, re.S), 1):
+    svg = resolve(svg)  # 圖裡的 style="stroke:var(--bad)" 也要換成實際顏色
     svg = re.sub(r"<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ', svg, count=1)
     svg = svg.replace(">", ">" + f'<rect width="100%" height="100%" fill="#161b22"/>' + style, 1)
     f = out / f"fig{i}.svg"

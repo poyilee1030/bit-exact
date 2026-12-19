@@ -77,15 +77,9 @@ Decoded decode(uint32_t insn) {
     const auto shamt = static_cast<int32_t>(rs2);  // 移位量和 rs2 在同一個欄位 [24:20]
 
     switch (opcode) {
-        case kLui:
-            d = {Op::LUI, rd, 0, 0, imm_u(insn), 0};
-            break;
-        case kAuipc:
-            d = {Op::AUIPC, rd, 0, 0, imm_u(insn), 0};
-            break;
-        case kJal:
-            d = {Op::JAL, rd, 0, 0, imm_j(insn), 0};
-            break;
+        case kLui: d = {Op::LUI, rd, 0, 0, imm_u(insn), 0}; break;
+        case kAuipc: d = {Op::AUIPC, rd, 0, 0, imm_u(insn), 0}; break;
+        case kJal: d = {Op::JAL, rd, 0, 0, imm_j(insn), 0}; break;
         case kJalr:
             if (funct3 == 0) d = {Op::JALR, rd, rs1, 0, imm_i(insn), 0};
             break;
@@ -111,24 +105,12 @@ Decoded decode(uint32_t insn) {
         }
         case kOpImm:
             switch (funct3) {
-                case 0:
-                    d = {Op::ADDI, rd, rs1, 0, imm_i(insn), 0};
-                    break;
-                case 2:
-                    d = {Op::SLTI, rd, rs1, 0, imm_i(insn), 0};
-                    break;
-                case 3:
-                    d = {Op::SLTIU, rd, rs1, 0, imm_i(insn), 0};
-                    break;
-                case 4:
-                    d = {Op::XORI, rd, rs1, 0, imm_i(insn), 0};
-                    break;
-                case 6:
-                    d = {Op::ORI, rd, rs1, 0, imm_i(insn), 0};
-                    break;
-                case 7:
-                    d = {Op::ANDI, rd, rs1, 0, imm_i(insn), 0};
-                    break;
+                case 0: d = {Op::ADDI, rd, rs1, 0, imm_i(insn), 0}; break;
+                case 2: d = {Op::SLTI, rd, rs1, 0, imm_i(insn), 0}; break;
+                case 3: d = {Op::SLTIU, rd, rs1, 0, imm_i(insn), 0}; break;
+                case 4: d = {Op::XORI, rd, rs1, 0, imm_i(insn), 0}; break;
+                case 6: d = {Op::ORI, rd, rs1, 0, imm_i(insn), 0}; break;
+                case 7: d = {Op::ANDI, rd, rs1, 0, imm_i(insn), 0}; break;
                 // 移位：imm[4:0] 是 shamt，imm[11:5] 是 funct7。RV32 的 shamt 只有 5 位元，
                 // 所以 funct7 的最低位（也就是 RV64 的 shamt[5]）必須是 0，否則保留。
                 case 1:
@@ -138,8 +120,7 @@ Decoded decode(uint32_t insn) {
                     if (funct7 == 0x00) d = {Op::SRLI, rd, rs1, 0, shamt, 0};
                     if (funct7 == 0x20) d = {Op::SRAI, rd, rs1, 0, shamt, 0};
                     break;
-                default:
-                    break;
+                default: break;
             }
             break;
         case kOp: {
@@ -173,33 +154,19 @@ Decoded decode(uint32_t insn) {
                     if (rd == 0 && rs1 == 0 && csr == 0x000) d.op = Op::ECALL;
                     if (rd == 0 && rs1 == 0 && csr == 0x001) d.op = Op::EBREAK;
                     break;
-                case 1:
-                    d = {Op::CSRRW, rd, rs1, 0, 0, csr};
-                    break;
-                case 2:
-                    d = {Op::CSRRS, rd, rs1, 0, 0, csr};
-                    break;
-                case 3:
-                    d = {Op::CSRRC, rd, rs1, 0, 0, csr};
-                    break;
+                case 1: d = {Op::CSRRW, rd, rs1, 0, 0, csr}; break;
+                case 2: d = {Op::CSRRS, rd, rs1, 0, 0, csr}; break;
+                case 3: d = {Op::CSRRC, rd, rs1, 0, 0, csr}; break;
                 // 立即數版本：[19:15] 不是暫存器編號而是 5 位元的 zimm，放在 imm，rs1 留 0。
                 // Step 5 判斷「要不要寫 CSR」時看 zimm 是不是 0（和暫存器版本看 rs1 是不是 x0 同一條規則）。
-                case 5:
-                    d = {Op::CSRRWI, rd, 0, 0, zimm, csr};
-                    break;
-                case 6:
-                    d = {Op::CSRRSI, rd, 0, 0, zimm, csr};
-                    break;
-                case 7:
-                    d = {Op::CSRRCI, rd, 0, 0, zimm, csr};
-                    break;
-                default:
-                    break;  // funct3 = 100 保留
+                case 5: d = {Op::CSRRWI, rd, 0, 0, zimm, csr}; break;
+                case 6: d = {Op::CSRRSI, rd, 0, 0, zimm, csr}; break;
+                case 7: d = {Op::CSRRCI, rd, 0, 0, zimm, csr}; break;
+                default: break;  // funct3 = 100 保留
             }
             break;
         }
-        default:
-            break;  // 其他 opcode（含低 2 位不是 11 的壓縮指令）都不支援
+        default: break;  // 其他 opcode（含低 2 位不是 11 的壓縮指令）都不支援
     }
     return d;
 }
