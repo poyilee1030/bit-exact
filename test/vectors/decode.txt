@@ -1,0 +1,465 @@
+# test/vectors/decode.txt — 由 scripts/gen_decode_vectors.py 產生，不要手改。
+# 標準答案來自 riscv64-unknown-elf-as / riscv64-unknown-elf-objdump -M numeric,no-aliases（-march=rv32i_zicsr_zifencei）。
+# 每行：指令字（十六進位） 助憶符 欄位=值 …；沒列出的欄位對那種格式沒有意義。
+003100b3 add rd=1 rs1=2 rs2=3
+01f00fb3 add rd=31 rs1=0 rs2=31
+001f8033 add rd=0 rs1=31 rs2=1
+00f787b3 add rd=15 rs1=15 rs2=15
+403100b3 sub rd=1 rs1=2 rs2=3
+41f00fb3 sub rd=31 rs1=0 rs2=31
+401f8033 sub rd=0 rs1=31 rs2=1
+40f787b3 sub rd=15 rs1=15 rs2=15
+003110b3 sll rd=1 rs1=2 rs2=3
+01f01fb3 sll rd=31 rs1=0 rs2=31
+001f9033 sll rd=0 rs1=31 rs2=1
+00f797b3 sll rd=15 rs1=15 rs2=15
+003120b3 slt rd=1 rs1=2 rs2=3
+01f02fb3 slt rd=31 rs1=0 rs2=31
+001fa033 slt rd=0 rs1=31 rs2=1
+00f7a7b3 slt rd=15 rs1=15 rs2=15
+003130b3 sltu rd=1 rs1=2 rs2=3
+01f03fb3 sltu rd=31 rs1=0 rs2=31
+001fb033 sltu rd=0 rs1=31 rs2=1
+00f7b7b3 sltu rd=15 rs1=15 rs2=15
+003140b3 xor rd=1 rs1=2 rs2=3
+01f04fb3 xor rd=31 rs1=0 rs2=31
+001fc033 xor rd=0 rs1=31 rs2=1
+00f7c7b3 xor rd=15 rs1=15 rs2=15
+003150b3 srl rd=1 rs1=2 rs2=3
+01f05fb3 srl rd=31 rs1=0 rs2=31
+001fd033 srl rd=0 rs1=31 rs2=1
+00f7d7b3 srl rd=15 rs1=15 rs2=15
+403150b3 sra rd=1 rs1=2 rs2=3
+41f05fb3 sra rd=31 rs1=0 rs2=31
+401fd033 sra rd=0 rs1=31 rs2=1
+40f7d7b3 sra rd=15 rs1=15 rs2=15
+003160b3 or rd=1 rs1=2 rs2=3
+01f06fb3 or rd=31 rs1=0 rs2=31
+001fe033 or rd=0 rs1=31 rs2=1
+00f7e7b3 or rd=15 rs1=15 rs2=15
+003170b3 and rd=1 rs1=2 rs2=3
+01f07fb3 and rd=31 rs1=0 rs2=31
+001ff033 and rd=0 rs1=31 rs2=1
+00f7f7b3 and rd=15 rs1=15 rs2=15
+80030293 addi rd=5 rs1=6 imm=-2048
+aaa30293 addi rd=5 rs1=6 imm=-1366
+fff30293 addi rd=5 rs1=6 imm=-1
+00030293 addi rd=5 rs1=6 imm=0
+00130293 addi rd=5 rs1=6 imm=1
+00230293 addi rd=5 rs1=6 imm=2
+00430293 addi rd=5 rs1=6 imm=4
+00830293 addi rd=5 rs1=6 imm=8
+01030293 addi rd=5 rs1=6 imm=16
+02030293 addi rd=5 rs1=6 imm=32
+04030293 addi rd=5 rs1=6 imm=64
+08030293 addi rd=5 rs1=6 imm=128
+10030293 addi rd=5 rs1=6 imm=256
+20030293 addi rd=5 rs1=6 imm=512
+40030293 addi rd=5 rs1=6 imm=1024
+55530293 addi rd=5 rs1=6 imm=1365
+7ff30293 addi rd=5 rs1=6 imm=2047
+007f8013 addi rd=0 rs1=31 imm=7
+ff900f93 addi rd=31 rs1=0 imm=-7
+80032293 slti rd=5 rs1=6 imm=-2048
+aaa32293 slti rd=5 rs1=6 imm=-1366
+fff32293 slti rd=5 rs1=6 imm=-1
+00032293 slti rd=5 rs1=6 imm=0
+00132293 slti rd=5 rs1=6 imm=1
+00232293 slti rd=5 rs1=6 imm=2
+00432293 slti rd=5 rs1=6 imm=4
+00832293 slti rd=5 rs1=6 imm=8
+01032293 slti rd=5 rs1=6 imm=16
+02032293 slti rd=5 rs1=6 imm=32
+04032293 slti rd=5 rs1=6 imm=64
+08032293 slti rd=5 rs1=6 imm=128
+10032293 slti rd=5 rs1=6 imm=256
+20032293 slti rd=5 rs1=6 imm=512
+40032293 slti rd=5 rs1=6 imm=1024
+55532293 slti rd=5 rs1=6 imm=1365
+7ff32293 slti rd=5 rs1=6 imm=2047
+007fa013 slti rd=0 rs1=31 imm=7
+ff902f93 slti rd=31 rs1=0 imm=-7
+80033293 sltiu rd=5 rs1=6 imm=-2048
+aaa33293 sltiu rd=5 rs1=6 imm=-1366
+fff33293 sltiu rd=5 rs1=6 imm=-1
+00033293 sltiu rd=5 rs1=6 imm=0
+00133293 sltiu rd=5 rs1=6 imm=1
+00233293 sltiu rd=5 rs1=6 imm=2
+00433293 sltiu rd=5 rs1=6 imm=4
+00833293 sltiu rd=5 rs1=6 imm=8
+01033293 sltiu rd=5 rs1=6 imm=16
+02033293 sltiu rd=5 rs1=6 imm=32
+04033293 sltiu rd=5 rs1=6 imm=64
+08033293 sltiu rd=5 rs1=6 imm=128
+10033293 sltiu rd=5 rs1=6 imm=256
+20033293 sltiu rd=5 rs1=6 imm=512
+40033293 sltiu rd=5 rs1=6 imm=1024
+55533293 sltiu rd=5 rs1=6 imm=1365
+7ff33293 sltiu rd=5 rs1=6 imm=2047
+007fb013 sltiu rd=0 rs1=31 imm=7
+ff903f93 sltiu rd=31 rs1=0 imm=-7
+80034293 xori rd=5 rs1=6 imm=-2048
+aaa34293 xori rd=5 rs1=6 imm=-1366
+fff34293 xori rd=5 rs1=6 imm=-1
+00034293 xori rd=5 rs1=6 imm=0
+00134293 xori rd=5 rs1=6 imm=1
+00234293 xori rd=5 rs1=6 imm=2
+00434293 xori rd=5 rs1=6 imm=4
+00834293 xori rd=5 rs1=6 imm=8
+01034293 xori rd=5 rs1=6 imm=16
+02034293 xori rd=5 rs1=6 imm=32
+04034293 xori rd=5 rs1=6 imm=64
+08034293 xori rd=5 rs1=6 imm=128
+10034293 xori rd=5 rs1=6 imm=256
+20034293 xori rd=5 rs1=6 imm=512
+40034293 xori rd=5 rs1=6 imm=1024
+55534293 xori rd=5 rs1=6 imm=1365
+7ff34293 xori rd=5 rs1=6 imm=2047
+007fc013 xori rd=0 rs1=31 imm=7
+ff904f93 xori rd=31 rs1=0 imm=-7
+80036293 ori rd=5 rs1=6 imm=-2048
+aaa36293 ori rd=5 rs1=6 imm=-1366
+fff36293 ori rd=5 rs1=6 imm=-1
+00036293 ori rd=5 rs1=6 imm=0
+00136293 ori rd=5 rs1=6 imm=1
+00236293 ori rd=5 rs1=6 imm=2
+00436293 ori rd=5 rs1=6 imm=4
+00836293 ori rd=5 rs1=6 imm=8
+01036293 ori rd=5 rs1=6 imm=16
+02036293 ori rd=5 rs1=6 imm=32
+04036293 ori rd=5 rs1=6 imm=64
+08036293 ori rd=5 rs1=6 imm=128
+10036293 ori rd=5 rs1=6 imm=256
+20036293 ori rd=5 rs1=6 imm=512
+40036293 ori rd=5 rs1=6 imm=1024
+55536293 ori rd=5 rs1=6 imm=1365
+7ff36293 ori rd=5 rs1=6 imm=2047
+007fe013 ori rd=0 rs1=31 imm=7
+ff906f93 ori rd=31 rs1=0 imm=-7
+80037293 andi rd=5 rs1=6 imm=-2048
+aaa37293 andi rd=5 rs1=6 imm=-1366
+fff37293 andi rd=5 rs1=6 imm=-1
+00037293 andi rd=5 rs1=6 imm=0
+00137293 andi rd=5 rs1=6 imm=1
+00237293 andi rd=5 rs1=6 imm=2
+00437293 andi rd=5 rs1=6 imm=4
+00837293 andi rd=5 rs1=6 imm=8
+01037293 andi rd=5 rs1=6 imm=16
+02037293 andi rd=5 rs1=6 imm=32
+04037293 andi rd=5 rs1=6 imm=64
+08037293 andi rd=5 rs1=6 imm=128
+10037293 andi rd=5 rs1=6 imm=256
+20037293 andi rd=5 rs1=6 imm=512
+40037293 andi rd=5 rs1=6 imm=1024
+55537293 andi rd=5 rs1=6 imm=1365
+7ff37293 andi rd=5 rs1=6 imm=2047
+007ff013 andi rd=0 rs1=31 imm=7
+ff907f93 andi rd=31 rs1=0 imm=-7
+00041393 slli rd=7 rs1=8 imm=0
+00141393 slli rd=7 rs1=8 imm=1
+00f41393 slli rd=7 rs1=8 imm=15
+01f41393 slli rd=7 rs1=8 imm=31
+00045393 srli rd=7 rs1=8 imm=0
+00145393 srli rd=7 rs1=8 imm=1
+00f45393 srli rd=7 rs1=8 imm=15
+01f45393 srli rd=7 rs1=8 imm=31
+40045393 srai rd=7 rs1=8 imm=0
+40145393 srai rd=7 rs1=8 imm=1
+40f45393 srai rd=7 rs1=8 imm=15
+41f45393 srai rd=7 rs1=8 imm=31
+00050483 lb rd=9 rs1=10 imm=0
+fff50483 lb rd=9 rs1=10 imm=-1
+7ff50483 lb rd=9 rs1=10 imm=2047
+80050483 lb rd=9 rs1=10 imm=-2048
+00450483 lb rd=9 rs1=10 imm=4
+000f8003 lb rd=0 rs1=31 imm=0
+00051483 lh rd=9 rs1=10 imm=0
+fff51483 lh rd=9 rs1=10 imm=-1
+7ff51483 lh rd=9 rs1=10 imm=2047
+80051483 lh rd=9 rs1=10 imm=-2048
+00451483 lh rd=9 rs1=10 imm=4
+000f9003 lh rd=0 rs1=31 imm=0
+00052483 lw rd=9 rs1=10 imm=0
+fff52483 lw rd=9 rs1=10 imm=-1
+7ff52483 lw rd=9 rs1=10 imm=2047
+80052483 lw rd=9 rs1=10 imm=-2048
+00452483 lw rd=9 rs1=10 imm=4
+000fa003 lw rd=0 rs1=31 imm=0
+00054483 lbu rd=9 rs1=10 imm=0
+fff54483 lbu rd=9 rs1=10 imm=-1
+7ff54483 lbu rd=9 rs1=10 imm=2047
+80054483 lbu rd=9 rs1=10 imm=-2048
+00454483 lbu rd=9 rs1=10 imm=4
+000fc003 lbu rd=0 rs1=31 imm=0
+00055483 lhu rd=9 rs1=10 imm=0
+fff55483 lhu rd=9 rs1=10 imm=-1
+7ff55483 lhu rd=9 rs1=10 imm=2047
+80055483 lhu rd=9 rs1=10 imm=-2048
+00455483 lhu rd=9 rs1=10 imm=4
+000fd003 lhu rd=0 rs1=31 imm=0
+80b60023 sb rs2=11 rs1=12 imm=-2048
+aab60523 sb rs2=11 rs1=12 imm=-1366
+feb60fa3 sb rs2=11 rs1=12 imm=-1
+00b60023 sb rs2=11 rs1=12 imm=0
+00b600a3 sb rs2=11 rs1=12 imm=1
+00b60123 sb rs2=11 rs1=12 imm=2
+00b60223 sb rs2=11 rs1=12 imm=4
+00b60423 sb rs2=11 rs1=12 imm=8
+00b60823 sb rs2=11 rs1=12 imm=16
+02b60023 sb rs2=11 rs1=12 imm=32
+04b60023 sb rs2=11 rs1=12 imm=64
+08b60023 sb rs2=11 rs1=12 imm=128
+10b60023 sb rs2=11 rs1=12 imm=256
+20b60023 sb rs2=11 rs1=12 imm=512
+40b60023 sb rs2=11 rs1=12 imm=1024
+54b60aa3 sb rs2=11 rs1=12 imm=1365
+7eb60fa3 sb rs2=11 rs1=12 imm=2047
+01f00023 sb rs2=31 rs1=0 imm=0
+80b61023 sh rs2=11 rs1=12 imm=-2048
+aab61523 sh rs2=11 rs1=12 imm=-1366
+feb61fa3 sh rs2=11 rs1=12 imm=-1
+00b61023 sh rs2=11 rs1=12 imm=0
+00b610a3 sh rs2=11 rs1=12 imm=1
+00b61123 sh rs2=11 rs1=12 imm=2
+00b61223 sh rs2=11 rs1=12 imm=4
+00b61423 sh rs2=11 rs1=12 imm=8
+00b61823 sh rs2=11 rs1=12 imm=16
+02b61023 sh rs2=11 rs1=12 imm=32
+04b61023 sh rs2=11 rs1=12 imm=64
+08b61023 sh rs2=11 rs1=12 imm=128
+10b61023 sh rs2=11 rs1=12 imm=256
+20b61023 sh rs2=11 rs1=12 imm=512
+40b61023 sh rs2=11 rs1=12 imm=1024
+54b61aa3 sh rs2=11 rs1=12 imm=1365
+7eb61fa3 sh rs2=11 rs1=12 imm=2047
+01f01023 sh rs2=31 rs1=0 imm=0
+80b62023 sw rs2=11 rs1=12 imm=-2048
+aab62523 sw rs2=11 rs1=12 imm=-1366
+feb62fa3 sw rs2=11 rs1=12 imm=-1
+00b62023 sw rs2=11 rs1=12 imm=0
+00b620a3 sw rs2=11 rs1=12 imm=1
+00b62123 sw rs2=11 rs1=12 imm=2
+00b62223 sw rs2=11 rs1=12 imm=4
+00b62423 sw rs2=11 rs1=12 imm=8
+00b62823 sw rs2=11 rs1=12 imm=16
+02b62023 sw rs2=11 rs1=12 imm=32
+04b62023 sw rs2=11 rs1=12 imm=64
+08b62023 sw rs2=11 rs1=12 imm=128
+10b62023 sw rs2=11 rs1=12 imm=256
+20b62023 sw rs2=11 rs1=12 imm=512
+40b62023 sw rs2=11 rs1=12 imm=1024
+54b62aa3 sw rs2=11 rs1=12 imm=1365
+7eb62fa3 sw rs2=11 rs1=12 imm=2047
+01f02023 sw rs2=31 rs1=0 imm=0
+00e68163 beq rs1=13 rs2=14 imm=2
+00e68263 beq rs1=13 rs2=14 imm=4
+00e68463 beq rs1=13 rs2=14 imm=8
+00e68863 beq rs1=13 rs2=14 imm=16
+02e68063 beq rs1=13 rs2=14 imm=32
+04e68063 beq rs1=13 rs2=14 imm=64
+08e68063 beq rs1=13 rs2=14 imm=128
+10e68063 beq rs1=13 rs2=14 imm=256
+20e68063 beq rs1=13 rs2=14 imm=512
+40e68063 beq rs1=13 rs2=14 imm=1024
+00e680e3 beq rs1=13 rs2=14 imm=2048
+80e68063 beq rs1=13 rs2=14 imm=-4096
+fee68fe3 beq rs1=13 rs2=14 imm=-2
+7ee68fe3 beq rs1=13 rs2=14 imm=4094
+01f00463 beq rs1=0 rs2=31 imm=8
+00e69163 bne rs1=13 rs2=14 imm=2
+00e69263 bne rs1=13 rs2=14 imm=4
+00e69463 bne rs1=13 rs2=14 imm=8
+00e69863 bne rs1=13 rs2=14 imm=16
+02e69063 bne rs1=13 rs2=14 imm=32
+04e69063 bne rs1=13 rs2=14 imm=64
+08e69063 bne rs1=13 rs2=14 imm=128
+10e69063 bne rs1=13 rs2=14 imm=256
+20e69063 bne rs1=13 rs2=14 imm=512
+40e69063 bne rs1=13 rs2=14 imm=1024
+00e690e3 bne rs1=13 rs2=14 imm=2048
+80e69063 bne rs1=13 rs2=14 imm=-4096
+fee69fe3 bne rs1=13 rs2=14 imm=-2
+7ee69fe3 bne rs1=13 rs2=14 imm=4094
+01f01463 bne rs1=0 rs2=31 imm=8
+00e6c163 blt rs1=13 rs2=14 imm=2
+00e6c263 blt rs1=13 rs2=14 imm=4
+00e6c463 blt rs1=13 rs2=14 imm=8
+00e6c863 blt rs1=13 rs2=14 imm=16
+02e6c063 blt rs1=13 rs2=14 imm=32
+04e6c063 blt rs1=13 rs2=14 imm=64
+08e6c063 blt rs1=13 rs2=14 imm=128
+10e6c063 blt rs1=13 rs2=14 imm=256
+20e6c063 blt rs1=13 rs2=14 imm=512
+40e6c063 blt rs1=13 rs2=14 imm=1024
+00e6c0e3 blt rs1=13 rs2=14 imm=2048
+80e6c063 blt rs1=13 rs2=14 imm=-4096
+fee6cfe3 blt rs1=13 rs2=14 imm=-2
+7ee6cfe3 blt rs1=13 rs2=14 imm=4094
+01f04463 blt rs1=0 rs2=31 imm=8
+00e6d163 bge rs1=13 rs2=14 imm=2
+00e6d263 bge rs1=13 rs2=14 imm=4
+00e6d463 bge rs1=13 rs2=14 imm=8
+00e6d863 bge rs1=13 rs2=14 imm=16
+02e6d063 bge rs1=13 rs2=14 imm=32
+04e6d063 bge rs1=13 rs2=14 imm=64
+08e6d063 bge rs1=13 rs2=14 imm=128
+10e6d063 bge rs1=13 rs2=14 imm=256
+20e6d063 bge rs1=13 rs2=14 imm=512
+40e6d063 bge rs1=13 rs2=14 imm=1024
+00e6d0e3 bge rs1=13 rs2=14 imm=2048
+80e6d063 bge rs1=13 rs2=14 imm=-4096
+fee6dfe3 bge rs1=13 rs2=14 imm=-2
+7ee6dfe3 bge rs1=13 rs2=14 imm=4094
+01f05463 bge rs1=0 rs2=31 imm=8
+00e6e163 bltu rs1=13 rs2=14 imm=2
+00e6e263 bltu rs1=13 rs2=14 imm=4
+00e6e463 bltu rs1=13 rs2=14 imm=8
+00e6e863 bltu rs1=13 rs2=14 imm=16
+02e6e063 bltu rs1=13 rs2=14 imm=32
+04e6e063 bltu rs1=13 rs2=14 imm=64
+08e6e063 bltu rs1=13 rs2=14 imm=128
+10e6e063 bltu rs1=13 rs2=14 imm=256
+20e6e063 bltu rs1=13 rs2=14 imm=512
+40e6e063 bltu rs1=13 rs2=14 imm=1024
+00e6e0e3 bltu rs1=13 rs2=14 imm=2048
+80e6e063 bltu rs1=13 rs2=14 imm=-4096
+fee6efe3 bltu rs1=13 rs2=14 imm=-2
+7ee6efe3 bltu rs1=13 rs2=14 imm=4094
+01f06463 bltu rs1=0 rs2=31 imm=8
+00e6f163 bgeu rs1=13 rs2=14 imm=2
+00e6f263 bgeu rs1=13 rs2=14 imm=4
+00e6f463 bgeu rs1=13 rs2=14 imm=8
+00e6f863 bgeu rs1=13 rs2=14 imm=16
+02e6f063 bgeu rs1=13 rs2=14 imm=32
+04e6f063 bgeu rs1=13 rs2=14 imm=64
+08e6f063 bgeu rs1=13 rs2=14 imm=128
+10e6f063 bgeu rs1=13 rs2=14 imm=256
+20e6f063 bgeu rs1=13 rs2=14 imm=512
+40e6f063 bgeu rs1=13 rs2=14 imm=1024
+00e6f0e3 bgeu rs1=13 rs2=14 imm=2048
+80e6f063 bgeu rs1=13 rs2=14 imm=-4096
+fee6ffe3 bgeu rs1=13 rs2=14 imm=-2
+7ee6ffe3 bgeu rs1=13 rs2=14 imm=4094
+01f07463 bgeu rs1=0 rs2=31 imm=8
+002000ef jal rd=1 imm=2
+004000ef jal rd=1 imm=4
+008000ef jal rd=1 imm=8
+010000ef jal rd=1 imm=16
+020000ef jal rd=1 imm=32
+040000ef jal rd=1 imm=64
+080000ef jal rd=1 imm=128
+100000ef jal rd=1 imm=256
+200000ef jal rd=1 imm=512
+400000ef jal rd=1 imm=1024
+001000ef jal rd=1 imm=2048
+000010ef jal rd=1 imm=4096
+000020ef jal rd=1 imm=8192
+000040ef jal rd=1 imm=16384
+000080ef jal rd=1 imm=32768
+000100ef jal rd=1 imm=65536
+000200ef jal rd=1 imm=131072
+000400ef jal rd=1 imm=262144
+000800ef jal rd=1 imm=524288
+800000ef jal rd=1 imm=-1048576
+fffff0ef jal rd=1 imm=-2
+7ffff0ef jal rd=1 imm=1048574
+ff9ff06f jal rd=0 imm=-8
+000100e7 jalr rd=1 rs1=2 imm=0
+004100e7 jalr rd=1 rs1=2 imm=4
+fff100e7 jalr rd=1 rs1=2 imm=-1
+7ff100e7 jalr rd=1 rs1=2 imm=2047
+800100e7 jalr rd=1 rs1=2 imm=-2048
+00008067 jalr rd=0 rs1=1 imm=0
+00000837 lui rd=16 imm=0
+00001837 lui rd=16 imm=4096
+12345837 lui rd=16 imm=305418240
+7ffff837 lui rd=16 imm=2147479552
+80000837 lui rd=16 imm=-2147483648
+fffff837 lui rd=16 imm=-4096
+00001037 lui rd=0 imm=4096
+00000817 auipc rd=16 imm=0
+00001817 auipc rd=16 imm=4096
+12345817 auipc rd=16 imm=305418240
+7ffff817 auipc rd=16 imm=2147479552
+80000817 auipc rd=16 imm=-2147483648
+fffff817 auipc rd=16 imm=-4096
+00001017 auipc rd=0 imm=4096
+0ff0000f fence imm=255
+0310000f fence imm=49
+0840000f fence imm=132
+0ff0000f fence imm=255
+0000100f fence.i 
+00000073 ecall 
+00100073 ebreak 
+300918f3 csrrw rd=17 csr=768 rs1=18
+301918f3 csrrw rd=17 csr=769 rs1=18
+305918f3 csrrw rd=17 csr=773 rs1=18
+341918f3 csrrw rd=17 csr=833 rs1=18
+342918f3 csrrw rd=17 csr=834 rs1=18
+343918f3 csrrw rd=17 csr=835 rs1=18
+f14918f3 csrrw rd=17 csr=3860 rs1=18
+b00918f3 csrrw rd=17 csr=2816 rs1=18
+b80918f3 csrrw rd=17 csr=2944 rs1=18
+7c0918f3 csrrw rd=17 csr=1984 rs1=18
+fff918f3 csrrw rd=17 csr=4095 rs1=18
+30001073 csrrw rd=0 csr=768 rs1=0
+300928f3 csrrs rd=17 csr=768 rs1=18
+301928f3 csrrs rd=17 csr=769 rs1=18
+305928f3 csrrs rd=17 csr=773 rs1=18
+341928f3 csrrs rd=17 csr=833 rs1=18
+342928f3 csrrs rd=17 csr=834 rs1=18
+343928f3 csrrs rd=17 csr=835 rs1=18
+f14928f3 csrrs rd=17 csr=3860 rs1=18
+b00928f3 csrrs rd=17 csr=2816 rs1=18
+b80928f3 csrrs rd=17 csr=2944 rs1=18
+7c0928f3 csrrs rd=17 csr=1984 rs1=18
+fff928f3 csrrs rd=17 csr=4095 rs1=18
+30002073 csrrs rd=0 csr=768 rs1=0
+300938f3 csrrc rd=17 csr=768 rs1=18
+301938f3 csrrc rd=17 csr=769 rs1=18
+305938f3 csrrc rd=17 csr=773 rs1=18
+341938f3 csrrc rd=17 csr=833 rs1=18
+342938f3 csrrc rd=17 csr=834 rs1=18
+343938f3 csrrc rd=17 csr=835 rs1=18
+f14938f3 csrrc rd=17 csr=3860 rs1=18
+b00938f3 csrrc rd=17 csr=2816 rs1=18
+b80938f3 csrrc rd=17 csr=2944 rs1=18
+7c0938f3 csrrc rd=17 csr=1984 rs1=18
+fff938f3 csrrc rd=17 csr=4095 rs1=18
+30003073 csrrc rd=0 csr=768 rs1=0
+300fd9f3 csrrwi rd=19 csr=768 imm=31
+301fd9f3 csrrwi rd=19 csr=769 imm=31
+305fd9f3 csrrwi rd=19 csr=773 imm=31
+341fd9f3 csrrwi rd=19 csr=833 imm=31
+342fd9f3 csrrwi rd=19 csr=834 imm=31
+343fd9f3 csrrwi rd=19 csr=835 imm=31
+f14fd9f3 csrrwi rd=19 csr=3860 imm=31
+b00fd9f3 csrrwi rd=19 csr=2816 imm=31
+b80fd9f3 csrrwi rd=19 csr=2944 imm=31
+7c0fd9f3 csrrwi rd=19 csr=1984 imm=31
+ffffd9f3 csrrwi rd=19 csr=4095 imm=31
+34005073 csrrwi rd=0 csr=832 imm=0
+300fe9f3 csrrsi rd=19 csr=768 imm=31
+301fe9f3 csrrsi rd=19 csr=769 imm=31
+305fe9f3 csrrsi rd=19 csr=773 imm=31
+341fe9f3 csrrsi rd=19 csr=833 imm=31
+342fe9f3 csrrsi rd=19 csr=834 imm=31
+343fe9f3 csrrsi rd=19 csr=835 imm=31
+f14fe9f3 csrrsi rd=19 csr=3860 imm=31
+b00fe9f3 csrrsi rd=19 csr=2816 imm=31
+b80fe9f3 csrrsi rd=19 csr=2944 imm=31
+7c0fe9f3 csrrsi rd=19 csr=1984 imm=31
+ffffe9f3 csrrsi rd=19 csr=4095 imm=31
+34006073 csrrsi rd=0 csr=832 imm=0
+300ff9f3 csrrci rd=19 csr=768 imm=31
+301ff9f3 csrrci rd=19 csr=769 imm=31
+305ff9f3 csrrci rd=19 csr=773 imm=31
+341ff9f3 csrrci rd=19 csr=833 imm=31
+342ff9f3 csrrci rd=19 csr=834 imm=31
+343ff9f3 csrrci rd=19 csr=835 imm=31
+f14ff9f3 csrrci rd=19 csr=3860 imm=31
+b00ff9f3 csrrci rd=19 csr=2816 imm=31
+b80ff9f3 csrrci rd=19 csr=2944 imm=31
+7c0ff9f3 csrrci rd=19 csr=1984 imm=31
+fffff9f3 csrrci rd=19 csr=4095 imm=31
+34007073 csrrci rd=0 csr=832 imm=0
