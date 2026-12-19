@@ -91,3 +91,8 @@ PASS  未知參數 → 結束碼 2
   （incremental-html-textbook skill 提到的 `check_book.py` 不在手邊，這是本 repo 自己寫的等價版本。）
 - 第一章 `check_book.py`：檢查 2 頁、節錄 81 行，全過。故意改壞一行節錄、拿掉一個 SVG 文字的 class、改壞一個錨點，三者都被抓到（結束碼 1）。
 - 渲染：開發機沒有可用的瀏覽器（Playwright 下載瀏覽器被網路擋下），7 張 SVG 用 `rsvg-convert` 套上解析後的 CSS 轉成 PNG 看過；整頁版面沒有在瀏覽器裡看過。
+
+### Step 1 自審之後（同一個 PR）
+
+- `tests/test_check_host_env.sh`：15 個情境全過（新增 4 個，都先紅過：版本指令失敗、spike 沒有釘版本紀錄、spike 是釘住的 commit、objdump 讀不出版本）。
+- 本機 `check_host_env.sh` 多了 `spike-commit` 一項：`54903acfd2`，PASS。
