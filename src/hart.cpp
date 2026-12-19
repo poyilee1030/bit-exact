@@ -8,7 +8,7 @@ StepResult trap(uint32_t c, uint32_t tval) {
     return {true, c, tval};
 }
 
-// 把 bits 位元寬的值做符號延伸。先轉成同寬的有號型別，再放大到 int32_t，最後轉回 uint32_t：
+// 把 8／16 位元的值做符號延伸。先轉成同寬的有號型別，再放大到 int32_t，最後轉回 uint32_t：
 // 每一步都是 C++20 定義好的轉換，不碰未定義行為。
 uint32_t sext8(uint32_t v) {
     return static_cast<uint32_t>(int32_t{static_cast<int8_t>(v)});
@@ -19,6 +19,18 @@ uint32_t sext16(uint32_t v) {
 
 int32_t as_signed(uint32_t v) {
     return static_cast<int32_t>(v);
+}
+
+// 載入／儲存一次搬幾個位元組：B（byte）1、H（halfword）2、W（word）4。
+unsigned access_size(Op op) {
+    switch (op) {
+        case Op::LW:
+        case Op::SW: return 4;
+        case Op::LH:
+        case Op::LHU:
+        case Op::SH: return 2;
+        default: return 1;
+    }
 }
 
 }  // namespace
@@ -97,9 +109,7 @@ StepResult Hart::step() {
         case Op::LBU:
         case Op::LHU: {
             const uint32_t addr = a + imm;
-            const unsigned size = (d.op == Op::LW)                      ? 4
-                                  : (d.op == Op::LH || d.op == Op::LHU) ? 2
-                                                                        : 1;
+            const unsigned size = access_size(d.op);
             if (addr % size != 0) return trap(cause::kLoadAddrMisaligned, addr);
             uint32_t v = 0;
             if (bus_.read(addr, size, v) != MemResult::Ok)
@@ -115,7 +125,7 @@ StepResult Hart::step() {
         case Op::SH:
         case Op::SW: {
             const uint32_t addr = a + imm;
-            const unsigned size = (d.op == Op::SW) ? 4 : (d.op == Op::SH) ? 2 : 1;
+            const unsigned size = access_size(d.op);
             if (addr % size != 0) return trap(cause::kStoreAddrMisaligned, addr);
             if (bus_.write(addr, size, b) != MemResult::Ok)
                 return trap(cause::kStoreAccessFault, addr);
