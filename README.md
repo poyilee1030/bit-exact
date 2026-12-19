@@ -13,8 +13,8 @@
 | 部分 | 狀態 |
 |---|---|
 | 開發環境檢查（`scripts/check_host_env.sh`） | 完成，本機全過（Step 1） |
-| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸 8 項全過 |
-| RV32I 模擬器 | 進行中：指令解碼器完成（Step 3，組譯器產生的 462 筆向量全過）；執行、CSR、ELF 尚未開始 |
+| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸全過（目前 9 項） |
+| RV32I 模擬器 | 進行中：解碼器（Step 3）與執行核心、匯流排、RAM（Step 4）完成：每條 RV32I 指令有單元測試，手寫組語算出 1 加到 10 = 55；CSR／trap、ELF 載入、官方測試尚未開始 |
 | Spike 差分、RV32M、C 程式 | 尚未開始（Phase 2） |
 | NPU 功能模型、架構模型 | 尚未開始（Phase 3、4） |
 | 系統整合 | 尚未開始（Phase 5） |

@@ -51,7 +51,8 @@ StepResult Hart::step() {
     uint32_t insn = 0;
     if (bus_.read(pc_, 4, insn) != MemResult::Ok) return trap(cause::kInstrAccessFault, pc_);
 
-    // 2. 解碼，讀出來源暫存器。之後所有運算都用 uint32_t：加減乘移位在無號數上都定義好了（繞回）。
+    // 2. 解碼，讀出來源暫存器。之後的運算都用 uint32_t：加減在無號數上定義好了（繞回），
+    // 移位只要移位量在 0..31 也定義好了。
     const Decoded d = decode(insn);
     const uint32_t a = x_[d.rs1];
     const uint32_t b = x_[d.rs2];
