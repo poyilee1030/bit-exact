@@ -150,7 +150,7 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
     BX="$ROOT/build/regress-$first_cc/bitexact"
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$first_cc "* ]]; then
         for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests \
-            npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle; do
+            npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw; do
             printf 'FAIL  %-24s 建置失敗，沒有 bitexact 可跑\n' "$name"
             N_FAIL=$((N_FAIL + 1))
             FAILED_ITEMS+=("$name")
@@ -190,6 +190,9 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
             "$ROOT/build/regress-$first_cc/test/bitexact_tests" "$BX"
         # 切塊（Step 16）：緩衝區變小時照樣和 NumPy 逐位元相同；週期與流量 == 規格的公式（scripts/report_npu.py）。
         item e2e-cycle bash "$ROOT/tests/test_e2e_cycle.sh" "$BX"
+        # 韌體驅動與中斷（Step 18）：韌體經 MMIO 與中斷跑完 100 張，每層檢查碼與預測 == 功能模型；
+        # 輪詢版與中斷版相同；錯的參數讓韌體以非 0 結束；拿掉 NPU 的純 CPU 部分和 Spike 逐指令相同。
+        item npu-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW"
     fi
     item regress-self-test bash "$ROOT/tests/test_regress.sh"
 fi

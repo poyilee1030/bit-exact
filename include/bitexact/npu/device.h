@@ -30,6 +30,8 @@ class NpuDevice : public Device {
 
     // NPU 前進一個週期。
     void tick();
+    // 中斷線（規格 7.4）：IRQ_EN && (DONE || ERROR)。位準訊號，System 每一步之後把它交給核心的 mip.MEIP。
+    bool irq() const;
 
   private:
     // 一層從啟動到完成要做的事：第 remaining 個週期走完時寫出結果、更新狀態。

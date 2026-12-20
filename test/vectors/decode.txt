@@ -424,6 +424,7 @@ fffff817 auipc rd=16 imm=-4096
 00000073 ecall 
 00100073 ebreak 
 30200073 mret 
+10500073 wfi 
 300918f3 csrrw rd=17 csr=768 rs1=18
 301918f3 csrrw rd=17 csr=769 rs1=18
 305918f3 csrrw rd=17 csr=773 rs1=18

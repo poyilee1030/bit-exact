@@ -1,7 +1,8 @@
 // CSR（Control and Status Register）：M-mode 用到的那幾個。
 //
 // 依據：RISC-V 特權規格（Machine-Level ISA）的 CSR 表與各 CSR 的欄位說明。
-// 只做 M-mode：沒有 S／U-mode、沒有虛擬記憶體；PMP 只存值不檢查（D15）。中斷相關的欄位存得住，但 Step 18 才有作用。
+// 只做 M-mode：沒有 S／U-mode、沒有虛擬記憶體；PMP 只存值不檢查（D15）。
+// 中斷只有機器模式外部中斷（Step 18）：mip.MEIP 由外面的裝置拉住，mie.MEIE 與 mstatus.MIE 決定要不要進 trap。
 #pragma once
 
 #include <array>
@@ -16,6 +17,7 @@ constexpr uint16_t kMstatush = 0x310;  // RV32：mstatus 的高 32 位元（這�
 constexpr uint16_t kMcountinhibit = 0x320;
 constexpr uint16_t kMisa = 0x301;
 constexpr uint16_t kMie = 0x304;
+constexpr uint16_t kMip = 0x344;
 constexpr uint16_t kMtvec = 0x305;
 constexpr uint16_t kMscratch = 0x340;
 constexpr uint16_t kMepc = 0x341;
@@ -52,6 +54,11 @@ constexpr uint32_t kMpie = 1u << 7;  // 進 trap 前的 MIE
 constexpr uint32_t kMpp = 3u << 11;  // 進 trap 前的特權等級；只有 M-mode，固定是 11
 }  // namespace mstatus
 
+// mie／mip 的位元（兩個 CSR 位置相同）。
+namespace mip {
+constexpr uint32_t kMeip = 1u << 11;  // 機器模式外部中斷（mie 裡同一個位元叫 MEIE）
+}  // namespace mip
+
 class CsrFile {
   public:
     // 讀：不存在的 CSR 回傳 false（Hart 把它變成非法指令，不能默默讀成 0）。
@@ -82,10 +89,15 @@ class CsrFile {
     void set_mepc(uint32_t v) { mepc_ = v & ~3u; }
     void set_mcause(uint32_t v) { mcause_ = v; }
     void set_mtval(uint32_t v) { mtval_ = v; }
+    uint32_t mie() const { return mie_; }
+    // mip.MEIP：外部中斷線的位準（裝置拉住，軟體寫 mip 改不了它）。
+    void set_meip(bool on) { meip_ = on; }
+    uint32_t mip() const { return meip_ ? mip::kMeip : 0; }
 
   private:
     uint32_t mstatus_ = mstatus::kMpp;
     uint32_t mie_ = 0;
+    bool meip_ = false;
     uint32_t mtvec_ = 0;
     uint32_t mscratch_ = 0;
     uint32_t mepc_ = 0;

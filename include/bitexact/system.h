@@ -26,12 +26,14 @@ struct RunResult {
     uint32_t test_number = 0;   // Failed 時：tohost 回報的項目編號
     uint32_t tohost_value = 0;  // tohost 收到的值
     uint64_t steps = 0;         // 跑了幾步（含發生例外的那幾步）
+    // first_trap／last_trap 只記例外（Step 18 起中斷另外數）：中斷是正常的事，不該蓋掉真正出錯的那一次。
     // 第一次 trap：程式在設定 mtvec 之前出事時，之後的 trap 會蓋掉 mcause，所以另外記下第一次的。
     std::optional<StepResult> first_trap;
     uint32_t first_trap_pc = 0;
     // 最後一次 trap：程式自己的 mtvec 設好之後才出的事（例如 riscv-tests 開機時的 CSR 試探之後）。
     std::optional<StepResult> last_trap;
     uint32_t last_trap_pc = 0;
+    uint64_t interrupts = 0;  // 進了幾次中斷（mcause 的最高位元是 1；Step 18）
 };
 
 class System {

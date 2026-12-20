@@ -168,7 +168,7 @@ details summary { cursor: pointer; color: var(--head); }
 <body>
 <div class="wrap">
 
-<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step16.html">← Step 16：切塊、緩衝區與 DMA</a><span class="off">Step 18：韌體驅動與中斷（尚未寫成）→</span></nav>
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step16.html">← Step 16：切塊、緩衝區與 DMA</a><a href="step18.html">Step 18：韌體驅動與中斷 →</a></nav>
 
 <header class="chapter-head" id="top">
   <span class="badge">STEP 17</span>
@@ -498,7 +498,7 @@ grep -n -E &#x27;0x1001001[04c]&#x27; build/step17/npu_relu.log</code></pre></di
 <details><summary>5. 小 CNN 一層一層經暫存器跑時，第 3 層（ReLU）的 IN_ZP 要填多少？從哪裡來？</summary>
 <p>填第 2 層（depthwise）輸出的 zero point：ReLU 的層紀錄沒有 zero point，NPU 用 IN_ZP 當 max 的下限。韌體從模型知道每一層卷積、全連接的輸出 zero point，沿著層傳下去（測試裡就是這樣做的）。</p></details>
 
-<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step16.html">← Step 16：切塊、緩衝區與 DMA</a><span class="off">Step 18：韌體驅動與中斷（尚未寫成）→</span></nav>
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step16.html">← Step 16：切塊、緩衝區與 DMA</a><a href="step18.html">Step 18：韌體驅動與中斷 →</a></nav>
 </div>
 <script>
 // bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "bitexact/npu/regs.h"
+#include "bitexact/trap.h"
 #include "bitexact/trace.h"
 
 namespace bitexact {
@@ -81,8 +82,11 @@ RunResult System::run(uint64_t max_steps, std::FILE* trace) {
         const uint32_t pc = hart_.pc();
         const StepResult s = hart_.step();
         npu_.tick();  // 這一步（退休一條指令或一次 trap）NPU 走一個週期：寫 START 的那一步就是第 1 個週期
+        hart_.set_external_interrupt(npu_.irq());  // 中斷線是位準：下一步開始時核心看到的是這一步走完的狀態
         ++r.steps;
-        if (s.trapped) {
+        if (s.trapped && (s.cause & cause::kInterrupt)) {
+            ++r.interrupts;
+        } else if (s.trapped) {
             if (!r.first_trap) {
                 r.first_trap = s;
                 r.first_trap_pc = pc;

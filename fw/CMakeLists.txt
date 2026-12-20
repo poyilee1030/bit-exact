@@ -50,4 +50,35 @@ add_custom_command(
     VERBATIM)
 add_executable(host_bench ${FW_DIR}/bench/bench.c ${FW_DIR}/lib/print.c ${FW_DIR}/lib/host.c)
 target_include_directories(host_bench PRIVATE ${FW_DIR}/lib)
-add_custom_target(fw_elfs ALL DEPENDS ${FW_ELFS} ${BENCH_ELF})
+# NPU 的驅動與示範程式（Step 18）：同一份 npu_demo.c 用 -D 建四種，tests/test_npu_fw.sh 全部跑一遍。
+#   poll：輪詢 STATUS；irq：等中斷；bad：故意給錯的參數；cpu：不碰 NPU（純 CPU 的部分，和 Spike 逐指令比）
+# 暫存器的標頭用模擬器同一份（include/bitexact/npu/regs.h）；模型檔與影像用 .incbin 放進 ELF（-Wa,-I 給路徑）。
+set(NPU_DEMO_SRC ${FW_DIR}/apps/npu_demo.c ${FW_DIR}/apps/npu_blobs.S ${FW_DIR}/drivers/npu.c ${FW_DIR}/drivers/npu_trap.S)
+set(NPU_DEMO_DEPS ${NPU_DEMO_SRC} ${FW_COMMON} ${FW_DIR}/drivers/npu.h ${FW_DIR}/lib/fwlib.h ${FW_DIR}/link.ld
+    ${PROJECT_SOURCE_DIR}/include/bitexact/npu/regs.h
+    ${PROJECT_SOURCE_DIR}/models/tiny_cnn.bin ${PROJECT_SOURCE_DIR}/models/test_inputs.bin)
+set(NPU_DEMO_ELFS)
+foreach(variant poll irq bad cpu)
+    set(defs)
+    if(variant STREQUAL "irq")
+        set(defs -DNPU_DEMO_WAIT_IRQ)
+    elseif(variant STREQUAL "bad")
+        set(defs -DNPU_DEMO_BAD)
+    elseif(variant STREQUAL "cpu")
+        set(defs -DNPU_DEMO_CPU_ONLY)
+    endif()
+    set(elf ${CMAKE_CURRENT_BINARY_DIR}/npu_demo_${variant}.elf)
+    add_custom_command(
+        OUTPUT ${elf}
+        COMMAND ${RV_GCC} -march=rv32im_zicsr -mabi=ilp32 -O2 -g ${defs}
+                -ffreestanding -nostdlib -nostartfiles -fno-tree-loop-distribute-patterns
+                -Wall -Wextra -Werror -Wl,--no-warn-rwx-segments
+                -I${FW_DIR}/lib -I${FW_DIR}/drivers -I${PROJECT_SOURCE_DIR}/include
+                -Wa,-I${PROJECT_SOURCE_DIR}/models -T ${FW_DIR}/link.ld
+                -o ${elf} ${FW_COMMON} ${NPU_DEMO_SRC} -lgcc
+        DEPENDS ${NPU_DEMO_DEPS}
+        COMMENT "交叉編譯 fw/apps/npu_demo.c（${variant}）"
+        VERBATIM)
+    list(APPEND NPU_DEMO_ELFS ${elf})
+endforeach()
+add_custom_target(fw_elfs ALL DEPENDS ${FW_ELFS} ${BENCH_ELF} ${NPU_DEMO_ELFS})

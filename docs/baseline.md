@@ -1084,3 +1084,81 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 
 單元測試 243 個、`test_npu_run.sh` 29 個；回歸照樣 30 項。
 
+
+## Step 18 — 韌體驅動與中斷（2026-12-20）
+
+### 驗收
+
+- 模擬器：機器模式外部中斷。`mip`（0x344）讀回 MEIP，寫入沒有作用；每一步開始時 `mstatus.MIE`、`mie.MEIE`、`mip.MEIP` 都是 1 就在這條指令之前進 trap（`mcause` = 0x8000000B、`mepc` = 這條指令、`mtval` = 0、沒有指令退休）；`wfi`（0x10500073）解碼並當成 nop。
+- `NpuDevice::irq()` = IRQ_EN && (DONE || ERROR)；`System` 每一步在 NPU 走完一個週期之後把它交給核心。組語程式 `test/asm/npu_irq.S`：寫 START（含 IRQ_EN）之後的第 59 個 addi 被打斷（mepc 指向它、那時做完 58 個），處理程式清 DONE、mret 回去做完剩下的 42 個，只進一次 trap。
+- 規格 7.4 補上核心那一側的說明（何時進 trap、`wfi`）；NPU 的行為沒有變，版本維持 1.2。
+- 韌體：`fw/drivers/npu.c`（設定一層、啟動、輪詢或等中斷、檢查錯誤；暫存器全用產生的 `regs.h`）、`fw/drivers/npu_trap.S`（存 16 個呼叫端保存的暫存器、呼叫 C、mret）、`fw/apps/npu_demo.c`（模型與影像 `.incbin` 進 ELF，逐層呼叫驅動，每層輸出接續算 CRC-32，最後一層取最大的通道）。同一份程式用 -D 建四個 ELF：輪詢、中斷、錯的參數、純 CPU。
+- `tests/test_npu_fw.sh` 9 個情境全過：輪詢版與中斷版、NPU 功能模型與架構模型，四種組合的每層檢查碼與 100 張的預測都和 `scripts/npu_fw_reference.py`（從 `npu-run --dump` 算）逐行相同，答對 96 張（和 `npu-run --count 100` 相同）；中斷版處理 700 次中斷（100 張 × 7 層）、輪詢版 0 次；韌體加總的 CYCLES = 245300 = 2453 × 100，功能模型時 11200 = 16 × 700；第 0 層 IN_C 寫錯時韌體印出 `npu error 4 (SHAPE) at image 0 layer 0` 並以非 0 結束；純 CPU 版（約 285 萬條指令）和 Spike 逐指令相同。
+- 單元測試 254 個全過（新增 11 個：`test_interrupt.cpp` 7 個、NPU 中斷線 2 個、wfi 的解碼 1 個、模擬器裡的中斷 1 個）；回歸 31 項（新增 npu-fw）。
+
+### 週期模型下的整個推論（baseline）
+
+100 張、NPU 用架構模型（`bitexact run build/dev/fw/npu_demo_<版本>.elf`）：
+
+| 版本 | NPU 週期（韌體加總 CYCLES） | 核心指令數（推論迴圈的 minstret） | 模擬器的總步數 |
+|---|---|---|---|
+| 輪詢 | 245300 | 8248442 | 8280502 |
+| 中斷 | 245300 | 8283542 | 8316338 |
+
+- 指令數的組成：一位元一位元算的 CRC-32 約 786 萬條（拿掉 CRC 只剩 389640 條）。驗證用的檢查碼比推論本身貴近 20 倍；真的產品不會在每層算它。
+- 拿掉 CRC 之後的 389640 條裡，約 245300 條是等 NPU：NPU 忙的每一步都是一條等待迴圈的指令（輪詢迴圈 `lw`、`andi`、`bnez` 三條；中斷版 `wfi`、`lw`、`beqz` 三條）。`wfi` 是 nop，所以用中斷不會讓核心少跑指令。
+- 中斷版多 35100 條 = 700 次 × 約 50 條：進 trap 一步、存取 16 個暫存器、呼叫 C 的處理程式、清旗標、mret。
+
+### 先紅的證據
+
+- 單元測試：11 個新測試對著空殼（`Op::WFI` 不解碼、`mip` 不存在、`set_external_interrupt` 與 `irq()` 不做事）有 9 個失敗；「三個條件缺一就不進 trap」本來就成立，「處理程式裡不會再被打斷」原本因為取到全 0 的指令而假性通過，改成先放一條 addi 之後由突變確認（見下）。另外 3 個舊測試跟著紅、照計畫改寫：解碼向量要多一筆 wfi（`gen_decode_vectors.py` 重新產生）、`mip` 不再是「不存在的 CSR」、`wfi` 不再是保留的編碼。
+- `tests/test_npu_fw.sh`：韌體還沒寫時 4 個 ELF 都不在（無法量測）；寫好之後一次全過，所以用三個突變確認每一類情境都抓得到（見下）。
+- 寫的過程中自己的測試腳本有一個錯：失敗時印差異的 `diff | head` 在 `set -e -o pipefail` 下讓整支腳本提早結束，後面的情境沒跑；改成 `{ …; } || true`。
+
+### 突變實驗
+
+| 突變 | 結果 |
+|---|---|
+| 不檢查 `mstatus.MIE` | `InterruptTest` 3 個失敗（三個條件缺一、位準沒清再進一次、處理程式裡不再被打斷） |
+| 不檢查 `mie.MEIE` | `NothingHappensUnlessAllThreeAreOn` 失敗 |
+| `System` 不把中斷線交給核心 | 中斷版在 3000 萬步內沒寫 tohost（逾時）；4 個情境失敗，輪詢版照樣通過 |
+| 驅動不看 STATUS.ERROR | 錯的參數那一項失敗（韌體以 0 結束） |
+| 韌體每層都用模型輸入的 zero point | 輪詢、中斷兩版都不同：第 0–2 層的檢查碼相同，第 3 層（ReLU，夾在 IN_ZP）開始不同，答對從 96 掉到 12 張 |
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| 模擬器（hart、csr、decode、trap、device、system） | 淨增約 40 |
+| fw/drivers/npu.c ＋ npu.h ＋ npu_trap.S | 約 125 |
+| fw/apps/npu_demo.c ＋ npu_blobs.S | 約 145 |
+| test/test_interrupt.cpp | 約 110 |
+| test/asm/npu_irq.S | 約 55 |
+| tests/test_npu_fw.sh ＋ scripts/npu_fw_reference.py | 約 155 |
+
+和預估的約 350 行（韌體 C 與模擬器的中斷）相近：約 310 行。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 用中斷就能省下等待的指令 | 這個模型的 `wfi` 是 nop：中斷版的等待迴圈照樣每一步一條指令，還多了每次約 50 條的進出 trap | 規格 7.4 寫明；baseline 記下兩版的指令數。真的要省，要讓 `wfi` 停住（D66 的後備） |
+| 每一層只要傳層紀錄與輸入的位址 | ReLU 和池化的層紀錄裡沒有 zero point，NPU 用 IN_ZP 當下限：韌體要自己沿著層傳 zero point | 啟動時從卷積、全連接的紀錄讀出輸出的 zero point（內容的第 10、第 5 個 i32）；突變證明傳錯時第 3 層開始不同 |
+| 失敗時印出差異是附帶的事 | `set -o pipefail` 下 `diff` 回傳 1，整支腳本跟著結束，後面的情境默默不跑 | 印差異的管線一律 `{ …; } || true`；突變實驗才看出來 |
+| CRC 只是附帶的檢查 | 一位元一位元的 CRC-32 佔整個推論 95% 的指令 | baseline 分開記「拿掉 CRC」的數字，第 18 章拿來說明驗證的成本 |
+
+### Step 18 自審之後（同一個 PR）
+
+`/code-review` 找到 7 個小問題，全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| 逾時或失敗時，`bitexact run` 印的「第一次／最後一次 trap」會是正常的 NPU 中斷，蓋掉真正出錯的例外 | `RunResult` 另外數中斷（`interrupts`），first／last trap 只記例外；失敗時印「中斷 N 次」 | `System.NpuInterruptIsTakenBeforeTheNextInstruction` 改成檢查中斷次數 = 1、沒有例外，先紅；`test_npu_fw.sh` 新情境（10 萬步逾時）先紅 |
+| 寫 `mip` 不進逐指令紀錄，Spike 會印 `c836_mip` | `mip` 不再當成常數 CSR | 用 Spike 跑 `csrw mip` 確認它會印；新測試 `WritingMipIsLoggedLikeSpike` 先紅。另外發現 Spike 的 `mip` 讀回 0x80：它有計時器、`mtimecmp` 預設 0，MTIP 一直是 1；本模型沒有計時器，讀 `mip` 的程式不能和 Spike 逐指令比（D65 補註） |
+| 韌體在 NPU 已經寫完輸出之後才檢查大小，太大時緩衝區已經被蓋過頭 | 啟動之前用層紀錄算輸出的上限（卷積 H × W × C_out 等）再比；輸入也先比 | 把 `MAX_TENSOR` 改成 256 編一份：第 0 層（512 位元組）啟動之前就停在 `tensor too large` |
+| 影像檔的形狀沒和模型比對；模型、影像的長度沒檢查 | 檢查影像檔的魔術字、形狀、長度；層紀錄不得超出模型檔 | 用 `-DNPU_DEMO_IMAGES=301` 編一份：停在 `not enough images` |
+| 超過 10 類時韌體只印個位數、標準答案印整個編號，對不上 | 兩邊都拒絕超過 10 類 | —（入庫的模型 10 類） |
+| 組語程式的「只進一次 trap」其實沒檢查到次數 | 同第一列：數中斷次數 | 同上 |
+| 組語程式的處理程式改了主程式也用的 t1 | 改用主程式碰不到的 t5 | — |
+
+修正之後韌體多了檢查，-O2 的程式碼排列也跟著變：100 張的核心指令數變成輪詢 8248442、中斷 8283542（上表已更新；拿掉 CRC 是 389640、424740）。單元測試 255 個、`test_npu_fw.sh` 10 個情境；回歸照樣 31 項。

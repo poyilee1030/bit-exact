@@ -43,6 +43,7 @@ bool CsrFile::read(uint16_t addr, uint32_t& value) const {
         case csr::kMcountinhibit: value = mcountinhibit_; return true;
         case csr::kMisa: value = kMisaValue; return true;
         case csr::kMie: value = mie_; return true;
+        case csr::kMip: value = mip(); return true;
         case csr::kMtvec: value = mtvec_; return true;
         case csr::kMscratch: value = mscratch_; return true;
         case csr::kMepc: value = mepc_; return true;
@@ -86,6 +87,7 @@ bool CsrFile::write(uint16_t addr, uint32_t value) {
         case csr::kMstatus: set_mstatus(value); return true;
         case csr::kMisa: return true;  // 可寫但不可改（WARL 的合法值只有一個）
         case csr::kMie: mie_ = value & kMieWritable; return true;
+        case csr::kMip: return true;  // 唯一的待決位元 MEIP 是裝置拉的：寫入沒有作用（WARL）
         case csr::kMtvec: mtvec_ = value & ~3u; return true;  // 只支援 direct 模式（D12）
         case csr::kMscratch: mscratch_ = value; return true;
         case csr::kMepc: set_mepc(value); return true;

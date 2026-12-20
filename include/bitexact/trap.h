@@ -20,6 +20,9 @@ constexpr uint32_t kLoadAccessFault = 5;
 constexpr uint32_t kStoreAddrMisaligned = 6;
 constexpr uint32_t kStoreAccessFault = 7;
 constexpr uint32_t kEcallFromM = 11;
+// 中斷：mcause 的最高位元是 1，低位元是中斷編號（特權規格的 mcause 表）。
+constexpr uint32_t kInterrupt = 0x80000000u;
+constexpr uint32_t kMachineExternalInterrupt = kInterrupt | 11;
 }  // namespace cause
 
 // 進入 trap：mepc = 出事的指令、mcause、mtval；mstatus 的 MPIE ← MIE、MIE ← 0。回傳新的 PC（mtvec）。

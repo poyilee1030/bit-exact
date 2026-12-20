@@ -1,0 +1,14 @@
+npu_demo: irq
+layer 0 8x8x8 crc 0x0ab89b27
+layer 1 4x4x8 crc 0x837fdf58
+layer 2 4x4x8 crc 0x55c31b06
+layer 3 4x4x8 crc 0xb410fdb2
+layer 4 4x4x16 crc 0xb7897cfd
+layer 5 2x2x16 crc 0x5ee66642
+layer 6 1x1x10 crc 0x49ed89a0
+pred 2214753679167149335771295120041653167475960498256866287647977467027121488431488006552207932081468667
+correct 96/100
+stats npu_cycles 245300
+stats irqs 700
+stats core_instret 8283542
+PASS     build/dev/fw/npu_demo_irq.elf（8316338 步）

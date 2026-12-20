@@ -1,0 +1,9 @@
+== 左：標準答案　右：忘了傳 zero point 的韌體
+layer 0 8x8x8 crc 0x0ab89b27         == layer 0 8x8x8 crc 0x0ab89b27
+layer 1 4x4x8 crc 0x837fdf58         == layer 1 4x4x8 crc 0x837fdf58
+layer 2 4x4x8 crc 0x55c31b06         == layer 2 4x4x8 crc 0x55c31b06
+layer 3 4x4x8 crc 0xb410fdb2         != layer 3 4x4x8 crc 0x55c31b06
+layer 4 4x4x16 crc 0xb7897cfd        != layer 4 4x4x16 crc 0xb45ff48e
+layer 5 2x2x16 crc 0x5ee66642        != layer 5 2x2x16 crc 0x9a56faa9
+layer 6 1x1x10 crc 0x49ed89a0        != layer 6 1x1x10 crc 0xc56b27fe
+correct 96/100                       != correct 12/100

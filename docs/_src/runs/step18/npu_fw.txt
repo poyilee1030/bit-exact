@@ -1,0 +1,11 @@
+PASS  poll 版（NPU functional 模型）：每層檢查碼、100 張的預測都和功能模型相同
+PASS  irq 版（NPU functional 模型）：每層檢查碼、100 張的預測都和功能模型相同
+PASS  poll 版（NPU cycle 模型）：每層檢查碼、100 張的預測都和功能模型相同
+PASS  irq 版（NPU cycle 模型）：每層檢查碼、100 張的預測都和功能模型相同
+PASS  中斷版處理了 700 次中斷（100 張 × 7 層），輪詢版 0 次
+PASS  韌體加總的 NPU 週期 = 2453 × 100 = 245300（輪詢版與中斷版相同）
+PASS  NPU 功能模型時每層 16 週期：加總 11200
+PASS  錯的 IN_C：韌體印出 npu error 4 (SHAPE)，以非 0 結束
+PASS  逾時時印出中斷次數，沒有把中斷當成出錯的 trap
+PASS  拿掉 NPU 的韌體（純 CPU）和 Spike 逐指令相同
+test_npu_fw：10 過、0 沒過
