@@ -179,3 +179,12 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D17 | 和 Spike 比對時用 `--isa=rv32i_zicsr_zicntr --priv=m --triggers=0` | 和本模型實作的範圍一致：只有 M-mode、有 cycle／instret、沒有 debug trigger（D16）。Step 8 加 M 擴充時改成 `rv32im_…` | 之後要做 trigger 時拿掉 `--triggers=0`，實作 mcontrol 與 tcontrol |
 | D18 | 補上 mstatush（欄位全部固定 0）與 mcountinhibit（CY、IR；一條指令開始時取樣） | 第一次比對發現 Spike 有、我們沒有；mstatush 是 RV32 規格要求的，mcountinhibit 是特權規格的標準 CSR | — |
 | D19 | 比對時不比兩種 CSR 的讀值：計數器（cycle、instret、mcycle、minstret 與高半部）、實作的身分（mvendorid、marchid、mimpid）；`csrw`／`csrwi` 寫進去的值照樣比，`csrs`／`csrc` 由舊值算出、不比 | 計數器差在 Spike 的開機 ROM，和指令對錯無關；ID 是各實作自己的編號，模型不能冒用 Spike 的。計數規則由單元測試負責 | 若之後要比計數器，讓本模型也從一樣的開機 ROM 開始 |
+
+## 2026-12-20 查證（Step 8）
+
+工具版本與前幾步相同。
+
+- 讀非特權規格 M 擴充一章：8 條指令都是 OP、funct7 = 0000001；除以 0 與有號溢位不例外，結果照「Semantics for division by zero and division overflow」那張表；DIV／REM 向 0 取整。
+- 交叉組譯器 `-march=rv32im_zicsr_zifencei` 認得 8 條指令，objdump `-M numeric,no-aliases` 印的助憶符和規格相同，解碼向量照舊從組譯器產生。
+- Spike 用 `--isa=rv32im_zicsr_zicntr`（D17 的後半）；官方 rv32um-p 的 8 個測試在 Spike 上都通過。
+- 這一步沒有新的決策：特殊情形是規格定義，不是選擇。

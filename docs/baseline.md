@@ -454,3 +454,45 @@ DIFF     rv32ui-p-sra
 - `format_commit` 改成一段一段接到 `std::string`，不再用固定 160 位元組的緩衝區（現在的行都放得下，但沒有防護）。
 - `CsrFile.McountinhibitStopsTheCounters` 加上「寫 mcountinhibit 的那條指令自己照舊值計數」的檢查。
 - 沒有採納：寫 mcountinhibit 的那條指令改用新值計數。Spike 的 `execute.cc` 在執行指令之前讀 mcountinhibit（第 229 行），和本模型一樣；加上測試把這個行為固定下來。
+
+## Step 8 — RV32M（乘除法）（2026-12-20）
+
+### 驗收
+
+- 官方 rv32um-p 8 個（mul、mulh、mulhsu、mulhu、div、divu、rem、remu）全過；官方測試共 67 個：66 個通過、1 個照規格略過（`ma_data`，同 Step 6）。
+- 67 個官方測試全部和 Spike 逐指令相同；Spike 改用 `--isa=rv32im_zicsr_zicntr --priv=m --triggers=0`（D17 預告的改法）。
+- 掃描程式 `test/asm/muldiv_sweep.S`：18 個邊界值兩兩組合、8 條指令，2592 個結果；3896 條指令和 Spike 逐指令相同。
+- 單元測試 135 個全過（新增 10 個：`MulDivTest` 9、`MulDivProgram` 1）；其中參考函式比對 80 個值兩兩組合 × 8 條指令 = 51200 組。
+- 解碼向量改用 `-march=rv32im_zicsr_zifencei` 重產：495 筆、56 種指令（原本 463 筆、48 種）。
+- `misa` = 0x40001100（I、M）。回歸 14 項全過；spike-diff 那一項現在比 67 個官方測試加上掃描程式。
+
+### 先紅的證據
+
+- 解碼器只加了 enum 與名稱、Hart 把 8 條指令當非法（空殼）：`DecodeVectors.EveryVectorDecodesLikeTheAssembler` 失敗；新增的 10 個 `MulDiv*` 測試 9 個失敗；`misa` 相關的 4 個測試（CsrFile 2、CsrInsn 1、Commit 1）失敗。
+- 在空殼下會過的 `MulDivTest.WritesToX0AreDiscarded` 用突變證明會紅（MUL 直接寫 `x_[rd]`、不經過 `write_rd`）。
+- **官方測試**：用 Step 7 的 bitexact（沒有 M）跑新加的 rv32um，8 個全部失敗：`tohost = 1339`（= 2 | 1337，第 2 項遇到無法處理的例外，也就是非法指令），`bitexact run` 把它當成 (n << 1) | 1 解讀而印出「第 669 項」。
+- **未定義行為的突變**（`docs/examples/step08/mutate_overflow.sh`，不入庫）：拿掉 DIV 的溢位判斷，Debug 建置跑掃描程式，UBSan 停在 `src/hart.cpp:220:67: runtime error: division of -2147483648 by -1 cannot be represented in type 'int'`，結束碼 1。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| src/hart.cpp（8 條指令與兩個小函式） | 約 +35 |
+| src/decode.cpp、include/bitexact/decode.h | 約 +15 |
+| src/csr.cpp（misa） | 1 |
+| 合計（產品程式碼） | 約 50（預估約 100） |
+
+比預估少：乘法用 64 位元的乘積取高低半部，四條各一行；除法的特殊情形各兩個判斷。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 官方 rv32um 就夠了 | 除法 4 條各只有 9 組、乘法各 34–36 組；除以 0 與溢位各只有一兩組 | 自己寫規格表的單元測試、51200 組參考比對、2592 個結果交給 Spike |
+| 失敗時印的「第 669 項」是測試編號 | riscv-tests 遇到無法處理的例外時寫 `TESTNUM | 1337`，不是 `(n << 1) | 1` | 記下來；第 8 章常見錯誤也寫了。之後若常見再讓 `bitexact run` 認得 1337 |
+| 突變腳本用 sed 刪一行就好 | clang-format 把一行的 `if … else` 拆成多行，sed 的樣式對不上，突變沒發生 | 腳本刪完先 `grep` 確認真的刪掉，沒刪到就停下 |
+
+### 範圍說明
+
+- 沒有模擬乘除法的週期數：指令集模擬器一條指令一步（mcycle 跟 minstret 一樣加 1）。
+- 不做 A、F／D、C 擴充。

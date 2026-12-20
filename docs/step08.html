@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 8 — RV32M：乘除法，和規格特別規定的那幾格 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step07.html">← Step 7：和 Spike 逐指令比對</a><span class="off">Step 9：跑真正的 C 程式（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 8</span>
+  <h1>RV32M：乘除法，和規格特別規定的那幾格</h1>
+  <p class="lede">RV32I 沒有乘法和除法：<code>a * b</code> 要靠編譯器用加法和移位拼出來。這一章加上 <strong class="key">M 擴充</strong>的 8 條指令。
+  乘法的重點是「64 位元的乘積怎麼取高 32 位元」；除法的重點是規格表裡的兩種特殊情形：<strong class="key">除以 0</strong>和<strong class="key">有號溢位</strong>。
+  它們在 RISC-V 都不會例外，而在 C++ 裡直接寫出來都是未定義行為，模擬器必須在除之前先擋下來。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-encode">2</a></td><td>include/bitexact/decode.h、src/decode.cpp、scripts/gen_decode_vectors.py</td><td>funct7 = 0000001 的 8 條指令；解碼的標準答案改用 <code>-march=rv32im</code> 重產</td></tr>
+  <tr><td><a href="#sec-mul">3</a>、<a href="#sec-div">4</a></td><td>src/hart.cpp</td><td>乘法取 64 位元乘積的高／低半部；除法先處理除以 0 與溢位</td></tr>
+  <tr><td><a href="#sec-div">4</a></td><td>src/csr.cpp</td><td><code>misa</code> 加上 M：0x40001100</td></tr>
+  <tr><td><a href="#sec-verify">6</a></td><td class="new">test/test_muldiv.cpp、test/asm/muldiv_sweep.S</td><td>規格表一格一個測試、和參考函式比 51200 組；掃描程式交給 Spike 比 2592 個結果</td></tr>
+  <tr><td><a href="#sec-verify">6</a></td><td>scripts/run_riscv_tests.sh、diff_spike.sh、regress.sh</td><td>官方測試多 rv32um-p 的 8 個；Spike 改用 <code>rv32im</code>；回歸的逐指令比對加上掃描程式</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>rv32um-p 8 個全過；官方測試 67 個和掃描程式都和 Spike 逐指令相同；故意拿掉一行溢位檢查，UBSan 當場指出那一行。</div>
+  <div><h4>這一章的互動雙方</h4>規格的表（除以 0、溢位那兩列）⇄ 模型的 <code>Hart::step()</code>；C++ 的未定義行為是第三方：寫錯時它不會報錯，只會「碰巧」給一個值。</div>
+  <div><h4>這一步不做</h4>不做 A（原子）、F／D（浮點）、C（壓縮）擴充；不模擬乘除法要幾個週期（指令集模擬器一條指令一步，Step 15 的架構模型才談週期）。</div>
+</div>
+
+<div class="legend"><span class="model">我們寫的模型（C++）</span><span class="guest">在模型上跑的 RISC-V 程式</span><span class="tool">工具鏈／測試輔助</span><span class="ref">參考：規格、Spike、riscv-tests</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：官方的 rv32um 和 Spike 比對</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null &amp;&amp;
+cmake --build build/dev &gt; /dev/null &amp;&amp;
+scripts/run_riscv_tests.sh --bitexact build/dev/bitexact | grep -E &#x27;rv32um|通過&#x27;</code></pre></div>
+<div class="out" data-run="step08/run_um.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS     rv32um-p-div（139 步）<span class="mark">①</span></span><span class="ol">PASS     rv32um-p-divu（140 步）</span><span class="ol">PASS     rv32um-p-mul（502 步）</span><span class="ol">PASS     rv32um-p-mulh（502 步）</span><span class="ol">PASS     rv32um-p-mulhsu（502 步）</span><span class="ol">PASS     rv32um-p-mulhu（502 步）</span><span class="ol">PASS     rv32um-p-rem（139 步）</span><span class="ol">PASS     rv32um-p-remu（139 步）</span><span class="ol">通過 66、失敗 0、略過 1（共 67）<span class="mark">②</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①"><code>rv32um</code>：使用者層的 M 擴充測試，一條指令一個檔案。</li>
+  <li data-m="②">總數從上一章的 59 個變成 67 個：多了 rv32um 的 8 個，<code>ma_data</code> 仍照規格略過。</li>
+</ol>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/diff_spike.sh --bitexact build/dev/bitexact \
+    $(grep rv32um build/riscv-tests/tests.list) build/dev/test/asm/muldiv_sweep.elf</code></pre></div>
+<div class="out" data-run="step08/diff_um.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">SAME     rv32um-p-div：135 條逐指令一致<span class="mark">①</span></span><span class="ol">SAME     rv32um-p-divu：136 條逐指令一致</span><span class="ol">SAME     rv32um-p-mul：498 條逐指令一致</span><span class="ol">SAME     rv32um-p-mulh：498 條逐指令一致</span><span class="ol">SAME     rv32um-p-mulhsu：498 條逐指令一致</span><span class="ol">SAME     rv32um-p-mulhu：498 條逐指令一致</span><span class="ol">SAME     rv32um-p-rem：135 條逐指令一致</span><span class="ol">SAME     rv32um-p-remu：135 條逐指令一致</span><span class="ol">SAME     muldiv_sweep.elf：3896 條逐指令一致<span class="mark">②</span></span><span class="ol"></span><span class="ol">相同 9、不同 0（共 9）</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">官方的 8 個測試，每一條指令都和 Spike 一樣。</li>
+  <li data-m="②"><code>muldiv_sweep.elf</code> 是這一章自己寫的掃描程式：18 個邊界值兩兩組合、每組 8 條乘除法，2592 個結果全部和 Spike 相同（第 6 節）。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-encode">2　編碼：同一個 opcode，funct7 換一個值</h2>
+<figure class="fig" id="fig-8-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="M 擴充的編碼：和 ADD、SUB 一樣是 R 格式、opcode OP（0110011），funct7 是 0000001；funct3 從 0 到 7 依序是 MUL、MULH、MULHSU、MULHU、DIV、DIVU、REM、REMU。funct7 是其他值（例如 0000010）仍然是非法指令">
+  <text class="s-lbl" x="20" y="28">R 格式（32 位元）</text>
+  <rect class="s-box model" x="20" y="40" width="210" height="56" rx="4"/><text class="s-mono" x="36" y="64">funct7</text><text class="s-mono" x="36" y="86">0000001</text>
+  <rect class="s-box" x="230" y="40" width="140" height="56" rx="4"/><text class="s-mono" x="246" y="64">rs2</text><text class="s-sm" x="246" y="86">除數／乘數</text>
+  <rect class="s-box" x="370" y="40" width="140" height="56" rx="4"/><text class="s-mono" x="386" y="64">rs1</text><text class="s-sm" x="386" y="86">被除數／被乘數</text>
+  <rect class="s-box model" x="510" y="40" width="120" height="56" rx="4"/><text class="s-mono" x="526" y="64">funct3</text><text class="s-sm" x="526" y="86">選哪一條</text>
+  <rect class="s-box" x="630" y="40" width="140" height="56" rx="4"/><text class="s-mono" x="646" y="64">rd</text>
+  <rect class="s-box" x="770" y="40" width="250" height="56" rx="4"/><text class="s-mono" x="786" y="64">opcode</text><text class="s-mono" x="786" y="86">0110011（OP）</text>
+  <text class="s-sm" x="20" y="116">bit 31…25</text><text class="s-sm" x="510" y="116">14…12</text><text class="s-sm" x="770" y="116">6…0</text>
+  <rect class="s-box ref" x="20" y="140" width="1000" height="120" rx="6"/>
+  <text class="s-sm" x="36" y="166">funct3</text>
+  <text class="s-mono" x="150" y="166">000</text><text class="s-mono" x="260" y="166">001</text><text class="s-mono" x="370" y="166">010</text><text class="s-mono" x="490" y="166">011</text>
+  <text class="s-mono" x="600" y="166">100</text><text class="s-mono" x="700" y="166">101</text><text class="s-mono" x="800" y="166">110</text><text class="s-mono" x="900" y="166">111</text>
+  <text class="s-sm" x="36" y="198">指令</text>
+  <text class="s-mono" x="150" y="198">MUL</text><text class="s-mono" x="260" y="198">MULH</text><text class="s-mono" x="370" y="198">MULHSU</text><text class="s-mono" x="490" y="198">MULHU</text>
+  <text class="s-mono" x="600" y="198">DIV</text><text class="s-mono" x="700" y="198">DIVU</text><text class="s-mono" x="800" y="198">REM</text><text class="s-mono" x="900" y="198">REMU</text>
+  <text class="s-sm" x="36" y="230">結果</text>
+  <text class="s-sm" x="150" y="230">低半部</text><text class="s-sm" x="260" y="230">高半·有×有</text><text class="s-sm" x="370" y="230">高半·有×無</text><text class="s-sm" x="490" y="230">高半·無×無</text>
+  <text class="s-sm" x="600" y="230">有號商</text><text class="s-sm" x="700" y="230">無號商</text><text class="s-sm" x="800" y="230">有號餘數</text><text class="s-sm" x="900" y="230">無號餘數</text>
+  <text class="s-key" x="20" y="300">funct7 = 0000000 是 ADD 那一組、0100000 是 SUB／SRA、0000001 是 M 擴充；其他值（例如 0000010）仍然非法。</text>
+</svg>
+<figcaption>圖 8.1　M 擴充的編碼。解碼器只多三行：一張 8 格的表，funct7 是 0000001 時用 funct3 查表。</figcaption>
+</figure>
+<figure class="code" data-src="src/decode.cpp" data-start="137" data-end="139" data-rev="WORKTREE"><figcaption><span class="src">src/decode.cpp:137–139</span> — funct7 = 0000001：用 funct3 查表<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="137">            constexpr std::array&lt;Op, 8&gt; muldiv = {Op::MUL, Op::MULH, Op::MULHSU, Op::MULHU,</span><span class="ln" data-n="138">                                                  Op::DIV, Op::DIVU, Op::REM,    Op::REMU};</span><span class="ln" data-n="139">            if (funct7 == 0x01) op = muldiv[funct3];</span></code></pre></figure>
+<p>解碼的標準答案和第 3 章一樣來自組譯器：<code>gen_decode_vectors.py</code> 把 8 條新指令加進組語、改用 <code>-march=rv32im_zicsr_zifencei</code> 組譯，objdump 反組譯出來的就是答案。向量表從 463 筆變成 495 筆、56 種指令。原本拿 MUL 當「非法指令」例子的測試，改成 funct7 = 0000010 這個真的保留的編碼。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-mul">3　乘法：64 位元的乘積，取哪一半</h2>
+<figure class="fig" id="fig-8-2">
+<svg viewBox="0 0 1040 420" role="img" aria-label="32 位元乘 32 位元得到 64 位元的乘積。MUL 取低 32 位元，有號無號都一樣；MULH、MULHSU、MULHU 取高 32 位元，差別在兩個運算元延伸成 64 位元時補的是符號位元還是 0。例子：兩個運算元都是 0xFFFFFFFF，低 32 位元都是 1，高 32 位元分別是 0、0xFFFFFFFF、0xFFFFFFFE">
+  <rect class="s-box" x="20" y="30" width="230" height="40" rx="4"/><text class="s-mono" x="36" y="56">rs1（32 位元）</text>
+  <text class="s-lbl" x="268" y="56">×</text>
+  <rect class="s-box" x="290" y="30" width="230" height="40" rx="4"/><text class="s-mono" x="306" y="56">rs2（32 位元）</text>
+  <text class="s-lbl" x="538" y="56">=</text>
+  <rect class="s-box model" x="560" y="30" width="230" height="40" rx="4"/><text class="s-mono" x="576" y="56">高 32 位元</text>
+  <rect class="s-box model" x="790" y="30" width="230" height="40" rx="4"/><text class="s-mono" x="806" y="56">低 32 位元</text>
+  <text class="s-sm" x="560" y="94">MULH／MULHSU／MULHU 取這一半</text>
+  <text class="s-sm" x="790" y="94">MUL 取這一半</text>
+  <text class="s-lbl" x="20" y="140">低 32 位元不在乎有號無號；高 32 位元在乎：運算元延伸成 64 位元時，左邊補什麼</text>
+  <rect class="s-box ref" x="20" y="156" width="1000" height="150" rx="6"/>
+  <text class="s-sm" x="36" y="182">例子：rs1 = rs2 = 0xFFFFFFFF</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="212">MULH   有號 × 有號</text><text class="s-sm" x="300" y="212">(-1) × (-1) = 1</text><text class="s-mono" x="640" y="212">0x00000000_00000001</text><text class="s-ok" x="900" y="212">高 = 0</text>
+  <text class="s-mono" x="36" y="242">MULHSU 有號 × 無號</text><text class="s-sm" x="300" y="242">(-1) × (2^32 - 1) = -(2^32 - 1)</text><text class="s-mono" x="640" y="242">0xFFFFFFFF_00000001</text><text class="s-ok" x="900" y="242">高 = 0xFFFFFFFF</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="272">MULHU  無號 × 無號</text><text class="s-sm" x="300" y="272">(2^32 - 1)^2</text><text class="s-mono" x="640" y="272">0xFFFFFFFE_00000001</text><text class="s-ok" x="900" y="272">高 = 0xFFFFFFFE</text>
+  <text class="s-sm" x="36" y="296">三種的低 32 位元都是 0x00000001：所以 MUL 只要一條。</text>
+  <text class="s-key" x="20" y="340">在 C++ 裡：先把兩個運算元各自放大成 64 位元（有號的用 int64_t 符號延伸、無號的用 uint64_t 補 0），</text>
+  <text class="s-key" x="20" y="362">乘完再右移 32。uint32_t × uint32_t 直接乘只會得到低 32 位元，高半部早就丟了。</text>
+  <text class="s-sm" x="20" y="396">MULHSU 的乘積放得進 int64_t：|有號| ≤ 2^31、無號 &lt; 2^32，乘積的絕對值 &lt; 2^63。</text>
+</svg>
+<figcaption>圖 8.2　四種乘法。這組例子就是單元測試 <code>FourMultipliesOnTheSameInputs</code>；同一組輸入、三個不同的高半部，最能看出三條指令的差別。</figcaption>
+</figure>
+<figure class="code" data-src="src/hart.cpp" data-start="208" data-end="213" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:208–213</span> — 四種乘法：差別只在運算元怎麼放大成 64 位元<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="208">        case Op::MUL: write_rd(d.rd, a * b); break;</span><span class="ln" data-n="209">        case Op::MULH: write_rd(d.rd, hi32(sext64(a) * sext64(b))); break;</span><span class="ln hl" data-n="210">        case Op::MULHSU: write_rd(d.rd, hi32(sext64(a) * static_cast&lt;int64_t&gt;(b))); break;</span><span class="ln" data-n="211">        case Op::MULHU:</span><span class="ln" data-n="212">            write_rd(d.rd, hi32(static_cast&lt;int64_t&gt;(uint64_t{a} * uint64_t{b})));</span><span class="ln" data-n="213">            break;</span></code></pre></figure>
+
+<div class="box" id="what-widen">
+  <h4>從經典 C++ 接過來：先放大，再乘</h4>
+  <p><code>uint32_t a, b; uint64_t p = a * b;</code> 是經典的錯：<code>a * b</code> 先用 32 位元算完（溢位就繞回），結果才放大成 64 位元。要寫 <code>uint64_t{a} * uint64_t{b}</code>，讓乘法本身在 64 位元做。</p>
+  <p><code>uint64_t{a}</code> 這種大括號寫法（C++11）不允許「變窄」的轉換，寫錯方向編譯器會擋；<code>static_cast&lt;int64_t&gt;(b)</code> 從無號的 32 位元放大時補 0，正是 MULHSU 第二個運算元要的。最後的 <code>v &gt;&gt; 32</code> 對負數做的是算術右移：C++20 才把這件事寫進標準，之前是「實作定義」。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-div">4　除法：規格表裡特別規定的兩列</h2>
+<figure class="fig" id="fig-8-3">
+<svg viewBox="0 0 1040 360" role="img" aria-label="規格的除法特殊情形表：除以 0 時 DIVU 得 2 的 32 次方減 1、REMU 得被除數、DIV 得 -1、REM 得被除數；有號溢位（被除數 -2 的 31 次方、除數 -1）時 DIV 得 -2 的 31 次方、REM 得 0，無號的兩條沒有溢位。兩種情形都不例外。右邊說明理由：硬體不用多一條例外路徑，軟體要檢查時只要一個分支">
+  <rect class="s-box ref" x="20" y="20" width="700" height="190" rx="6"/>
+  <text class="s-lbl" x="36" y="48">情形</text><text class="s-lbl" x="196" y="48">被除數</text><text class="s-lbl" x="296" y="48">除數</text>
+  <text class="s-lbl" x="380" y="48">DIVU</text><text class="s-lbl" x="470" y="48">REMU</text><text class="s-lbl" x="560" y="48">DIV</text><text class="s-lbl" x="640" y="48">REM</text>
+  <line class="s-dash" x1="36" y1="62" x2="704" y2="62"/>
+  <text class="s-sm" x="36" y="96">除以 0</text><text class="s-mono" x="196" y="96">x</text><text class="s-mono" x="296" y="96">0</text>
+  <text class="s-mono" x="380" y="96">2^32-1</text><text class="s-mono" x="470" y="96">x</text><text class="s-mono" x="560" y="96">-1</text><text class="s-mono" x="640" y="96">x</text>
+  <text class="s-sm" x="36" y="146">有號溢位</text><text class="s-mono" x="196" y="146">-2^31</text><text class="s-mono" x="296" y="146">-1</text>
+  <text class="s-sm" x="380" y="146">（沒有）</text><text class="s-sm" x="470" y="146">（沒有）</text><text class="s-mono" x="560" y="146">-2^31</text><text class="s-mono" x="640" y="146">0</text>
+  <text class="s-sm" x="36" y="190">兩種情形都不例外：結果照表寫進 rd，PC 照常加 4。</text>
+  <rect class="s-box" x="740" y="20" width="280" height="190" rx="6"/>
+  <text class="s-lbl" x="756" y="48">為什麼不例外</text>
+  <text class="s-sm" x="756" y="76">硬體：除法器不用多一條</text>
+  <text class="s-sm" x="756" y="98">「中途出事」的路</text>
+  <text class="s-sm" x="756" y="130">軟體：要檢查的語言，</text>
+  <text class="s-sm" x="756" y="152">除之前加一個分支就好</text>
+  <text class="s-sm" x="756" y="184">（規格本文的說明）</text>
+  <text class="s-lbl" x="20" y="250">這幾個值不是亂選的</text>
+  <text class="s-sm" x="20" y="278">· DIVU 的 2^32-1：無號除法器一直減不完時自然停在全 1。DIV 的 -1 也是全 1。</text>
+  <text class="s-sm" x="20" y="302">· REM 得被除數：保持「被除數 = 商 × 除數 + 餘數」：除數是 0 時，商乘 0 是 0，餘數就是被除數。</text>
+  <text class="s-sm" x="20" y="326">· 溢位：-2^31 / -1 = 2^31 放不下，結果繞回 -2^31；同樣的等式讓餘數是 0。</text>
+</svg>
+<figcaption>圖 8.3　除法的特殊情形（非特權規格 M 擴充一章的表）。x 表示「被除數本身」。這張表的每一格是一個單元測試（第 6 節）。</figcaption>
+</figure>
+<figure class="fig" id="fig-8-4">
+<svg viewBox="0 0 1040 250" role="img" aria-label="向 0 取整：-7 除以 2 的真實值是 -3.5，RISC-V 和 C++ 都取 -3（往 0 的方向），不是 -4（往負無限大）。餘數的正負號跟著被除數：-7 rem 2 是 -1，7 rem -2 是 1。被除數等於商乘除數加餘數永遠成立">
+  <line class="s-arrow" x1="40" y1="80" x2="1000" y2="80"/>
+  <text class="s-mono" x="96" y="110">-5</text><text class="s-mono" x="236" y="110">-4</text><text class="s-mono" x="376" y="110">-3</text><text class="s-mono" x="516" y="110">-2</text><text class="s-mono" x="656" y="110">-1</text><text class="s-mono" x="796" y="110">0</text><text class="s-mono" x="930" y="110">1</text>
+  <line class="s-dash" x1="310" y1="50" x2="310" y2="80"/>
+  <text class="s-sm" x="268" y="42">-7 / 2 = -3.5</text>
+  <text class="s-ok" x="376" y="140">↑ DIV 取 -3（向 0 取整）</text>
+  <text class="s-bad" x="236" y="140">↑ 不是 -4</text>
+  <rect class="s-box ref" x="20" y="160" width="1000" height="70" rx="6"/>
+  <text class="s-mono" x="36" y="186">-7 div 2 = -3，-7 rem 2 = -1</text><text class="s-sm" x="420" y="186">-3 × 2 + (-1) = -7</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="214"> 7 div -2 = -3， 7 rem -2 =  1</text><text class="s-sm" x="420" y="214">-3 × (-2) + 1 = 7　　餘數的正負號跟著被除數</text>
+</svg>
+<figcaption>圖 8.4　向 0 取整。C++11 起整數除法也規定向 0 取整、<code>%</code> 的正負號跟被除數，所以一般情形可以直接用 C++ 的 <code>/</code> 和 <code>%</code>；Python 的 <code>//</code> 是向下取整，寫參考程式時要小心。</figcaption>
+</figure>
+<figure class="code" data-src="src/hart.cpp" data-start="216" data-end="233" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:216–233</span> — 特殊情形一定要在「除」之前判斷<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="216">        case Op::DIV:</span><span class="ln" data-n="217">            if (b == 0)</span><span class="ln" data-n="218">                write_rd(d.rd, 0xFFFFFFFFu);</span><span class="ln hl" data-n="219">            else if (a == kInt32Min &amp;&amp; b == 0xFFFFFFFFu)</span><span class="ln" data-n="220">                write_rd(d.rd, kInt32Min);</span><span class="ln" data-n="221">            else</span><span class="ln" data-n="222">                write_rd(d.rd, static_cast&lt;uint32_t&gt;(as_signed(a) / as_signed(b)));</span><span class="ln" data-n="223">            break;</span><span class="ln" data-n="224">        case Op::DIVU: write_rd(d.rd, b == 0 ? 0xFFFFFFFFu : a / b); break;</span><span class="ln" data-n="225">        case Op::REM:</span><span class="ln" data-n="226">            if (b == 0)</span><span class="ln" data-n="227">                write_rd(d.rd, a);</span><span class="ln" data-n="228">            else if (a == kInt32Min &amp;&amp; b == 0xFFFFFFFFu)</span><span class="ln" data-n="229">                write_rd(d.rd, 0);</span><span class="ln" data-n="230">            else</span><span class="ln" data-n="231">                write_rd(d.rd, static_cast&lt;uint32_t&gt;(as_signed(a) % as_signed(b)));</span><span class="ln" data-n="232">            break;</span><span class="ln" data-n="233">        case Op::REMU: write_rd(d.rd, b == 0 ? a : a % b); break;</span></code></pre></figure>
+<p>掃描程式裡 a = -2^31、b = -1 的那一組，紀錄長這樣（從掃描程式的第 2021 行起，順序是兩條載入、再 8 條乘除法）：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄（第 6 節的指令先跑過，產生 /tmp/step08/sweep.log）</div><pre><code>sed -n &#x27;2021,2030p&#x27; /tmp/step08/sweep.log</code></pre></div>
+<div class="out" data-run="step08/sweep_overflow.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">core   0: 3 0x80000010 (0x00042503) x10 0x80000000 mem 0x80002540</span><span class="ol">core   0: 3 0x80000014 (0x00442583) x11 0xffffffff mem 0x80002544</span><span class="ol">core   0: 3 0x80000018 (0x02b502b3) x5  0x80000000</span><span class="ol">core   0: 3 0x8000001c (0x02b51333) x6  0x00000000</span><span class="ol">core   0: 3 0x80000020 (0x02b523b3) x7  0x80000000</span><span class="ol">core   0: 3 0x80000024 (0x02b53e33) x28 0x7fffffff<span class="mark">③</span></span><span class="ol">core   0: 3 0x80000028 (0x02b54eb3) x29 0x80000000<span class="mark">①</span></span><span class="ol">core   0: 3 0x8000002c (0x02b55f33) x30 0x00000000</span><span class="ol">core   0: 3 0x80000030 (0x02b56fb3) x31 0x00000000<span class="mark">②</span></span><span class="ol">core   0: 3 0x80000034 (0x02b57933) x18 0x80000000</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">DIV（rd = x29）：溢位，得 -2^31，沒有例外。</li>
+  <li data-m="②">REM（rd = x31）：餘數 0。下一行 REMU 把同樣的位元當無號：0x80000000 除以 0xFFFFFFFF 商 0、餘 0x80000000。</li>
+  <li data-m="③">MULHU（rd = x28）：2^31 × (2^32 - 1) = 0x7FFFFFFF_80000000，高半部 0x7FFFFFFF。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-ub">5　拿掉一行，看未定義行為長什麼樣子</h2>
+<p>如果忘了溢位那一行，直接算 <code>as_signed(a) / as_signed(b)</code> 會怎樣？下面這支腳本複製一份原始碼、刪掉那兩行、建出來跑掃描程式：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step08/mutate_overflow.sh</code></pre></div>
+<div class="out" data-run="step08/mutate_overflow.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">src/hart.cpp:220:67: runtime error: division of -2147483648 by -1 cannot be represented in type &#x27;int&#x27;<span class="mark">①</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">UBSan（第 2 章打開的 Undefined Behavior Sanitizer）在執行到那一行時停下來，指出檔案、行號和原因。結束碼 1。</li>
+</ol>
+<figure class="fig" id="fig-8-5">
+<svg viewBox="0 0 1040 300" role="img" aria-label="INT32_MIN 除以 -1 在三個地方的結果：RISC-V 規格定義為 -2 的 31 次方、不例外；C++ 標準說是未定義行為，編譯器可以假設它不會發生；x86 的 idiv 指令遇到它會觸發除法錯誤例外，程式收到 SIGFPE 當掉。所以模擬器必須在除之前用 if 擋下，而且要靠 sanitizer 確認沒有漏">
+  <rect class="s-box ref" x="20" y="30" width="320" height="150" rx="6"/>
+  <text class="s-lbl" x="36" y="58">RISC-V 規格</text>
+  <text class="s-mono" x="36" y="90">-2^31 / -1</text>
+  <text class="s-ok" x="36" y="122">= -2^31，不例外</text>
+  <text class="s-sm" x="36" y="154">（被模擬的 CPU 要這樣做）</text>
+  <rect class="s-box" x="360" y="30" width="320" height="150" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-lbl" x="376" y="58">C++ 標準</text>
+  <text class="s-mono" x="376" y="90">INT32_MIN / -1</text>
+  <text class="s-bad" x="376" y="122">未定義行為</text>
+  <text class="s-sm" x="376" y="154">編譯器可以假設它不會發生</text>
+  <rect class="s-box tool" x="700" y="30" width="320" height="150" rx="6"/>
+  <text class="s-lbl" x="716" y="58">x86 的 idiv 指令</text>
+  <text class="s-mono" x="716" y="90">0x80000000 / -1</text>
+  <text class="s-bad" x="716" y="122">#DE 例外 → SIGFPE</text>
+  <text class="s-sm" x="716" y="154">（模擬器本身當掉）</text>
+  <text class="s-key" x="20" y="220">模擬器是「用一種語言描述另一種機器」：被模擬的機器定義好的事，在模擬它的語言裡可能沒有定義。</text>
+  <text class="s-key" x="20" y="246">所以特殊情形要在 C++ 的運算之前判斷；sanitizer 是確認沒有漏的那一道網。</text>
+  <text class="s-sm" x="20" y="280">沒開 sanitizer 的 Release 建置，同一個 bug 可能在 x86 當掉，也可能在另一台機器「碰巧」給出對的值。</text>
+</svg>
+<figcaption>圖 8.5　同一個運算在三個層次的意思。除以 0 是同樣的情況：規格定義、C++ 未定義、x86 例外。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-verify">6　三種標準答案</h2>
+<figure class="fig" id="fig-8-6">
+<svg viewBox="0 0 1040 330" role="img" aria-label="三層驗證：第一層是規格的表，除以 0、溢位每一格一個單元測試；第二層是測試檔自己用 int64 寫的參考函式，和 Hart 比對 80 個值兩兩組合、8 條指令，共 51200 組；第三層是 Spike，掃描程式 18 個值兩兩組合、8 條指令共 2592 個結果，加上官方 rv32um 的 8 個測試，逐指令比對。三個答案彼此獨立">
+  <rect class="s-box ref" x="20" y="20" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="36" y="46">1．規格的表</text>
+  <text class="s-sm" x="36" y="74">除以 0：四條、正負被除數</text>
+  <text class="s-sm" x="36" y="98">溢位：DIV、REM（與無號對照）</text>
+  <text class="s-sm" x="36" y="122">向 0 取整、餘數的正負號</text>
+  <text class="s-sm" x="36" y="146">同一組輸入的四種乘法</text>
+  <text class="s-sm" x="36" y="170">寫 x0、rd = rs1 = rs2</text>
+  <text class="s-mono" x="36" y="202">每一格一個 TEST</text>
+  <rect class="s-box tool" x="360" y="20" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="376" y="46">2．參考函式（int64）</text>
+  <text class="s-sm" x="376" y="74">測試檔自己寫的 8 個函式，</text>
+  <text class="s-sm" x="376" y="98">不看 Hart 的程式碼</text>
+  <text class="s-sm" x="376" y="122">16 個邊界值 + 64 個亂數</text>
+  <text class="s-sm" x="376" y="146">（固定種子，失敗可重現）</text>
+  <text class="s-sm" x="376" y="170">兩兩組合 × 8 條指令</text>
+  <text class="s-mono" x="376" y="202">51200 組</text>
+  <rect class="s-box ref" x="700" y="20" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="716" y="46">3．Spike（逐指令）</text>
+  <text class="s-sm" x="716" y="74">muldiv_sweep.S：18 個值</text>
+  <text class="s-sm" x="716" y="98">兩兩組合 × 8 條指令</text>
+  <text class="s-sm" x="716" y="122">程式不檢查答案，</text>
+  <text class="s-sm" x="716" y="146">每個結果交給比對工具</text>
+  <text class="s-sm" x="716" y="170">加上官方 rv32um 的 8 個</text>
+  <text class="s-mono" x="716" y="202">2592 個結果</text>
+  <text class="s-key" x="20" y="260">三個答案彼此獨立：表是人讀規格寫的、參考函式是另一種寫法、Spike 是別人寫的模擬器。</text>
+  <text class="s-key" x="20" y="286">如果三者裡有兩個錯在同一個地方，才會漏掉。</text>
+  <text class="s-sm" x="20" y="316">單元測試共 135 項（新增 10 項）；回歸 14 項，spike-diff 那一項現在比 67 個官方測試加上掃描程式。</text>
+</svg>
+<figcaption>圖 8.6　這一步的三層驗證。第二層的參考函式也要處理表裡的兩種特殊情形：那是規格的定義，不是實作細節。</figcaption>
+</figure>
+<figure class="code" data-src="test/test_muldiv.cpp" data-start="51" data-end="55" data-rev="WORKTREE"><figcaption><span class="src">test/test_muldiv.cpp:51–55</span> — 參考函式：用 int64_t 算，再套上表的兩種特殊情形<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="51">uint32_t ref_div(uint32_t a, uint32_t b) {</span><span class="ln" data-n="52">    if (b == 0) return kNeg1;                  // 表：除以 0 → -1</span><span class="ln" data-n="53">    if (a == kMin &amp;&amp; b == kNeg1) return kMin;  // 表：溢位 → -2^31</span><span class="ln" data-n="54">    return static_cast&lt;uint32_t&gt;(s(a) / s(b));  // C++ 的整數除法向 0 取整，和 RISC-V 一樣</span><span class="ln" data-n="55">}</span></code></pre></figure>
+<p>掃描程式的迴圈本體是兩條載入、8 條乘除法；資料表用組譯器的 <code>.irp</code> 巢狀展開成 18 × 18 組。第一組 (0, 0) 的紀錄裡，除以 0 的四個結果一目了然：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>mkdir -p /tmp/step08 &amp;&amp;
+build/dev/bitexact run build/dev/test/asm/muldiv_sweep.elf --trace /tmp/step08/sweep.log &amp;&amp;
+sed -n &#x27;5,14p&#x27; /tmp/step08/sweep.log</code></pre></div>
+<div class="out" data-run="step08/sweep_head.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS     build/dev/test/asm/muldiv_sweep.elf（3896 步）</span><span class="ol">core   0: 3 0x80000010 (0x00042503) x10 0x00000000 mem 0x80002000</span><span class="ol">core   0: 3 0x80000014 (0x00442583) x11 0x00000000 mem 0x80002004</span><span class="ol">core   0: 3 0x80000018 (0x02b502b3) x5  0x00000000</span><span class="ol">core   0: 3 0x8000001c (0x02b51333) x6  0x00000000</span><span class="ol">core   0: 3 0x80000020 (0x02b523b3) x7  0x00000000</span><span class="ol">core   0: 3 0x80000024 (0x02b53e33) x28 0x00000000</span><span class="ol">core   0: 3 0x80000028 (0x02b54eb3) x29 0xffffffff<span class="mark">①</span></span><span class="ol">core   0: 3 0x8000002c (0x02b55f33) x30 0xffffffff</span><span class="ol">core   0: 3 0x80000030 (0x02b56fb3) x31 0x00000000<span class="mark">②</span></span><span class="ol">core   0: 3 0x80000034 (0x02b57933) x18 0x00000000</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">DIV、DIVU 除以 0：都是全 1（-1 和 2^32 - 1 是同一串位元）。</li>
+  <li data-m="②">REM、REMU 除以 0：被除數，這裡是 0。</li>
+</ol>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>./build/dev/test/bitexact_tests --gtest_filter=&#x27;MulDiv*:DecodeVectors*:DecodeIllegal*&#x27; --gtest_brief=1</code></pre></div>
+<div class="out" data-run="step08/tests_step8.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 15 tests from 4 test suites ran. (189 ms total)</span><span class="ol">[  PASSED  ] 15 tests.<span class="mark">①</span></span></code></pre></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過（含 Spike）；子模組已初始化</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄；暫存檔放 <code>/tmp/step08/</code>，突變的副本在 <code>/tmp/step08/mut/</code></td></tr>
+</table>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>git submodule update --init --recursive
+bash docs/_src/runs/step08/record.sh</code></pre></div>
+<p>UBSan 訊息裡的行號跟著這一章釘住的 <code>src/hart.cpp</code>；gtest 的毫秒數除外，輸出應該逐字相同。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>MULHU 的結果總是 0</dd>
+  <dt>後果</dt><dd><code>uint64_t p = a * b</code>：乘法在 32 位元做完才放大，高半部早就丟了</dd>
+  <dt>正解</dt><dd>先放大再乘：<code>uint64_t{a} * uint64_t{b}</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>MULHSU 在 b 的最高位元是 1 時算錯</dd>
+  <dt>後果</dt><dd>第二個運算元也做了符號延伸，變成 MULH</dd>
+  <dt>正解</dt><dd>第一個用 <code>int64_t{int32_t(a)}</code>，第二個用 <code>static_cast&lt;int64_t&gt;(b)</code>（補 0）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>模擬器跑到某個測試時整個程式當掉（SIGFPE）</dd>
+  <dt>後果</dt><dd>C++ 裡真的做了除以 0 或 INT32_MIN / -1，x86 的 idiv 觸發例外</dd>
+  <dt>正解</dt><dd>特殊情形在除之前判斷；Debug 建置開 UBSan 確認沒有漏（第 5 節）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>參考程式和模型在負數的除法上不一致</dd>
+  <dt>後果</dt><dd>參考程式用了向下取整的除法（例如 Python 的 <code>//</code>、<code>%</code>）</dd>
+  <dt>正解</dt><dd>RISC-V 是向 0 取整、餘數跟被除數同號；C++11 起的 <code>/</code>、<code>%</code> 剛好一樣</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>官方測試失敗時說「第 669 項」，但那個測試根本沒有那麼多項</dd>
+  <dt>後果</dt><dd>測試在第 2 項碰到例外（還沒實作的指令），riscv-tests 寫的是 <code>2 | 1337</code> = 1339；當成 (n &lt;&lt; 1) | 1 解讀就是 669</dd>
+  <dt>正解</dt><dd>看到 1337 這類值就是「遇到無法處理的例外」（第 6 章 5.1）；本章實作前跑 rv32um 正是這樣</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了 hart.cpp，突變腳本找不到要刪的那一行</dd>
+  <dt>後果</dt><dd>clang-format 把一行的 <code>if … else</code> 拆成好幾行，sed 的樣式對不上</dd>
+  <dt>正解</dt><dd>腳本刪完先 <code>grep</code> 確認真的刪掉了，沒刪到就停下（本章實際踩到）</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：RISC-V 的除以 0 為什麼不產生例外？x86 和 ARM 呢？</p>
+  <p>結論：<strong>RISC-V 選擇讓除法永遠有定義的結果，把「要不要檢查」交給軟體</strong>。理由：規格的說明是，除以 0 時給全 1（無號除法器自然停下的值）、餘數給被除數，硬體就不用為了一個很少發生的情況多做一條例外路徑；需要檢查的語言（例如 Java 要丟 ArithmeticException）在除之前加一個分支就好，而這個分支很好預測。x86 的 <code>div</code>／<code>idiv</code> 會觸發除法錯誤例外（#DE），ARMv8 的 <code>sdiv</code> 和 RISC-V 一樣不例外、除以 0 得 0。做 C-Model 時這種「各家不同」的地方一定要照規格的表逐格寫測試。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你的模擬器用 C++ 寫，怎麼確定沒有因為 C++ 的未定義行為而算錯？</p>
+  <p>結論：<strong>先找出會碰到未定義行為的運算、在它之前處理，再用 sanitizer 確認</strong>。理由：模擬一台機器時，被模擬的機器有定義的運算（有號溢位繞回、除以 0、移位量 ≥ 32），在 C++ 裡常常是未定義行為；未定義行為最可怕的是「通常看起來對」。這個專案的做法是：暫存器一律用 <code>uint32_t</code>（無號的加減乘溢位有定義）、有號只在比較和除法時轉換、除法的特殊情形先判斷；Debug 建置一律開 ASan 和 UBSan，而且設成一遇到就停（<code>-fno-sanitize-recover</code>），第 5 節的突變實驗就是證明它真的會停。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>M 擴充是 OP 的 funct7 = 0000001，funct3 選 8 條中的哪一條；解碼的標準答案仍然來自組譯器。</li>
+  <li>乘法：先把運算元放大成 64 位元（有號延伸或補 0）再乘，MUL 取低半部、三種 MULH 取高半部。</li>
+  <li>除法：除以 0 與有號溢位照規格的表、不例外；這兩種情形在 C++ 裡是未定義行為，一定要在除之前判斷。</li>
+  <li><strong class="ok">規格表的特殊情形全部有測試、紅過；rv32um 全過；67 個官方測試與掃描程式都和 Spike 逐指令相同</strong>（本機與 CI）。</li>
+</ul>
+<p><strong>目前的限制</strong>：到現在跑的都是組語寫的小測試。Step 9 用交叉編譯器把真正的 C 程式編成 RV32IM 的 ELF，加上啟動程式和一個最小的 <code>printf</code>，讓模擬器跑出 C 程式的輸出，再和 QEMU、Spike 的結果比。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. MUL 為什麼不需要分有號和無號兩種？</summary>
+<p>二補數的加法和乘法，低 32 位元的結果和運算元怎麼解讀無關：把同一串位元當成有號或無號，乘出來的低 32 位元一樣。只有高 32 位元會因為延伸時補符號位元還是補 0 而不同，所以只有 MULH 系列分三種。</p></details>
+<details><summary>2. DIV 0x80000000, 0xFFFFFFFF 和 DIVU 0x80000000, 0xFFFFFFFF 各得多少？</summary>
+<p>DIV 是有號溢位（-2^31 / -1），得 0x80000000；DIVU 是 2147483648 / 4294967295，得 0。同一串位元，有號時是特殊情形，無號時只是普通的除法。</p></details>
+<details><summary>3. 參考函式裡也寫了「除以 0 得 -1」這種特殊情形，這樣不就和模型寫得一樣，失去獨立性了嗎？</summary>
+<p>特殊情形是規格本身的定義，兩邊都必須照表寫；獨立的是「一般情形怎麼算」和「怎麼判斷特殊情形」的寫法（參考函式用 int64_t，模型用 32 位元加判斷）。表本身是否抄對，由第一層（一格一個測試，對著規格的表寫）和第三層（Spike）把關。</p></details>
+<details><summary>4. 如果拿掉溢位那一行，但用 Release 建置（沒有 UBSan），會發生什麼？</summary>
+<p>不一定。在 x86 上編譯器多半直接用 idiv，遇到 INT32_MIN / -1 會觸發硬體例外，模擬器收到 SIGFPE 當掉；也可能被最佳化成別的寫法而「碰巧」給出某個值。未定義行為的意思就是沒有保證，所以要靠判斷式和 sanitizer，而不是靠「我試過一次沒事」。</p></details>
+<details><summary>5. 為什麼除了單元測試，還要寫掃描程式交給 Spike 比？</summary>
+<p>單元測試的兩種答案（規格的表、參考函式）都是我們自己寫的，可能和模型錯在同一個理解上。Spike 是別人依同一份規格寫的實作，逐指令比對 2592 個結果，等於多了一個獨立的裁判；而且它檢查的是整條路徑：解碼、讀暫存器、寫回，都在真的指令流裡。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step07.html">← Step 7：和 Spike 逐指令比對</a><span class="off">Step 9：跑真正的 C 程式（尚未寫成）→</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>
