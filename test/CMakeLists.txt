@@ -15,6 +15,7 @@ add_executable(bitexact_tests
     test_layers.cpp
     test_mac_array.cpp
     test_tiling.cpp
+    test_npu_device.cpp
     test_hart.cpp
     test_model_format.cpp
     test_muldiv.cpp
@@ -78,7 +79,8 @@ list(APPEND ASM_BINS ${ASM_OUT}/elf_sample.elf)
 #   console_hello：往 console 寫 "Hi\n"（Step 9）
 #   console_regs：console 的每一個暫存器讀寫一遍，回歸裡和 Spike 逐指令比對（Step 9）
 #   selfmod：自己改寫自己的程式，解碼快取要看到新的指令（Step 10），回歸裡也和 Spike 比
-foreach(name muldiv_sweep console_hello console_regs selfmod)
+#   npu_relu：經 MMIO 啟動 NPU 跑一層，量出第幾條指令看得到 DONE（Step 17）
+foreach(name muldiv_sweep console_hello console_regs selfmod npu_relu)
     add_custom_command(
         OUTPUT ${ASM_OUT}/${name}.elf
         COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}

@@ -1,5 +1,6 @@
 #include "bitexact/npu/model.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -71,12 +72,149 @@ bool sane_dim(int32_t v) { return v >= 1 && v <= 1024; }
 constexpr uint64_t kMaxElements = uint64_t{1} << 22;  // 每個張量最多約 400 萬個值
 constexpr uint64_t kMaxWork = uint64_t{1} << 28;      // 每一層最多約 2.7 億次乘加（或比較）
 
-Padding to_padding(int32_t v, size_t i, LayerType t) {
-    if (v != 0 && v != 1) bad(i, t, "padding 要是 0（VALID）或 1（SAME）");
-    return v ? Padding::Same : Padding::Valid;
-}
 
 }  // namespace
+
+RecordCheck parse_layer_record(uint32_t type, const std::vector<unsigned char>& bytes, size_t begin, size_t size,
+                               const Shape& cur, int32_t cur_zp, Layer* out, bool shape_first) {
+    if (type < 1 || type > 6) throw std::invalid_argument("parse_layer_record：種類要在 1–6");
+    if (begin > bytes.size() || size > bytes.size() - begin) throw std::invalid_argument("parse_layer_record：範圍超出");
+    Layer L;
+    L.type = static_cast<LayerType>(type);
+    Reader b(bytes, begin, begin + size);
+    auto shape = [](const std::string& why) { return RecordCheck{RecordError::Shape, why}; };
+    auto wrong_size = [&](size_t want) {
+        return RecordCheck{RecordError::Size, "位元組數是 " + std::to_string(size) + "，依內容應該是 " + std::to_string(want)};
+    };
+    // 標頭讀不完整：內容本身就說不出大小，算成位元組數不對（規格 7.2 第 3 步）。
+    auto header = [&](size_t n) { return size >= n; };
+    switch (L.type) {
+        case LayerType::Conv2d:
+        case LayerType::Depthwise: {
+            const bool dw = L.type == LayerType::Depthwise;
+            if (!header(44)) return RecordCheck{RecordError::Size, "位元組數是 " + std::to_string(size) + "，讀不完卷積的參數"};
+            int32_t v[10];
+            for (auto& x : v) x = b.get<int32_t>("卷積的參數");
+            const int32_t fh = v[0], fw = v[1], cin = v[2], k = v[3];  // k：conv2d 是 C_out，depthwise 是 M
+            if (!sane_dim(fh) || !sane_dim(fw) || !sane_dim(cin) || !sane_dim(k)) return shape("維度要在 1–1024");
+            const int32_t cout = dw ? cin * k : k;
+            const size_t want = 44 + static_cast<size_t>(cout) * 12 +
+                                static_cast<size_t>(fh) * static_cast<size_t>(fw) * static_cast<size_t>(dw ? cout : cout * cin);
+            const bool cin_ok = cin == cur.c;
+            if (shape_first && !cin_ok) return shape("C_in 和輸入的通道數不同");
+            if (want != size) return wrong_size(want);
+            if (!cin_ok) return shape("C_in 和輸入的通道數不同");
+            L.conv.stride_h = v[4];
+            L.conv.stride_w = v[5];
+            if (v[6] != 0 && v[6] != 1) return shape("padding 要是 0（VALID）或 1（SAME）");
+            L.conv.padding = v[6] ? Padding::Same : Padding::Valid;
+            L.conv.act_min = v[7];
+            L.conv.act_max = v[8];
+            L.conv.output_zero_point = v[9];
+            L.conv.input_zero_point = cur_zp;
+            L.conv.depth_multiplier = dw ? k : 1;
+            L.output_scale = b.get<float>("輸出 scale");
+            read_per_channel(b, L, cout);
+            L.weights = Tensor<int8_t>(dw ? Shape{1, fh, fw, cout} : Shape{cout, fh, fw, cin});
+            b.bytes(L.weights.data(), L.weights.shape().elements(), "權重");
+            break;
+        }
+        case LayerType::MaxPool:
+        case LayerType::AvgPool: {
+            if (size != 28) return wrong_size(28);
+            int32_t v[7];
+            for (auto& x : v) x = b.get<int32_t>("池化的參數");
+            if (!sane_dim(v[0]) || !sane_dim(v[1]) || !sane_dim(v[2]) || !sane_dim(v[3]))
+                return shape("濾波器與 stride 要在 1–1024");
+            if (v[4] != 0 && v[4] != 1) return shape("padding 要是 0（VALID）或 1（SAME）");
+            L.pool = PoolParams{v[0], v[1], v[2], v[3], v[4] ? Padding::Same : Padding::Valid, v[5], v[6]};
+            break;
+        }
+        case LayerType::Relu:
+            if (size != 0) return wrong_size(0);
+            L.relu_zero_point = cur_zp;
+            break;
+        case LayerType::FullyConnected: {
+            if (!header(24)) return RecordCheck{RecordError::Size, "位元組數是 " + std::to_string(size) + "，讀不完全連接的參數"};
+            int32_t v[5];
+            for (auto& x : v) x = b.get<int32_t>("全連接的參數");
+            const int32_t k = v[0], cout = v[1];
+            if (k < 1 || k > (1 << 20) || !sane_dim(cout)) return shape("K、C_out 超出範圍");
+            const size_t want = 24 + static_cast<size_t>(cout) * 12 + static_cast<size_t>(cout) * static_cast<size_t>(k);
+            const bool k_ok =
+                static_cast<size_t>(k) == static_cast<size_t>(cur.h) * static_cast<size_t>(cur.w) * static_cast<size_t>(cur.c);
+            const std::string k_why = "K = " + std::to_string(k) + "，但輸入是 " + std::to_string(cur.h) + "×" +
+                                      std::to_string(cur.w) + "×" + std::to_string(cur.c);
+            // 檔案的讀取器先比形狀再比大小：K 寫錯時大小也會跟著錯，但「K 對不上」比「位元組數不對」好懂。
+            if (shape_first && !k_ok) return shape(k_why);
+            if (want != size) return wrong_size(want);
+            if (!k_ok) return shape(k_why);
+            L.conv.act_min = v[2];
+            L.conv.act_max = v[3];
+            L.conv.output_zero_point = v[4];
+            L.conv.input_zero_point = cur_zp;
+            L.output_scale = b.get<float>("輸出 scale");
+            read_per_channel(b, L, cout);
+            L.weights = Tensor<int8_t>(Shape{cout, 1, 1, k});
+            b.bytes(L.weights.data(), L.weights.shape().elements(), "權重");
+            break;
+        }
+    }
+    // 輸出的每一維不會比輸入大（stride ≥ 1），所以用輸入的 H、W 估上限。
+    {
+        const uint64_t hw = static_cast<uint64_t>(cur.h) * static_cast<uint64_t>(cur.w);
+        const uint64_t c = static_cast<uint64_t>(cur.c);
+        const Shape& ws = L.weights.shape();
+        uint64_t o = hw * c, work = o;
+        switch (L.type) {
+            case LayerType::Conv2d:
+                o = hw * static_cast<uint64_t>(ws.n);
+                work = o * static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w) * c;
+                break;
+            case LayerType::Depthwise:
+                o = hw * static_cast<uint64_t>(ws.c);
+                work = o * static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w);
+                break;
+            case LayerType::MaxPool:
+            case LayerType::AvgPool:
+                work = o * static_cast<uint64_t>(L.pool.filter_h) * static_cast<uint64_t>(L.pool.filter_w);
+                break;
+            case LayerType::Relu: break;
+            case LayerType::FullyConnected:
+                o = static_cast<uint64_t>(ws.n);
+                work = o * static_cast<uint64_t>(ws.c);
+                break;
+        }
+        if (cur.elements() > kMaxElements || o > kMaxElements || work > kMaxWork)
+            return RecordCheck{RecordError::TooLarge, "太大：輸出或運算量超過功能模型的上限"};
+    }
+    // 用一張填滿輸入 zero point 的輸入真的跑一次，拿到輸出形狀；形狀或參數不合規格時，各層的函式會丟
+    // invalid_argument。x − zp 全是 0，累加器只有 bias，所以這一步不會因為資料溢位（溢位要看真的資料，
+    // 規格 7.2 在完成時才報）。
+    try {
+        Tensor<int8_t> probe(cur);
+        std::fill(probe.data().begin(), probe.data().end(), static_cast<int8_t>(cur_zp));
+        Tensor<int8_t> o(Shape{1, 1, 1, 1});
+        switch (L.type) {
+            case LayerType::Conv2d: o = conv2d(probe, L.weights, L.bias, L.conv); break;
+            case LayerType::Depthwise: o = depthwise_conv2d(probe, L.weights, L.bias, L.conv); break;
+            case LayerType::MaxPool: o = max_pool(probe, L.pool); break;
+            case LayerType::AvgPool: o = avg_pool(probe, L.pool); break;
+            case LayerType::Relu: o = relu(probe, L.relu_zero_point); break;
+            case LayerType::FullyConnected: o = fully_connected(probe, L.weights, L.bias, L.conv); break;
+        }
+        L.output_shape = o.shape();
+    } catch (const std::invalid_argument& e) {
+        return shape(e.what());
+    } catch (const std::overflow_error& e) {
+        return shape(e.what());
+    }
+    if ((L.type == LayerType::Conv2d || L.type == LayerType::Depthwise || L.type == LayerType::FullyConnected) &&
+        !(std::isfinite(L.output_scale) && L.output_scale > 0.0f))
+        return shape("輸出 scale 要是正數");
+    if (out) *out = std::move(L);
+    return {};
+}
 
 Model Model::parse(const std::vector<unsigned char>& bytes) {
     Reader r(bytes, 0, bytes.size());
@@ -108,127 +246,10 @@ Model Model::parse(const std::vector<unsigned char>& bytes) {
         }
         if (size > r.left()) throw ModelError("檔案被截斷：第 " + std::to_string(i) + " 層的內容不完整");
         Layer L;
-        L.type = static_cast<LayerType>(type);
-        Reader b(bytes, r.pos(), r.pos() + size);
-        size_t want = 0;  // 依內容算出的大小，和 size 比
-        switch (L.type) {
-            case LayerType::Conv2d:
-            case LayerType::Depthwise: {
-                const bool dw = L.type == LayerType::Depthwise;
-                int32_t v[10];
-                for (auto& x : v) x = b.get<int32_t>("卷積的參數");
-                const int32_t fh = v[0], fw = v[1], cin = v[2], k = v[3];  // k：conv2d 是 C_out，depthwise 是 M
-                if (!sane_dim(fh) || !sane_dim(fw) || !sane_dim(cin) || !sane_dim(k)) bad(i, L.type, "維度要在 1–1024");
-                const int32_t cout = dw ? cin * k : k;
-                want = 44 + static_cast<size_t>(cout) * 12 +
-                       static_cast<size_t>(fh) * static_cast<size_t>(fw) * static_cast<size_t>(dw ? cout : cout * cin);
-                if (cin != cur.c) bad(i, L.type, "C_in 和上一層的通道數不同");
-                if (want != size) break;  // 迴圈之後統一報錯
-                L.conv.stride_h = v[4];
-                L.conv.stride_w = v[5];
-                L.conv.padding = to_padding(v[6], i, L.type);
-                L.conv.act_min = v[7];
-                L.conv.act_max = v[8];
-                L.conv.output_zero_point = v[9];
-                L.conv.input_zero_point = cur_zp;
-                L.conv.depth_multiplier = dw ? k : 1;
-                L.output_scale = b.get<float>("輸出 scale");
-                read_per_channel(b, L, cout);
-                L.weights = Tensor<int8_t>(dw ? Shape{1, fh, fw, cout} : Shape{cout, fh, fw, cin});
-                b.bytes(L.weights.data(), L.weights.shape().elements(), "權重");
-                break;
-            }
-            case LayerType::MaxPool:
-            case LayerType::AvgPool: {
-                want = 28;
-                if (want != size) break;
-                int32_t v[7];
-                for (auto& x : v) x = b.get<int32_t>("池化的參數");
-                if (!sane_dim(v[0]) || !sane_dim(v[1]) || !sane_dim(v[2]) || !sane_dim(v[3]))
-                    bad(i, L.type, "濾波器與 stride 要在 1–1024");
-                L.pool = PoolParams{v[0], v[1], v[2], v[3], to_padding(v[4], i, L.type), v[5], v[6]};
-                break;
-            }
-            case LayerType::Relu:
-                want = 0;
-                L.relu_zero_point = cur_zp;
-                break;
-            case LayerType::FullyConnected: {
-                int32_t v[5];
-                for (auto& x : v) x = b.get<int32_t>("全連接的參數");
-                const int32_t k = v[0], cout = v[1];
-                if (k < 1 || k > (1 << 20) || !sane_dim(cout)) bad(i, L.type, "K、C_out 超出範圍");
-                // 先比形狀再比大小：K 寫錯時大小也會跟著錯，但「K 對不上」比「位元組數不對」好懂。
-                if (static_cast<size_t>(k) != static_cast<size_t>(cur.h) * static_cast<size_t>(cur.w) * static_cast<size_t>(cur.c))
-                    bad(i, L.type, "K = " + std::to_string(k) + "，但上一層的輸出是 " + std::to_string(cur.h) + "×" +
-                                       std::to_string(cur.w) + "×" + std::to_string(cur.c));
-                want = 24 + static_cast<size_t>(cout) * 12 + static_cast<size_t>(cout) * static_cast<size_t>(k);
-                if (want != size) break;
-                L.conv.act_min = v[2];
-                L.conv.act_max = v[3];
-                L.conv.output_zero_point = v[4];
-                L.conv.input_zero_point = cur_zp;
-                L.output_scale = b.get<float>("輸出 scale");
-                read_per_channel(b, L, cout);
-                L.weights = Tensor<int8_t>(Shape{cout, 1, 1, k});
-                b.bytes(L.weights.data(), L.weights.shape().elements(), "權重");
-                break;
-            }
-        }
-        if (want != size) {
-            std::ostringstream o;
-            o << "位元組數是 " << size << "，依內容應該是 " << want;
-            bad(i, L.type, o.str());
-        }
-        // 輸出的每一維不會比輸入大（stride ≥ 1），所以用輸入的 H、W 估上限。
-        {
-            const uint64_t hw = static_cast<uint64_t>(cur.h) * static_cast<uint64_t>(cur.w);
-            const uint64_t c = static_cast<uint64_t>(cur.c);
-            const Shape& ws = L.weights.shape();
-            uint64_t out = hw * c, work = out;
-            switch (L.type) {
-                case LayerType::Conv2d:
-                    out = hw * static_cast<uint64_t>(ws.n);
-                    work = out * static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w) * c;
-                    break;
-                case LayerType::Depthwise:
-                    out = hw * static_cast<uint64_t>(ws.c);
-                    work = out * static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w);
-                    break;
-                case LayerType::MaxPool:
-                case LayerType::AvgPool:
-                    work = out * static_cast<uint64_t>(L.pool.filter_h) * static_cast<uint64_t>(L.pool.filter_w);
-                    break;
-                case LayerType::Relu: break;
-                case LayerType::FullyConnected:
-                    out = static_cast<uint64_t>(ws.n);
-                    work = out * static_cast<uint64_t>(ws.c);
-                    break;
-            }
-            if (out > kMaxElements || work > kMaxWork) bad(i, L.type, "太大：輸出或運算量超過功能模型的上限");
-        }
-        // 用全 0 的輸入真的跑一次，拿到輸出形狀；形狀或參數不合規格時，各層的函式會丟 invalid_argument。
-        try {
-            const Tensor<int8_t> probe(cur);
-            Tensor<int8_t> out(Shape{1, 1, 1, 1});
-            switch (L.type) {
-                case LayerType::Conv2d: out = conv2d(probe, L.weights, L.bias, L.conv); break;
-                case LayerType::Depthwise: out = depthwise_conv2d(probe, L.weights, L.bias, L.conv); break;
-                case LayerType::MaxPool: out = max_pool(probe, L.pool); break;
-                case LayerType::AvgPool: out = avg_pool(probe, L.pool); break;
-                case LayerType::Relu: out = relu(probe, L.relu_zero_point); break;
-                case LayerType::FullyConnected: out = fully_connected(probe, L.weights, L.bias, L.conv); break;
-            }
-            L.output_shape = out.shape();
-        } catch (const std::invalid_argument& e) {
-            bad(i, L.type, e.what());
-        } catch (const std::overflow_error& e) {
-            bad(i, L.type, e.what());
-        }
-        if (L.type == LayerType::Conv2d || L.type == LayerType::Depthwise || L.type == LayerType::FullyConnected) {
-            if (!(std::isfinite(L.output_scale) && L.output_scale > 0.0f)) bad(i, L.type, "輸出 scale 要是正數");
+        const RecordCheck rc = parse_layer_record(type, bytes, r.pos(), size, cur, cur_zp, &L, true);
+        if (rc.error != RecordError::None) bad(i, static_cast<LayerType>(type), rc.why);
+        if (L.type == LayerType::Conv2d || L.type == LayerType::Depthwise || L.type == LayerType::FullyConnected)
             cur_zp = L.conv.output_zero_point;
-        }
         cur = L.output_shape;
         r = Reader(bytes, r.pos() + size, bytes.size());
         m.layers_.push_back(std::move(L));

@@ -1,0 +1,62 @@
+// NPU 裝置（Step 17）：把 NPU 的模型包成匯流排上的裝置（docs/npu-spec.md 第 6、7、10 節）。
+//
+// 核心經 MMIO 讀寫它的暫存器（regs.h，由 spec/npu_regs.toml 產生）；寫 CTRL.START 時，NPU 用自己的 DMA
+// 經同一條匯流排讀層紀錄與輸入、算完寫回輸出（匯流排的第二個 master）。時間由模擬器的主迴圈推進：
+// 核心每走一步，呼叫一次 tick()（規格第 10 節，k = 1）。
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "bitexact/bus.h"
+#include "bitexact/device.h"
+#include "bitexact/npu/mac_array.h"
+
+namespace bitexact::npu {
+
+class NpuDevice : public Device {
+  public:
+    // Cycle：數值與週期都用架構模型（Step 15、16）；Functional：數值用功能模型，固定 16 個週期完成。
+    enum class Mode { Cycle, Functional };
+
+    // dma：NPU 的 DMA 用來讀寫 RAM 的匯流排；[ram_base, ram_base + ram_size) 是規格 7.2 說的「RAM」。
+    NpuDevice(Bus& dma, uint32_t ram_base, uint32_t ram_size, const NpuConfig& cfg = {}, Mode mode = Mode::Cycle);
+
+    uint32_t size() const override;
+    // 只接受對齊的 4 位元組存取，其他回報存取錯誤（規格第 6 節）。
+    MemResult read(uint32_t offset, unsigned size, uint32_t& value) override;
+    MemResult write(uint32_t offset, unsigned size, uint32_t value) override;
+
+    // NPU 前進一個週期。
+    void tick();
+
+  private:
+    // 一層從啟動到完成要做的事：第 remaining 個週期走完時寫出結果、更新狀態。
+    struct Job {
+        uint64_t remaining = 0;   // 還要走幾個週期
+        uint32_t cycles = 0;      // 完成時寫進 CYCLES 的值
+        uint32_t err = 0;         // 0 = 成功；否則完成時的錯誤碼
+        bool write_out = false;   // 完成時寫輸出、OUT_*（成功或溢位）
+        uint32_t out_addr = 0;
+        Shape out_shape{};
+        std::vector<int8_t> out;  // 要寫回 RAM 的輸出
+    };
+
+    uint32_t& reg(uint32_t offset);
+    void reset();
+    void start();
+    // 規格 7.2 的檢查與計算；回傳這一層的 Job。
+    Job prepare();
+    bool in_ram(uint64_t addr, uint64_t n) const;
+    std::vector<unsigned char> dma_read(uint32_t addr, uint32_t n);
+
+    Bus& dma_;
+    uint32_t ram_base_, ram_size_;
+    NpuConfig cfg_;
+    Mode mode_;
+    std::vector<uint32_t> regs_;  // 每 4 位元組一個（0x000–0x04C）
+    std::optional<Job> job_;
+};
+
+}  // namespace bitexact::npu
