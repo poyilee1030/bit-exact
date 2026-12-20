@@ -251,3 +251,26 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 |---|---|---|---|
 | D27 | 功能模型的卷積用 int64 累加，最後的值超出 int32 時丟錯（NumPy 同樣丟錯），條件寫進規格 7.4 | TFLite 用 int32 且不檢查，溢位時結果沒有定義；功能模型的每一個輸入都要有確定的結果或明確的錯誤；沒有溢位時和 TFLite 完全相同 | — |
 | D28 | NumPy 參考實作刻意用和 C++ 不同的做法（真的填 zero point、取窗口、einsum；C++ 照 TFLite 跳過圖外的點） | 寫法一樣，同一個誤解會在兩邊同時出現；做法不同、結果相同，才證明兩邊都照規格 | — |
+
+## 2026-12-20 查證（Step 13）
+
+工具版本與前幾步相同；另外裝了 scikit-learn（本機 pip 1.10.0；CI 與 `docs/setup.md` 用 apt 的 `python3-sklearn`）。
+
+- 讀 TFLite v2.16.1 的 `reference/integer_ops/pooling.h`：`AveragePool` 只加窗口裡圖內的點（`filter_count` 只數圖內的點），平均是 `acc > 0 ? (acc + filter_count / 2) / filter_count : (acc − filter_count / 2) / filter_count`（C++ 的 `/` 向 0 截斷，所以等於 .5 遠離 0），再夾到活化範圍；`MaxPool` 取圖內的最大值再夾。兩者都直接在 q 上做，不 requantize（輸入輸出的 scale、zero point 相同）。
+- `fully_connected.h`（`FullyConnectedPerChannel`）：輸入照記憶體順序（NHWC）攤平成 K，累加 `filter × (input + input_offset)`、加 bias，每個輸出通道各自 `MultiplyByQuantizedMultiplier`，加輸出 zero point，夾值。
+- scikit-learn 的 `load_digits`：8×8、像素 0–16、1797 張，資料檔附在套件裡（不用網路）。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D29 | 模型檔用自己定義的簡單二進位格式（`docs/model-format.md`），不讀 TFLite／ONNX；C++ 與 Python 各自照文件寫讀檔程式，不共用 | 格式解析不是重點（phase03 的「不做」）；兩份獨立的讀檔程式讀出同樣的每一層，同時驗證格式與推論 | 之後真的要接 TFLite：另寫一支轉換腳本 TFLite → BXNN，功能模型不動 |
+| D30 | 入庫的是浮點權重（`models/tiny_cnn_float.npz`），量化每次都可以重做；校正範圍取 3 位有效數字；回歸的 `model-reproducible` 逐位元組比較 | 訓練的浮點運算在不同機器、不同 NumPy 上可能差最後幾位，重訓不保證同一組權重；量化只有少數除法與捨入，加上取 3 位有效數字就與機器無關 | CI 上重新產生不一樣時：把校正範圍也入庫 |
+| D31 | C++ 讀檔時，每一層用全 0 的輸入真的跑一次，借各層自己的參數檢查來驗證形狀與參數，順便得到輸出形狀 | 不用在讀檔程式裡再寫一次各層的規則（兩份規則會分岔）；小模型只多花微秒 | 模型變大時：把各層的檢查抽成單獨的函式 |
+| D32 | 測試影像放整個測試集（300 張），不是 phase03 寫的 100 張 | 檔案只有 19.5 KB，C++ 與 NumPy 跑完都不到 1 秒；多的 200 張免費 | — |
+| D33 | 環境檢查與 CI 加上 scikit-learn（apt 的 `python3-sklearn`） | `model-reproducible` 要讀 digits 資料；端到端測試本身只要 NumPy 與入庫的檔案 | — |
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 準確率可以當成 C-Model 的健康指標 | 平均池化改成截斷，C++ 反而多對一張（288 對 287） | 驗收只看逐層逐位元相同；寫進第 13 章與常見錯誤 |
+| 改了長度欄位，讀檔會說「位元組數不對」 | 全連接的 K 改錯時，大小也跟著錯，先報的是「位元組數」，看不出真正的原因 | 先比形狀（K、C_in）再比大小，訊息直接說 K 接不上 |

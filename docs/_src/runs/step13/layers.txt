@@ -1,0 +1,8 @@
+輸入        形狀 8×8×1   zp -128
+第 0 層 conv2d            形狀 8×8×8   zp -128  權重 72 個
+第 1 層 max_pool          形狀 4×4×8   zp -128
+第 2 層 depthwise_conv2d  形狀 4×4×8   zp  -35  權重 72 個
+第 3 層 relu              形狀 4×4×8   zp  -35
+第 4 層 conv2d            形狀 4×4×16  zp -128  權重 128 個
+第 5 層 avg_pool          形狀 2×2×16  zp -128
+第 6 層 fully_connected   形狀 1×1×10  zp   58  權重 640 個
