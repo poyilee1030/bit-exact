@@ -12,7 +12,9 @@ add_executable(bitexact_tests
     test_decode.cpp
     test_depthwise.cpp
     test_elf.cpp
+    test_layers.cpp
     test_hart.cpp
+    test_model_format.cpp
     test_muldiv.cpp
     test_quant_vectors.cpp
     test_requantize.cpp

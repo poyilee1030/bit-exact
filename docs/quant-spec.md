@@ -168,3 +168,40 @@ TFLite 用 int32 累加、不檢查（註解說「模型都沒超過 2^16」）�
 ### 7.5 再量化
 
 `out[n, oy, ox, oc] = requantize(acc, m[oc], s[oc], output_zero_point, act_min, act_max)`（第 3 節）。
+
+## 8. 池化、ReLU、全連接（Step 13）
+
+依據：TFLite v2.16.1 的 `reference_integer_ops/pooling.h`（`AveragePool`、`MaxPool`）與 `fully_connected.h`（`FullyConnectedPerChannel`）。
+
+### 8.1 池化
+
+輸入輸出的 scale 與 zero point **相同**（TFLite 的要求），所以池化直接在 int8 的 q 上做，不做再量化。
+輸出大小與 padding 照第 7.2 節；**padding 的位置不算在窗口裡**（不是填任何值）。
+
+```text
+max_pool：out = clamp( max{ q[窗口裡、圖裡的點] }, act_min, act_max )
+avg_pool：sum = Σ q[窗口裡、圖裡的點]（int32，原始的 q，不減 zero point）
+          count = 圖裡的點數（邊緣的窗口 count 比較小）
+          avg = sum > 0 ? (sum + count ÷ 2) ÷ count : (sum − count ÷ 2) ÷ count     ÷ 是向 0 截斷的整數除法
+          out = clamp(avg, act_min, act_max)
+```
+
+avg_pool 的捨入是 .5 遠離 0（例：sum = 2、count = 4 → 1；sum = −2 → −1）。
+注意捨入發生在 **q** 上，不是在實數上：zero point 不是 0 時，「先減 zero point 再平均再加回來」可能差 1，規格是前者以外的這一種。
+窗口裡沒有任何圖裡的點（count = 0）是錯誤。
+
+### 8.2 ReLU
+
+輸入輸出的 scale 與 zero point 相同時，實數的 max(r, 0) 就是 q 的 `max(q, zero_point)`，再夾到 [−128, 127]。
+卷積、全連接後面的 ReLU 通常**合併**進那一層的 `act_min = output_zero_point`（第 3.4 節），結果相同。
+
+### 8.3 全連接
+
+輸入 `[N, H, W, C]` 照 NHWC 的順序攤平成每筆 K = H × W × C 個值；權重 `[C_out, K]`（對稱、per-channel）；bias C_out 個。
+
+```text
+acc[n, oc] = Σ_k w[oc, k] × (x[n, k] − input_zero_point) + bias[oc]
+out[n, oc] = requantize(acc, m[oc], s[oc], output_zero_point, act_min, act_max)
+```
+
+輸出形狀 `[N, 1, 1, C_out]`。累加器的上限同第 7.4 節（K 項）。

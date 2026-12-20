@@ -19,7 +19,7 @@ sudo apt-get install -y \
     libgtest-dev \
     gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
     device-tree-compiler qemu-system-misc \
-    python3 python3-numpy
+    python3 python3-numpy python3-sklearn
 ```
 
 | 套件 | 用在 |
@@ -32,6 +32,7 @@ sudo apt-get install -y \
 | `device-tree-compiler` | 建置 Spike 與執行 Spike 都要 `dtc` |
 | `qemu-system-misc` | 提供 `qemu-system-riscv32`（第二參考，非必要） |
 | `python3` `python3-numpy` | 向量產生器、比對工具、NPU 的標準答案 |
+| `python3-sklearn` | 小 CNN 的手寫數字資料（重新產生 `models/` 時用） |
 
 ## 3. Spike（從原始碼建置）
 

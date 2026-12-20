@@ -752,3 +752,74 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | `test/CMakeLists.txt` 的檔名順序 | 移到 test_decode.cpp 之後 | — |
 
 `tests/test_golden_conv.py` 10 個、`tests/test_compare_tensors.py` 9 個；單元測試照樣 188 個（擴充既有的測試）。
+
+## Step 13 — 其他層與一個小 CNN 端到端（2026-12-20）
+
+### 驗收
+
+- 規格補上第 8 節：池化（輸入輸出同一把尺；窗口只算圖內的點；avg_pool .5 遠離 0）、ReLU（max(q, zp)）、全連接（NHWC 攤平、per-channel requantize）。
+- 小 CNN（手寫數字 digits，8×8×1）：conv 3×3 → maxpool → depthwise 3×3 → ReLU → conv 1×1 → avgpool → 全連接，7 層、六種層都用到，權重 912 個。NumPy 訓練（30 epoch），訓練後量化（D30）。
+- **準確率（測試集 300 張）：浮點 288 張（96.0 %），int8 287 張（95.7 %），差 1 張（0.33 個百分點）**；C++ 與 NumPy 的 int8 結果相同。
+- `bitexact npu-run` 跑完 300 張，逐層傾印和 NumPy 參考實作比：**300 張 × 7 層的輸出與累加器全部相同**（`tests/test_e2e_cnn.sh`）。
+- 模型檔與測試影像從入庫的浮點權重重新產生，逐位元組相同（`scripts/export_model.py --check`）。
+- 單元測試 206 個全過（新增 18 個：`MaxPool` 3、`AvgPool` 3、`Pool` 1、`Relu` 1、`FullyConnected` 3、`ModelFormat` 6、`TestImages` 1）；`tests/test_golden_layers.py` 8 個、`tests/test_golden_model.py` 6 個、`tests/test_npu_run.sh` 10 個情境、`tests/test_e2e_cnn.sh` 2 個情境全過；環境檢查的測試多 1 個情境（scikit-learn）。回歸 25 項全過（新增 golden-layers、golden-model、model-reproducible、npu-run-tests、e2e-cnn）。
+
+### 先紅的證據
+
+- C++ 三種層的 11 個手算測試對著空殼（輸出永遠是 1×1×1×1 的 0）全部失敗；模型檔的 7 個測試對著空殼（讀檔回傳空的模型）全部失敗。
+- `tests/test_golden_layers.py` 8 個、`tests/test_golden_model.py` 6 個對著空殼全部失敗或錯誤。
+- `tests/test_npu_run.sh`：命令列還不認得 `npu-run`、比對腳本是空殼時，「沒給檔案是用法錯誤」本來就會過，其餘 6 個失敗、最後 3 個因為沒有傾印檔而讓腳本中止（也算失敗）。
+- 環境檢查的 scikit-learn 情境在加檢查之前失敗。
+- **突變實驗**（`docs/examples/step13/avg_truncate.sh`，只改 /tmp 的副本）：avg_pool 改成 `sum / count`（截斷）。`tests/test_e2e_cnn.sh` 兩個情境都失敗；比對工具報第一個不同是影像 0、第 5 層 avg_pool、座標 (0, 0, 0, 0)，C++ −120、NumPy −121（−483 ÷ 4 = −120.75）；第 0–4 層 300 張全部相同，第 5、6 層 300 張全部不同。**改錯的版本答對 288 張，比正確的多一張。**
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| src/npu/layers.cpp、include/bitexact/npu/layers.h | 123 |
+| src/npu/model.cpp、include/bitexact/npu/model.h | 295 |
+| src/main.cpp 的 npu-run（新增） | 約 80 |
+| scripts/golden/layers.py、scripts/golden/model.py（參考實作） | 254 |
+| scripts/e2e_compare.py（比對） | 80 |
+| scripts/digits.py、train_tiny_cnn.py、export_model.py（電腦端） | 234 |
+| 合計 | 約 1066（預估約 250） |
+
+比預估多很多：預估只算了層本身。產品程式碼裡最大的是讀檔（嚴格檢查每一個欄位、每一種錯誤都說出原因）；Python 端有一份獨立的讀檔程式（D29），還有訓練與量化。
+
+### 資料檔
+
+| 檔案 | 大小 | 怎麼產生 |
+|---|---|---|
+| models/tiny_cnn_float.npz | 9542 位元組 | `scripts/train_tiny_cnn.py`（splitmix64 的初值與洗牌） |
+| models/tiny_cnn.bin | 1716 位元組 | `scripts/export_model.py` |
+| models/test_inputs.bin | 19524 位元組 | `scripts/export_model.py`（300 張） |
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 準確率可以當成 C-Model 的健康指標 | 突變後準確率反而多一張 | 驗收只看逐層逐位元相同 |
+| 長度欄位會先抓到 K 寫錯 | K 錯時大小也錯，先報「位元組數」，看不出原因 | 先比形狀再比大小 |
+| 測試裡模型檔的偏移量用手算 | 第一層的種類在第 32 個位元組（標頭 32 位元組），手算寫成 28 | 測試裡用具名常數 |
+| 錄書的 `python3 -c` 可以在 f-string 裡用 `\"` | 第 12 章踩過的坑又踩一次（Python 3.13 之前不行） | 先算好變數再 print |
+
+### 範圍說明
+
+- 不讀現成的模型格式（TFLite、ONNX）；不做週期與時間（Phase 4）。
+- 網路故意很小（8×8 的輸入），重點是逐位元，不是準確率。
+
+### Step 13 自審之後（同一個 PR）
+
+`/code-review` 找到 7 個問題（2 個重要）。6 個修正，1 個不成立：
+
+| 問題 | 處理 | 證據 |
+|---|---|---|
+| 池化的濾波器大小沒有檢查：FH = FW = 2^31 − 1 的檔案讓讀檔卡住（重要） | 濾波器與 stride 要在 1–1024（C++ 與 Python 都查） | `ModelFormat.RejectsModelsTooCostlyToRun` 修之前逾時；Python 新測試先紅 |
+| 讀檔時真的跑一次（D31）：40 位元組的檔案可以宣告 1 GiB 的輸入；乘加次數也沒有上限（重要） | 先估輸出與運算量，超過 2^22 個值或 2^28 次乘加就拒收（D34） | 同一個測試的另外兩條 |
+| 讀檔時用全 0 的輸入檢查，真的影像仍可能讓累加器溢位：中途結束、留下半個傾印檔 | 說出第幾張影像、刪掉傾印檔（D35） | `test_npu_run.sh` 新情境先紅 |
+| `npu-run --count 0` 和比對工具不一致 | **不成立**：`--count 0` 本來就是用法錯誤（`parse_count` 不收 0）；加一個情境把它固定下來 | 新情境一開始就過 |
+| 量化腳本：範圍是 0 時 scale = 0、除以 0；bias 超出 int32 時 `struct.error` | 說清楚原因的 ValueError | `tests/test_export_model.py` 3 個，修之前 2 個失敗 |
+| Python 讀檔沒有檢查層數、形狀、池化參數 | 和 C++ 同樣的範圍檢查 | `test_golden_model.py` 新測試先紅 |
+| scikit-learn 不在時環境檢查是 FAIL，但只有重新產生模型時要用 | 改成 WARN（D36） | 環境檢查的測試先改、先紅 |
+
+單元測試 207 個（新增 1 個）；`tests/test_golden_model.py` 7 個、`tests/test_export_model.py` 3 個、`tests/test_npu_run.sh` 13 個情境；回歸 26 項（新增 export-model-tests）。

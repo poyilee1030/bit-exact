@@ -123,6 +123,12 @@ item golden-quant python3 "$ROOT/tests/test_golden_quant.py"
 # 卷積的 NumPy 參考實作（Step 12），含向量檔是最新的；兩份張量傾印的比對工具。
 item golden-conv python3 "$ROOT/tests/test_golden_conv.py"
 item compare-tensors-tests python3 "$ROOT/tests/test_compare_tensors.py"
+# 池化、ReLU、全連接的 NumPy 參考實作，Python 端的模型讀寫與推論（Step 13）；入庫的量化模型與測試影像
+# 可以從入庫的浮點權重重新產生、逐位元組相同（要 scikit-learn：測試影像來自它內附的 digits 資料）。
+item golden-layers python3 "$ROOT/tests/test_golden_layers.py"
+item golden-model python3 "$ROOT/tests/test_golden_model.py"
+item export-model-tests python3 "$ROOT/tests/test_export_model.py"
+item model-reproducible python3 "$ROOT/scripts/export_model.py" --check
 for cc in $COMPILERS; do
     item "build-$cc" build "$cc"
     # 建置失敗時單元測試不跑，但要明確記成 FAIL（不是略過）：總數裡看得到它沒過。
@@ -140,7 +146,8 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
     first_cc="${COMPILERS%% *}"
     BX="$ROOT/build/regress-$first_cc/bitexact"
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$first_cc "* ]]; then
-        for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests; do
+        for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests \
+            npu-run-tests e2e-cnn; do
             printf 'FAIL  %-24s 建置失敗，沒有 bitexact 可跑\n' "$name"
             N_FAIL=$((N_FAIL + 1))
             FAILED_ITEMS+=("$name")
@@ -172,6 +179,9 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
         # 量速度的工具（Step 10）：--stats 與 scripts/bench.sh 本身的測試。只測工具，不量速度：
         # 這裡是 Debug（sanitizer）建置，CI 的機器也不固定，速度沒有比較的意義。
         item bench-tests bash "$ROOT/tests/test_bench.sh" "$BX" "$FW"
+        # 量化模型（Step 13）：npu-run 與逐層比對工具本身的測試；入庫的小 CNN 跑完測試集，每一層和 NumPy 相同。
+        item npu-run-tests bash "$ROOT/tests/test_npu_run.sh" "$BX"
+        item e2e-cnn bash "$ROOT/tests/test_e2e_cnn.sh" "$BX"
     fi
     item regress-self-test bash "$ROOT/tests/test_regress.sh"
 fi

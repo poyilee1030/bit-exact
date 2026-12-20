@@ -206,7 +206,7 @@ else
     warn "qemu-system-riscv32" "找不到（第二參考，非必要）；安裝：sudo apt install qemu-system-misc"
 fi
 
-# --- Python 與 NumPy -------------------------------------------------------
+# --- Python、NumPy、scikit-learn -------------------------------------------------------
 check_version "python3" python3 "$MIN_PYTHON" "sudo apt install python3"
 if have python3; then
     if np_ver="$(python3 -c 'import numpy; print(numpy.__version__)' 2>/dev/null)" && [[ -n "$np_ver" ]]; then
@@ -217,6 +217,12 @@ if have python3; then
         fi
     else
         fail "numpy" "import numpy 失敗；安裝：sudo apt install python3-numpy"
+    fi
+    # 只有重新產生入庫的量化模型與測試影像時要用（Step 13 的 model-reproducible 回歸項目）：digits 資料在它裡面。
+    if sk_ver="$(python3 -c 'import sklearn; print(sklearn.__version__)' 2>/dev/null)" && [[ -n "$sk_ver" ]]; then
+        pass "scikit-learn" "$sk_ver"
+    else
+        warn "scikit-learn" "import sklearn 失敗（只有重新產生 models/ 時要用；回歸的 model-reproducible 會失敗）；安裝：sudo apt install python3-sklearn"
     fi
 fi
 

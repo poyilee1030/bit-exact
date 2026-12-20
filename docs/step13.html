@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 13 — 其他層與一個小 CNN 端到端：逐層比對，停在第一個分歧的層 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step12.html">← Step 12：卷積與 depthwise 卷積</a><span class="off">Step 14：NPU 規格（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 13</span>
+  <h1>其他層與一個小 CNN 端到端：逐層比對，停在第一個分歧的層</h1>
+  <p class="lede">前兩章做好了量化與卷積。這一章補上最後三種層（池化、ReLU、全連接），在電腦上訓練一個認手寫數字的小 CNN，量化成 int8，寫成一個模型檔，讓 C++ 功能模型從頭跑到尾。
+  驗收不看「準確率差不多」，而是<strong class="key">300 張測試影像 × 7 層，每一層的每一個數字都和 NumPy 相同</strong>。故意把平均池化的捨入改錯，比對工具直接指出<strong class="key">第 5 層 avg_pool、座標 (0, 0, 0, 0)</strong>；而改錯的版本，準確率反而多對了一張。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-layers">3</a></td><td>docs/quant-spec.md（第 8 節）</td><td>池化、ReLU、全連接的規格</td></tr>
+  <tr><td><a href="#sec-layers">3</a></td><td class="new">include/bitexact/npu/layers.h、src/npu/layers.cpp、scripts/golden/layers.py</td><td>三種層的 C++ 與 NumPy 實作</td></tr>
+  <tr><td><a href="#sec-quant">4</a></td><td class="new">scripts/digits.py、scripts/train_tiny_cnn.py、scripts/export_model.py</td><td>資料與固定切分、NumPy 訓練、訓練後量化</td></tr>
+  <tr><td><a href="#sec-quant">4</a></td><td class="new">models/{tiny_cnn_float.npz, tiny_cnn.bin, test_inputs.bin}</td><td>入庫的浮點權重、int8 模型、300 張測試影像（共約 30 KB）</td></tr>
+  <tr><td><a href="#sec-format">5</a></td><td class="new">docs/model-format.md、include/bitexact/npu/model.h、src/npu/model.cpp、scripts/golden/model.py</td><td>模型檔格式；C++ 與 Python 各自照文件讀</td></tr>
+  <tr><td><a href="#sec-compare">6</a></td><td>src/main.cpp、<span class="new">scripts/e2e_compare.py</span></td><td><code>bitexact npu-run</code> 與逐層傾印；逐張、逐層比對</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>小 CNN 的 300 張 × 7 層，C++ 和 NumPy 逐位元相同；浮點模型答對 288 張、int8 答對 287 張。平均池化改成截斷，比對工具停在第 5 層。</div>
+  <div><h4>這一章的互動雙方</h4>電腦端（訓練、量化、寫出模型檔）⇄ C++ 功能模型（讀檔、跑完每一層、傾印）⇄ NumPy 參考實作（自己讀檔、自己跑）；比對腳本是裁判。</div>
+  <div><h4>這一步不做</h4>不讀 TFLite、ONNX 這些現成格式；不做週期與時間（Phase 4）；不追求準確率：網路故意很小，重點是逐位元。</div>
+</div>
+
+<div class="legend"><span class="model">我們寫的模型（C++）</span><span class="guest">資料（張量、模型檔、影像）</span><span class="tool">工具鏈／電腦端腳本</span><span class="ref">參考：規格、NumPy 參考實作</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：300 張，每一層都相同</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null &amp;&amp;
+cmake --build build/dev &gt; /dev/null &amp;&amp;
+./build/dev/bitexact npu-run models/tiny_cnn.bin models/test_inputs.bin --dump /tmp/step13.dump &amp;&amp;
+python3 scripts/e2e_compare.py models/tiny_cnn.bin models/test_inputs.bin /tmp/step13.dump</code></pre></div>
+<div class="out" data-run="step13/run_e2e.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">npu-run：300 張，答對 287 張（95.7%）<span class="mark">①</span></span><span class="ol">e2e_compare：300 張 × 7 層全部相同（輸出與累加器）<span class="mark">②</span></span><span class="ol">分類：C++ 答對 287/300，NumPy 答對 287/300<span class="mark">③</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">C++ 功能模型讀進模型檔，把 300 張 8×8 的手寫數字從第一層跑到最後一層；最後一層 10 個數字裡最大的那個就是預測。</li>
+  <li data-m="②">每張影像、每一層的輸出（int8）都和 NumPy 相同；有累加器的三層（兩個卷積、全連接）連 int32 的累加器也相同。</li>
+  <li data-m="③">兩邊的分類結果當然也相同。準確率只是附帶的數字，真正的驗收是 ②。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-net">2　整條路：電腦端訓練，C-Model 推論</h2>
+<figure class="fig" id="fig-13-1">
+<svg viewBox="0 0 1040 380" role="img" aria-label="整條資料流。電腦端：scikit-learn 內附的手寫數字資料，用 splitmix64 固定切成 1497 張訓練、300 張測試；NumPy 訓練得到浮點權重 tiny_cnn_float.npz（入庫）；export_model.py 做訓練後量化，寫出 tiny_cnn.bin 與 test_inputs.bin（入庫）。之後兩條路各自讀同一份檔案：C++ 的 bitexact npu-run 跑每一層並寫出逐層傾印；NumPy 參考實作自己讀檔、自己跑。e2e_compare.py 逐張、逐層比較兩邊，相同結束碼 0，不同時指出第一個不同的影像、層與座標">
+  <defs><marker id="a131" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">電腦端（只做一次，結果入庫）</text>
+  <rect class="s-box tool" x="20" y="44" width="200" height="84" rx="6"/>
+  <text class="s-lbl" x="34" y="70">digits 資料</text>
+  <text class="s-sm" x="34" y="94">8×8、1797 張</text>
+  <text class="s-sm" x="34" y="116">固定切：1497 訓練、300 測試</text>
+  <rect class="s-box tool" x="240" y="44" width="180" height="84" rx="6"/>
+  <text class="s-lbl" x="254" y="70">train_tiny_cnn.py</text>
+  <text class="s-sm" x="254" y="94">只用 NumPy 的浮點訓練</text>
+  <text class="s-sm" x="254" y="116">反向傳播、Adam 自己寫</text>
+  <rect class="s-box guest" x="460" y="44" width="150" height="84" rx="6"/>
+  <text class="s-lbl" x="474" y="70">浮點權重</text>
+  <text class="s-mono" x="474" y="96">.npz</text>
+  <text class="s-sm" x="474" y="116">入庫（9542 位元組）</text>
+  <rect class="s-box tool" x="650" y="44" width="170" height="84" rx="6"/>
+  <text class="s-lbl" x="664" y="70">export_model.py</text>
+  <text class="s-sm" x="664" y="94">訓練後量化（第 4 節）</text>
+  <text class="s-sm" x="664" y="116">浮點 → int8、(m, s)</text>
+  <rect class="s-box guest" x="860" y="34" width="160" height="50" rx="6"/>
+  <text class="s-mono" x="874" y="56">tiny_cnn.bin</text>
+  <text class="s-sm" x="874" y="76">int8 模型，1716 位元組</text>
+  <rect class="s-box guest" x="860" y="92" width="160" height="50" rx="6"/>
+  <text class="s-mono" x="874" y="114">test_inputs.bin</text>
+  <text class="s-sm" x="874" y="134">300 張 int8 影像與答案</text>
+  <line class="s-arrow" x1="220" y1="86" x2="238" y2="86" marker-end="url(#a131)"/>
+  <line class="s-arrow" x1="420" y1="86" x2="458" y2="86" marker-end="url(#a131)"/>
+  <line class="s-arrow" x1="610" y1="86" x2="648" y2="86" marker-end="url(#a131)"/>
+  <line class="s-arrow" x1="820" y1="74" x2="858" y2="62" marker-end="url(#a131)"/>
+  <line class="s-arrow" x1="820" y1="98" x2="858" y2="114" marker-end="url(#a131)"/>
+  <line class="s-dash" x1="20" y1="160" x2="1020" y2="160"/>
+  <text class="s-lbl" x="20" y="206">驗證（回歸每次都跑）：兩邊各自讀同一份檔案</text>
+  <rect class="s-box model" x="240" y="220" width="310" height="68" rx="6"/>
+  <text class="s-lbl" x="256" y="246">C++：bitexact npu-run</text>
+  <text class="s-sm" x="256" y="270">src/npu/model.cpp 讀檔、跑 7 層、--dump</text>
+  <rect class="s-box ref" x="240" y="298" width="310" height="68" rx="6"/>
+  <text class="s-lbl" x="256" y="324">NumPy：scripts/golden/model.py</text>
+  <text class="s-sm" x="256" y="348">自己照文件讀檔、自己跑（不共用程式碼）</text>
+  <rect class="s-box tool" x="600" y="250" width="200" height="84" rx="6"/>
+  <text class="s-lbl" x="616" y="276">e2e_compare.py</text>
+  <text class="s-sm" x="616" y="300">逐張 × 逐層</text>
+  <text class="s-sm" x="616" y="322">輸出與累加器都比</text>
+  <text class="s-ok" x="840" y="278">相同 → 0</text>
+  <text class="s-bad" x="840" y="304">不同 → 1，指出</text>
+  <text class="s-bad" x="840" y="324">影像、層、座標</text>
+  <line class="s-arrow" x1="940" y1="142" x2="940" y2="178"/>
+  <line class="s-arrow" x1="940" y1="178" x2="120" y2="178"/>
+  <line class="s-arrow" x1="120" y1="178" x2="120" y2="332"/>
+  <line class="s-arrow" x1="120" y1="254" x2="238" y2="254" marker-end="url(#a131)"/>
+  <line class="s-arrow" x1="120" y1="332" x2="238" y2="332" marker-end="url(#a131)"/>
+  <line class="s-arrow" x1="550" y1="254" x2="598" y2="280" marker-end="url(#a131)"/>
+  <line class="s-arrow" x1="550" y1="332" x2="598" y2="306" marker-end="url(#a131)"/>
+</svg>
+<figcaption>圖 13.1　整條路。上半在電腦端做一次、結果入庫；下半是每次回歸都跑的驗證。</figcaption>
+</figure>
+<p>把它想成你做過的 STM32 專案：模型在電腦上訓練好、轉成一個陣列燒進晶片，晶片只負責推論。這裡「晶片」換成我們的 C++ 功能模型，「燒進去的陣列」是 <code>tiny_cnn.bin</code>。NPU 的 C-Model 工作就是這一段：同一份模型，模型的每一層和參考答案逐位元相同。</p>
+
+<h3>網路：7 層，六種層都用到</h3>
+<figure class="fig" id="fig-13-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="小 CNN 的 7 層。輸入 8×8×1、zp −128。第 0 層 conv2d 3×3、1 到 8 通道、SAME，ReLU 合併在活化範圍裡，輸出 8×8×8、zp −128。第 1 層 max_pool 2×2，輸出 4×4×8。第 2 層 depthwise 3×3、SAME，輸出 4×4×8、zp −35（有正有負）。第 3 層 relu，夾在 zp −35，形狀不變。第 4 層 conv2d 1×1、8 到 16 通道，ReLU 合併，輸出 4×4×16、zp −128。第 5 層 avg_pool 2×2，輸出 2×2×16。第 6 層 fully_connected 64 到 10，輸出 10 個數字、zp 58。權重共 912 個">
+  <defs><marker id="a132" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="60" width="80" height="80" rx="4"/>
+  <text class="s-lbl" x="30" y="90">輸入</text><text class="s-mono" x="30" y="112">8×8×1</text><text class="s-sm" x="30" y="132">zp −128</text>
+  <rect class="s-box model" x="120" y="50" width="110" height="100" rx="6"/>
+  <text class="s-sm" x="130" y="70">第 0 層</text><text class="s-lbl" x="130" y="92">conv 3×3</text><text class="s-sm" x="130" y="114">1→8、SAME</text><text class="s-sm" x="130" y="136">＋ReLU（合併）</text>
+  <rect class="s-box model" x="250" y="50" width="100" height="100" rx="6"/>
+  <text class="s-sm" x="260" y="70">第 1 層</text><text class="s-lbl" x="260" y="92">max_pool</text><text class="s-sm" x="260" y="114">2×2</text>
+  <rect class="s-box model" x="370" y="50" width="120" height="100" rx="6"/>
+  <text class="s-sm" x="380" y="70">第 2 層</text><text class="s-lbl" x="380" y="92">depthwise</text><text class="s-sm" x="380" y="114">3×3、SAME</text><text class="s-sm" x="380" y="136">沒有 ReLU</text>
+  <rect class="s-box model" x="510" y="50" width="90" height="100" rx="6"/>
+  <text class="s-sm" x="520" y="70">第 3 層</text><text class="s-lbl" x="520" y="92">relu</text><text class="s-sm" x="520" y="114">單獨一層</text>
+  <rect class="s-box model" x="620" y="50" width="110" height="100" rx="6"/>
+  <text class="s-sm" x="630" y="70">第 4 層</text><text class="s-lbl" x="630" y="92">conv 1×1</text><text class="s-sm" x="630" y="114">8→16</text><text class="s-sm" x="630" y="136">＋ReLU（合併）</text>
+  <rect class="s-box model" x="750" y="50" width="100" height="100" rx="6"/>
+  <text class="s-sm" x="760" y="70">第 5 層</text><text class="s-lbl" x="760" y="92">avg_pool</text><text class="s-sm" x="760" y="114">2×2</text>
+  <rect class="s-box model" x="870" y="50" width="150" height="100" rx="6"/>
+  <text class="s-sm" x="880" y="70">第 6 層</text><text class="s-lbl" x="880" y="92">fully_connected</text><text class="s-sm" x="880" y="114">64 → 10</text><text class="s-sm" x="880" y="136">最大的 = 預測</text>
+  <line class="s-arrow" x1="100" y1="100" x2="118" y2="100" marker-end="url(#a132)"/>
+  <line class="s-arrow" x1="230" y1="100" x2="248" y2="100" marker-end="url(#a132)"/>
+  <line class="s-arrow" x1="350" y1="100" x2="368" y2="100" marker-end="url(#a132)"/>
+  <line class="s-arrow" x1="490" y1="100" x2="508" y2="100" marker-end="url(#a132)"/>
+  <line class="s-arrow" x1="600" y1="100" x2="618" y2="100" marker-end="url(#a132)"/>
+  <line class="s-arrow" x1="730" y1="100" x2="748" y2="100" marker-end="url(#a132)"/>
+  <line class="s-arrow" x1="850" y1="100" x2="868" y2="100" marker-end="url(#a132)"/>
+  <text class="s-lbl" x="20" y="186">形狀</text>
+  <text class="s-mono" x="130" y="186">8×8×8</text><text class="s-mono" x="260" y="186">4×4×8</text><text class="s-mono" x="380" y="186">4×4×8</text><text class="s-mono" x="520" y="186">4×4×8</text><text class="s-mono" x="630" y="186">4×4×16</text><text class="s-mono" x="760" y="186">2×2×16</text><text class="s-mono" x="880" y="186">1×1×10</text>
+  <text class="s-lbl" x="20" y="214">輸出 zp</text>
+  <text class="s-mono" x="130" y="214">−128</text><text class="s-mono" x="260" y="214">−128</text><text class="s-key" x="380" y="214">−35</text><text class="s-key" x="520" y="214">−35</text><text class="s-mono" x="630" y="214">−128</text><text class="s-mono" x="760" y="214">−128</text><text class="s-key" x="880" y="214">58</text>
+  <text class="s-lbl" x="20" y="242">累加器</text>
+  <text class="s-sm" x="130" y="242">有</text><text class="s-sm" x="260" y="242">—</text><text class="s-sm" x="380" y="242">有</text><text class="s-sm" x="520" y="242">—</text><text class="s-sm" x="630" y="242">有</text><text class="s-sm" x="760" y="242">—</text><text class="s-sm" x="880" y="242">有</text>
+  <text class="s-key" x="20" y="284">zero point 一層一層往下傳：每一層的輸入 zero point = 上一層的輸出 zero point；池化與 ReLU 不改 scale 與 zero point。</text>
+  <text class="s-sm" x="20" y="310">zp −128 的層，輸出只有 ≥ 0（ReLU 之後）：整個 int8 的範圍都拿來放正數。−35、58 的層有正有負。權重共 72 + 72 + 128 + 640 = 912 個。</text>
+</svg>
+<figcaption>圖 13.2　網路的 7 層。第 2 層 depthwise 故意不合併 ReLU，讓第 3 層的 relu 有事可做。</figcaption>
+</figure>
+<p>網路是刻意設計的：8×8 的影像很小，兩三層卷積就夠用；重點是<strong>六種層都至少出現一次</strong>，而且 zero point 有 −128、−35、58 三種，padding 與 ReLU 的錯都躲不掉。下面用 NumPy 讀模型檔，印出每一層的形狀與 zero point：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>python3 -c &#x27;
+import sys; sys.path.insert(0, &quot;scripts/golden&quot;); import model
+m = model.parse_model(open(&quot;models/tiny_cnn.bin&quot;, &quot;rb&quot;).read())
+outs = model.run_model(m, [[[[0]] * 8] * 8])
+zp = m[&quot;input_zp&quot;]
+print(f&quot;輸入        形狀 8×8×1   zp {zp:4d}&quot;)
+for i, (L, (out, _)) in enumerate(zip(m[&quot;layers&quot;], outs)):
+    zp = L.get(&quot;out_zp&quot;, zp)
+    shape = &quot;×&quot;.join(str(d) for d in out.shape[1:])
+    w = L.get(&quot;weights&quot;)
+    n = &quot;&quot; if w is None else f&quot;  權重 {w.size} 個&quot;
+    name = L[&quot;type&quot;]
+    print(f&quot;第 {i} 層 {name:&lt;17} 形狀 {shape:&lt;7} zp {zp:4d}{n}&quot;)&#x27;</code></pre></div>
+<div class="out" data-run="step13/layers.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">輸入        形狀 8×8×1   zp -128</span><span class="ol">第 0 層 conv2d            形狀 8×8×8   zp -128  權重 72 個</span><span class="ol">第 1 層 max_pool          形狀 4×4×8   zp -128</span><span class="ol">第 2 層 depthwise_conv2d  形狀 4×4×8   zp  -35  權重 72 個<span class="mark">①</span></span><span class="ol">第 3 層 relu              形狀 4×4×8   zp  -35</span><span class="ol">第 4 層 conv2d            形狀 4×4×16  zp -128  權重 128 個</span><span class="ol">第 5 層 avg_pool          形狀 2×2×16  zp -128</span><span class="ol">第 6 層 fully_connected   形狀 1×1×10  zp   58  權重 640 個<span class="mark">②</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">depthwise 的輸出有正有負，zero point 落在 −35；接下來的 relu 就是「夾在 −35」。</li>
+  <li data-m="②">最後 10 個數字（每個數字 0–9 各一個分數），zero point 58。預測只看哪個最大，不需要轉回浮點。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-layers">3　三種新層：池化、ReLU、全連接</h2>
+<figure class="fig" id="fig-13-3">
+<svg viewBox="0 0 1040 300" role="img" aria-label="池化。一個 4×4 的輸入切成四個 2×2 的窗口。max_pool 取每個窗口的最大值，avg_pool 取平均值並四捨五入。左上的窗口是 1、2、1、2：最大 2；和 6、除以 4 是 1.5，四捨五入成 2。池化沒有權重、沒有累加器，輸入和輸出的 scale 與 zero point 相同，所以直接對 q 取最大或平均，不用 requantize。SAME 的邊緣窗口只算圖裡的點，除數是圖裡的點數">
+  <defs><marker id="a133" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">輸入 4×4（q，int8）</text>
+  <rect class="s-box guest" x="20" y="40" width="40" height="40" style="stroke-width:3"/><rect class="s-box guest" x="60" y="40" width="40" height="40" style="stroke-width:3"/><rect class="s-box guest" x="100" y="40" width="40" height="40"/><rect class="s-box guest" x="140" y="40" width="40" height="40"/>
+  <rect class="s-box guest" x="20" y="80" width="40" height="40" style="stroke-width:3"/><rect class="s-box guest" x="60" y="80" width="40" height="40" style="stroke-width:3"/><rect class="s-box guest" x="100" y="80" width="40" height="40"/><rect class="s-box guest" x="140" y="80" width="40" height="40"/>
+  <rect class="s-box guest" x="20" y="120" width="40" height="40"/><rect class="s-box guest" x="60" y="120" width="40" height="40"/><rect class="s-box guest" x="100" y="120" width="40" height="40"/><rect class="s-box guest" x="140" y="120" width="40" height="40"/>
+  <rect class="s-box guest" x="20" y="160" width="40" height="40"/><rect class="s-box guest" x="60" y="160" width="40" height="40"/><rect class="s-box guest" x="100" y="160" width="40" height="40"/><rect class="s-box guest" x="140" y="160" width="40" height="40"/>
+  <text class="s-mono" x="34" y="66">1</text><text class="s-mono" x="74" y="66">2</text><text class="s-mono" x="110" y="66">−5</text><text class="s-mono" x="154" y="66">7</text>
+  <text class="s-mono" x="34" y="106">1</text><text class="s-mono" x="74" y="106">2</text><text class="s-mono" x="114" y="106">0</text><text class="s-mono" x="150" y="106">−9</text>
+  <text class="s-mono" x="34" y="146">4</text><text class="s-mono" x="74" y="146">4</text><text class="s-mono" x="114" y="146">3</text><text class="s-mono" x="154" y="146">3</text>
+  <text class="s-mono" x="34" y="186">4</text><text class="s-mono" x="74" y="186">5</text><text class="s-mono" x="114" y="186">3</text><text class="s-mono" x="154" y="186">3</text>
+  <text class="s-sm" x="20" y="222">粗框：左上的 2×2 窗口</text>
+  <line class="s-arrow" x1="190" y1="100" x2="268" y2="70" marker-end="url(#a133)"/>
+  <line class="s-arrow" x1="190" y1="120" x2="268" y2="160" marker-end="url(#a133)"/>
+  <text class="s-lbl" x="280" y="38">max_pool 2×2</text>
+  <rect class="s-box model" x="280" y="46" width="40" height="40"/><rect class="s-box model" x="320" y="46" width="40" height="40"/><rect class="s-box model" x="280" y="86" width="40" height="40"/><rect class="s-box model" x="320" y="86" width="40" height="40"/>
+  <text class="s-mono" x="294" y="72">2</text><text class="s-mono" x="334" y="72">7</text><text class="s-mono" x="294" y="112">5</text><text class="s-mono" x="334" y="112">3</text>
+  <text class="s-lbl" x="280" y="152">avg_pool 2×2</text>
+  <rect class="s-box model" x="280" y="160" width="40" height="40"/><rect class="s-box model" x="320" y="160" width="40" height="40"/><rect class="s-box model" x="280" y="200" width="40" height="40"/><rect class="s-box model" x="320" y="200" width="40" height="40"/>
+  <text class="s-key" x="294" y="186">2</text><text class="s-mono" x="330" y="186">−2</text><text class="s-mono" x="294" y="226">4</text><text class="s-mono" x="334" y="226">3</text>
+  <rect class="s-box ref" x="420" y="40" width="600" height="200" rx="6"/>
+  <text class="s-lbl" x="436" y="66">為什麼池化不用 requantize？</text>
+  <text class="s-sm" x="436" y="92">規格 8.1：池化的輸入、輸出用同一把尺（scale、zero point 相同）。</text>
+  <text class="s-sm" x="436" y="114">同一把尺上，「實數最大」就是「q 最大」；實數的平均 = scale × (q 的平均 − zp)，</text>
+  <text class="s-sm" x="436" y="136">所以直接對 q 取最大、取平均，結果就在同一把尺上。沒有權重、沒有累加器。</text>
+  <text class="s-lbl" x="436" y="170">avg_pool 的兩個細節</text>
+  <text class="s-sm" x="436" y="196">① 平均要四捨五入：左上是 (1 + 2 + 1 + 2) ÷ 4 = 1.5 → 2（.5 遠離 0）。</text>
+  <text class="s-sm" x="436" y="218">② SAME 的邊緣窗口：除以「圖裡的點數」，不是 FH × FW（padding 不算數）。</text>
+  <text class="s-key" x="20" y="272">右上窗口 −5、7、0、−9：和 −7、÷ 4 = −1.75 → −2。負數也是四捨五入（遠離 0），不是向下也不是向 0。</text>
+</svg>
+<figcaption>圖 13.3　池化。max_pool 取最大值，avg_pool 取平均並四捨五入；都直接在 q 上做。</figcaption>
+</figure>
+<p>平均池化的捨入是這一章最容易錯的地方：C++ 的整數除法 <code>/</code> 向 0 截斷，Python 的 <code>//</code> 向下取整，兩個都不是規格要的「.5 遠離 0」。C++ 的寫法是先加（或減）除數的一半再截斷：</p>
+<figure class="code" data-src="src/npu/layers.cpp" data-start="59" data-end="65" data-rev="WORKTREE"><figcaption><span class="src">src/npu/layers.cpp:59–65</span> — C++ 的平均池化：加一半再截斷，正負分開（照 TFLite 的 pooling.h）<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="59">Tensor&lt;int8_t&gt; avg_pool(const Tensor&lt;int8_t&gt;&amp; input, const PoolParams&amp; p) {</span><span class="ln" data-n="60">    return pool(&quot;avg_pool&quot;, input, p, [](const std::vector&lt;int32_t&gt;&amp; w) {</span><span class="ln" data-n="61">        int32_t sum = 0;  // 原始的 q 相加（不減 zero point）：最多 FH × FW × 128，int32 放得下</span><span class="ln" data-n="62">        for (int32_t v : w) sum += v;</span><span class="ln" data-n="63">        const auto count = static_cast&lt;int32_t&gt;(w.size());</span><span class="ln" data-n="64">        // .5 遠離 0；C++ 的 / 向 0 截斷（規格 8.1）。</span><span class="ln hl" data-n="65">        return sum &gt; 0 ? (sum + count / 2) / count : (sum - count / 2) / count;</span></code></pre></figure>
+
+<figure class="fig" id="fig-13-4">
+<svg viewBox="0 0 1040 250" role="img" aria-label="數線上的 −122 到 −119。−120.75 落在 −121 和 −120 之間，比較靠近 −121。四捨五入得到 −121（對）；C++ 的 / 向 0 截斷得到 −120（錯）；Python 的 // 向下取整得到 −121，這一次剛好對，但 −1.5 時向下取整得到 −2、四捨五入也是 −2，1.5 時 // 得到 1、四捨五入得到 2，所以 // 也不對">
+  <defs><marker id="a134" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <line class="s-arrow" x1="80" y1="100" x2="960" y2="100"/>
+  <line class="s-arrow" x1="160" y1="90" x2="160" y2="110"/><text class="s-mono" x="140" y="146">−122</text>
+  <line class="s-arrow" x1="380" y1="90" x2="380" y2="110"/><text class="s-mono" x="360" y="146">−121</text>
+  <line class="s-arrow" x1="600" y1="90" x2="600" y2="110"/><text class="s-mono" x="580" y="146">−120</text>
+  <line class="s-arrow" x1="820" y1="90" x2="820" y2="110"/><text class="s-mono" x="800" y="146">−119</text>
+  <circle cx="435" cy="100" r="7" fill="#e5a50a"/>
+  <text class="s-key" x="400" y="60">−483 ÷ 4 = −120.75</text>
+  <path class="s-arrow" d="M428,112 Q405,160 384,114" fill="none" marker-end="url(#a134)"/>
+  <text class="s-ok" x="290" y="190">四捨五入 → −121（規格）</text>
+  <path class="s-arrow" d="M442,112 Q520,170 596,114" fill="none" marker-end="url(#a134)"/>
+  <text class="s-bad" x="520" y="190">C++ 的 / 向 0 截斷 → −120</text>
+  <text class="s-sm" x="80" y="222">Python 的 // 向下取整：−120.75 → −121，這次剛好對；但 1.5 → 1（規格是 2），一樣不能直接用。</text>
+  <text class="s-sm" x="80" y="244">第 6 節的突變實驗就是把正確的寫法改成 sum / count：第一個分歧的數字正是 −120 對 −121。</text>
+</svg>
+<figcaption>圖 13.4　負數的平均。截斷會往 0 靠，四捨五入往最近的整數靠。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>python3 -c &#x27;
+import sys; sys.path.insert(0, &quot;scripts/golden&quot;); import layers, numpy as np
+for v in ([1, 2, 1, 2], [-1, -2, -1, -2], [1, 1, 1, 2], [-120, -121, -121, -121]):
+    q = np.array(v).reshape(1, 2, 2, 1)
+    s, a = sum(v), layers.avg_pool(q, 2, 2, 2, 2, &quot;valid&quot;)[0, 0, 0, 0]
+    print(f&quot;{str(v):&lt;22} 和 {s:5d}  ÷ 4 = {s / 4:8.2f}  avg_pool → {a:5d}  截斷 → {int(s / 4):5d}&quot;)&#x27;</code></pre></div>
+<div class="out" data-run="step13/avg_round.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">[1, 2, 1, 2]           和     6  ÷ 4 =     1.50  avg_pool →     2  截斷 →     1<span class="mark">①</span></span><span class="ol">[-1, -2, -1, -2]       和    -6  ÷ 4 =    -1.50  avg_pool →    -2  截斷 →    -1<span class="mark">②</span></span><span class="ol">[1, 1, 1, 2]           和     5  ÷ 4 =     1.25  avg_pool →     1  截斷 →     1</span><span class="ol">[-120, -121, -121, -121] 和  -483  ÷ 4 =  -120.75  avg_pool →  -121  截斷 →  -120<span class="mark">③</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">剛好 .5：四捨五入是 2，截斷是 1。</li>
+  <li data-m="②">負的 .5：遠離 0 是 −2，截斷是 −1。</li>
+  <li data-m="③">不是 .5 也會不同：−120.75 截斷成 −120。這一行就是第 6 節突變實驗裡第一個分歧的值。</li>
+</ol>
+
+<h3>ReLU：在量化域裡夾在 zero point</h3>
+<figure class="fig" id="fig-13-5">
+<svg viewBox="0 0 1040 250" role="img" aria-label="ReLU 在浮點是 max(x, 0)。量化之後實數 0 對應 q = zero point，所以量化的 ReLU 是 max(q, zp)。第 3 層的 zero point 是 −35：q 從 −128 到 −35 這一段（實數是負的）全部變成 −35，−35 以上不變。另一種做法是把 ReLU 合併到前一層的活化範圍：act_min = zp，requantize 夾值時順便做掉，第 0 層與第 4 層這樣做，它們的 zp 是 −128，act_min 也是 −128">
+  <defs><marker id="a135" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">q 的數線（第 3 層，zp = −35）</text>
+  <rect class="s-box" x="60" y="60" width="218" height="30" style="fill:none;stroke-dasharray:4 3"/>
+  <rect class="s-box guest" x="278" y="60" width="380" height="30"/>
+  <text class="s-mono" x="40" y="116">−128</text><text class="s-key" x="262" y="116">−35</text><text class="s-mono" x="640" y="116">127</text>
+  <text class="s-sm" x="80" y="82">實數 &lt; 0：全部變成 −35</text>
+  <text class="s-sm" x="300" y="82">實數 ≥ 0：不變</text>
+  <text class="s-mono" x="60" y="152">relu(q) = max(q, zp)</text>
+  <text class="s-sm" x="60" y="178">浮點的 max(x, 0)：x = scale × (q − zp)，x ≥ 0 ⇔ q ≥ zp。</text>
+  <rect class="s-box ref" x="700" y="40" width="320" height="150" rx="6"/>
+  <text class="s-lbl" x="716" y="66">合併的 ReLU（第 0、4 層）</text>
+  <text class="s-sm" x="716" y="92">卷積的活化範圍設成</text>
+  <text class="s-mono" x="716" y="116">act_min = zp_out</text>
+  <text class="s-sm" x="716" y="142">requantize 夾值時順便做掉，</text>
+  <text class="s-sm" x="716" y="164">不用多一層、不用多掃一次。</text>
+  <text class="s-key" x="20" y="222">常見的錯：寫成 max(q, 0)。zero point 不是 0 時，這會把一段正的實數也夾掉（或放過一段負的）。</text>
+</svg>
+<figcaption>圖 13.5　量化的 ReLU。關鍵和上一章的 padding 一樣：實數 0 是 zero point，不是整數 0。</figcaption>
+</figure>
+
+<h3>全連接：攤平，再做一次「大卷積」</h3>
+<figure class="fig" id="fig-13-6">
+<svg viewBox="0 0 1040 260" role="img" aria-label="全連接。第 5 層的輸出 2×2×16 照 NHWC 的順序攤平成 64 個數字：先 c、再 w、再 h。權重是 10 列 64 行的矩陣，每一列是一個數字的分數。每個輸出 = Σ w × (x − zp) + bias，int32 累加，再用這個輸出的 (m, s) requantize 成 int8。這和 1×1 的卷積是同一件事：輸入是 1×1×64">
+  <defs><marker id="a136" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">2×2×16（NHWC）</text>
+  <rect class="s-box guest" x="20" y="40" width="60" height="30"/><rect class="s-box guest" x="80" y="40" width="60" height="30"/>
+  <rect class="s-box guest" x="20" y="70" width="60" height="30"/><rect class="s-box guest" x="80" y="70" width="60" height="30"/>
+  <text class="s-sm" x="28" y="60">(0,0)</text><text class="s-sm" x="88" y="60">(0,1)</text><text class="s-sm" x="28" y="90">(1,0)</text><text class="s-sm" x="88" y="90">(1,1)</text>
+  <text class="s-sm" x="20" y="122">每格有 16 個通道</text>
+  <line class="s-arrow" x1="150" y1="70" x2="198" y2="70" marker-end="url(#a136)"/>
+  <text class="s-lbl" x="210" y="28">攤平成 64 個（c 最快）</text>
+  <rect class="s-box guest" x="210" y="54" width="130" height="30"/><rect class="s-box guest" x="340" y="54" width="130" height="30"/><rect class="s-box guest" x="470" y="54" width="130" height="30"/><rect class="s-box guest" x="600" y="54" width="130" height="30"/>
+  <text class="s-sm" x="218" y="74">(0,0) c0…c15</text><text class="s-sm" x="348" y="74">(0,1) c0…c15</text><text class="s-sm" x="478" y="74">(1,0) c0…c15</text><text class="s-sm" x="608" y="74">(1,1) c0…c15</text>
+  <text class="s-sm" x="210" y="106">索引 = (h × W + w) × C + c：和記憶體裡的順序一樣，不用搬資料</text>
+  <rect class="s-box ref" x="210" y="130" width="520" height="70" rx="4"/>
+  <text class="s-lbl" x="226" y="154">權重 [10, 64]：第 j 列是「數字 j」的 64 個權重</text>
+  <text class="s-mono" x="226" y="182">acc[j] = Σk w[j][k] × (x[k] − zp) + bias[j]</text>
+  <line class="s-arrow" x1="730" y1="165" x2="778" y2="165" marker-end="url(#a136)"/>
+  <rect class="s-box model" x="790" y="120" width="230" height="90" rx="6"/>
+  <text class="s-lbl" x="806" y="146">requantize（第 11 章）</text>
+  <text class="s-sm" x="806" y="170">每個輸出各一組 (m, s)</text>
+  <text class="s-sm" x="806" y="194">→ 10 個 int8，最大的是預測</text>
+  <text class="s-key" x="20" y="240">全連接就是 1×1×64 的輸入配上 10 個 1×1 的濾波器；累加器的上限與檢查和卷積相同（規格 7.4）。</text>
+</svg>
+<figcaption>圖 13.6　全連接。攤平的順序要和匯出端一致：這裡兩邊都是 NHWC。</figcaption>
+</figure>
+<p>你在 Qt 裡處理 <code>QImage</code> 時，像素也是一列一列排在一塊記憶體裡；NHWC 的攤平就是「照記憶體的順序讀」。如果匯出端用 NCHW（PyTorch 的習慣）攤平，權重的 64 行就全部對錯位置：形狀完全對，數字完全錯。這種錯不會讓程式當掉，只會讓準確率掉到亂猜的程度。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-quant">4　量化：把浮點模型變成 int8</h2>
+<figure class="fig" id="fig-13-7">
+<svg viewBox="0 0 1040 380" role="img" aria-label="訓練後量化的三件事。一，校正每一層輸出的範圍：浮點模型跑一遍訓練集，記下最小、最大值。ReLU 之後只有正數：範圍 0 到最大值，scale = 最大值 ÷ 255，zp = −128，例如第 0 層最大 5.82、scale 0.0228。有正有負的層：scale = (最大 − 最小) ÷ 255，zp 讓實數 0 落在格點上：第 2 層範圍約 −8.0 到 14.0、zp −35；第 6 層約 −43.7 到 16.2、zp 58。二，權重每個輸出通道各一把對稱的尺：s_w = max|w| ÷ 127，q = round(w ÷ s_w)，範圍 −127 到 127。三，bias = round(b ÷ (s_in × s_w))，乘數 M = s_in × s_w ÷ s_out，交給 quantize_multiplier 變成 (m, s)">
+  <text class="s-lbl" x="20" y="28">① 每一層輸出的範圍（浮點模型跑一遍訓練集）</text>
+  <text class="s-sm" x="20" y="56">第 0 層（ReLU 之後）</text>
+  <line class="s-dash" x1="200" y1="52" x2="620" y2="52"/>
+  <rect class="s-box guest" x="400" y="42" width="200" height="20"/>
+  <text class="s-mono" x="386" y="80">0</text><text class="s-mono" x="584" y="80">5.82</text>
+  <text class="s-sm" x="640" y="58">zp −128（實數 0 在最左）、scale 5.82 ÷ 255 = 0.0228</text>
+  <text class="s-sm" x="20" y="116">第 2 層（depthwise）</text>
+  <line class="s-dash" x1="200" y1="112" x2="620" y2="112"/>
+  <rect class="s-box guest" x="300" y="102" width="290" height="20"/>
+  <line class="s-arrow" x1="405" y1="96" x2="405" y2="128"/>
+  <text class="s-mono" x="280" y="140">−8.0</text><text class="s-key" x="398" y="140">0</text><text class="s-mono" x="574" y="140">14.0</text>
+  <text class="s-sm" x="640" y="118">zp −35：0 落在第 93 格（−128 + 93）</text>
+  <text class="s-sm" x="20" y="176">第 6 層（分數）</text>
+  <line class="s-dash" x1="200" y1="172" x2="620" y2="172"/>
+  <rect class="s-box guest" x="220" y="162" width="360" height="20"/>
+  <line class="s-arrow" x1="485" y1="156" x2="485" y2="188"/>
+  <text class="s-mono" x="200" y="200">−43.7</text><text class="s-key" x="478" y="200">0</text><text class="s-mono" x="566" y="200">16.2</text>
+  <text class="s-sm" x="640" y="178">zp 58：分數大多是負的</text>
+  <rect class="s-box ref" x="20" y="226" width="480" height="134" rx="6"/>
+  <text class="s-lbl" x="36" y="252">② 權重：每個輸出通道一把對稱的尺</text>
+  <text class="s-mono" x="36" y="280">s_w = max|w| ÷ 127</text>
+  <text class="s-mono" x="36" y="306">q_w = round(w ÷ s_w) ∈ [−127, 127]</text>
+  <text class="s-sm" x="36" y="332">對稱（zero point 0）：乘法裡不用再減權重的零點。</text>
+  <text class="s-sm" x="36" y="352">每個通道一把：大權重的通道不會把小的通道壓成 0。</text>
+  <rect class="s-box ref" x="520" y="226" width="500" height="134" rx="6"/>
+  <text class="s-lbl" x="536" y="252">③ bias 與乘數</text>
+  <text class="s-mono" x="536" y="280">bias_q = round(b ÷ (s_in × s_w))</text>
+  <text class="s-mono" x="536" y="306">M = s_in × s_w ÷ s_out → (m, s)</text>
+  <text class="s-sm" x="536" y="332">累加器的單位是 s_in × s_w；乘上 M 換成輸出的尺。</text>
+  <text class="s-sm" x="536" y="352">(m, s) 用第 11 章的 quantize_multiplier。</text>
+</svg>
+<figcaption>圖 13.7　訓練後量化。範圍取 3 位有效數字：浮點在不同機器上差最後幾位時，量化參數照樣相同。</figcaption>
+</figure>
+<figure class="code" data-src="scripts/export_model.py" data-start="76" data-end="81" data-rev="WORKTREE"><figcaption><span class="src">scripts/export_model.py:76–81</span> — 每一層的 bias 與 (m, s)：圖 13.7 的 ③<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="76">def finish(q, s_w, b, s_in, s_out):</span><span class="ln" data-n="77">    bias = rnd(b / (s_in * s_w))</span><span class="ln" data-n="78">    if bias.min() &lt; -(2**31) or bias.max() &gt; 2**31 - 1:</span><span class="ln" data-n="79">        raise ValueError(&quot;bias 換算成 int32 之後超出範圍（這個通道的權重太小、bias 太大）&quot;)</span><span class="ln hl" data-n="80">    ms = [quant.quantize_multiplier(float(s_in * sw / s_out)) for sw in s_w]</span><span class="ln" data-n="81">    return {&quot;weights&quot;: q, &quot;bias&quot;: bias.tolist(), &quot;m&quot;: [m for m, _ in ms], &quot;s&quot;: [s for _, s in ms]}</span></code></pre></figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>python3 scripts/export_model.py --check</code></pre></div>
+<div class="out" data-run="step13/export.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">測試集 300 張：浮點答對 288、int8 答對 287<span class="mark">①</span></span><span class="ol">export_model：模型檔與測試影像和重新產生的完全相同<span class="mark">②</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">量化只掉了一張：浮點 288、int8 287（測試集 300 張）。這個差距記進 baseline，是「量化本身的代價」，和 C-Model 對不對無關。</li>
+  <li data-m="②">從入庫的浮點權重重新量化一次，模型檔與測試影像逐位元組相同。回歸每次都檢查這一項，所以沒有人能偷偷換掉模型檔。</li>
+</ol>
+<div class="box tip">
+  <h4>為什麼入庫的是浮點權重，不是訓練腳本的結果就好？</h4>
+  <p>訓練是一大堆浮點運算，換一台機器（不同的 CPU 指令、不同版本的 NumPy）結果可能差在最後幾位，幾十個 epoch 之後權重就不一樣了。量化則只有少數幾個除法與四捨五入，加上「範圍取 3 位有效數字」，任何機器都得到同一個 <code>tiny_cnn.bin</code>。所以分兩段：浮點權重入庫（訓練只做一次），量化每次都可以重做、逐位元組比較。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-format">5　模型檔：一個自己定義的簡單格式</h2>
+<figure class="fig" id="fig-13-8">
+<svg viewBox="0 0 1040 330" role="img" aria-label="模型檔 BXNN 的排列。32 位元組的標頭：魔術字 BXNN、版本 1、層數 7、輸入 H W C、輸入 scale、輸入 zp。之後每一層：4 位元組的種類、4 位元組的內容長度 B、B 位元組的內容。卷積的內容：10 個 i32 參數、f32 輸出 scale、每個輸出通道一組 m s bias、權重 int8。讀檔時檢查：魔術字、版本、B 等於依內容算出的大小、種類認得、形狀一層一層接得上、參數在規格範圍內、最後沒有多餘的位元組；任何一項不合就拒收並說出原因">
+  <text class="s-lbl" x="20" y="28">標頭（32 位元組）</text>
+  <rect class="s-box guest" x="20" y="40" width="90" height="40"/><text class="s-mono" x="32" y="66">"BXNN"</text>
+  <rect class="s-box guest" x="110" y="40" width="70" height="40"/><text class="s-sm" x="120" y="66">版本 1</text>
+  <rect class="s-box guest" x="180" y="40" width="70" height="40"/><text class="s-sm" x="190" y="66">層數 7</text>
+  <rect class="s-box guest" x="250" y="40" width="160" height="40"/><text class="s-sm" x="262" y="66">H W C（8 8 1）</text>
+  <rect class="s-box guest" x="410" y="40" width="110" height="40"/><text class="s-sm" x="420" y="66">scale（f32）</text>
+  <rect class="s-box guest" x="520" y="40" width="90" height="40"/><text class="s-sm" x="530" y="66">zp −128</text>
+  <text class="s-lbl" x="20" y="116">每一層</text>
+  <rect class="s-box model" x="20" y="128" width="80" height="40"/><text class="s-sm" x="30" y="154">種類</text>
+  <rect class="s-box model" x="100" y="128" width="90" height="40"/><text class="s-sm" x="110" y="154">長度 B</text>
+  <rect class="s-box model" x="190" y="128" width="420" height="40"/><text class="s-sm" x="202" y="154">內容（B 位元組，依種類）</text>
+  <text class="s-sm" x="20" y="194">種類：1 conv2d、2 depthwise、3 max_pool、4 avg_pool、5 relu、6 fully_connected</text>
+  <text class="s-lbl" x="20" y="226">conv2d 的內容</text>
+  <rect class="s-box ref" x="20" y="238" width="150" height="40"/><text class="s-sm" x="30" y="264">10 個 i32 參數</text>
+  <rect class="s-box ref" x="170" y="238" width="90" height="40"/><text class="s-sm" x="180" y="264">out_scale</text>
+  <rect class="s-box ref" x="260" y="238" width="180" height="40"/><text class="s-sm" x="270" y="264">C_out × (m, s, bias)</text>
+  <rect class="s-box ref" x="440" y="238" width="170" height="40"/><text class="s-sm" x="450" y="264">權重 int8（OHWI）</text>
+  <text class="s-sm" x="20" y="304">B = 44 + 12 × C_out + C_out × FH × FW × C_in：讀到參數就能算出應有的大小，和 B 對不上就拒收。</text>
+  <rect class="s-box tool" x="650" y="40" width="370" height="250" rx="6"/>
+  <text class="s-lbl" x="666" y="66">讀檔時一律檢查（不合就說出原因）</text>
+  <text class="s-sm" x="666" y="94">魔術字、版本、層數</text>
+  <text class="s-sm" x="666" y="118">B 和依內容算出的大小相同</text>
+  <text class="s-sm" x="666" y="142">種類認得</text>
+  <text class="s-sm" x="666" y="166">形狀接得上：C_in = 上一層的通道數、</text>
+  <text class="s-sm" x="666" y="188">全連接的 K = 上一層的 H × W × C</text>
+  <text class="s-sm" x="666" y="212">參數在規格內：zp、act、shift、stride、</text>
+  <text class="s-sm" x="666" y="234">沒有 −128 的權重</text>
+  <text class="s-sm" x="666" y="258">最後沒有多餘的位元組</text>
+  <text class="s-key" x="666" y="282">每一個整數都是小端序</text>
+</svg>
+<figcaption>圖 13.8　模型檔的排列（完整定義在 docs/model-format.md）。測試影像與逐層傾印也是同樣風格的格式。</figcaption>
+</figure>
+<p>為什麼不直接讀 TFLite？TFLite 是 FlatBuffers 格式，解析它本身就是一個專案，而且和「逐位元正確」無關。自己定義一個簡單格式，C++ 與 Python 各自照文件寫讀檔程式（不共用程式碼），兩邊讀同一個檔案得到同樣的每一層，就同時證明了格式與推論都對。</p>
+<p>讀檔是 C-Model 的「入口」，所以要特別嚴格：檔案壞掉時，一定要在讀檔時說清楚，而不是跑出一堆奇怪的數字。每一層讀到參數就算出應有的大小，和檔案裡寫的長度比：</p>
+<figure class="code" data-src="src/npu/model.cpp" data-start="178" data-end="210" data-rev="WORKTREE"><figcaption><span class="src">src/npu/model.cpp:178–210</span> — 長度對不上就拒收，說出兩個數字；再估這一層的輸出與運算量，擋掉小檔案宣告的巨大網路（下一步要用全 0 的輸入真的跑一次，借各層自己的檢查確認形狀與參數）<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="178">        if (want != size) {</span><span class="ln" data-n="179">            std::ostringstream o;</span><span class="ln hl" data-n="180">            o &lt;&lt; &quot;位元組數是 &quot; &lt;&lt; size &lt;&lt; &quot;，依內容應該是 &quot; &lt;&lt; want;</span><span class="ln" data-n="181">            bad(i, L.type, o.str());</span><span class="ln" data-n="182">        }</span><span class="ln" data-n="183">        // 輸出的每一維不會比輸入大（stride ≥ 1），所以用輸入的 H、W 估上限。</span><span class="ln" data-n="184">        {</span><span class="ln" data-n="185">            const uint64_t hw = static_cast&lt;uint64_t&gt;(cur.h) * static_cast&lt;uint64_t&gt;(cur.w);</span><span class="ln" data-n="186">            const uint64_t c = static_cast&lt;uint64_t&gt;(cur.c);</span><span class="ln" data-n="187">            const Shape&amp; ws = L.weights.shape();</span><span class="ln" data-n="188">            uint64_t out = hw * c, work = out;</span><span class="ln" data-n="189">            switch (L.type) {</span><span class="ln" data-n="190">                case LayerType::Conv2d:</span><span class="ln" data-n="191">                    out = hw * static_cast&lt;uint64_t&gt;(ws.n);</span><span class="ln" data-n="192">                    work = out * static_cast&lt;uint64_t&gt;(ws.h) * static_cast&lt;uint64_t&gt;(ws.w) * c;</span><span class="ln" data-n="193">                    break;</span><span class="ln" data-n="194">                case LayerType::Depthwise:</span><span class="ln" data-n="195">                    out = hw * static_cast&lt;uint64_t&gt;(ws.c);</span><span class="ln" data-n="196">                    work = out * static_cast&lt;uint64_t&gt;(ws.h) * static_cast&lt;uint64_t&gt;(ws.w);</span><span class="ln" data-n="197">                    break;</span><span class="ln" data-n="198">                case LayerType::MaxPool:</span><span class="ln" data-n="199">                case LayerType::AvgPool:</span><span class="ln" data-n="200">                    work = out * static_cast&lt;uint64_t&gt;(L.pool.filter_h) * static_cast&lt;uint64_t&gt;(L.pool.filter_w);</span><span class="ln" data-n="201">                    break;</span><span class="ln" data-n="202">                case LayerType::Relu: break;</span><span class="ln" data-n="203">                case LayerType::FullyConnected:</span><span class="ln" data-n="204">                    out = static_cast&lt;uint64_t&gt;(ws.n);</span><span class="ln" data-n="205">                    work = out * static_cast&lt;uint64_t&gt;(ws.c);</span><span class="ln" data-n="206">                    break;</span><span class="ln" data-n="207">            }</span><span class="ln" data-n="208">            if (out &gt; kMaxElements || work &gt; kMaxWork) bad(i, L.type, &quot;太大：輸出或運算量超過功能模型的上限&quot;);</span><span class="ln" data-n="209">        }</span><span class="ln" data-n="210">        // 用全 0 的輸入真的跑一次，拿到輸出形狀；形狀或參數不合規格時，各層的函式會丟 invalid_argument。</span></code></pre></figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>python3 -c &#x27;
+import struct
+b = bytearray(open(&quot;models/tiny_cnn.bin&quot;, &quot;rb&quot;).read())
+open(&quot;/tmp/step13_trailing.bin&quot;, &quot;wb&quot;).write(bytes(b) + b&quot;\0&quot;)
+b[36] += 1                       # 第 0 層的位元組數
+open(&quot;/tmp/step13_size.bin&quot;, &quot;wb&quot;).write(bytes(b))&#x27;
+for f in trailing size; do ./build/dev/bitexact npu-run /tmp/step13_$f.bin models/test_inputs.bin; done</code></pre></div>
+<div class="out" data-run="step13/bad_model.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">npu-run：檔案最後有 1 個多餘的位元組<span class="mark">①</span></span><span class="ol">npu-run：第 0 層（conv2d）：位元組數是 213，依內容應該是 212<span class="mark">②</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">檔案最後多一個位元組：拒收（結束碼 2）。多出來的資料代表寫的人和讀的人對格式的理解不同，不能忽略。</li>
+  <li data-m="②">第 0 層的長度改大 1：說出是哪一層、寫的是多少、應該是多少。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-compare">6　逐層比對：停在第一個分歧的層</h2>
+<figure class="fig" id="fig-13-9">
+<svg viewBox="0 0 1040 330" role="img" aria-label="只比最後的分類結果和逐層比對的差別。左邊：只看最後一層，錯誤在第 5 層發生，經過全連接層之後變成分數的差異，再變成準確率 288 對 287，看不出是哪一層、哪個座標。右邊：npu-run 把每一張、每一層的輸出與累加器都寫進傾印檔，e2e_compare 逐層比較，第 0 到第 4 層都相同，第 5 層 avg_pool 開始不同，就停在那裡報告：影像 0、第 5 層、座標 (0, 0, 0, 0)、C++ −120、NumPy −121。第 6 層也不同，但那是第 5 層傳下來的">
+  <text class="s-lbl" x="20" y="28">只比最後的結果</text>
+  <rect class="s-box model" x="20" y="44" width="420" height="190" rx="6"/>
+  <text class="s-sm" x="36" y="72">第 0 層 → 第 1 層 → … → 第 5 層（這裡錯了）</text>
+  <text class="s-sm" x="36" y="98">→ 第 6 層（錯誤被乘上 640 個權重、加總、再量化）</text>
+  <text class="s-sm" x="36" y="124">→ 10 個分數 → 最大的那個</text>
+  <text class="s-bad" x="36" y="160">C++ 答對 288、NumPy 答對 287</text>
+  <text class="s-sm" x="36" y="186">只知道「有地方不一樣」。是哪一層？哪個座標？</text>
+  <text class="s-sm" x="36" y="208">準確率甚至可能更好，讓人以為沒事。</text>
+  <text class="s-lbl" x="480" y="28">逐層比對（這一章的做法）</text>
+  <rect class="s-box" x="480" y="44" width="70" height="36" style="stroke:#2ea043"/><text class="s-ok" x="494" y="68">0 ✓</text>
+  <rect class="s-box" x="556" y="44" width="70" height="36" style="stroke:#2ea043"/><text class="s-ok" x="570" y="68">1 ✓</text>
+  <rect class="s-box" x="632" y="44" width="70" height="36" style="stroke:#2ea043"/><text class="s-ok" x="646" y="68">2 ✓</text>
+  <rect class="s-box" x="708" y="44" width="70" height="36" style="stroke:#2ea043"/><text class="s-ok" x="722" y="68">3 ✓</text>
+  <rect class="s-box" x="784" y="44" width="70" height="36" style="stroke:#2ea043"/><text class="s-ok" x="798" y="68">4 ✓</text>
+  <rect class="s-box" x="860" y="44" width="70" height="36" style="stroke:#f85149;stroke-width:3"/><text class="s-bad" x="874" y="68">5 ✗</text>
+  <rect class="s-box" x="936" y="44" width="70" height="36" style="stroke:#f85149;stroke-dasharray:4 3"/><text class="s-bad" x="950" y="68">6 ✗</text>
+  <rect class="s-box tool" x="480" y="100" width="540" height="134" rx="6"/>
+  <text class="s-lbl" x="496" y="126">報告第一個不同</text>
+  <text class="s-mono" x="496" y="154">影像 0、第 5 層 avg_pool、座標 (0, 0, 0, 0)</text>
+  <text class="s-mono" x="496" y="180">C++ 輸出 −120；NumPy 輸出 −121</text>
+  <text class="s-sm" x="496" y="206">第 6 層也不同，但它的輸入（第 5 層的輸出）已經不同了：</text>
+  <text class="s-sm" x="496" y="226">要找的是第一個「輸入相同、輸出不同」的層。</text>
+  <text class="s-key" x="20" y="272">每一層都比，而且有累加器的層連累加器也比：累加器就不同 → 錯在乘加；累加器相同、輸出不同 → 錯在 requantize 或活化範圍。</text>
+  <text class="s-sm" x="20" y="300">傾印檔（BXDP）：每張、每層一筆：形狀、有沒有累加器、int8 輸出、int32 累加器。300 張 × 7 層約 1.5 MB，不入庫，每次重跑。</text>
+  <text class="s-sm" x="20" y="322">實際上 C++ 是每張影像都跑完 7 層再寫傾印；「停在第一層」指的是報告：只報第一個不同，再附上每一層有幾張不同。</text>
+</svg>
+<figcaption>圖 13.9　逐層比對。錯誤一旦傳到後面的層，就和其他數字混在一起，看不出源頭。</figcaption>
+</figure>
+<figure class="code" data-src="scripts/e2e_compare.py" data-start="64" data-end="76" data-rev="WORKTREE"><figcaption><span class="src">scripts/e2e_compare.py:64–76</span> — 每一層先比輸出，再比累加器；只記下第一個不同，其餘只數張數<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="64">        for k, ((c_out, c_acc), (r_out, r_acc)) in enumerate(zip(dump[i], ref)):</span><span class="ln" data-n="65">            if c_out.shape != r_out.shape or (c_acc is None) != (r_acc is None):</span><span class="ln" data-n="66">                where, kind = None, &quot;形狀或有沒有累加器&quot;</span><span class="ln" data-n="67">            else:</span><span class="ln" data-n="68">                where = first_diff(c_out, r_out)</span><span class="ln" data-n="69">                kind = &quot;輸出&quot;</span><span class="ln hl" data-n="70">                if where is None and c_acc is not None:</span><span class="ln hl" data-n="71">                    where, kind = first_diff(c_acc, r_acc), &quot;累加器&quot;</span><span class="ln" data-n="72">                if where is None:</span><span class="ln" data-n="73">                    continue</span><span class="ln" data-n="74">            differ[k] += 1</span><span class="ln" data-n="75">            if first is None:</span><span class="ln" data-n="76">                first = (i, k, kind, where, c_out, c_acc, r_out, r_acc)</span></code></pre></figure>
+<p>現在來驗證比對工具真的會抓到錯。把 C++ 平均池化的「加一半再截斷」改成直接 <code>sum / count</code>（在 /tmp 的副本裡改，repo 不動），跑端到端測試：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step13/avg_truncate.sh</code></pre></div>
+<div class="out" data-run="step13/avg_truncate.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">  輸出缺少：300 張，答對 287 張</span><span class="ol">FAIL  C++ 跑完 300 張（結束碼 0，期待 0）</span><span class="ol">    | npu-run：300 張，答對 288 張（96.0%）<span class="mark">①</span></span><span class="ol">  輸出缺少：300 張 × 7 層全部相同</span><span class="ol">  輸出缺少：C\+\+ 答對 287/300，NumPy 答對 287/300</span><span class="ol">FAIL  每一層都和 NumPy 相同、分類結果相同（結束碼 1，期待 0）</span><span class="ol">    | 第一個不同：影像 0（答案 2）第 5 層 avg_pool 的輸出<span class="mark">②</span></span><span class="ol">    |   座標 (0, 0, 0, 0)：C++ 輸出 -120；NumPy 輸出 -121<span class="mark">③</span></span><span class="ol">    | 每一層有幾張不同：</span><span class="ol">    |   第 0 層 conv2d            0/300</span><span class="ol">    |   第 1 層 max_pool          0/300</span><span class="ol">    |   第 2 層 depthwise_conv2d  0/300</span><span class="ol">    |   第 3 層 relu              0/300</span><span class="ol">    |   第 4 層 conv2d            0/300<span class="mark">④</span></span><span class="ol">    |   第 5 層 avg_pool          300/300<span class="mark">⑤</span></span><span class="ol">    |   第 6 層 fully_connected   300/300</span><span class="ol">    | 分類：C++ 答對 288/300，NumPy 答對 287/300</span><span class="ol">test_e2e_cnn: 0 passed, 2 failed</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①"><strong>改錯的版本答對 288 張，比正確的 287 張還多一張。</strong>準確率會上下飄，不能拿來判斷 C-Model 對不對。</li>
+  <li data-m="②">第一個不同：第 0 張影像的第 5 層。</li>
+  <li data-m="③">−120 對 −121：就是圖 13.4 那個 −120.75。</li>
+  <li data-m="④">第 0 到第 4 層，300 張全部相同：錯誤不在這些層。</li>
+  <li data-m="⑤">第 5 層 300 張全部不同（每張總有幾個窗口的平均不是整數）；第 6 層跟著不同，是被傳下去的。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">7　測試</h2>
+<figure class="fig" id="fig-13-10">
+<svg viewBox="0 0 1040 270" role="img" aria-label="這一步的測試。C++ 19 項：池化、ReLU、全連接 11 項手算；模型檔 8 項：小模型讀進來跑出手算的值、壞掉的標頭、長度不對與截斷、不認得的層、形狀接不上、參數超出規格、測試影像檔。Python 18 項：各層的參考實作 8 項、模型讀寫與推論 7 項、量化腳本 3 項。命令列 13 個情境：用法錯誤、壞檔案、形狀不同、答對幾張、count、dump、逐層相同、改壞傾印時指出第一個不同、張數不同。端到端 2 個情境：300 張的準確率、每一層相同。回歸新增六項">
+  <rect class="s-box model" x="20" y="20" width="320" height="180" rx="6"/>
+  <text class="s-lbl" x="36" y="46">C++（19 項）</text>
+  <text class="s-sm" x="36" y="74">池化 7、ReLU 1、全連接 3：手算的例子</text>
+  <text class="s-sm" x="36" y="98">小模型：池化 [10, 7]、全連接 22</text>
+  <text class="s-sm" x="36" y="122">壞的標頭、長度、截斷、多餘</text>
+  <text class="s-sm" x="36" y="146">不認得的層、K 接不上、−128 權重</text>
+  <text class="s-sm" x="36" y="170">太花時間或記憶體的檔案；測試影像檔</text>
+  <rect class="s-box ref" x="360" y="20" width="320" height="180" rx="6"/>
+  <text class="s-lbl" x="376" y="46">Python（8 + 7 + 3 項）</text>
+  <text class="s-sm" x="376" y="74">各層的參考實作：同樣的手算例子</text>
+  <text class="s-sm" x="376" y="98">模型檔寫了再讀，逐位元組相同</text>
+  <text class="s-sm" x="376" y="122">壞檔案拒收；小模型跑出同樣的值</text>
+  <text class="s-sm" x="376" y="146">relu 用上一層的 zero point</text>
+  <text class="s-sm" x="376" y="170">傾印檔；量化腳本的退化情形</text>
+  <rect class="s-box tool" x="700" y="20" width="320" height="180" rx="6"/>
+  <text class="s-lbl" x="716" y="46">命令列 13 ＋ 端到端 2</text>
+  <text class="s-sm" x="716" y="74">用法錯誤、壞檔案、形狀不同 → 2</text>
+  <text class="s-sm" x="716" y="98">答對幾張、--count、--dump、中途溢位</text>
+  <text class="s-sm" x="716" y="122">改壞傾印的一個位元組 → 指出</text>
+  <text class="s-sm" x="716" y="146">影像 2、第 2 層、座標</text>
+  <text class="s-sm" x="716" y="170">入庫模型：300 張 × 7 層相同</text>
+  <text class="s-key" x="20" y="236">回歸新增 6 項：golden-layers、golden-model、export-model-tests、model-reproducible、npu-run-tests、e2e-cnn（共 26 項）。</text>
+  <text class="s-sm" x="20" y="260">單元測試共 207 項（新增 19 項）。model-reproducible 要 scikit-learn（環境檢查多一項 WARN，CI 也裝了）。</text>
+</svg>
+<figcaption>圖 13.10　這一步的測試。每一項都先紅過。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>./build/dev/test/bitexact_tests --gtest_filter=&#x27;MaxPool*:AvgPool*:Pool*:Relu*:FullyConnected*:ModelFormat*:TestImages*&#x27; --gtest_brief=1 &amp;&amp;
+python3 tests/test_golden_layers.py 2&gt;&amp;1 | tail -3 &amp;&amp;
+python3 tests/test_golden_model.py 2&gt;&amp;1 | tail -3 &amp;&amp;
+python3 tests/test_export_model.py 2&gt;&amp;1 | tail -3 &amp;&amp;
+bash tests/test_npu_run.sh build/dev/bitexact | tail -1 &amp;&amp;
+bash tests/test_e2e_cnn.sh build/dev/bitexact | tail -1</code></pre></div>
+<div class="out" data-run="step13/tests_step13.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 19 tests from 7 test suites ran. (260 ms total)<span class="mark">①</span></span><span class="ol">[  PASSED  ] 19 tests.</span><span class="ol">Ran 8 tests in 0.002s<span class="mark">②</span></span><span class="ol"></span><span class="ol">OK</span><span class="ol">Ran 7 tests in 0.002s<span class="mark">③</span></span><span class="ol"></span><span class="ol">OK</span><span class="ol">Ran 3 tests in 0.000s<span class="mark">④</span></span><span class="ol"></span><span class="ol">OK</span><span class="ol">test_npu_run: 13 passed, 0 failed<span class="mark">⑤</span></span><span class="ol">test_e2e_cnn: 2 passed, 0 failed<span class="mark">⑥</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">C++ 19 項：三種層的 11 項對著空殼（輸出永遠是 1×1×1×1 的 0）全部先紅；模型檔的 7 項對著空殼（讀檔回傳空的模型）全部先紅；自審後加的「太花時間或記憶體的檔案要拒收」在修之前讀檔卡住（逾時）。</li>
+  <li data-m="②">各層的 NumPy 參考實作 8 項，對著空殼全部先紅。</li>
+  <li data-m="③">模型讀寫與推論 7 項，對著空殼全部先紅（第 7 項是自審後加的：數字超出範圍要先擋下）。</li>
+  <li data-m="④">量化腳本遇到退化的情形（範圍是 0、bias 超出 int32）要說清楚：自審後加，修之前 2 項失敗。</li>
+  <li data-m="⑤">命令列與比對腳本 13 個情境（自審後多了 --count 0、跑到一半溢位時說出第幾張並刪掉半個傾印檔）。最早的 10 個：命令列還不認得 <code>npu-run</code>、比對腳本是空殼時，「沒給檔案是用法錯誤」本來就會過，其餘都先紅（最後 3 個因為沒有傾印檔，腳本先中止）。</li>
+  <li data-m="⑥">端到端：第 6 節的突變就是它的紅：平均池化一改錯，兩個情境都失敗。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過（這一章多了 scikit-learn：<code>sudo apt install python3-sklearn</code>）</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄</td></tr>
+</table>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/_src/runs/step13/record.sh</code></pre></div>
+<p>除了 gtest 與 unittest 印的毫秒數、秒數，輸出應該逐字相同。想從頭訓練一次可以跑 <code>python3 scripts/train_tiny_cnn.py --out /tmp/f.npz</code>，再 <code>python3 scripts/export_model.py --float /tmp/f.npz --outdir /tmp</code>；不同機器訓練出來的權重可能略有不同，所以入庫的是浮點權重。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>平均池化偶爾差 1</dd>
+  <dt>後果</dt><dd>用了 C++ 的 / 或 Python 的 //，沒有四捨五入</dd>
+  <dt>正解</dt><dd>加（減）除數的一半再截斷，正負分開（圖 13.4）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>SAME 的平均池化邊緣偏小</dd>
+  <dt>後果</dt><dd>除以 FH × FW，把 padding 也算進去</dd>
+  <dt>正解</dt><dd>除以窗口裡「圖內」的點數</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>ReLU 之後有些正值被夾掉</dd>
+  <dt>後果</dt><dd>寫成 max(q, 0)；zero point 不是 0</dd>
+  <dt>正解</dt><dd>max(q, zp)，zp 是上一層的輸出 zero point</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>形狀都對，準確率像亂猜</dd>
+  <dt>後果</dt><dd>全連接的攤平順序和匯出端不同（NHWC 對 NCHW）</dd>
+  <dt>正解</dt><dd>格式文件寫清楚順序；兩邊各自照文件讀，逐層比對</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了程式，準確率還變好，以為沒事</dd>
+  <dt>後果</dt><dd>用準確率判斷 C-Model 對不對</dd>
+  <dt>正解</dt><dd>判準是每一層逐位元相同；準確率只是附帶的數字</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>換一台機器，重新產生的模型檔不一樣</dd>
+  <dt>後果</dt><dd>從訓練開始重做；浮點運算差在最後幾位</dd>
+  <dt>正解</dt><dd>浮點權重入庫、範圍取 3 位有效數字，只重做量化</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你的 C-Model 跑整個網路，和參考答案差了一點，你怎麼找原因？</p>
+  <p>結論：<strong>逐層傾印、逐層比對，停在第一個「輸入相同、輸出不同」的層</strong>。理由：錯誤一旦傳到後面的層，就和正確的數字混在一起，只看最後的分類甚至可能更準。我的做法是兩邊每一層都傾印輸出，卷積與全連接連 int32 累加器也傾印；比對工具報第一個不同的影像、層、座標和兩邊的值，再列出每一層有幾張不同。累加器就不同，是乘加（形狀、padding、通道對應）的問題；累加器相同、輸出不同，是 requantize 或活化範圍的問題。我實際做過一次突變：把平均池化的捨入改成截斷，工具直接指到第 5 層的 −120 對 −121，而那個錯的版本準確率反而多對一張。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：量化後的模型準確率掉了 0.3 %，這是 C-Model 的 bug 嗎？</p>
+  <p>結論：<strong>先分開兩件事：量化本身的誤差，和實作是否照規格</strong>。理由：浮點模型換成 int8，本來就會因為捨入與夾值而改變少數預測，這是演算法的代價（我的小 CNN 是 288 張變 287 張）。C-Model 對不對，要看它和同一份規格的參考實作是否逐位元相同，不看準確率。我的驗收是 300 張 × 7 層每一個數字都相同；只要這一項過，準確率的差距就全部是量化造成的，要改善就去調校正方式或改成量化感知訓練，而不是去改 C-Model。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>池化直接在 q 上做（輸入輸出同一把尺）；avg_pool 要四捨五入（.5 遠離 0），SAME 的邊緣除以圖內的點數。</li>
+  <li>ReLU 是 max(q, zp)；也可以合併到前一層的活化範圍（act_min = zp）。</li>
+  <li>全連接 = 攤平（NHWC）＋ 1×1 的大卷積，累加器與 requantize 和卷積相同。</li>
+  <li>訓練後量化：每層校正範圍、權重每通道對稱、bias 與 (m, s) 由 scale 算出；浮點權重入庫，量化可以逐位元組重現。</li>
+  <li><strong class="ok">小 CNN 的 300 張 × 7 層，C++ 與自己讀檔的 NumPy 逐位元相同；平均池化的突變被指到第 5 層的第一個座標，而錯的版本準確率反而更高</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Phase 4 開始做「架構模型」。功能模型只回答「算出什麼」，Step 14 先寫 NPU 的規格：暫存器、指令（或描述子）、記憶體的排列；之後的 Step 15 再加上時間：MAC 陣列一個週期做多少乘加、一層要多少週期。功能模型（這三章的成果）會一直是它的標準答案。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 2×2 的平均池化，窗口是 −1、−2、−2、−2，輸出是多少？C++ 的 sum / count 會給多少？</summary>
+<p>和 −7，÷ 4 = −1.75，四捨五入是 −2；(−7 − 2) / 4 = −9 / 4 = −2（C++ 向 0 截斷）。sum / count = −7 / 4 = −1，錯。</p></details>
+<details><summary>2. 3×3 的平均池化、SAME、stride 1，左上角的窗口有幾個點算數？</summary>
+<p>窗口中心在 (0, 0)，左邊與上面各有一排在圖外，所以只有 2 × 2 = 4 個點，除以 4，不是 9。</p></details>
+<details><summary>3. 上一層的輸出 zero point 是 −35，ReLU 之後 q = −50 會變成多少？q = −20 呢？</summary>
+<p>max(−50, −35) = −35（實數是負的，變成 0）；max(−20, −35) = −20（實數是正的，不變）。</p></details>
+<details><summary>4. 為什麼池化與 ReLU 的層沒有累加器、也不用 requantize？</summary>
+<p>它們的輸入與輸出用同一把尺（scale、zero point 相同），取最大、取平均、和 zero point 比大小都可以直接在 q 上做，結果已經在輸出的尺上。</p></details>
+<details><summary>5. 逐層比對發現第 4 層和第 6 層不同，第 5 層相同，可能嗎？要從哪一層查起？</summary>
+<p>可能：第 5 層（例如 max_pool）可能剛好把第 4 層不同的值「選掉」了。要從第一個不同的第 4 層查起；而且第 6 層的輸入（第 5 層的輸出）相同，所以第 6 層本身也有問題，要分開查。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step12.html">← Step 12：卷積與 depthwise 卷積</a><span class="off">Step 14：NPU 規格（尚未寫成）→</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>
