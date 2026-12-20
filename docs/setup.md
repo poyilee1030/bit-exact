@@ -31,7 +31,7 @@ sudo apt-get install -y \
 | `picolibc-riscv64-unknown-elf` | RV32 的 C 函式庫（有 `rv32im/ilp32` 版）；Step 9 預定不用，留作後備 |
 | `device-tree-compiler` | 建置 Spike 與執行 Spike 都要 `dtc` |
 | `qemu-system-misc` | 提供 `qemu-system-riscv32`（第二參考，非必要） |
-| `python3` `python3-numpy` | 向量產生器、比對工具、NPU 的標準答案 |
+| `python3`（3.11 以上）`python3-numpy` | 向量產生器、比對工具、NPU 的標準答案；暫存器產生器用 3.11 起內建的 `tomllib` |
 | `python3-sklearn` | 小 CNN 的手寫數字資料（重新產生 `models/` 時用） |
 
 ## 3. Spike（從原始碼建置）

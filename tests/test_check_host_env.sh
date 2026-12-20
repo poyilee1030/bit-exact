@@ -156,6 +156,11 @@ bin="$(new_fake_bin)"
 make_tool "$bin" python3 'case "$1" in --version) echo "Python 3.12.3";; -c) echo "ModuleNotFoundError: No module named numpy" >&2; exit 1;; esac'
 run_case "NumPy 不在 → FAIL" 1 "$bin" "FAIL +numpy"
 
+# 9-1. Python 3.10 → FAIL（暫存器產生器用 3.11 才有的 tomllib，Step 14）
+bin="$(new_fake_bin)"
+make_tool "$bin" python3 'case "$1" in --version) echo "Python 3.10.12";; -c) echo 1.26.4;; esac'
+run_case "Python 3.10 → FAIL（要 3.11）" 1 "$bin" "FAIL +python3" "3.11"
+
 # 9a. scikit-learn 不在 → 只是 WARN（只有重新產生入庫的模型與測試影像要用，Step 13），結束碼仍為 0
 bin="$(new_fake_bin)"
 make_tool "$bin" python3 'case "$1" in --version) echo "Python 3.12.3";;

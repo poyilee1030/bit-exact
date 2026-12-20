@@ -823,3 +823,59 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | scikit-learn 不在時環境檢查是 FAIL，但只有重新產生模型時要用 | 改成 WARN（D36） | 環境檢查的測試先改、先紅 |
 
 單元測試 207 個（新增 1 個）；`tests/test_golden_model.py` 7 個、`tests/test_export_model.py` 3 個、`tests/test_npu_run.sh` 13 個情境；回歸 26 項（新增 export-model-tests）。
+
+## Step 14 — NPU 規格（2026-12-20）
+
+### 驗收
+
+- `docs/npu-spec.md`：結構、運算的對應（im2col 的索引）、MAC 陣列逐週期的時序與週期公式、PPU、暫存器表、啟動與完成的協定（檢查順序、7 種錯誤碼）、中斷、上限、DMA 與一層的總週期、和核心的時間對齊。
+- 手算的週期例子寫在規格裡（Step 15、16 的考題）：
+
+| 例子 | 參數 | 計算週期 |
+|---|---|---|
+| A | N 2、P 3、K 2、M 2（附逐週期的表） | 10 |
+| B | N 2、P 2、K 3、M 3（不整除） | 28 |
+| C | 入庫的小 CNN，N 8，一張影像 | 計算 1562、總週期 2453（各層 388、201、848、101、255、129、531） |
+
+- 暫存器表 `spec/npu_regs.toml`（18 個暫存器、2 組列舉）→ `scripts/gen_regs.py` → `include/bitexact/npu/regs.h`；gcc（C11）、g++（C++20）、RV32 交叉編譯器都編得過，`-Wall -Wextra -Wpedantic -Werror`。
+- 單元測試 211 個全過（新增 `NpuRegs` 4 個）；`tests/test_gen_regs.py` 14 個全過。回歸 27 項全過（新增 gen-regs-tests）。
+- **待使用者審查規格**（phase04 的驗收條件）。
+
+### 先紅的證據
+
+- `tests/test_gen_regs.py` 14 個對著空殼（結束碼 3、不寫檔）13 個失敗；剩下的「同一個輸入產生同一個輸出」在空殼下兩邊都是空字串而會過，加上「輸出不能是空的」之後也先紅。
+- `test/test_npu_regs.cpp` 4 個：標頭換成空的時編譯失敗。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| scripts/gen_regs.py | 約 140 |
+| spec/npu_regs.toml（資料） | 約 150 |
+| test/test_npu_regs.cpp | 約 50 |
+
+比預估的約 50 行多：預估只算了標頭裡的常數；檢查描述檔（9 種錯誤）是產生器的大半。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| `_Static_assert` C 與 C++ 都能用 | g++ 不認得 `_Static_assert`（C++ 是 `static_assert`） | 測試的原始檔用 `#ifdef __cplusplus` 轉換；產生的標頭本身只有 `#define`，不受影響 |
+| 小 CNN 在 NPU 上主要是計算 | 搬資料（讀紀錄、輸入、寫輸出）863 週期，約三分之一；depthwise 一層佔一半的計算週期 | 寫進規格 9.1 的表與第 14 章；Step 16 的報告會量出同樣的數字 |
+
+### Step 14 自審之後（同一個 PR）
+
+`/code-review` 找到 8 個問題（4 個重要），全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| 產生器用 Python 3.11 的 `tomllib`，環境檢查卻只要求 3.10（重要） | `MIN_PYTHON` 改成 3.11，`docs/setup.md` 註明 | 環境檢查的新情境（3.10 → FAIL）先紅 |
+| 編譯測試寫死 gcc、g++，只裝 clang 的回歸會失敗（重要） | 用找得到的主機編譯器（gcc 或 clang）；RV32 的一定要有 | — |
+| 名字各自不重複，組成的巨集仍可能撞名（欄位叫 RW；列舉 CTRL 的值 OFFSET）（重要） | 照實際產生的 `#define` 檢查一次，撞名就拒收 | 新測試先紅 |
+| desc 有換行或以反斜線結尾，會讓下一行變成程式碼或被吃進註解（重要） | 拒收 | 新測試先紅 |
+| TOML 寫成別的形狀（`[registers]`、`fields = [1]`）時是 Python 的 traceback | 說出是哪一個、要什麼形狀 | 新測試先紅 |
+| 區塊大小 2^32 時，標頭裡的數字放不進 32 位元 | 區塊最大 2^31 | 新測試先紅 |
+| 規格沒寫出錯時的 `CYCLES`、`OUT_*`、溢位的完成時間、`ERR_BUSY` 時 DONE 與 ERROR 的組合 | 補進規格 7.1、7.2：出錯時 `CYCLES` = C_START、`OUT_*` 不變；溢位照常走完總週期才報錯；`ERR_BUSY` 立刻設 ERROR，正在算的層照樣設 DONE | — |
+| 錄書腳本寫固定的 /tmp 路徑 | 改到 repo 裡的 `build/step14/`（不入庫） | — |
+
+`tests/test_gen_regs.py` 18 個、環境檢查的測試 20 個情境；回歸照樣 27 項。

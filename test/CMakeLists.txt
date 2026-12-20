@@ -16,6 +16,7 @@ add_executable(bitexact_tests
     test_hart.cpp
     test_model_format.cpp
     test_muldiv.cpp
+    test_npu_regs.cpp
     test_quant_vectors.cpp
     test_requantize.cpp
     test_smoke.cpp
