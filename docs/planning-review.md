@@ -219,3 +219,20 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 |---|---|---|---|
 | D22 | 第一項優化是解碼快取：4096 格、用 PC 找格子、用指令字判斷命中；每一步照樣取指令；預設開著，`--no-decode-cache` 可關 | perf 顯示解碼佔 28 %，是最大的熱點；用指令字判斷命中，程式改寫自己（之後的 DMA 也一樣）不必另外作廢，行為和沒有快取時完全相同 | 想連取指令一起省掉時，改成寫入時作廢：RAM 的每一次寫入都要通知快取（包括 DMA） |
 | D23 | 速度只在 Release（RelWithDebInfo）建置、本機量；回歸與 CI 只測量測工具本身，不設速度門檻 | Debug 開了 sanitizer，慢約 30 倍；CI 的機器不固定，速度門檻會隨機失敗 | 之後若要防止速度倒退，在固定的機器上定期跑 bench.sh 並記錄 |
+
+## 2026-12-20 查證（Step 11）
+
+工具版本與前幾步相同（NumPy 本機 2.5.3）。
+
+- 讀 TensorFlow Lite **v2.16.1** 的原始碼（GitHub tag，raw 檔案）：`tensorflow/lite/kernels/internal/common.cc` 的 `MultiplyByQuantizedMultiplier(int32_t, int32_t, int)`：沒定義 `TFLITE_SINGLE_ROUNDING` 時（預設）是 `RoundingDivideByPOT(SaturatingRoundingDoublingHighMul(x × 2^left, m), right)`；`quantization_util.cc` 的 `QuantizeMultiplier`：`frexp`、`TfLiteRound(q × 2^31)`、進位到 2^31 時改 2^30 並把位移加 1、位移 < −31 當成 0（雙次捨入版本沒有「位移 > 30 時夾住」那一段）。
+- 讀 gemmlowp `fixedpoint/fixedpoint.h`（master）：`SaturatingRoundingDoublingHighMul` 的 nudge 是 2^30 或 1 − 2^30，再做向 0 截斷的除法：剛好 .5 時往 +∞（−1.5 → −1）；`RoundingDivideByPOT` 的 threshold 是 `(mask >> 1) + (x < 0)`：剛好 .5 時遠離 0。把這兩個函式另外編譯（不入庫）算出手算例子的期待值，和規格文件的推導一致。
+- TFLite 的量化規格頁（tensorflow.org/lite/performance/quantization_spec）：活化值 int8 非對稱、零點 ∈ [−128, 127]；權重 int8 對稱（零點 0）、值在 [−127, 127]、卷積 per-channel；bias int32、scale = 輸入 × 權重。
+- Python：`//` 向下取整、內建 `round` 是銀行家捨入（`round(2.5)` = 2）；NumPy 的 `>>` 對負的 int64 是算術右移。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D24 | 量化規格採用 TFLite v2.16.1 的參考實作、雙次捨入版本（gemmlowp 的 SRDHM + RDBPOT）；寫成 `docs/quant-spec.md` | 嵌入式 int8 推論的事實標準；CMSIS-NN 預設也是雙次捨入，選修主題可以直接和 STM32 比對 | 換成單次捨入（`TFLITE_SINGLE_ROUNDING`）：只改 MBQM 一個函式與文件、重產向量 |
+| D25 | MBQM 左移時 `x × 2^left` 超出 int32：先夾到 int32 再相乘（TFLite 在這裡是未定義行為） | 功能模型的每一個輸入都要有確定的輸出；不溢位時和 TFLite 完全相同 | — |
+| D26 | 測試向量入庫（1.6 MB），亂數用自己寫的 splitmix64；回歸重新產生並逐位元組比較 | NumPy 不保證不同版本的亂數相同；入庫讓 C++ 測試不依賴 Python；重新產生能抓到參考實作被改動卻沒重產 | 向量改成建置時產生（C++ 測試就要依賴 Python） |

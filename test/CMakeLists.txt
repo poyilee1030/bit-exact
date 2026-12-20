@@ -11,9 +11,12 @@ add_executable(bitexact_tests
     test_elf.cpp
     test_hart.cpp
     test_muldiv.cpp
+    test_quant_vectors.cpp
+    test_requantize.cpp
     test_smoke.cpp
     test_stats.cpp
     test_system.cpp
+    test_tensor.cpp
     test_tohost.cpp
     test_trace.cpp
     test_trap.cpp)

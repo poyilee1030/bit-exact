@@ -1,0 +1,2 @@
+Python：-7 // 2 = -4   round(2.5) = 2   round(3.5) = 4
+C++：   -7 / 2 = -3   std::round(2.5) = 3   std::round(3.5) = 4

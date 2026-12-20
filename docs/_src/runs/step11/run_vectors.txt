@@ -1,0 +1,5 @@
+Running main() from ./googletest/src/gtest_main.cc
+[==========] 2 tests from 1 test suite ran. (427 ms total)
+[  PASSED  ] 2 tests.
+SAME  requant.bin：1500016 位元組相同
+SAME  qmult.bin：160016 位元組相同
