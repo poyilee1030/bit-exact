@@ -637,3 +637,45 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | `test_bench.sh` 優先用 build/dev 的 ELF，回歸跑 build/regress-<cc> 時可能用到舊的 | 改用受測建置裡的 ELF | — |
 
 單元測試 153 個（Step 10 新增 8 個），`tests/test_bench.sh` 16 個情境。
+
+## Step 11 — 張量與量化（2026-12-20）
+
+### 驗收
+
+- 量化規格寫成 `docs/quant-spec.md`：TFLite v2.16.1、雙次捨入（D24）；左移溢位的定義（D25）。
+- C++（`src/npu/quant.cpp`）與 NumPy 參考實作（`scripts/golden/quant.py`，照文件獨立寫）在 10 萬組再量化向量、1 萬組比例換算向量上逐位元相同（`QuantVectors` 2 個測試）。
+- 向量的組成：60 % 一般情形（右移量選成結果落在 int8 附近）、15 % 捨入邊界、10 % 極端值、15 % 任意；61626 組（62 %）沒有飽和。`requant.bin` 1500016 位元組、`qmult.bin` 160016 位元組（D26）。
+- 單元測試 172 個全過（新增 19 個：手算的規格例子 13、`Tensor` 4、向量 2）；`tests/test_golden_quant.py` 15 個全過。回歸 18 項全過（新增 golden-quant）。
+
+### 先紅的證據
+
+- C++ 的 17 個手算測試對著空殼（每個函式回傳 0、`offset` 回傳 0）16 個失敗；在空殼下會過的 `Tensor.StartsAsZerosWithTheRightSize`（建構子不是空殼）用突變證明會紅：拿掉形狀的檢查就失敗。向量的 2 個測試對著空殼都失敗（第 0 筆：MBQM C++ 0、NumPy 37）。
+- NumPy 參考實作的 12 個測試對著空殼 11 個失敗；剩下的一個是「Python 的 round 在這個例子會給 2^30」的提醒，本來就該過。`--check` 的 2 個測試在加這個選項之前失敗。
+- **突變實驗**（`docs/examples/step11/truncate.sh`，只改 /tmp 的副本）：RDBPOT 拿掉捨入、只右移，向量比對第一個不同是第 1 筆（acc = −2135890119、m = 1858698790、shift = −24、zp = 101；MBQM C++ −111、NumPy −110；結果 −10 對 −9），共 44219 筆不同。原因：負數右移是向下取整，−110.19 變成 −111，不必剛好在 .5。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| src/npu/quant.cpp、include/bitexact/npu/quant.h | 74 |
+| include/bitexact/npu/tensor.h | 42 |
+| 合計（C++ 產品程式碼） | 116（預估約 200） |
+| scripts/golden/quant.py（參考實作） | 46 |
+| scripts/gen_quant_vectors.py（向量產生器） | 122 |
+
+比預估少：每個函式照規格幾行就寫完；預估包含了參考實作，參考實作另外列。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| gemmlowp 的 SRDHM 是「四捨五入，.5 遠離 0」 | nudge 是 1 − 2^30 加上向 0 截斷：.5 一律往 +∞（−1.5 → −1）；RDBPOT 才是遠離 0 | 規格文件寫明兩種規則，手算例子各涵蓋正負的 .5；用上游原始碼另外編譯核對 |
+| 隨機 10 萬組就夠 | 第一版 71 % 飽和：捨入的錯會被飽和蓋掉 | 分類造向量，控制右移量讓結果落在 int8 附近（62 % 不飽和） |
+| NumPy 的亂數可以固定種子 | 不保證不同 NumPy 版本產生同樣的數列；CI 的 NumPy 和本機不同 | 自己寫 splitmix64 |
+| 突變腳本的副本照樣能編譯 | 拿掉捨入後 `remainder`、`threshold` 沒人用，`-Werror` 讓建置失敗 | 副本加 `-Wno-unused-variable` |
+| `--gtest_filter` 的標記可以兩個在同一行 | 書的工具一行只認一個標記 | 第二個標記改指 C++ 那一行 |
+
+### 範圍說明
+
+- 只做 int8；權重一律對稱；沒有浮點推論。量化（實數 → int8）的函式留到 Step 13 端到端時再做。
+- `Tensor` 只存資料與排列；卷積怎麼走記憶體在 Step 12。

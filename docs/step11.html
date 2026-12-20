@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 11 — 張量與量化：把小數變成整數，而且每一個位元都照規格 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step10.html">← Step 10：效能基線與優化</a><span class="off">Step 12：卷積與 depthwise 卷積（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 11</span>
+  <h1>張量與量化：把小數變成整數，而且每一個位元都照規格</h1>
+  <p class="lede">從這一章開始做 NPU 的 C-Model。NPU 不算浮點數，神經網路的權重和中間結果都用 <strong class="key">int8</strong> 存，乘加用整數做，最後再用「定點乘法 + 移位 + 捨入」把 int32 的累加器縮回 int8，這一步叫<strong class="key">再量化（requantize）</strong>。
+  捨入差 1 就不是逐位元相同，所以先選定一份公開規格（TFLite），寫成文件；C++ 和 NumPy 各自照文件寫一份，再拿<strong class="key">10 萬組向量</strong>互相比對。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-idea">2</a></td><td class="new">docs/quant-spec.md</td><td>採用的規格（TFLite v2.16.1，雙次捨入）、每一條公式、本 repo 的取捨</td></tr>
+  <tr><td><a href="#sec-requant">3</a></td><td class="new">include/bitexact/npu/quant.h、src/npu/quant.cpp</td><td>SRDHM、RDBPOT、MBQM、requantize、浮點比例 → 定點乘數</td></tr>
+  <tr><td><a href="#sec-golden">4</a></td><td class="new">scripts/golden/quant.py、tests/test_golden_quant.py</td><td>NumPy 參考實作，照同一份文件獨立寫；它本身也有測試</td></tr>
+  <tr><td><a href="#sec-vectors">5</a></td><td class="new">scripts/gen_quant_vectors.py、test/vectors/*.bin、test/test_quant_vectors.cpp</td><td>10 萬組再量化 + 1 萬組比例的向量；C++ 逐筆比對，不同時指出第一筆</td></tr>
+  <tr><td><a href="#sec-tensor">6</a></td><td class="new">include/bitexact/npu/tensor.h</td><td>張量：形狀、NHWC／NCHW 兩種排列、座標檢查</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>C++ 與 NumPy 在 10 萬組再量化、1 萬組比例上逐位元相同；把捨入改成截斷，44219 組不同，第一個在第 1 組。</div>
+  <div><h4>這一章的互動雙方</h4>規格文件 ⇄ 兩份獨立的實作（C++ 功能模型、NumPy 參考實作）；向量檔是兩者之間的裁判。</div>
+  <div><h4>這一步不做</h4>不做卷積（Step 12）、不做浮點推論、不做 int16／int4；權重一律對稱。</div>
+</div>
+
+<div class="legend"><span class="model">我們寫的模型（C++）</span><span class="guest">資料（張量、向量檔）</span><span class="tool">工具鏈／測試輔助</span><span class="ref">參考：規格、NumPy 參考實作</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：兩份實作，10 萬組逐位元相同</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null &amp;&amp;
+cmake --build build/dev &gt; /dev/null &amp;&amp;
+./build/dev/test/bitexact_tests --gtest_filter=&#x27;QuantVectors*&#x27; --gtest_brief=1 &amp;&amp;
+python3 scripts/gen_quant_vectors.py --check test/vectors</code></pre></div>
+<div class="out" data-run="step11/run_vectors.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 2 tests from 1 test suite ran. (411 ms total)</span><span class="ol">[  PASSED  ] 2 tests.<span class="mark">①</span></span><span class="ol">SAME  requant.bin：1500016 位元組相同<span class="mark">②</span></span><span class="ol">SAME  qmult.bin：160016 位元組相同</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">兩個測試：C++ 的再量化對 10 萬組向量、浮點比例的換算對 1 萬組向量，一筆都沒有不同。</li>
+  <li data-m="②">向量檔是 NumPy 參考實作產生的；這裡重新產生一次，和入庫的逐位元組相同：標準答案本身也沒有偷偷變。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-idea">2　量化是什麼：一把整數的尺</h2>
+<figure class="fig" id="fig-11-1">
+<svg viewBox="0 0 1040 300" role="img" aria-label="量化把實數軸對應到 int8 的 256 個整數：r = scale × (q − zero_point)。例子是 scale = 0.05、zero_point = −28：q = −28 對應實數 0，q = 127 對應 7.75，q = −128 對應 −5.0。實數 1.23 落在兩個刻度之間，四捨五入到 q = −3（代表 1.25），誤差 0.02">
+  <line class="s-arrow" x1="60" y1="90" x2="1000" y2="90"/>
+  <text class="s-lbl" x="20" y="60">實數 r</text>
+  <line class="s-arrow" x1="60" y1="210" x2="1000" y2="210"/>
+  <text class="s-lbl" x="20" y="250">int8 q</text>
+  <line class="s-arrow" x1="100" y1="80" x2="100" y2="100"/><text class="s-mono" x="80" y="70">−5.0</text>
+  <line class="s-arrow" x1="100" y1="200" x2="100" y2="220"/><text class="s-mono" x="80" y="240">−128</text>
+  <line class="s-arrow" x1="410" y1="80" x2="410" y2="100"/><text class="s-mono" x="400" y="70">0</text>
+  <line class="s-arrow" x1="410" y1="200" x2="410" y2="220"/><text class="s-mono" x="392" y="240">−28</text>
+  <line class="s-arrow" x1="960" y1="80" x2="960" y2="100"/><text class="s-mono" x="940" y="70">7.75</text>
+  <line class="s-arrow" x1="960" y1="200" x2="960" y2="220"/><text class="s-mono" x="944" y="240">127</text>
+  <line class="s-arrow" x1="100" y1="100" x2="100" y2="200"/>
+  <line class="s-arrow" x1="410" y1="100" x2="410" y2="200"/>
+  <line class="s-arrow" x1="960" y1="100" x2="960" y2="200"/>
+  <rect class="s-box ref" x="480" y="76" width="4" height="28"/>
+  <text class="s-key" x="460" y="124">1.23</text>
+  <rect class="s-box guest" x="486" y="196" width="4" height="28"/>
+  <text class="s-mono" x="470" y="266">−3（= 1.25）</text>
+  <line class="s-arrow" x1="482" y1="104" x2="488" y2="196"/>
+  <rect class="s-box tool" x="600" y="124" width="300" height="56" rx="6"/>
+  <text class="s-mono" x="616" y="148">r = scale × (q − zero_point)</text>
+  <text class="s-sm" x="616" y="170">scale = 0.05、zero_point = −28</text>
+  <text class="s-sm" x="130" y="150">零點：實數 0 對應的整數</text>
+  <text class="s-sm" x="130" y="172">（活化值有、權重固定是 0）</text>
+</svg>
+<figcaption>圖 11.1　一把有 256 個刻度的尺。scale 是刻度的間距，zero_point 是「0」刻在哪裡；刻度之間的實數要四捨五入，這就是量化的誤差。</figcaption>
+</figure>
+<p>你在 STM32 上用 ADC 讀電壓就是同一件事：12 位元的讀值 0–4095 對應 0–3.3 V，<code>電壓 = 讀值 × 3.3 / 4095</code>。量化的 scale 就是那個 3.3 / 4095；多了一個 zero_point，讓刻度不必從 0 開始。</p>
+<figure class="fig" id="fig-11-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="一層卷積在 NPU 裡的整數運算：int8 的輸入減掉輸入零點、乘上 int8 的權重，累加成 int32，加上 int32 的 bias；接著再量化：浮點的比例 M = 輸入 scale × 權重 scale ÷ 輸出 scale 事先換成定點乘數 m 與位移 s，推論時只做 MBQM、加輸出零點、夾到 int8。浮點只出現在事先換算的那一步">
+  <defs><marker id="a112" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="40" width="160" height="60" rx="6"/><text class="s-lbl" x="36" y="66">輸入 int8</text><text class="s-sm" x="36" y="88">（減掉輸入零點）</text>
+  <rect class="s-box guest" x="20" y="130" width="160" height="60" rx="6"/><text class="s-lbl" x="36" y="156">權重 int8</text><text class="s-sm" x="36" y="178">（零點 0）</text>
+  <rect class="s-box model" x="230" y="80" width="200" height="70" rx="6"/><text class="s-lbl" x="246" y="108">乘加 → int32</text><text class="s-sm" x="246" y="132">int8 × int8 累加（Step 12）</text>
+  <rect class="s-box guest" x="230" y="190" width="200" height="50" rx="6"/><text class="s-lbl" x="246" y="221">bias int32</text>
+  <rect class="s-box model" x="480" y="80" width="300" height="160" rx="6" style="stroke-width:3"/>
+  <text class="s-lbl" x="496" y="108">再量化（這一章）</text>
+  <text class="s-mono" x="496" y="138">MBQM(acc, m, s)</text>
+  <text class="s-mono" x="496" y="166">+ 輸出零點</text>
+  <text class="s-mono" x="496" y="194">夾到 [−128, 127]</text>
+  <text class="s-sm" x="496" y="224">只有整數運算</text>
+  <rect class="s-box guest" x="830" y="125" width="190" height="60" rx="6"/><text class="s-lbl" x="846" y="152">輸出 int8</text><text class="s-sm" x="846" y="174">下一層的輸入</text>
+  <line class="s-arrow" x1="180" y1="70" x2="228" y2="105" marker-end="url(#a112)"/>
+  <line class="s-arrow" x1="180" y1="160" x2="228" y2="130" marker-end="url(#a112)"/>
+  <line class="s-arrow" x1="430" y1="115" x2="478" y2="130" marker-end="url(#a112)"/>
+  <line class="s-arrow" x1="430" y1="215" x2="478" y2="190" marker-end="url(#a112)"/>
+  <line class="s-arrow" x1="780" y1="160" x2="828" y2="155" marker-end="url(#a112)"/>
+  <rect class="s-box ref" x="480" y="268" width="540" height="50" rx="6"/>
+  <text class="s-sm" x="496" y="298">事先（電腦上）：M = 輸入 scale × 權重 scale ÷ 輸出 scale → (m, s)（第 3.4 節）</text>
+  <line class="s-arrow" x1="630" y1="268" x2="630" y2="242" marker-end="url(#a112)"/>
+  <text class="s-key" x="20" y="290">浮點只出現在事先換算 M 的那一步；</text>
+  <text class="s-key" x="20" y="314">晶片上全部是整數。</text>
+</svg>
+<figcaption>圖 11.2　一層卷積的整數運算。這一章做粗框那一塊，以及把 M 換成 (m, s) 的那一步。</figcaption>
+</figure>
+<p>為什麼一定要選一份規格：「int32 乘一個小數再四捨五入」聽起來只有一種做法，其實有好幾種，結果差 1。<code>docs/quant-spec.md</code> 選的是 TensorFlow Lite 的參考實作（v2.16.1，雙次捨入版本），因為它是嵌入式 int8 推論的事實標準，Arm 的 CMSIS-NN 預設也是同一套：之後要和 STM32 上的 CMSIS-NN 逐位元比對時，可以直接對得上。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-requant">3　再量化：int32 → int8，一步一步</h2>
+<figure class="fig" id="fig-11-3">
+<svg viewBox="0 0 1040 330" role="img" aria-label="再量化的資料流與每一步的位元寬度：int32 的累加器先左移（s 大於 0 時，超出 int32 夾住），交給 SRDHM 和 m 相乘、取 64 位元乘積的高半部並四捨五入，得到 int32；再交給 RDBPOT 右移 −s 位並四捨五入；加上輸出零點，最後夾到 int8 的範圍">
+  <defs><marker id="a113" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="60" width="120" height="60" rx="6"/><text class="s-lbl" x="36" y="86">acc</text><text class="s-mono" x="36" y="108">int32</text>
+  <rect class="s-box model" x="180" y="60" width="150" height="60" rx="6"/><text class="s-lbl" x="196" y="86">左移 s 位</text><text class="s-sm" x="196" y="108">只有 s &gt; 0；溢位夾住</text>
+  <rect class="s-box model" x="370" y="60" width="170" height="60" rx="6" style="stroke-width:3"/><text class="s-lbl" x="386" y="86">SRDHM( · , m)</text><text class="s-sm" x="386" y="108">× m ÷ 2^31，捨入①</text>
+  <rect class="s-box model" x="580" y="60" width="160" height="60" rx="6" style="stroke-width:3"/><text class="s-lbl" x="596" y="86">RDBPOT( · , −s)</text><text class="s-sm" x="596" y="108">÷ 2^(−s)，捨入②</text>
+  <rect class="s-box model" x="780" y="60" width="110" height="60" rx="6"/><text class="s-lbl" x="796" y="86">+ 零點</text><text class="s-sm" x="796" y="108">64 位元加</text>
+  <rect class="s-box guest" x="920" y="60" width="100" height="60" rx="6"/><text class="s-lbl" x="936" y="86">夾住</text><text class="s-mono" x="936" y="108">int8</text>
+  <line class="s-arrow" x1="140" y1="90" x2="178" y2="90" marker-end="url(#a113)"/>
+  <line class="s-arrow" x1="330" y1="90" x2="368" y2="90" marker-end="url(#a113)"/>
+  <line class="s-arrow" x1="540" y1="90" x2="578" y2="90" marker-end="url(#a113)"/>
+  <line class="s-arrow" x1="740" y1="90" x2="778" y2="90" marker-end="url(#a113)"/>
+  <line class="s-arrow" x1="890" y1="90" x2="918" y2="90" marker-end="url(#a113)"/>
+  <text class="s-mono" x="335" y="140">int32</text><text class="s-mono" x="545" y="140">int32</text><text class="s-mono" x="745" y="140">int32</text>
+  <rect class="s-box ref" x="370" y="170" width="370" height="80" rx="6"/>
+  <text class="s-sm" x="386" y="196">m 是 Q31 的定點小數：m ÷ 2^31 ∈ [0.5, 1)</text>
+  <text class="s-sm" x="386" y="220">M = (m ÷ 2^31) × 2^s，例：0.0123 → m = 1690499128、s = −6</text>
+  <text class="s-sm" x="386" y="242">s &lt; 0 是右移（一般情形，M &lt; 0.5）</text>
+  <text class="s-key" x="20" y="290">捨入發生兩次（① 和 ②），而且兩次的「剛好 .5」規則不同（圖 11.4）。</text>
+  <text class="s-sm" x="20" y="316">SRDHM 的 64 位元乘積：int32 × int32 最多 62 位元，用 int64 不會溢位；只有 (−2^31) × (−2^31) 的結果放不回 int32，規格要它飽和。</text>
+</svg>
+<figcaption>圖 11.3　再量化的資料流。粗框的兩步各捨入一次。</figcaption>
+</figure>
+<figure class="code" data-src="src/npu/quant.cpp" data-start="29" data-end="52" data-rev="WORKTREE"><figcaption><span class="src">src/npu/quant.cpp:29–52</span> — SRDHM、RDBPOT、MBQM：每一行對應 docs/quant-spec.md 的一行<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="29">int32_t saturating_rounding_doubling_high_mul(int32_t a, int32_t b) {</span><span class="ln" data-n="30">    if (a == kInt32Min &amp;&amp; b == kInt32Min) return kInt32Max;  // (-1) × (-1) = 1 放不進 Q31</span><span class="ln" data-n="31">    const int64_t ab = static_cast&lt;int64_t&gt;(a) * b;</span><span class="ln" data-n="32">    const int64_t nudge = ab &gt;= 0 ? (int64_t{1} &lt;&lt; 30) : 1 - (int64_t{1} &lt;&lt; 30);</span><span class="ln" data-n="33">    // C++ 的整數除法向 0 截斷（C++11 起有定義）：規格的 ÷ 就是這個，不能換成 &gt;&gt; 31（那是向下取整）。</span><span class="ln hl" data-n="34">    return static_cast&lt;int32_t&gt;((ab + nudge) / (int64_t{1} &lt;&lt; 31));</span><span class="ln" data-n="35">}</span><span class="ln" data-n="36"></span><span class="ln" data-n="37">int32_t rounding_divide_by_pot(int32_t x, int exponent) {</span><span class="ln" data-n="38">    const int32_t mask = static_cast&lt;int32_t&gt;((int64_t{1} &lt;&lt; exponent) - 1);</span><span class="ln" data-n="39">    const int32_t remainder = x &amp; mask;</span><span class="ln" data-n="40">    const int32_t threshold = (mask &gt;&gt; 1) + (x &lt; 0 ? 1 : 0);</span><span class="ln" data-n="41">    // 有號數的 &gt;&gt; 在 C++20 規定是算術右移（保留符號），和規格一樣。</span><span class="ln hl" data-n="42">    return (x &gt;&gt; exponent) + (remainder &gt; threshold ? 1 : 0);</span><span class="ln" data-n="43">}</span><span class="ln" data-n="44"></span><span class="ln" data-n="45">int32_t multiply_by_quantized_multiplier(int32_t x, int32_t multiplier, int shift) {</span><span class="ln" data-n="46">    const int left = shift &gt; 0 ? shift : 0;</span><span class="ln" data-n="47">    const int right = shift &gt; 0 ? 0 : -shift;</span><span class="ln" data-n="48">    // 規格第 3.3 節：用 64 位元左移再夾住（TFLite 的 int32 乘法在這裡會溢位，是未定義行為）。</span><span class="ln" data-n="49">    const int64_t shifted = std::clamp&lt;int64_t&gt;(static_cast&lt;int64_t&gt;(x) * (int64_t{1} &lt;&lt; left), kInt32Min, kInt32Max);</span><span class="ln" data-n="50">    return rounding_divide_by_pot(saturating_rounding_doubling_high_mul(static_cast&lt;int32_t&gt;(shifted), multiplier),</span><span class="ln" data-n="51">                                  right);</span><span class="ln" data-n="52">}</span></code></pre></figure>
+<figure class="fig" id="fig-11-4">
+<svg viewBox="0 0 1040 360" role="img" aria-label="兩種剛好 .5 的捨入規則畫在數線上：SRDHM 的 .5 一律往正無限大，所以 −1.5 變 −1、−0.5 變 0、0.5 變 1、1.5 變 2；RDBPOT 的 .5 遠離 0，所以 −2.5 變 −3、2.5 變 3。下方的例子：5 × 0.25 = 1.25，一次捨入得到 1；規格是兩次：SRDHM(5, 2^30) = 2.5 進位成 3，RDBPOT(3, 1) = 1.5 進位成 2，結果是 2">
+  <defs><marker id="a114" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">SRDHM：.5 往 +∞</text>
+  <line class="s-arrow" x1="60" y1="80" x2="510" y2="80"/>
+  <line class="s-arrow" x1="88" y1="74" x2="88" y2="86"/><text class="s-mono" x="80" y="106">−2</text>
+  <line class="s-arrow" x1="188" y1="74" x2="188" y2="86"/><text class="s-mono" x="180" y="106">−1</text>
+  <line class="s-arrow" x1="288" y1="74" x2="288" y2="86"/><text class="s-mono" x="280" y="106">0</text>
+  <line class="s-arrow" x1="388" y1="74" x2="388" y2="86"/><text class="s-mono" x="380" y="106">1</text>
+  <line class="s-arrow" x1="488" y1="74" x2="488" y2="86"/><text class="s-mono" x="480" y="106">2</text>
+  <circle class="s-box ref" cx="138" cy="80" r="6"/><text class="s-sm" x="124" y="58">−1.5</text>
+  <path class="s-arrow" d="M144,74 Q166,50 186,72" fill="none" marker-end="url(#a114)"/>
+  <circle class="s-box ref" cx="238" cy="80" r="6"/><text class="s-sm" x="224" y="58">−0.5</text>
+  <path class="s-arrow" d="M244,74 Q266,50 286,72" fill="none" marker-end="url(#a114)"/>
+  <circle class="s-box ref" cx="338" cy="80" r="6"/><text class="s-sm" x="324" y="58">0.5</text>
+  <path class="s-arrow" d="M344,74 Q366,50 386,72" fill="none" marker-end="url(#a114)"/>
+  <circle class="s-box ref" cx="438" cy="80" r="6"/><text class="s-sm" x="424" y="58">1.5</text>
+  <path class="s-arrow" d="M444,74 Q466,50 486,72" fill="none" marker-end="url(#a114)"/>
+  <text class="s-sm" x="70" y="136">−1.5 → −1、−0.5 → 0、0.5 → 1、1.5 → 2：都往右（往 +∞）</text>
+  <text class="s-lbl" x="560" y="30">RDBPOT：.5 遠離 0</text>
+  <line class="s-arrow" x1="570" y1="80" x2="1030" y2="80"/>
+  <line class="s-arrow" x1="590" y1="74" x2="590" y2="86"/><text class="s-mono" x="582" y="106">−3</text>
+  <line class="s-arrow" x1="660" y1="74" x2="660" y2="86"/><text class="s-mono" x="652" y="106">−2</text>
+  <line class="s-arrow" x1="730" y1="74" x2="730" y2="86"/><text class="s-mono" x="722" y="106">−1</text>
+  <line class="s-arrow" x1="800" y1="74" x2="800" y2="86"/><text class="s-mono" x="792" y="106">0</text>
+  <line class="s-arrow" x1="870" y1="74" x2="870" y2="86"/><text class="s-mono" x="862" y="106">1</text>
+  <line class="s-arrow" x1="940" y1="74" x2="940" y2="86"/><text class="s-mono" x="932" y="106">2</text>
+  <line class="s-arrow" x1="1010" y1="74" x2="1010" y2="86"/><text class="s-mono" x="1002" y="106">3</text>
+  <circle class="s-box ref" cx="625" cy="80" r="6"/><text class="s-sm" x="611" y="58">−2.5</text>
+  <path class="s-arrow" d="M619,74 Q605,50 592,72" fill="none" marker-end="url(#a114)"/>
+  <circle class="s-box ref" cx="695" cy="80" r="6"/><text class="s-sm" x="681" y="58">−1.5</text>
+  <path class="s-arrow" d="M689,74 Q675,50 662,72" fill="none" marker-end="url(#a114)"/>
+  <circle class="s-box ref" cx="905" cy="80" r="6"/><text class="s-sm" x="891" y="58">1.5</text>
+  <path class="s-arrow" d="M911,74 Q925,50 938,72" fill="none" marker-end="url(#a114)"/>
+  <circle class="s-box ref" cx="975" cy="80" r="6"/><text class="s-sm" x="961" y="58">2.5</text>
+  <path class="s-arrow" d="M981,74 Q995,50 1008,72" fill="none" marker-end="url(#a114)"/>
+  <text class="s-sm" x="580" y="136">−2.5 → −3、−1.5 → −2、1.5 → 2、2.5 → 3：往兩邊（遠離 0）</text>
+  <rect class="s-box model" x="20" y="160" width="1000" height="150" rx="6"/>
+  <text class="s-lbl" x="36" y="188">雙次捨入的例子：MBQM(5, m = 2^30, s = −1)，也就是 5 × 0.25</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="220">無限精度：5 × 0.25 = 1.25        → 四捨五入一次 = 1</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="248">規格：    SRDHM(5, 2^30) = 2.5 → 3   （捨入①：.5 往 +∞）</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="276">          RDBPOT(3, 1)   = 1.5 → 2   （捨入②：.5 遠離 0）</text>
+  <text class="s-bad" x="700" y="248">規格的答案是 2，不是 1</text>
+  <text class="s-key" x="20" y="342">「差 1」不是 bug，是規格；照規格才逐位元相同。對的定義是規格，不是「數學上比較準」。</text>
+</svg>
+<figcaption>圖 11.4　同一條管線裡的兩種 .5 規則。點是剛好在中間的值，箭頭指向它被捨入成的整數。</figcaption>
+</figure>
+<p>NumPy 參考實作算同樣的例子（第 4 節會看到它是怎麼寫的）：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>python3 -c &#x27;
+import sys; sys.path.insert(0, &quot;scripts/golden&quot;); import quant
+print(&quot;SRDHM(a, 2^30)：&quot;, dict(zip([3, -3, 1, -1], quant.srdhm([3, -3, 1, -1], 2**30).tolist())))
+print(&quot;RDBPOT(x, 1)：  &quot;, dict(zip([5, -5, 3, -3], quant.rdbpot([5, -5, 3, -3], 1).tolist())))
+print(&quot;MBQM(5, 2^30, -1) =&quot;, int(quant.mbqm(5, 2**30, -1)), &quot;（5 × 0.25 = 1.25）&quot;)
+print(&quot;QuantizeMultiplier(0.0123) =&quot;, quant.quantize_multiplier(0.0123))&#x27;</code></pre></div>
+<div class="out" data-run="step11/golden_examples.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">SRDHM(a, 2^30)： {3: 2, -3: -1, 1: 1, -1: 0}<span class="mark">①</span></span><span class="ol">RDBPOT(x, 1)：   {5: 3, -5: -3, 3: 2, -3: -2}<span class="mark">②</span></span><span class="ol">MBQM(5, 2^30, -1) = 2 （5 × 0.25 = 1.25）<span class="mark">③</span></span><span class="ol">QuantizeMultiplier(0.0123) = (1690499128, -6)<span class="mark">④</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">−3 ÷ 2 = −1.5 → −1、−1 ÷ 2 = −0.5 → 0：往 +∞。</li>
+  <li data-m="②">−5 ÷ 2 = −2.5 → −3：遠離 0。和上一行的規則不同。</li>
+  <li data-m="③">圖 11.4 的例子：規格的答案是 2。</li>
+  <li data-m="④">0.0123 = 0.7872 × 2^−6，0.7872 × 2^31 ≈ 1690499128：m 是 Q31 的定點小數，s 是 2 的次方。</li>
+</ol>
+
+<h3>浮點比例 → 定點乘數</h3>
+<figure class="fig" id="fig-11-5">
+<svg viewBox="0 0 1040 260" role="img" aria-label="QuantizeMultiplier 的三步：frexp 把 M 拆成 q × 2^s，q 在 0.5 到 1 之間；q 乘以 2^31 四捨五入（遠離 0）成整數 m；兩個例外：m 剛好進位到 2^31 時放不進 int32，改成 2^30 並把 s 加 1；s 小於 −31 時整個當成 0">
+  <defs><marker id="a115" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="20" y="40" width="160" height="70" rx="6"/><text class="s-lbl" x="36" y="68">M（double）</text><text class="s-mono" x="36" y="94">0.0123</text>
+  <rect class="s-box model" x="230" y="40" width="230" height="70" rx="6"/><text class="s-lbl" x="246" y="68">1　frexp：M = q × 2^s</text><text class="s-mono" x="246" y="94">q = 0.7872、s = −6</text>
+  <rect class="s-box model" x="510" y="40" width="250" height="70" rx="6"/><text class="s-lbl" x="526" y="68">2　m = round(q × 2^31)</text><text class="s-mono" x="526" y="94">m = 1690499128</text>
+  <rect class="s-box guest" x="810" y="40" width="210" height="70" rx="6"/><text class="s-lbl" x="826" y="68">(m, s)</text><text class="s-mono" x="826" y="94">(1690499128, −6)</text>
+  <line class="s-arrow" x1="180" y1="75" x2="228" y2="75" marker-end="url(#a115)"/>
+  <line class="s-arrow" x1="460" y1="75" x2="508" y2="75" marker-end="url(#a115)"/>
+  <line class="s-arrow" x1="760" y1="75" x2="808" y2="75" marker-end="url(#a115)"/>
+  <rect class="s-box tool" x="230" y="140" width="380" height="90" rx="6"/>
+  <text class="s-lbl" x="246" y="166">例外 1：進位到 2^31</text>
+  <text class="s-sm" x="246" y="190">q 很接近 1 時 round 得到 2^31，放不進 int32</text>
+  <text class="s-sm" x="246" y="212">→ m = 2^30、s 加 1（同一個值的另一種寫法）</text>
+  <rect class="s-box tool" x="640" y="140" width="380" height="90" rx="6"/>
+  <text class="s-lbl" x="656" y="166">例外 2：太小</text>
+  <text class="s-sm" x="656" y="190">s &lt; −31：右移超過 31 位，結果一定是 0</text>
+  <text class="s-sm" x="656" y="212">→ 直接當成 m = 0、s = 0</text>
+  <text class="s-sm" x="20" y="150">round：.5 遠離 0</text>
+  <text class="s-sm" x="20" y="172">（C 的 std::round）</text>
+</svg>
+<figcaption>圖 11.5　浮點比例換成定點乘數。這一步在電腦上事先做，晶片上只存 (m, s)。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-golden">4　標準答案：NumPy 照同一份文件獨立寫一份</h2>
+<p>C++ 寫完自己測自己，只能證明「它做了我以為的事」。標準答案要另外寫：NumPy 參考實作照 <code>docs/quant-spec.md</code> 寫，不看 C++ 的程式。兩份從同一份文件長出來，結果相同才有意義；不同時，回去讀文件決定誰錯。</p>
+<figure class="fig" id="fig-11-6">
+<svg viewBox="0 0 1040 330" role="img" aria-label="兩份獨立實作的關係：上游是 TFLite v2.16.1 與 gemmlowp 的原始碼，整理成 docs/quant-spec.md；C++ 功能模型與 NumPy 參考實作各自照文件寫，各自有從文件手算的測試；NumPy 產生 10 萬組向量檔，C++ 逐筆比對，不同時印出第一筆的輸入與兩邊每一步的值">
+  <defs><marker id="a116" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="380" y="20" width="280" height="56" rx="6"/><text class="s-lbl" x="396" y="44">TFLite v2.16.1、gemmlowp</text><text class="s-sm" x="396" y="66">上游的原始碼（讀，不搬進來）</text>
+  <rect class="s-box ref" x="380" y="110" width="280" height="56" rx="6" style="stroke-width:3"/><text class="s-lbl" x="396" y="134">docs/quant-spec.md</text><text class="s-sm" x="396" y="156">每一條公式、.5 的規則、取捨</text>
+  <line class="s-arrow" x1="520" y1="76" x2="520" y2="108" marker-end="url(#a116)"/>
+  <rect class="s-box model" x="60" y="200" width="300" height="70" rx="6"/><text class="s-lbl" x="76" y="226">C++ 功能模型</text><text class="s-sm" x="76" y="250">src/npu/quant.cpp + 13 個手算測試</text>
+  <rect class="s-box ref" x="680" y="200" width="300" height="70" rx="6"/><text class="s-lbl" x="696" y="226">NumPy 參考實作</text><text class="s-sm" x="696" y="250">scripts/golden/quant.py + 12 個手算測試</text>
+  <line class="s-arrow" x1="440" y1="166" x2="260" y2="198" marker-end="url(#a116)"/>
+  <line class="s-arrow" x1="600" y1="166" x2="780" y2="198" marker-end="url(#a116)"/>
+  <rect class="s-box guest" x="400" y="236" width="240" height="70" rx="6"/><text class="s-lbl" x="416" y="262">test/vectors/*.bin</text><text class="s-sm" x="416" y="286">10 萬 + 1 萬組</text>
+  <line class="s-arrow" x1="680" y1="250" x2="642" y2="260" marker-end="url(#a116)"/>
+  <line class="s-arrow" x1="400" y1="270" x2="362" y2="250" marker-end="url(#a116)"/>
+  <text class="s-sm" x="660" y="320">產生</text><text class="s-sm" x="330" y="320">逐筆比對</text>
+  <text class="s-sm" x="20" y="50">「獨立」的意思：</text>
+  <text class="s-sm" x="20" y="72">兩份從文件長出來，</text>
+  <text class="s-sm" x="20" y="94">不是一份照抄另一份</text>
+</svg>
+<figcaption>圖 11.6　兩份實作、一份文件。兩邊都有自己從文件手算的測試：標準答案也要被測。</figcaption>
+</figure>
+<p>用 Python 寫「C 的語意」有兩個陷阱，規格文件特別寫了出來：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>python3 -c &#x27;print(&quot;Python：-7 // 2 =&quot;, -7 // 2, &quot;  round(2.5) =&quot;, round(2.5), &quot;  round(3.5) =&quot;, round(3.5))&#x27; &amp;&amp;
+printf &#x27;#include &lt;cmath&gt;\n#include &lt;cstdio&gt;\nint main() { std::printf(&quot;C++：   -7 / 2 = %%d   std::round(2.5) = %%g   std::round(3.5) = %%g\\n&quot;, -7 / 2, std::round(2.5), std::round(3.5)); }\n&#x27; &gt; /tmp/div.cpp &amp;&amp;
+g++ -o /tmp/div /tmp/div.cpp &amp;&amp; /tmp/div</code></pre></div>
+<div class="out" data-run="step11/c_vs_python.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Python：-7 // 2 = -4   round(2.5) = 2   round(3.5) = 4<span class="mark">①</span></span><span class="ol">C++：   -7 / 2 = -3   std::round(2.5) = 3   std::round(3.5) = 4<span class="mark">②</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">第一行是 Python。整數除法：Python 的 <code>//</code> 向下取整（−3.5 → −4），C／C++ 的 <code>/</code> 向 0 截斷（−3.5 → −3）。SRDHM 的「÷ 2^31」是 C 的意思，所以參考實作自己寫了 <code>_trunc_div</code>。</li>
+  <li data-m="②">第二行是 C++。四捨五入：Python 的 <code>round</code> 是銀行家捨入（.5 往偶數：2.5 → 2），<code>std::round</code> 遠離 0（2.5 → 3）。換算定點乘數要用後者，參考實作寫成 <code>floor(x + 0.5)</code>。</li>
+</ol>
+<figure class="fig" id="fig-11-7">
+<svg viewBox="0 0 1040 240" role="img" aria-label="C 與 Python 的兩個差異畫在數線上：−3.5 在 C 的整數除法變成 −3（向 0），在 Python 的 // 變成 −4（向下）；2.5 在 std::round 變成 3（遠離 0），在 Python 的 round 變成 2（往偶數），3.5 兩邊都是 4">
+  <defs><marker id="a117" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">整數除法 −7 ÷ 2 = −3.5</text>
+  <line class="s-arrow" x1="40" y1="90" x2="480" y2="90"/>
+  <text class="s-mono" x="80" y="116">−5</text><text class="s-mono" x="180" y="116">−4</text><text class="s-mono" x="280" y="116">−3</text><text class="s-mono" x="380" y="116">−2</text>
+  <circle class="s-box ref" cx="240" cy="90" r="6"/><text class="s-sm" x="222" y="74">−3.5</text>
+  <path class="s-arrow" d="M246,84 Q264,62 282,84" fill="none" marker-end="url(#a117)"/><text class="s-ok" x="292" y="70">C：−3（向 0）</text>
+  <path class="s-arrow" d="M234,96 Q214,120 190,96" fill="none" marker-end="url(#a117)"/><text class="s-bad" x="40" y="150">Python //：−4（向下）</text>
+  <text class="s-lbl" x="560" y="30">四捨五入 2.5、3.5</text>
+  <line class="s-arrow" x1="560" y1="90" x2="1020" y2="90"/>
+  <text class="s-mono" x="610" y="116">2</text><text class="s-mono" x="760" y="116">3</text><text class="s-mono" x="910" y="116">4</text>
+  <circle class="s-box ref" cx="690" cy="90" r="6"/><text class="s-sm" x="678" y="74">2.5</text>
+  <circle class="s-box ref" cx="840" cy="90" r="6"/><text class="s-sm" x="828" y="74">3.5</text>
+  <text class="s-ok" x="560" y="150">std::round：2.5 → 3、3.5 → 4（遠離 0）</text>
+  <text class="s-bad" x="560" y="174">Python round：2.5 → 2、3.5 → 4（往偶數）</text>
+  <text class="s-key" x="20" y="214">兩個差異都只在「負數」或「剛好 .5」時出現：一般的值看不出來，向量要刻意造出這些情形（第 5 節）。</text>
+</svg>
+<figcaption>圖 11.7　同一個運算，C 與 Python 的答案不同。寫參考實作時，每一個除法和捨入都要明寫是哪一種。</figcaption>
+</figure>
+<figure class="code" data-src="scripts/golden/quant.py" data-start="21" data-end="32" data-rev="WORKTREE"><figcaption><span class="src">scripts/golden/quant.py:21–32</span> — 參考實作的 SRDHM：整個陣列一起算，C 的截斷除法自己寫<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="21">def _trunc_div(n, d):</span><span class="ln" data-n="22">    &quot;&quot;&quot;C 的 n / d（向 0 截斷）。d &gt; 0。&quot;&quot;&quot;</span><span class="ln hl" data-n="23">    return np.where(n &gt;= 0, n // d, -((-n) // d))</span><span class="ln" data-n="24"></span><span class="ln" data-n="25"></span><span class="ln" data-n="26">def srdhm(a, b):</span><span class="ln" data-n="27">    &quot;&quot;&quot;規格 3.1：a × b ÷ 2^31 四捨五入（.5 往 +∞）；a == b == -2^31 時飽和。&quot;&quot;&quot;</span><span class="ln" data-n="28">    a, b = _i64(a), _i64(b)</span><span class="ln" data-n="29">    ab = a * b  # |ab| ≤ 2^62，int64 放得下</span><span class="ln" data-n="30">    nudge = np.where(ab &gt;= 0, 1 &lt;&lt; 30, 1 - (1 &lt;&lt; 30))</span><span class="ln" data-n="31">    out = _trunc_div(ab + nudge, 1 &lt;&lt; 31)</span><span class="ln" data-n="32">    return np.where((a == INT32_MIN) &amp; (b == INT32_MIN), INT32_MAX, out)</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-vectors">5　10 萬組向量：刻意造出容易錯的地方</h2>
+<p>隨機挑 10 萬組 int32，大部分的結果都會飽和成 127 或 −128，捨入的錯被飽和蓋掉；「剛好 .5」幾乎不會出現。所以產生器把向量分成幾類，各佔一定比例：</p>
+<figure class="fig" id="fig-11-8">
+<svg viewBox="0 0 1040 300" role="img" aria-label="10 萬組向量的組成：60 % 一般情形，右移量選成結果落在 int8 附近（一半任意大小的累加器、一半卷積常見的大小）；15 % 捨入的邊界，m = 2^30 讓 SRDHM 與 RDBPOT 都碰到剛好 .5 附近；10 % 極端值的組合含左移；15 % 任何乘數任何位移。結果約 62 % 沒有飽和、38 % 飽和。每筆 15 位元組">
+  <rect class="s-box model" x="20" y="40" width="600" height="50" rx="4"/><text class="s-lbl" x="36" y="70">60 %　一般情形（結果落在 int8 附近）</text>
+  <rect class="s-box ref" x="620" y="40" width="150" height="50" rx="4"/><text class="s-lbl" x="632" y="70">15 %　.5 邊界</text>
+  <rect class="s-box tool" x="770" y="40" width="100" height="50" rx="4"/><text class="s-lbl" x="780" y="70">10 % 極端</text>
+  <rect class="s-box guest" x="870" y="40" width="150" height="50" rx="4"/><text class="s-lbl" x="882" y="70">15 %　任何值</text>
+  <text class="s-sm" x="36" y="116">右移量照累加器的大小選：結果約 2^0–2^8</text>
+  <text class="s-sm" x="632" y="116">m = 2^30：兩次</text>
+  <text class="s-sm" x="632" y="136">捨入都碰到 .5</text>
+  <text class="s-sm" x="780" y="116">±2^31、±1、0</text>
+  <text class="s-sm" x="780" y="136">含左移飽和</text>
+  <text class="s-sm" x="882" y="116">負的乘數、</text>
+  <text class="s-sm" x="882" y="136">任何位移</text>
+  <text class="s-lbl" x="20" y="186">每筆 15 位元組（小端序）</text>
+  <rect class="s-box guest" x="20" y="200" width="160" height="40"/><text xml:space="preserve" class="s-mono" x="34" y="226">acc  i32</text>
+  <rect class="s-box guest" x="180" y="200" width="160" height="40"/><text xml:space="preserve" class="s-mono" x="194" y="226">m    i32</text>
+  <rect class="s-box guest" x="340" y="200" width="60" height="40"/><text class="s-mono" x="352" y="226">s i8</text>
+  <rect class="s-box guest" x="400" y="200" width="70" height="40"/><text class="s-mono" x="410" y="226">zp i8</text>
+  <rect class="s-box ref" x="470" y="200" width="160" height="40"/><text class="s-mono" x="484" y="226">MBQM i32</text>
+  <rect class="s-box ref" x="630" y="200" width="90" height="40"/><text class="s-mono" x="640" y="226">out i8</text>
+  <text class="s-sm" x="740" y="216">左邊是輸入，右邊是 NumPy 算的答案；</text>
+  <text class="s-sm" x="740" y="236">存中間的 MBQM，錯時看得出錯在哪一步</text>
+  <text class="s-key" x="20" y="282">結果約 62 % 沒有飽和。亂數用自己寫的 splitmix64：NumPy 不保證不同版本的亂數一樣，回歸要能重新產生出同一個檔案。</text>
+</svg>
+<figcaption>圖 11.8　向量的組成與一筆的格式。requant.bin 共 1500016 位元組（標頭 16 + 10 萬 × 15）。</figcaption>
+</figure>
+<p>向量檔有用，要看它能不能抓到錯。<code>docs/examples/step11/truncate.sh</code> 在 /tmp 的副本裡把 RDBPOT 的捨入拿掉（只右移），再跑向量比對：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step11/truncate.sh</code></pre></div>
+<div class="out" data-run="step11/truncate.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">第一個不同：第 1 筆 acc=-2135890119 m=1858698790 shift=-24 zp=101<span class="mark">①</span></span><span class="ol">  MBQM：C++ -111，NumPy -110<span class="mark">②</span></span><span class="ol">  結果：C++ -10，NumPy -9</span><span class="ol">共 44219 筆不同（100000 筆中）<span class="mark">③</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">第 1 筆就不同（第 0 筆是正數，剛好沒差）。</li>
+  <li data-m="②">acc × M ÷ 2^24 ≈ −110.19，四捨五入是 −110；只右移是<strong>向下取整</strong>，負數往 −∞ 變成 −111。不必剛好在 .5，負數就差 1。</li>
+  <li data-m="③">10 萬組裡 44219 組不同：截斷不是小問題，大約一半的結果都錯。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-tensor">6　張量：形狀、排列、資料</h2>
+<figure class="fig" id="fig-11-9">
+<svg viewBox="0 0 1040 300" role="img" aria-label="同一個 1×2×2×3 的張量（高 2、寬 2、3 個通道）兩種存法：NHWC 時同一個像素的 3 個通道相鄰，記憶體依序是 (0,0) 的 c0 c1 c2、(0,1) 的 c0 c1 c2 …；NCHW 時同一個通道的所有像素相鄰，依序是 c0 的 4 個像素、c1 的 4 個、c2 的 4 個。TFLite 預設 NHWC">
+  <text class="s-lbl" x="20" y="30">張量：高 2 × 寬 2 × 3 個通道（R、G、B）</text>
+  <rect class="s-box guest" x="20" y="50" width="60" height="60"/><text class="s-mono" x="30" y="86">(0,0)</text>
+  <rect class="s-box guest" x="80" y="50" width="60" height="60"/><text class="s-mono" x="90" y="86">(0,1)</text>
+  <rect class="s-box guest" x="20" y="110" width="60" height="60"/><text class="s-mono" x="30" y="146">(1,0)</text>
+  <rect class="s-box guest" x="80" y="110" width="60" height="60"/><text class="s-mono" x="90" y="146">(1,1)</text>
+  <text class="s-sm" x="20" y="196">每格有 R、G、B 三個值</text>
+  <text class="s-lbl" x="200" y="70">NHWC（TFLite 預設）</text>
+  <rect class="s-box ref" x="200" y="80" width="276" height="34"/><text class="s-mono" xml:space="preserve" x="208" y="102">R G B  R G B  R G B  R G B</text>
+  <text xml:space="preserve" class="s-sm" x="200" y="134">(0,0)   (0,1)   (1,0)   (1,1)：同一個像素的通道相鄰</text>
+  <text class="s-lbl" x="200" y="180">NCHW</text>
+  <rect class="s-box model" x="200" y="190" width="276" height="34"/><text class="s-mono" xml:space="preserve" x="208" y="212">R R R R  G G G G  B B B B</text>
+  <text class="s-sm" x="200" y="244">同一個通道的所有像素相鄰</text>
+  <rect class="s-box tool" x="540" y="70" width="480" height="160" rx="6"/>
+  <text class="s-lbl" x="556" y="96">(n, h, w, c) 在記憶體的第幾個</text>
+  <text class="s-mono" x="556" y="128">NHWC：((n×H + h)×W + w)×C + c</text>
+  <text class="s-mono" x="556" y="156">NCHW：((n×C + c)×H + h)×W + w</text>
+  <text class="s-sm" x="556" y="188">最後一個變數相鄰：NHWC 的 c、NCHW 的 w</text>
+  <text class="s-sm" x="556" y="212">座標超出範圍丟 std::out_of_range</text>
+  <text class="s-key" x="20" y="282">排列影響的是「下一個元素在哪裡」：卷積怎麼走記憶體、DMA 怎麼搬，Phase 4 的架構模型會用到。</text>
+</svg>
+<figcaption>圖 11.9　同一個張量的兩種存法。資料完全一樣，只有順序不同。</figcaption>
+</figure>
+<div class="box" id="what-template">
+  <h4>從經典 C++ 接過來：類別模板與 <code>= default</code> 的比較</h4>
+  <p><code>Tensor&lt;T&gt;</code> 是類別模板：<code>Tensor&lt;int8_t&gt;</code> 存活化值與權重，<code>Tensor&lt;int32_t&gt;</code> 存累加器，程式只寫一份。成員函式寫在標頭檔裡，因為模板要在用到的地方才產生程式碼。<code>Shape</code> 裡的 <code>bool operator==(const Shape&amp;) const = default;</code> 是 C++20：讓編譯器自動產生「每個成員都相等」的比較，不必自己一個一個寫。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">7　測試</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>./build/dev/test/bitexact_tests --gtest_filter=&#x27;Srdhm*:Rdbpot*:Mbqm*:Requantize*:QuantizeMultiplier*:QuantParams*:Tensor*:QuantVectors*&#x27; --gtest_brief=1 &amp;&amp;
+python3 tests/test_golden_quant.py 2&gt;&amp;1 | tail -3</code></pre></div>
+<div class="out" data-run="step11/tests_step11.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 19 tests from 8 test suites ran. (415 ms total)<span class="mark">①</span></span><span class="ol">[  PASSED  ] 19 tests.</span><span class="ol">Ran 15 tests in 0.838s<span class="mark">②</span></span><span class="ol"></span><span class="ol">OK</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">C++ 19 項：手算的規格例子 13 項（SRDHM、RDBPOT、MBQM、requantize、比例換算、量化參數）、張量 4 項、向量 2 項。對著空殼，18 項先紅；剩下的一項（張量的建構）用突變證明會紅。</li>
+  <li data-m="②">NumPy 參考實作 15 項：同樣的手算例子，加上「入庫的向量和重新產生的相同」「改一個位元組會被指出是第幾筆」。回歸多了 golden-quant 一項。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過（含 Python 與 NumPy）</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄</td></tr>
+</table>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/_src/runs/step11/record.sh</code></pre></div>
+<p>除了 gtest 印的毫秒數，輸出應該逐字相同：向量檔、突變實驗的第一筆，在任何機器上都一樣。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>C++ 與 NumPy 只在負數時差 1</dd>
+  <dt>後果</dt><dd>參考實作用了 Python 的 <code>//</code>：向下取整，C 是向 0 截斷</dd>
+  <dt>正解</dt><dd>明寫截斷除法（<code>_trunc_div</code>）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>定點乘數偶爾差 1</dd>
+  <dt>後果</dt><dd>用了 Python 的 <code>round</code>：銀行家捨入，規格是遠離 0</dd>
+  <dt>正解</dt><dd><code>floor(x + 0.5)</code>（x &gt; 0）；測試裡留一條提醒</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>「改成一次捨入比較準」，結果和 TFLite 不同</dd>
+  <dt>後果</dt><dd>逐位元正確的定義是規格，不是數學上的最佳</dd>
+  <dt>正解</dt><dd>照規格的雙次捨入（圖 11.4）；要改就換規格、寫進文件</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>SRDHM 用 <code>&gt;&gt; 31</code> 取代 <code>/ 2^31</code></dd>
+  <dt>後果</dt><dd>右移是向下取整，負數時和截斷差 1</dd>
+  <dt>正解</dt><dd>照規格用整數除法；程式裡留註解說明為什麼</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>10 萬組隨機向量全過，換一組資料就錯</dd>
+  <dt>後果</dt><dd>隨機輸入大部分都飽和，「剛好 .5」幾乎不出現</dd>
+  <dt>正解</dt><dd>分類造向量：控制結果的大小、刻意造邊界（圖 11.8）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>換一台機器重新產生向量，檔案不一樣</dd>
+  <dt>後果</dt><dd>用了 NumPy 的亂數：不同版本的數列不保證相同</dd>
+  <dt>正解</dt><dd>自己寫固定的亂數（splitmix64）；回歸重新產生並逐位元組比較</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：int8 量化的推論，再量化（requantization）在硬體上怎麼做？為什麼不用浮點？</p>
+  <p>結論：<strong>浮點比例事先換成定點乘數與位移，晶片上只做整數乘法、移位與捨入</strong>。理由：浮點乘法器面積大、耗電，而且不同實作的浮點結果可能差最後一位；定點運算便宜而且結果完全確定。做法是把 M = 輸入 scale × 權重 scale ÷ 輸出 scale 寫成 m × 2^s（m 是 Q31 的整數），推論時 int32 累加器乘 m 取 64 位元乘積的高半部（捨入一次）、再右移（捨入第二次）、加輸出零點、夾到 int8。捨入的規則照規格（TFLite 是雙次捨入，兩次的 .5 規則不同），差 1 就不是逐位元相同。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼建立 C-Model 的標準答案？為什麼不直接拿 C-Model 自己的輸出當答案？</p>
+  <p>結論：<strong>先把規格寫成文件，再用另一種語言照文件獨立寫一份參考實作，兩邊用大量向量逐位元比對</strong>。理由：用自己的輸出當答案只能抓「改壞了」，抓不到「一開始就理解錯」。兩份獨立實作同時理解錯同一個地方的機率低得多；不同時回去讀文件決定誰錯。向量要刻意造出邊界（剛好 .5、負數、飽和、極端位移），並用突變實驗證明它抓得到錯：這裡把捨入改成截斷，10 萬組裡 44219 組不同。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>量化：r = scale × (q − zero_point)；活化值非對稱、權重對稱（零點 0），規格寫在 <code>docs/quant-spec.md</code>。</li>
+  <li>再量化：左移 → SRDHM（捨入①，.5 往 +∞）→ RDBPOT（捨入②，.5 遠離 0）→ 加零點 → 夾到 int8；浮點比例事先換成 (m, s)。</li>
+  <li>標準答案是照同一份文件獨立寫的 NumPy 實作；寫 Python 時要明寫 C 的截斷除法與 std::round。</li>
+  <li><strong class="ok">C++ 與 NumPy 在 10 萬組再量化、1 萬組比例換算上逐位元相同；截斷的突變被抓到，第一筆在第 1 組</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 12 做卷積與 depthwise 卷積：int8 輸入減掉零點、乘權重、累加成 int32、加 bias，再用這一章的 requantize 轉回 int8；padding、stride 都照規格，NumPy 一樣獨立寫一份。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. scale = 0.05、zero_point = −28，int8 的 −3 代表哪個實數？</summary>
+<p>0.05 × (−3 − (−28)) = 0.05 × 25 = 1.25。</p></details>
+<details><summary>2. MBQM(5, 2^30, −1) 為什麼是 2，不是 1？</summary>
+<p>規格捨入兩次：SRDHM(5, 2^30) = 2.5，.5 往 +∞ 得 3；RDBPOT(3, 1) = 1.5，.5 遠離 0 得 2。無限精度的 1.25 只捨入一次才是 1。</p></details>
+<details><summary>3. Python 寫 <code>(ab + nudge) // 2**31</code> 會錯在哪裡？</summary>
+<p><code>//</code> 向下取整，C 的 <code>/</code> 向 0 截斷：被除數是負數而且不整除時，Python 會小 1。要寫成 <code>n // d</code>（n ≥ 0）或 <code>-((-n) // d)</code>（n &lt; 0）。</p></details>
+<details><summary>4. 為什麼權重的零點固定是 0？</summary>
+<p>規格要求權重對稱。零點是 0 時，卷積的 Σ(x − zx) × w 不必再展開出「輸入 × 權重零點」那一項，硬體少算一組；權重也限制在 [−127, 127]，正負一樣大。</p></details>
+<details><summary>5. 向量檔為什麼要存 MBQM 的中間結果，不只存最後的 int8？</summary>
+<p>最後的 int8 可能被飽和蓋掉錯誤，而且只看最後的值看不出錯在哪一步。存中間值，不同時可以分辨是乘法、右移，還是加零點與飽和錯了。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step10.html">← Step 10：效能基線與優化</a><span class="off">Step 12：卷積與 depthwise 卷積（尚未寫成）→</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>
