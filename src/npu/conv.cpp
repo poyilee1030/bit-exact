@@ -42,6 +42,12 @@ Tensor<int8_t> run(const Tensor<int8_t>& input, const Tensor<int8_t>& filter, co
     if (p.input_zero_point < -128 || p.input_zero_point > 127 || p.output_zero_point < -128 ||
         p.output_zero_point > 127)
         fail("zero point 要在 int8 的範圍");
+    // 再量化的參數也在迴圈之前檢查：參數錯誤一律是 invalid_argument，不會先撞上累加器溢位。
+    if (p.act_min < -128 || p.act_max > 127 || p.act_min > p.act_max) fail("要 -128 ≤ act_min ≤ act_max ≤ 127");
+    for (int sh : p.output_shift)
+        if (sh < -31 || sh > 30) fail("output_shift 要在 [-31, 30]");
+    for (int8_t v : filter.data())
+        if (v == -128) fail("權重是對稱的 int8，不能有 -128（規格 7.1）");
     const int oh = conv_output_size(is.h, fs.h, p.stride_h, p.padding);
     const int ow = conv_output_size(is.w, fs.w, p.stride_w, p.padding);
     if (oh < 1 || ow < 1) fail("輸出是空的（VALID 時濾波器比輸入大）");

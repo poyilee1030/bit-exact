@@ -68,6 +68,23 @@ class Conv2d(unittest.TestCase):
                         1, 1, "valid", -128, 0, m, s)
 
 
+class Preconditions(unittest.TestCase):
+    def test_rejects_inconsistent_arguments(self):
+        m, s = per_channel(1)
+        x = np.zeros((1, 3, 3, 2), dtype=np.int64)
+        with self.assertRaises(ValueError):  # 輸入通道數不同
+            conv.conv2d(x, np.zeros((1, 3, 3, 1)), None, 1, 1, "valid", 0, 0, m, s)
+        with self.assertRaises(ValueError):  # stride 0
+            conv.conv2d(x, np.zeros((1, 3, 3, 2)), None, 0, 1, "valid", 0, 0, m, s)
+        with self.assertRaises(ValueError):  # zero point 超出 int8
+            conv.conv2d(x, np.zeros((1, 3, 3, 2)), None, 1, 1, "valid", 200, 0, m, s)
+        with self.assertRaises(ValueError):  # 權重 -128（規格：對稱）
+            conv.conv2d(x, np.full((1, 3, 3, 2), -128), None, 1, 1, "valid", 0, 0, m, s)
+        m2, s2 = per_channel(3)
+        with self.assertRaises(ValueError):  # depthwise：C_out ≠ C_in × M
+            conv.depthwise_conv2d(x, np.zeros((1, 3, 3, 3)), None, 1, 1, "valid", 1, 0, 0, m2, s2)
+
+
 class Depthwise(unittest.TestCase):
     def test_channels_stay_separate(self):
         x = np.zeros((1, 1, 2, 2), dtype=np.int64)

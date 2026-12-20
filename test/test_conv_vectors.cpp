@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -70,6 +71,17 @@ void check_file(const char* name, const char* magic, bool depthwise) {
         p.output_zero_point = h[12];
         p.act_min = h[13];
         p.act_max = h[14];
+        auto truncated = [&](size_t need) {
+            if (r.ok(need)) return false;
+            ADD_FAILURE() << name << " 在第 " << k << " 組截斷";
+            return true;
+        };
+        if (cout < 1 || in_shape.n < 1 || in_shape.h < 1 || in_shape.w < 1 || in_shape.c < 1 || fh < 1 || fw < 1 ||
+            p.stride_h < 1 || p.stride_w < 1) {
+            ADD_FAILURE() << name << " 第 " << k << " 組的標頭不合理";
+            return;
+        }
+        if (truncated(static_cast<size_t>(cout) * 12)) return;
         std::vector<int32_t> bias;
         for (int c = 0; c < cout; ++c) {
             p.output_multiplier.push_back(r.get<int32_t>());
@@ -77,19 +89,27 @@ void check_file(const char* name, const char* magic, bool depthwise) {
             bias.push_back(r.get<int32_t>());
         }
         Tensor<int8_t> in(in_shape);
-        r.fill(in.data(), in_shape.elements());
         Tensor<int8_t> w(depthwise ? Shape{1, fh, fw, cout} : Shape{cout, fh, fw, in_shape.c});
+        if (truncated(in_shape.elements() + w.shape().elements())) return;
+        r.fill(in.data(), in_shape.elements());
         r.fill(w.data(), w.shape().elements());
         const Shape out_shape{in_shape.n, npu::conv_output_size(in_shape.h, fh, p.stride_h, p.padding),
                               npu::conv_output_size(in_shape.w, fw, p.stride_w, p.padding), cout};
         std::vector<int32_t> want_acc;
         std::vector<int8_t> want_out;
+        if (out_shape.h < 1 || out_shape.w < 1 || truncated(out_shape.elements() * 5)) return;
         r.fill(want_acc, out_shape.elements());
         r.fill(want_out, out_shape.elements());
 
         Tensor<int32_t> acc(Shape{1, 1, 1, 1});
-        const Tensor<int8_t> out = depthwise ? npu::depthwise_conv2d(in, w, bias, p, &acc)
-                                             : npu::conv2d(in, w, bias, p, &acc);
+        Tensor<int8_t> out(Shape{1, 1, 1, 1});
+        try {
+            out = depthwise ? npu::depthwise_conv2d(in, w, bias, p, &acc) : npu::conv2d(in, w, bias, p, &acc);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << name << " 第 " << k << " 組：C++ 丟出例外：" << e.what();
+            ++bad_cases;
+            continue;
+        }
         if (!(out.shape() == out_shape)) {
             if (bad_cases == 0) ADD_FAILURE() << name << " 第 " << k << " 組：輸出形狀不同";
             ++bad_cases;

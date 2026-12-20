@@ -69,6 +69,33 @@ class CompareTensors(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("形狀不同", r.stdout)
 
+    def test_corrupt_file_is_a_read_error(self):
+        bad = self.d / "bad.npz"
+        bad.write_bytes(b"PK\x03\x04 this is not a zip")
+        r = run(self.save("a.npz", out=self.out), bad)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_accumulator_shape_mismatch_is_a_difference(self):
+        r = run(self.save("a.npz", out=self.out, acc=self.acc),
+                self.save("b.npz", out=self.out, acc=self.acc.ravel()))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("累加器的形狀不同", r.stdout)
+
+    def test_accumulator_in_only_one_file_is_mentioned(self):
+        r = run(self.save("a.npz", out=self.out, acc=self.acc), self.save("b.npz", out=self.out))
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("累加器沒有比", r.stdout)
+
+    def test_non_4d_coordinates_use_the_real_shape(self):
+        a = self.out[0]  # (4, 5, 3)
+        b = a.copy()
+        b[2, 1, 0] ^= 1
+        r = run(self.save("a.npz", out=a), self.save("b.npz", out=b))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("索引 (2, 1, 0)", r.stdout)
+        self.assertNotIn("n=", r.stdout)
+
     def test_usage_and_missing_files(self):
         self.assertEqual(run().returncode, 2)
         self.assertEqual(run(self.d / "nope.npz", self.d / "nope2.npz").returncode, 2)

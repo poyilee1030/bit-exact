@@ -116,6 +116,16 @@ TEST(Conv2d, RejectsInconsistentArguments) {
     EXPECT_THROW(npu::conv2d(in, w, {}, params(1, 200, 0)), std::invalid_argument);        // zero point 超出 int8
     EXPECT_THROW(npu::conv2d(Tensor<int8_t>(Shape{1, 3, 3, 2}, npu::Layout::NCHW), w, {}, params(1, 0, 0)),
                  std::invalid_argument);  // 只收 NHWC
+    ConvParams bad = params(1, 0, 0);
+    bad.act_min = 50;
+    bad.act_max = 10;
+    EXPECT_THROW(npu::conv2d(in, w, {2147483647 - 100}, bad), std::invalid_argument);  // 先檢查參數，不是累加器溢位
+    bad = params(1, 0, 0);
+    bad.output_shift[0] = 31;
+    EXPECT_THROW(npu::conv2d(in, w, {}, bad), std::invalid_argument);
+    Tensor<int8_t> w128(Shape{1, 3, 3, 2});
+    w128.at(0, 1, 1, 1) = -128;  // 規格 7.1：權重對稱，沒有 -128
+    EXPECT_THROW(npu::conv2d(in, w128, {}, params(1, 0, 0)), std::invalid_argument);
 }
 
 TEST(Conv2d, AccumulatorOverflowIsAnError) {

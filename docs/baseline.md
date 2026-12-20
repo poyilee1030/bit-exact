@@ -735,3 +735,20 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 
 - 不做 dilation、group convolution（depthwise 以外）；不做效能優化。
 - 只收 NHWC；濾波器是 OHWI（卷積）與 [1, FH, FW, C_in × M]（depthwise），和 TFLite 相同。
+
+### Step 12 自審之後（同一個 PR）
+
+`/code-review` 找到 8 個問題（2 個重要），全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| `compare_tensors.py`：.npz 壞掉時丟出沒接住的 `BadZipFile`，結束碼 1，看起來像「不同」 | 讀檔（含成員）都在 try 裡，壞掉一律結束碼 2 | 新測試先紅 |
+| `compare_tensors.py`：累加器形狀和輸出不同、或只有一邊有累加器時，不比也不說，可能印 SAME | 兩邊形狀不同 → DIFF；形狀和 out 不同但兩邊一樣 → 分開比；只有一邊有 → 註明「累加器沒有比」 | 2 個新測試先紅 |
+| `compare_tensors.py`：非 4 維的張量把扁平索引印成 (n=0, y=0, x=0, c=…) | 印真正的索引 | 新測試先紅 |
+| `conv.cpp`：act 範圍、shift 要等到 requantize 才檢查，累加器先溢位時丟的是 overflow_error；−128 的權重沒有拒絕（規格說對稱） | 迴圈之前一起檢查，都丟 invalid_argument | `Conv2d.RejectsInconsistentArguments` 加的 3 條先紅 |
+| `golden/conv.py` 用 assert 檢查參數（`python -O` 會拿掉），沒查 stride、zero point | 改成 ValueError，和 C++ 檢查同樣的東西 | 新測試先紅 |
+| `test_conv_vectors.cpp`：向量檔截斷時只檢查了標頭，之後的 memcpy 會讀過頭 | 每一塊讀之前照標頭算好的大小檢查 | — |
+| `test_conv_vectors.cpp`：C++ 丟例外時整個測試中止、看不出是哪一組 | 接住，說出組號與訊息，繼續下一組 | — |
+| `test/CMakeLists.txt` 的檔名順序 | 移到 test_decode.cpp 之後 | — |
+
+`tests/test_golden_conv.py` 10 個、`tests/test_compare_tensors.py` 9 個；單元測試照樣 188 個（擴充既有的測試）。

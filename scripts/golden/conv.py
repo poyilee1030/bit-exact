@@ -28,6 +28,16 @@ def padding_before(n, f, stride, padding):
     return total // 2
 
 
+def _check(w, stride_h, stride_w, in_zp, out_zp):
+    """和 C++ 一樣檢查參數（用 ValueError，不用 assert：python -O 會拿掉 assert）。"""
+    if stride_h < 1 or stride_w < 1:
+        raise ValueError("stride 要 ≥ 1")
+    if not (-128 <= in_zp <= 127 and -128 <= out_zp <= 127):
+        raise ValueError("zero point 要在 int8 的範圍")
+    if (w == -128).any():
+        raise ValueError("權重是對稱的 int8，不能有 -128（規格 7.1）")
+
+
 def _pad(x, fh, fw, stride_h, stride_w, padding, in_zp):
     """把輸入四周填上 zero point，回傳 (填好的陣列, 輸出高, 輸出寬)。"""
     _, h, w, _ = x.shape
@@ -55,7 +65,9 @@ def conv2d(x, w, bias, stride_h, stride_w, padding, in_zp, out_zp, m, s, act_min
     """x：[N, H, W, Cin]；w：[Cout, FH, FW, Cin]；m、s：每個輸出通道一個。"""
     x, w = np.asarray(x, dtype=np.int64), np.asarray(w, dtype=np.int64)
     cout, fh, fw, cin = w.shape
-    assert x.shape[3] == cin
+    if x.shape[3] != cin:
+        raise ValueError("濾波器的輸入通道數和輸入不同")
+    _check(w, stride_h, stride_w, in_zp, out_zp)
     xp, oh, ow = _pad(x, fh, fw, stride_h, stride_w, padding, in_zp)
     xc = xp - in_zp  # 填的 zero point 在這裡變成 0
     acc = np.zeros((x.shape[0], oh, ow, cout), dtype=np.int64)
@@ -72,7 +84,9 @@ def depthwise_conv2d(x, w, bias, stride_h, stride_w, padding, depth_multiplier, 
     x, w = np.asarray(x, dtype=np.int64), np.asarray(w, dtype=np.int64)
     _, fh, fw, cout = w.shape
     cin = x.shape[3]
-    assert cout == cin * depth_multiplier
+    if depth_multiplier < 1 or w.shape[0] != 1 or cout != cin * depth_multiplier:
+        raise ValueError("depthwise 的濾波器要是 [1, FH, FW, C_in × M]")
+    _check(w, stride_h, stride_w, in_zp, out_zp)
     xp, oh, ow = _pad(x, fh, fw, stride_h, stride_w, padding, in_zp)
     # 每個輸入通道複製 M 份，排成 ic × M + j 的順序，之後就和濾波器的通道一一對應
     xc = np.repeat(xp - in_zp, depth_multiplier, axis=3)

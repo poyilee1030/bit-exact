@@ -9,8 +9,8 @@ add_executable(bitexact_tests
     test_conv_vectors.cpp
     test_csr.cpp
     test_decode_cache.cpp
-    test_depthwise.cpp
     test_decode.cpp
+    test_depthwise.cpp
     test_elf.cpp
     test_hart.cpp
     test_muldiv.cpp
