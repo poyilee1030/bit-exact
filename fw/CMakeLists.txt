@@ -35,4 +35,19 @@ foreach(app ${FW_APPS})
     add_executable(host_${app} ${FW_DIR}/apps/${app}.c ${FW_DIR}/lib/print.c ${FW_DIR}/lib/host.c)
     target_include_directories(host_${app} PRIVATE ${FW_DIR}/lib)
 endforeach()
-add_custom_target(fw_elfs ALL DEPENDS ${FW_ELFS})
+
+# 量速度用的固定程式（Step 10）：只建 -O2，不放進三方比對（約 4800 萬條指令，Spike 逐指令比太久）；
+# scripts/bench.sh 每跑一次都和 host_bench 的輸出比。
+set(BENCH_ELF ${CMAKE_CURRENT_BINARY_DIR}/bench-O2.elf)
+add_custom_command(
+    OUTPUT ${BENCH_ELF}
+    COMMAND ${RV_GCC} -march=rv32im_zicsr -mabi=ilp32 -O2 -g
+            -ffreestanding -nostdlib -nostartfiles -fno-tree-loop-distribute-patterns
+            -Wall -Wextra -Werror -Wl,--no-warn-rwx-segments -I${FW_DIR}/lib -T ${FW_DIR}/link.ld
+            -o ${BENCH_ELF} ${FW_COMMON} ${FW_DIR}/bench/bench.c -lgcc
+    DEPENDS ${FW_COMMON} ${FW_DIR}/bench/bench.c ${FW_DIR}/lib/fwlib.h ${FW_DIR}/link.ld
+    COMMENT "交叉編譯 fw/bench/bench.c（-O2）"
+    VERBATIM)
+add_executable(host_bench ${FW_DIR}/bench/bench.c ${FW_DIR}/lib/print.c ${FW_DIR}/lib/host.c)
+target_include_directories(host_bench PRIVATE ${FW_DIR}/lib)
+add_custom_target(fw_elfs ALL DEPENDS ${FW_ELFS} ${BENCH_ELF})

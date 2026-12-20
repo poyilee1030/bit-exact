@@ -11,6 +11,7 @@ add_executable(bitexact_tests
     test_hart.cpp
     test_muldiv.cpp
     test_smoke.cpp
+    test_stats.cpp
     test_system.cpp
     test_tohost.cpp
     test_trace.cpp
