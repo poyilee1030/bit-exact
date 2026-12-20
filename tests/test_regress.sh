@@ -97,6 +97,16 @@ fi
 expect "--only 不認得的項目 → 結束碼 2" 2 "$d" "不認得的項目.*no-such-item" --only line-endings,no-such-item
 expect "不認得的參數 → 結束碼 2" 2 "$d" "用法" --bogus
 
+# 8b. --only 列了建置之後的項目卻沒列建置：自動補上建置，不能拿舊的執行檔測
+out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc bash "$d/scripts/regress.sh" --only diff-trace-tests 2>&1 || true)"
+if grep -qE '^PASS +build-gcc' <<<"$out" && grep -qE '^PASS +diff-trace-tests' <<<"$out"; then
+    echo "PASS  --only 建置之後的項目會自動補上建置"; PASSED=$((PASSED + 1))
+else
+    echo "FAIL  --only 建置之後的項目會自動補上建置"; sed 's/^/    | /' <<<"$out" | tail -n 20; FAILED=$((FAILED + 1))
+fi
+# 8c. --quick 排除的編譯器：說清楚是被排除，不是名字打錯
+expect "--quick 排除的項目 → 結束碼 2、說明被排除" 2 "$d" "build-clang.*被 --quick 或 REGRESS_COMPILERS 排除" REGRESS_COMPILERS= --quick --only build-clang
+
 # 9. --quick：慢的項目在總表裡標成略過
 expect "--quick 把慢的項目標成略過" 0 "$d" "regress-self-test +略過（--quick）" --quick --only line-endings,regress-self-test
 

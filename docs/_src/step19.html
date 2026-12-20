@@ -227,8 +227,8 @@
 <figcaption>圖 19.5　CI 的時間預算：每次 PR 都等 8 分鐘太久，所以分快、慢兩組。慢的那兩支只在改回歸腳本本身時才可能變紅，每晚跑一次就夠；clang 的建置也放在每晚。</figcaption>
 </figure>
 <p>失敗的時候，<code>item()</code> 多做一件事：把這一項的名字與 log 交給定位工具，印出它的結果，第一行記進總表。</p>
-<!--@@excerpt {"src": "scripts/regress.sh", "from": "        local detail", "to": "        SUMMARY+=(\"$name|FAIL|$((end - start))|$LOC\")", "hl": ["        locate \"$name\" \"$log\""], "cap": "每一項失敗時：細節、log 的最後 15 行、定位、記進總表", "lang": "bash"}@@-->
-<!--@@run {"file": "step19/quick.txt", "cmd": "mkdir -p build/step19 &&\nscripts/regress.sh --quick > build/step19/quick.log &&\nsed -n '/^總表/,$p' build/step19/quick.log", "marks": {"  npu-fw                  PASS              53": 1, "  regress-self-test       略過（--quick）": 2, "通過 29、失敗 0": 3}}@@-->
+<!--@@excerpt {"src": "scripts/regress.sh", "from": "        local detail", "to": "        SUMMARY+=(\"$name${SEP}FAIL${SEP}$((end - start))${SEP}$LOC\")", "hl": ["        locate \"$name\" \"$log\""], "cap": "每一項失敗時：細節、log 的最後 15 行、定位、記進總表", "lang": "bash"}@@-->
+<!--@@run {"file": "step19/quick.txt", "cmd": "mkdir -p build/step19 &&\nscripts/regress.sh --quick > build/step19/quick.log &&\nsed -n '/^總表/,$p' build/step19/quick.log", "marks": {"  npu-fw                  PASS              54": 1, "  regress-self-test       略過（--quick）": 2, "通過 29、失敗 0": 3}}@@-->
 <ol class="marks">
   <li data-m="①">最慢的一般項目是韌體（第 18 章）：100 張跑四種組合，約 50 秒。秒數會隨機器不同。</li>
   <li data-m="②">快速版略過的兩項明確列在總表裡，不會讓人以為它們通過了。</li>
@@ -277,7 +277,7 @@
 </svg>
 <figcaption>圖 19.6　四種突變對應四類失敗。每一種都檢查三件事：回歸的結束碼是 1、紅的是對的那一項、定位行符合預期的樣式（指令號、座標、分類、錯誤碼）。</figcaption>
 </figure>
-<!--@@run {"file": "step19/locate_tests.txt", "cmd": "bash tests/test_regress_locate.sh", "marks": {"    | 定位：rv32ui-p-sltu 沒過（第 6 項（tohost = 13，116 步））；和 Spike 逐指令比：第 95 條 pc=0x800001f8（指令 0x00c5b733）": 1, "    |   累加器相同、輸出不同：錯在再量化（累加器變成 int8 的那一步）": 2, "    |     累加器 = 5580（模型算的：3900）": 3, "    | 定位：韌體收到 NPU 的錯誤碼 4（SHAPE）：第 0 張第 0 層": 4, "通過 4、失敗 0": 5}}@@-->
+<!--@@run {"file": "step19/locate_tests.txt", "cmd": "bash tests/test_regress_locate.sh", "marks": {"    | 定位：rv32ui-p-sltu 沒過（第 6 項（tohost = 13，116 步））；和 Spike 逐指令比：第 95 條 pc=0x800001f8（指令 0x00c5b733）": 1, "    |   累加器相同、輸出不同：錯在再量化（累加器變成 int8 的那一步）": 2, "    |     累加器 = 5580（模型算的：3900）": 3, "    | 定位：韌體收到 NPU 的錯誤碼 4（SHAPE）：第 0 張第 0 層，輪詢版（NPU 功能模型）": 4, "通過 4、失敗 0": 5}}@@-->
 <ol class="marks">
   <li data-m="①">官方測試只說「第 6 項沒過」（tohost = 13）。Spike 差分把它縮到一條指令：第 95 條的 <code>sltu</code>，x14 本模型寫 0、Spike 寫 1。</li>
   <li data-m="②">再量化的突變：累加器相同，分類直接指到再量化。</li>

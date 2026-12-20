@@ -13,12 +13,17 @@ namespace bitexact::npu {
 namespace {
 
 // 印一行到 s。format 屬性讓編譯器照 printf 的規則檢查每一個呼叫的參數型別。
+// 先量長度再寫，不截斷（池化的窗可能有幾十個值）。
 __attribute__((format(printf, 2, 3))) void line(std::string& s, const char* fmt, ...) {
-    char buf[256];
-    va_list ap;
+    va_list ap, ap2;
     va_start(ap, fmt);
-    std::vsnprintf(buf, sizeof buf, fmt, ap);
+    va_copy(ap2, ap);
+    const int n = std::vsnprintf(nullptr, 0, fmt, ap);
     va_end(ap);
+    std::string buf(static_cast<size_t>(n > 0 ? n : 0) + 1, '\0');
+    std::vsnprintf(buf.data(), buf.size(), fmt, ap2);
+    va_end(ap2);
+    buf.resize(static_cast<size_t>(n > 0 ? n : 0));
     s += buf;
     s += '\n';
 }
@@ -38,7 +43,10 @@ void finish(std::string& s, const Layer& L, int c, long long acc, const LayerOut
     acc += bias;
     line(s, "  + bias %d → %lld", bias, acc);
     const auto a = static_cast<int32_t>(acc);
-    line(s, "  累加器 = %d（模型算的：%d）", a, got.acc ? got.acc->at(0, y, x, c) : 0);
+    if (got.acc)
+        line(s, "  累加器 = %d（模型算的：%d）", a, got.acc->at(0, y, x, c));
+    else
+        line(s, "  累加器 = %d（模型沒有給累加器）", a);
     const int32_t m = p.output_multiplier[cu];
     const int sh = p.output_shift[cu];
     const int32_t scaled = multiply_by_quantized_multiplier(a, m, sh);

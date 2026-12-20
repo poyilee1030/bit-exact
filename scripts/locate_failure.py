@@ -126,6 +126,8 @@ def explain(bitexact, model, images, where, extra=()):
     cmd = [bitexact, "npu-run", str(model), str(images), "--explain", f"{i},{k},{y},{x},{c}", *extra]
     r = run(cmd)
     shown = " ".join(["bitexact", "npu-run", "…", "--explain", f"{i},{k},{y},{x},{c}", *extra])
+    if r.returncode != 0:
+        return [f"  逐步計算（{shown}）沒有跑成：{(r.stderr or r.stdout).strip()[:120]}"]
     # 乘積項（與它的表頭）太多，留下總結的幾行
     body = [l for l in r.stdout.splitlines()[2:] if not re.match(r"^ +(\d+ +\(|項 )", l)]
     return [f"  逐步計算（{shown}）："] + ["    " + l.strip() for l in body[-6:]]
@@ -179,6 +181,8 @@ def first_between(a, b):
     import numpy as np
     for i, (pa, pb) in enumerate(zip(a, b)):
         for k, ((ao, aa), (bo, ba)) in enumerate(zip(pa, pb)):
+            if ao.shape != bo.shape or (aa is None) != (ba is None):
+                return i, k, None, ao, aa, bo, ba  # 形狀或有沒有累加器就不同：座標沒有意義
             for x, y in ((ao, bo), (aa, ba)):
                 if x is None:
                     continue
@@ -198,8 +202,11 @@ def locate_npu_cycle(bitexact, root, **_):
         func = golden.parse_dump((Path(tmp) / "f.bin").read_bytes())
         for buf in (None, "8192,256,256", "8192,128,128"):  # 預設，以及 tests/test_e2e_cycle.sh 用的縮小緩衝區
             extra = ["--npu-model=cycle"] + ([f"--npu-buffers={buf}"] if buf else [])
-            if not npu_dump(bitexact, mp, ip, Path(tmp) / "c.bin", ["--count", "100", *extra]):
-                continue
+            r = run([bitexact, "npu-run", str(mp), str(ip), "--dump", str(Path(tmp) / "c.bin"), "--count", "100",
+                     *extra])
+            if r.returncode != 0:  # 架構模型本身跑不完（例外、錯誤碼）：這就是位置
+                cfg = f"緩衝區 {buf}" if buf else "預設緩衝區"
+                return [f"定位：架構模型（{cfg}）跑不完：{(r.stderr or r.stdout).strip()[:160]}"]
             hit = first_between(golden.parse_dump((Path(tmp) / "c.bin").read_bytes()), func)
             if hit:
                 break
@@ -208,6 +215,9 @@ def locate_npu_cycle(bitexact, root, **_):
     i, k, where, ao, aa, bo, ba = hit
     L = m["layers"][k]
     where_cfg = f"（緩衝區 {buf}）" if buf else ""
+    if where is None:
+        return [f"定位：架構模型和功能模型第一個不同{where_cfg}：影像 {i} 第 {k} 層 {L['type']} 的形狀或累加器："
+                f"架構模型 {ao.shape}、功能模型 {bo.shape}"]
     lines = [f"定位：架構模型和功能模型第一個不同{where_cfg}：影像 {i} 第 {k} 層 {L['type']} 座標 {where}："
              f"架構模型輸出 {int(ao[where])}" + (f"、累加器 {int(aa[where])}" if aa is not None else "")
              + f"；功能模型輸出 {int(bo[where])}" + (f"、累加器 {int(ba[where])}" if ba is not None else "")]
@@ -219,26 +229,35 @@ def locate_npu_cycle(bitexact, root, **_):
 # ---------- 韌體 ----------
 
 def locate_fw(bitexact, root, fw_dir, **_):
+    """和 tests/test_npu_fw.sh 一樣跑輪詢版、中斷版，各配 NPU 的功能模型與架構模型。"""
     if not fw_dir:
         return None
     fw = Path(fw_dir)
-    r = run([bitexact, "run", str(fw / "npu_demo_poll.elf"), "--npu-model=functional", "--max-insns", "30000000"])
-    m = re.search(r"^npu error (\d+) \((\w+)\) at image (\d+) layer (\d+)$", r.stdout, re.M)
-    if m:
-        code = int(m.group(1))
-        return [f"定位：韌體收到 NPU 的錯誤碼 {code}（{m.group(2)}）：第 {m.group(3)} 張第 {m.group(4)} 層",
-                "  " + ERR_HINTS.get(code, "見 docs/npu-spec.md 7.3")]
+    runs = {}
+    for mode, mode_name in (("functional", "NPU 功能模型"), ("cycle", "NPU 架構模型")):
+        for ver, ver_name in (("poll", "輪詢版"), ("irq", "中斷版")):
+            r = run([bitexact, "run", str(fw / f"npu_demo_{ver}.elf"), f"--npu-model={mode}",
+                     "--max-insns", "30000000"])
+            runs[(ver, mode)] = r
+            where = f"{ver_name}（{mode_name}）"
+            m = re.search(r"^npu error (\d+) \((\w+)\) at image (\d+) layer (\d+)$", r.stdout, re.M)
+            if m:
+                code = int(m.group(1))
+                return [f"定位：韌體收到 NPU 的錯誤碼 {code}（{m.group(2)}）：第 {m.group(3)} 張第 {m.group(4)} 層，{where}",
+                        "  " + ERR_HINTS.get(code, "見 docs/npu-spec.md 7.3")]
+            if "TIMEOUT" in r.stderr:
+                hint = "查 NPU 的中斷線怎麼交給核心（mip.MEIP）、mie.MEIE、mstatus.MIE、CTRL.IRQ_EN" if ver == "irq" \
+                    else "查驅動的輪詢迴圈與 STATUS.BUSY"
+                return [f"定位：{where}等不到 NPU 完成（逾時）", "  " + hint]
     ref = run([sys.executable, str(Path(root) / "scripts" / "npu_fw_reference.py"), "--bitexact", bitexact])
     if ref.returncode == 0:
         want = [l for l in ref.stdout.splitlines() if l.startswith("layer ")]
-        got = [l for l in r.stdout.splitlines() if l.startswith("layer ")]
-        for w, g in zip(want, got):
-            if w != g:
-                return [f"定位：韌體的檢查碼從這一層開始和功能模型不同：{g}（應為 {w.split(' crc ')[1]}）"]
-    s = run([bitexact, "run", str(fw / "npu_demo_irq.elf"), "--npu-model=functional", "--max-insns", "30000000"])
-    if "TIMEOUT" in s.stderr:
-        return ["定位：中斷版等不到 NPU 完成（逾時）；輪詢版正常",
-                "  查 NPU 的中斷線怎麼交給核心（mip.MEIP）、mie.MEIE、mstatus.MIE、CTRL.IRQ_EN"]
+        for (ver, mode), r in runs.items():
+            got = [l for l in r.stdout.splitlines() if l.startswith("layer ")]
+            for w, g in zip(want, got):
+                if w != g:
+                    return [f"定位：韌體的檢查碼從這一層開始和功能模型不同（{ver}、{mode}）：{g}"
+                            f"（應為 {w.split(' crc ')[1]}）"]
     return None
 
 

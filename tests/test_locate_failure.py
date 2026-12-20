@@ -63,5 +63,42 @@ class Tensors(unittest.TestCase):
         self.assertIsNone(lf.first_between(a, a))
 
 
+class WithAFakeSimulator(unittest.TestCase):
+    """用一支假的 bitexact（shell 腳本）重現「只有某一種模式出錯」的情況。"""
+
+    def fake(self, body):
+        import os
+        import tempfile
+        d = tempfile.mkdtemp()
+        path = Path(d) / "bitexact"
+        path.write_text("#!/usr/bin/env bash\n" + body)
+        os.chmod(path, 0o755)
+        (Path(d) / "npu_demo_poll.elf").write_text("")
+        (Path(d) / "npu_demo_irq.elf").write_text("")
+        return str(path), d
+
+    def test_firmware_error_only_with_the_cycle_model_is_found(self):
+        bx, d = self.fake(
+            'case "$*" in\n'
+            '  *--npu-model=cycle*) echo "npu error 6 (OVERFLOW) at image 3 layer 2"; exit 1 ;;\n'
+            '  *) echo "layer 0 8x8x8 crc 0x00000000"; exit 0 ;;\n'
+            'esac\n')
+        lines = lf.locate_fw(bitexact=bx, root=str(ROOT), fw_dir=d)
+        self.assertIsNotNone(lines)
+        self.assertIn("錯誤碼 6（OVERFLOW）：第 3 張第 2 層", lines[0])
+        self.assertIn("NPU 架構模型", lines[0])
+
+    def test_explain_failure_shows_the_reason(self):
+        bx, _ = self.fake('echo "npu-run：沒有第 9 層" >&2; exit 2\n')
+        lines = lf.explain(bx, "m", "i", (0, 9, (0, 0, 0, 0)))
+        self.assertTrue(any("沒有第 9 層" in l for l in lines), lines)
+
+    def test_shapes_that_differ_are_a_location_not_a_crash(self):
+        a = [[(np.zeros((1, 7, 8, 8), np.int8), None)]]
+        b = [[(np.zeros((1, 8, 8, 8), np.int8), None)]]
+        hit = lf.first_between(a, b)
+        self.assertEqual(hit[:3], (0, 0, None))
+
+
 if __name__ == "__main__":
     unittest.main()

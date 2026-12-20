@@ -50,7 +50,21 @@ SLOW="regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
 if [[ -n "$ONLY" ]]; then
     for name in ${ONLY//,/ }; do
-        [[ " $(echo $ALL_ITEMS) " == *" $name "* ]] || { echo "不認得的項目：$name（可用的：$(echo $ALL_ITEMS)）" >&2; exit 2; }
+        if [[ " $(echo $ALL_ITEMS) " != *" $name "* ]]; then
+            case "$name" in
+                build-gcc | unit-gcc | build-clang | unit-clang)
+                    echo "項目 $name 被 --quick 或 REGRESS_COMPILERS 排除了（這次只建：$COMPILERS）" >&2 ;;
+                *) echo "不認得的項目：$name（可用的：$(echo $ALL_ITEMS)）" >&2 ;;
+            esac
+            exit 2
+        fi
+    done
+    # 建置之後的項目要用這次建出來的 bitexact：清單沒列建置就自動補上，不拿舊的執行檔測。
+    for name in ${ONLY//,/ }; do
+        if [[ " $(echo $AFTER_BUILD) " == *" $name "* && "$ONLY" != *",build-$FIRST_CC,"* ]]; then
+            echo "（--only 列了 $name：自動補上 build-$FIRST_CC，用這次建出來的 bitexact）"
+            ONLY+="build-$FIRST_CC,"
+        fi
     done
 fi
 
@@ -82,7 +96,8 @@ mkdir -p "$LOGS"
 N_PASS=0
 N_FAIL=0
 FAILED_ITEMS=()
-SUMMARY=()  # 總表的每一列：「名稱|結果|秒數|定位」
+SEP=$'\x1f'  # 總表欄位的分隔字元：不會出現在定位的文字裡（編譯錯誤可能有 |）
+SUMMARY=()  # 總表的每一列：名稱、結果、秒數、定位，用 SEP 隔開
 
 # want <名稱>：這一項要不要跑。--only 時只看清單；副本裡（REGRESS_INNER=1）建置之後的項目只在 --only 列出時跑；
 # 回歸腳本本身的兩支測試在副本裡與 --quick 時略過（--quick 的略過記進總表）。
@@ -97,7 +112,7 @@ want() {
         [[ "$INNER" == 1 && -z "$ONLY" ]] && return 1
         if [[ "$QUICK" == 1 ]]; then
             printf 'SKIP  %-24s 略過（--quick）\n' "$name"
-            SUMMARY+=("$name|略過（--quick）||")
+            SUMMARY+=("$name${SEP}略過（--quick）${SEP}${SEP}")
             return 1
         fi
     fi
@@ -120,7 +135,7 @@ fail_without_run() {
     printf 'FAIL  %-24s %s\n' "$1" "$2"
     N_FAIL=$((N_FAIL + 1))
     FAILED_ITEMS+=("$1")
-    SUMMARY+=("$1|FAIL||$2")
+    SUMMARY+=("$1${SEP}FAIL${SEP}${SEP}$2")
 }
 
 # item <名稱> <指令...>：跑一項，輸出寫到 log，印一行結果。
@@ -137,7 +152,7 @@ item() {
     if [[ "$rc" -eq 0 ]]; then
         printf 'PASS  %-24s %ss\n' "$name" "$((end - start))"
         N_PASS=$((N_PASS + 1))
-        SUMMARY+=("$name|PASS|$((end - start))|")
+        SUMMARY+=("$name${SEP}PASS${SEP}$((end - start))${SEP}")
     else
         local detail
         detail="$(grep -E '(error|Error|FAIL|Failed|含 CR)' "$log" | tail -n 1 | cut -c 1-120 || true)"
@@ -146,7 +161,7 @@ item() {
         locate "$name" "$log"
         N_FAIL=$((N_FAIL + 1))
         FAILED_ITEMS+=("$name")
-        SUMMARY+=("$name|FAIL|$((end - start))|$LOC")
+        SUMMARY+=("$name${SEP}FAIL${SEP}$((end - start))${SEP}$LOC")
     fi
 }
 
@@ -273,12 +288,12 @@ item regress-locate-tests bash "$ROOT/tests/test_regress_locate.sh"
 echo
 echo "總表"
 # 中文字佔兩格：用 Python 照顯示寬度對齊（printf 的寬度算的是位元組）。
-printf '%s\n' "項目|結果|秒|定位" ${SUMMARY[@]+"${SUMMARY[@]}"} | python3 -c '
+printf '%s\n' "項目${SEP}結果${SEP}秒${SEP}定位" ${SUMMARY[@]+"${SUMMARY[@]}"} | python3 -c '
 import sys, unicodedata
 def w(s): return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in s)
 def pad(s, n): return s + " " * max(0, n - w(s))
 for line in sys.stdin.read().splitlines():
-    name, result, secs, loc = (line.split("|") + ["", "", "", ""])[:4]
+    name, result, secs, loc = (line.split("\x1f", 3) + ["", "", "", ""])[:4]
     print(("  " + pad(name, 24) + pad(result, 16) + secs.rjust(4) + "  " + loc).rstrip())
 '
 echo

@@ -38,7 +38,8 @@ if old not in s:
 open(path, "w").write(s.replace(old, new, 1))
 PY
 }
-restore() { git -C "$D" checkout -q -- "$1"; }
+# 改回工作目錄裡的版本（含沒 commit 的修改），不是 clone 的 HEAD。
+restore() { cp "$ROOT/$1" "$D/$1"; }
 
 # expect <名稱> <--only 的項目> <要紅的項目> <定位行要符合的樣式…>
 expect() {

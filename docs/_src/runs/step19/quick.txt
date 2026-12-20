@@ -5,30 +5,30 @@
   book                    PASS               7
   decode-vectors          PASS               0
   golden-quant            PASS               1
-  golden-conv             PASS               0
+  golden-conv             PASS               1
   compare-tensors-tests   PASS               1
-  golden-layers           PASS               1
+  golden-layers           PASS               0
   golden-model            PASS               0
   export-model-tests      PASS               0
   report-npu-tests        PASS               0
-  locate-tests            PASS               0
-  model-reproducible      PASS               1
+  locate-tests            PASS               1
+  model-reproducible      PASS               0
   gen-regs-tests          PASS               1
   build-gcc               PASS               0
-  unit-gcc                PASS              12
+  unit-gcc                PASS              13
   runner-tests            PASS               0
   riscv-tests             PASS               2
-  diff-trace-tests        PASS               1
+  diff-trace-tests        PASS               0
   diff-spike-tests        PASS               1
-  spike-diff              PASS              23
-  fw-apps-tests           PASS               2
-  fw-apps                 PASS               1
+  spike-diff              PASS              24
+  fw-apps-tests           PASS               3
+  fw-apps                 PASS               0
   bench-tests             PASS               1
-  npu-run-tests           PASS               1
-  e2e-cnn                 PASS               1
-  cycle-vs-functional     PASS               2
-  e2e-cycle               PASS               2
-  npu-fw                  PASS              53
+  npu-run-tests           PASS               2
+  e2e-cnn                 PASS               0
+  cycle-vs-functional     PASS               3
+  e2e-cycle               PASS               1
+  npu-fw                  PASS              54
   regress-self-test       略過（--quick）
   regress-locate-tests    略過（--quick）
 
