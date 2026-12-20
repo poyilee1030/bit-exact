@@ -39,6 +39,8 @@ uint64_t with_hi(uint64_t v, uint32_t x) {
 bool CsrFile::read(uint16_t addr, uint32_t& value) const {
     switch (addr) {
         case csr::kMstatus: value = mstatus_; return true;
+        case csr::kMstatush: value = 0; return true;
+        case csr::kMcountinhibit: value = mcountinhibit_; return true;
         case csr::kMisa: value = kMisaValue; return true;
         case csr::kMie: value = mie_; return true;
         case csr::kMtvec: value = mtvec_; return true;
@@ -105,6 +107,11 @@ bool CsrFile::write(uint16_t addr, uint32_t value) {
             minstret_ = with_hi(minstret_, value);
             wrote_minstret_ = true;
             return true;
+        case csr::kMstatush: return true;  // 高半部的欄位全部固定 0（小端序、沒有 H 擴充）
+        case csr::kMcountinhibit:
+            // 只有 CY、IR 兩個位元；TM 沒有對應的計數器（time 不能停），沒有 hpm 計數器。
+            mcountinhibit_ = value & (mcountinhibit::kCy | mcountinhibit::kIr);
+            return true;
         case csr::kTselect:
         case csr::kTdata1:
         case csr::kTdata2: return true;  // 沒有 trigger：寫入合法，但什麼都存不住
@@ -121,13 +128,17 @@ bool CsrFile::write(uint16_t addr, uint32_t value) {
     return false;
 }
 
+bool CsrFile::is_constant(uint16_t addr) const {
+    return addr == csr::kTdata1 || addr == csr::kTdata2;
+}
+
 void CsrFile::set_mstatus(uint32_t v) {
     mstatus_ = (v & kMstatusWritable) | mstatus::kMpp;
 }
 
 void CsrFile::retire() {
-    if (!wrote_mcycle_) ++mcycle_;
-    if (!wrote_minstret_) ++minstret_;
+    if (!wrote_mcycle_ && !(inhibit_now_ & mcountinhibit::kCy)) ++mcycle_;
+    if (!wrote_minstret_ && !(inhibit_now_ & mcountinhibit::kIr)) ++minstret_;
     wrote_mcycle_ = wrote_minstret_ = false;
 }
 

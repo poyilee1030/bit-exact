@@ -1,7 +1,7 @@
 // CSR（Control and Status Register）：M-mode 用到的那幾個。
 //
 // 依據：RISC-V 特權規格（Machine-Level ISA）的 CSR 表與各 CSR 的欄位說明。
-// 只做 M-mode：沒有 S／U-mode、沒有虛擬記憶體、沒有 PMP。中斷相關的欄位存得住，但 Step 18 才有作用。
+// 只做 M-mode：沒有 S／U-mode、沒有虛擬記憶體；PMP 只存值不檢查（D15）。中斷相關的欄位存得住，但 Step 18 才有作用。
 #pragma once
 
 #include <array>
@@ -12,6 +12,8 @@ namespace bitexact {
 // CSR 位址（特權規格的 CSR 表）。位址的 [11:10] 是 11 表示唯讀。
 namespace csr {
 constexpr uint16_t kMstatus = 0x300;
+constexpr uint16_t kMstatush = 0x310;  // RV32：mstatus 的高 32 位元（這個模型全部固定 0）
+constexpr uint16_t kMcountinhibit = 0x320;
 constexpr uint16_t kMisa = 0x301;
 constexpr uint16_t kMie = 0x304;
 constexpr uint16_t kMtvec = 0x305;
@@ -39,6 +41,11 @@ constexpr uint16_t kMhartid = 0xF14;
 }  // namespace csr
 
 // mstatus 裡用到的欄位。
+namespace mcountinhibit {
+constexpr uint32_t kCy = 1u << 0;  // 停 mcycle
+constexpr uint32_t kIr = 1u << 2;  // 停 minstret
+}  // namespace mcountinhibit
+
 namespace mstatus {
 constexpr uint32_t kMie = 1u << 3;   // M-mode 全域中斷致能
 constexpr uint32_t kMpie = 1u << 7;  // 進 trap 前的 MIE
@@ -51,10 +58,16 @@ class CsrFile {
     bool read(uint16_t addr, uint32_t& value) const;
     // 寫：不存在或唯讀回傳 false。寫進去的值照每個 CSR 的規則合法化（WARL：寫任意值、讀回合法值）。
     bool write(uint16_t addr, uint32_t value);
+    // 寫入不會改變任何狀態的 CSR（常數）。逐指令紀錄不印對它們的寫入，和 Spike 一樣。
+    bool is_constant(uint16_t addr) const;
 
     // 一條指令開始時呼叫：清掉「這條指令寫過計數器」的紀錄。
     // 在兩條指令之間從外面寫的計數器（載入器、差分比對）不算任何指令寫的，下一條照常加 1。
-    void begin_instruction() { wrote_mcycle_ = wrote_minstret_ = false; }
+    // mcountinhibit 在這時候取樣：寫 mcountinhibit 的那條指令自己照舊值計數，下一條起才生效。
+    void begin_instruction() {
+        wrote_mcycle_ = wrote_minstret_ = false;
+        inhibit_now_ = mcountinhibit_;
+    }
     // 一條指令退休（沒有例外地做完）時呼叫：mcycle、minstret 各加 1。
     // 這條指令自己寫了某個計數器的話，那個計數器這次不加（寫進去的值優先）。
     void retire();
@@ -82,6 +95,8 @@ class CsrFile {
     uint64_t minstret_ = 0;
     std::array<uint32_t, 4> pmpcfg_{};
     std::array<uint32_t, 16> pmpaddr_{};
+    uint32_t mcountinhibit_ = 0;
+    uint32_t inhibit_now_ = 0;  // 這條指令開始時的 mcountinhibit
     bool wrote_mcycle_ = false;
     bool wrote_minstret_ = false;
 };

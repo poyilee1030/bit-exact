@@ -11,6 +11,7 @@ add_executable(bitexact_tests
     test_smoke.cpp
     test_system.cpp
     test_tohost.cpp
+    test_trace.cpp
     test_trap.cpp)
 # 測試讀的資料檔（scripts/ 產生的向量表）放在 test/vectors/。
 target_compile_definitions(bitexact_tests PRIVATE BITEXACT_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors")

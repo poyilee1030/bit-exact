@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <string>
 
+#include "bitexact/trace.h"
+
 namespace bitexact {
 
 namespace {
@@ -66,7 +68,7 @@ void System::load(const ElfImage& image) {
     loaded_ = true;
 }
 
-RunResult System::run(uint64_t max_steps) {
+RunResult System::run(uint64_t max_steps, std::FILE* trace) {
     RunResult r;
     while (!tohost_.done() && r.steps < max_steps) {
         const uint32_t pc = hart_.pc();
@@ -79,6 +81,8 @@ RunResult System::run(uint64_t max_steps) {
             }
             r.last_trap = s;
             r.last_trap_pc = pc;
+        } else if (trace) {
+            std::fprintf(trace, "%s\n", format_commit(hart_.last_commit()).c_str());
         }
     }
     r.tohost_value = tohost_.value();

@@ -34,6 +34,7 @@ add_library(bitexact_core STATIC
     src/hart.cpp
     src/ram.cpp
     src/system.cpp
+    src/trace.cpp
     src/tohost.cpp
     src/trap.cpp
     src/version.cpp)

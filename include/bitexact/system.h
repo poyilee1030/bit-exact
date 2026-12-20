@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <optional>
 
@@ -43,7 +44,8 @@ class System {
     void load(const ElfImage& image);
 
     // 一直跑到 tohost 有結果，或跑滿 max_steps 步。
-    RunResult run(uint64_t max_steps);
+    // trace 不是 nullptr 時，每條退休的指令寫一行逐指令紀錄（trace.h 的格式）。
+    RunResult run(uint64_t max_steps, std::FILE* trace = nullptr);
 
     Hart& hart() { return hart_; }
     SystemBus& bus() { return bus_; }

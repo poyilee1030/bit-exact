@@ -6,6 +6,8 @@
 #   --elf-dir    不建 riscv-tests，改跑這個目錄裡的每一個檔案（給 tests/test_run_riscv_tests.sh 用）
 #   --max-insns  每個測試的步數上限，預設 100000；跑滿還沒寫 tohost 算逾時（失敗）
 #
+# 建好之後把測試的路徑清單寫到 build/riscv-tests/tests.list（給 scripts/diff_spike.sh 用）。
+#
 # 結束碼：0 = 全部通過、1 = 有測試沒過、2 = 無法量測（用法錯誤、工具不在、建置失敗）。
 set -euo pipefail
 
@@ -65,6 +67,8 @@ else
         die2 "riscv-tests 建置失敗（完整輸出在 $OUT/build.log）"
     fi
     for n in "${names[@]}"; do TESTS+=("$OUT/$n"); done
+    # 建出來的清單（一行一個路徑）：scripts/diff_spike.sh --from-list 拿它來和 Spike 逐指令比對。
+    printf '%s\n' "${TESTS[@]}" > "$OUT/tests.list"
 fi
 
 n_pass=0 n_fail=0 n_skip=0

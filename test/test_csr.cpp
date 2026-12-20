@@ -78,8 +78,8 @@ TEST(CsrFile, UnknownCsrsDoNotExist) {
     CsrFile f;
     uint32_t v = 0x55;
     // satp（S-mode）、medeleg／mideleg（沒有較低特權）、pmpaddr16（只有 16 個 PMP 項目）、
-    // mstatush、mip、time（Step 18 才有計時器）、tdata3、自訂區的 0x7C0。
-    for (int a : {0x180, 0x302, 0x303, 0x3C0, 0x310, 0x344, 0xC01, 0x7A3, 0x7C0}) {
+    // mip、time（Step 18 才有計時器）、tdata3、自訂區的 0x7C0。（mstatush 在 Step 7 加上了。）
+    for (int a : {0x180, 0x302, 0x303, 0x3C0, 0x344, 0xC01, 0x7A3, 0x7C0}) {
         EXPECT_FALSE(f.read(static_cast<uint16_t>(a), v)) << std::hex << a;
         EXPECT_FALSE(f.write(static_cast<uint16_t>(a), 1)) << std::hex << a;
     }
@@ -127,6 +127,42 @@ TEST(CsrFile, TriggerCsrsReportThatThereAreNoTriggers) {
     EXPECT_EQ(rd(f, 0x7A1), 0u);
     ASSERT_TRUE(f.write(0x7A2, 0x80000000));
     EXPECT_EQ(rd(f, 0x7A2), 0u);
+}
+
+TEST(CsrFile, TriggerDataCsrsAreConstantButTselectIsARegister) {
+    // Spike（--triggers=0）把 tdata1、tdata2 做成常數 0（寫入不改任何狀態），tselect 是會合法化成 0 的暫存器。
+    // 逐指令紀錄只印「有狀態」的 CSR 寫入，所以這個差別要分得出來。
+    CsrFile f;
+    EXPECT_TRUE(f.is_constant(0x7A1));
+    EXPECT_TRUE(f.is_constant(0x7A2));
+    EXPECT_FALSE(f.is_constant(0x7A0));
+    EXPECT_FALSE(f.is_constant(csr::kMscratch));
+}
+
+TEST(CsrFile, MstatushExistsOnRv32AndReadsZero) {
+    // RV32 的 mstatush（0x310）放 mstatus 的高 32 位元：MBE、SBE（大端序）、MPV、GVA（H 擴充）。
+    // 只有小端序、沒有 H：全部固定 0，但 CSR 要存在。
+    CsrFile f;
+    ASSERT_TRUE(f.write(0x310, 0xFFFFFFFF));
+    EXPECT_EQ(rd(f, 0x310), 0u);
+    EXPECT_FALSE(f.is_constant(0x310));
+}
+
+TEST(CsrFile, McountinhibitStopsTheCounters) {
+    // mcountinhibit（0x320）：CY（bit 0）停 mcycle、IR（bit 2）停 minstret；TM（bit 1）沒有對應的計數器，
+    // 沒有 hpm 計數器所以 bit 3–31 也固定 0。
+    CsrFile f;
+    ASSERT_TRUE(f.write(0x320, 0xFFFFFFFF));
+    EXPECT_EQ(rd(f, 0x320), 0x5u);
+    f.begin_instruction();
+    f.retire();  // 寫 mcountinhibit 之後的下一條：兩個都不加
+    EXPECT_EQ(rd(f, csr::kMcycle), 0u);
+    EXPECT_EQ(rd(f, csr::kMinstret), 0u);
+    ASSERT_TRUE(f.write(0x320, 0x4));  // 只停 minstret
+    f.begin_instruction();
+    f.retire();
+    EXPECT_EQ(rd(f, csr::kMcycle), 1u);
+    EXPECT_EQ(rd(f, csr::kMinstret), 0u);
 }
 
 TEST(CsrFile, CountersCountRetiredInstructions) {

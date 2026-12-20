@@ -164,8 +164,8 @@ EOF
     fi
 fi
 # objdump 產生解碼向量（Step 3）；objcopy 把組譯好的測試程式轉成純二進位（Step 4）；
-# nm、strip 產生 ELF 載入器測試的標準答案（Step 6）。
-for bin in objdump objcopy nm strip; do
+# nm、strip 產生 ELF 載入器測試的標準答案（Step 6）；readelf 讀入口位址給 Spike 差分比對（Step 7）。
+for bin in objdump objcopy nm strip readelf; do
     tool="riscv64-unknown-elf-$bin"
     if have "$tool"; then
         b_ver="$(version_of "$tool" --version)"
