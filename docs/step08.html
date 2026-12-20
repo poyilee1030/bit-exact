@@ -168,7 +168,7 @@ details summary { cursor: pointer; color: var(--head); }
 <body>
 <div class="wrap">
 
-<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step07.html">← Step 7：和 Spike 逐指令比對</a><span class="off">Step 9：跑真正的 C 程式（尚未寫成）→</span></nav>
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step07.html">← Step 7：和 Spike 逐指令比對</a><a href="step09.html">Step 9：跑真正的 C 程式 →</a></nav>
 
 <header class="chapter-head" id="top">
   <span class="badge">STEP 8</span>
@@ -460,7 +460,7 @@ bash docs/_src/runs/step08/record.sh</code></pre></div>
   <li>除法：除以 0 與有號溢位照規格的表、不例外；這兩種情形在 C++ 裡是未定義行為，一定要在除之前判斷。</li>
   <li><strong class="ok">規格表的特殊情形全部有測試、紅過；rv32um 全過；67 個官方測試與掃描程式都和 Spike 逐指令相同</strong>（本機與 CI）。</li>
 </ul>
-<p><strong>目前的限制</strong>：到現在跑的都是組語寫的小測試。Step 9 用交叉編譯器把真正的 C 程式編成 RV32IM 的 ELF，加上啟動程式和一個最小的 <code>printf</code>，讓模擬器跑出 C 程式的輸出，再和 QEMU、Spike 的結果比。</p>
+<p><strong>目前的限制</strong>：到現在跑的都是組語寫的小測試。Step 9 用交叉編譯器把真正的 C 程式編成 RV32IM 的 ELF，加上啟動碼和最小的印字函式，讓模擬器跑出 C 程式的輸出，再和同一份 C 在 x86 上的結果、Spike 的結果比。</p>
 
 <h3>自我測驗</h3>
 <details><summary>1. MUL 為什麼不需要分有號和無號兩種？</summary>
@@ -474,7 +474,7 @@ bash docs/_src/runs/step08/record.sh</code></pre></div>
 <details><summary>5. 為什麼除了單元測試，還要寫掃描程式交給 Spike 比？</summary>
 <p>單元測試的兩種答案（規格的表、參考函式）都是我們自己寫的，可能和模型錯在同一個理解上。Spike 是別人依同一份規格寫的實作，逐指令比對 2592 個結果，等於多了一個獨立的裁判；而且它檢查的是整條路徑：解碼、讀暫存器、寫回，都在真的指令流裡。</p></details>
 
-<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step07.html">← Step 7：和 Spike 逐指令比對</a><span class="off">Step 9：跑真正的 C 程式（尚未寫成）→</span></nav>
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step07.html">← Step 7：和 Spike 逐指令比對</a><a href="step09.html">Step 9：跑真正的 C 程式 →</a></nav>
 </div>
 <script>
 // bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。

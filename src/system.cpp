@@ -33,7 +33,10 @@ class System::RamView : public Device {
     uint32_t offset_, size_;
 };
 
-System::System(uint32_t ram_size) : ram_(ram_size), hart_(bus_) {}
+System::System(uint32_t ram_size, std::FILE* console)
+    : ram_(ram_size), console_(console), hart_(bus_) {
+    bus_.map(kConsoleBase, console_);  // 和 Spike 的 UART 同一個位址（D20）
+}
 System::~System() = default;
 
 void System::load(const ElfImage& image) {

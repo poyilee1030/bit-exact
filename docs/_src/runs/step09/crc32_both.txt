@@ -1,0 +1,7 @@
+crc32("123456789") = 0xcbf43926
+crc32(fox) = 0x414fa339
+crc32(random 4 KiB) = 0xc39b3ffa
+crc32("123456789") = 0xcbf43926
+crc32(fox) = 0x414fa339
+crc32(random 4 KiB) = 0xc39b3ffa
+PASS     build/dev/fw/crc32-O2.elf（88677 步）

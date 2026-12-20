@@ -6,6 +6,7 @@
 // --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
 //
 // run 的結束碼：0 = 通過；1 = 失敗、逾時或不支援的 tohost 值；2 = 用法錯誤或載入失敗。
+// 程式寫到 console（0x10000000）的字印到 stdout；結果（PASS／FAIL…）印到 stderr。
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -29,7 +30,8 @@ int usage() {
 }
 
 void print_trap(const char* label, uint32_t pc, const bitexact::StepResult& t) {
-    std::printf("  %s trap：pc=0x%08x mcause=%u mtval=0x%08x\n", label, pc, t.cause, t.tval);
+    std::fprintf(stderr, "  %s trap：pc=0x%08x mcause=%u mtval=0x%08x\n", label, pc, t.cause,
+                 t.tval);
 }
 
 // 失敗、逾時時印出第一次與最後一次 trap。第一次：程式在設好 mtvec 之前出事，之後的 trap 會蓋掉
@@ -53,7 +55,8 @@ std::optional<uint64_t> parse_count(const char* s) {
 
 int run(const std::string& path, uint64_t max_insns, const char* trace_path) {
     using Outcome = bitexact::RunResult::Outcome;
-    bitexact::System sys;
+    // console 的輸出（程式印的字）走 stdout；PASS／FAIL 這些狀態走 stderr，兩者不混（D20）。
+    bitexact::System sys(16u << 20, stdout);
     try {
         sys.load(bitexact::load_elf_file(path));
     } catch (const bitexact::ElfError& e) {
@@ -76,20 +79,26 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path) {
         return 2;
     }
     const auto steps = static_cast<unsigned long long>(r.steps);
+    std::fflush(stdout);  // 程式印的字先出去，結果那一行才接在後面（同一個終端機時順序才對）
+    // 程式印的字寫不出去（磁碟滿、/dev/full）時不能報 PASS：拿去比對的就是這些輸出。
+    if (std::ferror(stdout)) {
+        std::fprintf(stderr, "寫入程式的輸出（stdout）失敗\n");
+        return 2;
+    }
     switch (r.outcome) {
         case Outcome::Passed:
-            std::printf("PASS     %s（%llu 步）\n", path.c_str(), steps);
+            std::fprintf(stderr, "PASS     %s（%llu 步）\n", path.c_str(), steps);
             return 0;
         case Outcome::Failed:
-            std::printf("FAIL     %s：第 %u 項（tohost = %u，%llu 步）\n", path.c_str(),
-                        r.test_number, r.tohost_value, steps);
+            std::fprintf(stderr, "FAIL     %s：第 %u 項（tohost = %u，%llu 步）\n", path.c_str(),
+                         r.test_number, r.tohost_value, steps);
             break;
         case Outcome::Unsupported:
-            std::printf("FAIL     %s：tohost 寫入不支援的值 0x%08x（%llu 步）\n", path.c_str(),
-                        r.tohost_value, steps);
+            std::fprintf(stderr, "FAIL     %s：tohost 寫入不支援的值 0x%08x（%llu 步）\n",
+                         path.c_str(), r.tohost_value, steps);
             break;
         case Outcome::Timeout:
-            std::printf("TIMEOUT  %s：跑了 %llu 步還沒寫 tohost\n", path.c_str(), steps);
+            std::fprintf(stderr, "TIMEOUT  %s：跑了 %llu 步還沒寫 tohost\n", path.c_str(), steps);
             break;
     }
     print_traps(r);

@@ -1,0 +1,2 @@
+80000434:	e8dff0ef          	jal	800002c0 <memset>
+800006fc:	b75ff0ef          	jal	80000270 <memcpy>
