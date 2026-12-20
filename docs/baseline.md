@@ -1162,3 +1162,75 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | 組語程式的處理程式改了主程式也用的 t1 | 改用主程式碰不到的 t5 | — |
 
 修正之後韌體多了檢查，-O2 的程式碼排列也跟著變：100 張的核心指令數變成輪詢 8248442、中斷 8283542（上表已更新；拿掉 CRC 是 389640、424740）。單元測試 255 個、`test_npu_fw.sh` 10 個情境；回歸照樣 31 項。
+
+## Step 19 — 一鍵回歸與問題定位（2026-12-20）
+
+### 驗收
+
+- `scripts/regress.sh`：完整版 33 項（新增 locate-tests、regress-locate-tests），本機與 CI 全過；`--quick` 29 項（只用 GCC、略過兩支在副本裡重跑回歸的慢測試，總表標成「略過」）；`--only` 只跑列出的項目（名字打錯結束碼 2）。每一項一行，失敗時印 log 的最後 15 行，再由 `scripts/locate_failure.py` 自動定位；最後一張總表（照顯示寬度對齊）。結束碼 0／1／2。
+- `scripts/locate_failure.py`：建置（第一個 error）、單元測試（測試名與第一個失敗的檢查）、riscv-tests（哪一項、和 Spike 的第一條分歧）、spike-diff、e2e-cnn（對 NumPy：第一個不同的影像、層、座標；用累加器分類乘加或再量化；附 NumPy 的再量化與 `--explain`）、cycle-vs-functional 與 e2e-cycle（架構對功能，依序試三種緩衝區）、npu-fw（NPU 錯誤碼、第一個不同的層、中斷版逾時）。
+- 模擬器的除錯輸出：`bitexact npu-run --explain I,L,Y,X,C`（`src/npu/explain.cpp`）照規格從這一層的輸入重算一個元素，每一項乘積與累加、bias、再量化、zero point、夾住各一行，附上模型實際算出的值；可配 `--npu-model=cycle`。
+- `scripts/e2e_compare.py` 的比對迴圈抽成 `compare()`，定位工具共用。
+- CI：push 與 PR 跑 `--quick`；每晚（台北 02:00）與手動觸發跑完整版。README：怎麼跑、每一項在驗什麼、目前的通過數。
+- 四種突變（`tests/test_regress_locate.sh`）都讓回歸變紅、定位正確：
+
+| 突變 | 紅的項目 | 定位 |
+|---|---|---|
+| SLTU 當成有號比較 | riscv-tests | rv32ui-p-sltu；和 Spike 比第 95 條 pc=0x800001f8，x14 本模型 0、Spike 1 |
+| 移位的捨入剛好一半時一律進位 | e2e-cnn | 影像 1 第 0 層 conv2d 座標 (2, 5, 4)：累加器都是 6780、輸出 −118 對 −119 → 錯在再量化；NumPy 移位得 9、C++ 得 10 |
+| MAC 陣列 skew 少一個週期 | cycle-vs-functional | 影像 0 第 0 層座標 (0, 0, 0)：架構模型累加器 3900、功能模型 5580 → 錯在乘加；`--explain` 照規格 5580、模型 3900 |
+| 韌體把 IN_C 寫到 IN_W 的位址 | npu-fw | NPU 錯誤碼 4（SHAPE），第 0 張第 0 層；提示查驅動寫的暫存器與位址 |
+
+- 單元測試 255 個（沒有新增：這一步的測試都是腳本）；`test_npu_run.sh` 40 個（新增 11 個 `--explain`）；`test_regress.sh` 12 個情境（新增 5 個）；`tests/test_locate_failure.py` 8 個；`tests/test_regress_locate.sh` 4 個。
+
+### 時間（本機、已經建置過）
+
+| 版本 | 項目 | 時間 |
+|---|---|---|
+| 完整版 | 33 | 約 8 分 36 秒（regress-self-test 292 秒、regress-locate-tests 66 秒、npu-fw 55 秒、spike-diff 24 秒） |
+| `--quick` | 29（略過 2） | 約 2 分 10 秒 |
+
+### 先紅的證據
+
+- `--explain` 的 11 個情境：實作之前 9 個失敗（另 2 個「用法錯誤」本來就回 2）。
+- `tests/test_regress_locate.sh` 與 `test_regress.sh` 的新情境：實作之前 `regress.sh` 不接受任何參數，`--only` 直接結束碼 2，全部失敗。
+- `tests/test_locate_failure.py` 是在定位工具寫好之後才補的（只測從 log 撿資訊與分類這些純函式）；定位本身先紅的證據是上面的突變測試。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| src/npu/explain.cpp ＋ explain.h ＋ main.cpp 的 `--explain` | 約 170 |
+| scripts/locate_failure.py | 約 230（腳本，不計入預估） |
+| scripts/regress.sh | 淨增約 85 |
+| tests/test_regress_locate.sh ＋ test_locate_failure.py | 約 115 |
+
+模擬器的除錯輸出約 170 行，比預估的約 100 行多：卷積、depthwise、全連接、池化、ReLU 各一種逐步計算，加上命令列的檢查。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 總表用 `cut -c` 切前 90 個字就好 | `cut -c` 在 C 語系下切的是位元組，切在中文字中間，印出亂碼 | 用 Python 照字數切；對齊也照顯示寬度（中文佔兩格） |
+| 定位只要找「錯最多」的那一層 | 錯誤往後傳：再量化突變時第 4 層有 281 張不同，但源頭在第 0 層 | 一律找第一個不同的影像、層、座標 |
+| 四種突變各用一份副本 | 每份都要從頭建置 | 共用一份副本、依序改壞與改回來，後三種只要增量建置，整支約 1 分鐘 |
+| 回歸腳本在副本裡跑不了官方測試 | 副本沒有子模組 | 突變測試把子模組用連結指回原本的 repo（只讀） |
+
+### Step 19 自審之後（同一個 PR）
+
+`/code-review` 找到 10 個問題（3 個重要），全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| 韌體的定位只在 NPU 功能模型下重跑，只有架構模型才出錯時找不到位置（重要） | 和 `test_npu_fw.sh` 一樣跑輪詢、中斷 × 功能、架構四種，定位行寫出是哪一種 | 新測試（假的 bitexact，只有架構模型回報錯誤碼）先紅 |
+| `--only` 列了建置之後的項目卻沒列建置時，會拿舊的 bitexact 測，可能假性通過（重要） | 自動補上 build-gcc 並印一行說明 | `test_regress.sh` 新情境先紅 |
+| 架構模型本身跑不完（例外）時沒有定位（重要） | 傾印失敗就把那個緩衝區設定與錯誤訊息當成定位 | — |
+| `--explain` 的一行固定 256 位元組，長的池化窗會被截斷 | 先量長度再寫 | — |
+| 總表用 `\|` 分欄，定位文字裡的 `\|`（編譯錯誤可能有）會把它切斷 | 改用 0x1F 分欄 | — |
+| `--explain` 跑不成時，定位只印一個空的標題 | 印出它的錯誤訊息 | 新測試先紅 |
+| 兩份傾印的形狀不同時，定位工具自己出錯 | 形狀不同直接當成位置 | 新測試先紅 |
+| `--quick --only build-clang` 被說成「不認得的項目」 | 說明是被 `--quick` 或 REGRESS_COMPILERS 排除 | `test_regress.sh` 新情境先紅 |
+| 突變測試改回檔案時用 clone 的 HEAD，蓋掉工作目錄裡沒 commit 的修改 | 從工作目錄複製回來 | — |
+| 模型沒有給累加器時 `--explain` 印「模型算的：0」，像是真的不同 | 改印「模型沒有給累加器」 | — |
+
+`tests/test_locate_failure.py` 11 個、`test_regress.sh` 14 個情境。修正後完整回歸再跑一次：33 項中 31 項過，book 與 regress-self-test 因為第 19 章引用的那一行程式改了而紅；更新章節、重錄之後兩項都過，`--quick` 29 項全過。

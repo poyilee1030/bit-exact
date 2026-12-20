@@ -168,7 +168,7 @@ details summary { cursor: pointer; color: var(--head); }
 <body>
 <div class="wrap">
 
-<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step17.html">← Step 17：NPU 接上匯流排</a><span class="off">Step 19：一鍵回歸與錯誤定位（尚未寫成）→</span></nav>
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step17.html">← Step 17：NPU 接上匯流排</a><a href="step19.html">Step 19：一鍵回歸與問題定位 →</a></nav>
 
 <header class="chapter-head" id="top">
   <span class="badge">STEP 18</span>
@@ -636,7 +636,7 @@ grep -n -A8 &#x27;x14 0x0000003a&#x27; build/step18/npu_irq.log</code></pre></di
 <details><summary>6. 某一層的檢查碼剛好等於上一層的，最可能是什麼錯？</summary>
 <p>這一層什麼都沒做，輸出等於輸入。例如 ReLU 的下限填成 −128（int8 最小值）：本章的突變就是韌體沒把 zero point（−35）傳給第 3 層。</p></details>
 
-<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step17.html">← Step 17：NPU 接上匯流排</a><span class="off">Step 19：一鍵回歸與錯誤定位（尚未寫成）→</span></nav>
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step17.html">← Step 17：NPU 接上匯流排</a><a href="step19.html">Step 19：一鍵回歸與問題定位 →</a></nav>
 </div>
 <script>
 // bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。

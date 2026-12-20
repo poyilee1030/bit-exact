@@ -1,0 +1,35 @@
+總表
+  項目                    結果               秒  定位
+  env-check-tests         PASS               3
+  line-endings            PASS              12
+  book                    PASS               7
+  decode-vectors          PASS               0
+  golden-quant            PASS               1
+  golden-conv             PASS               1
+  compare-tensors-tests   PASS               1
+  golden-layers           PASS               0
+  golden-model            PASS               0
+  export-model-tests      PASS               0
+  report-npu-tests        PASS               0
+  locate-tests            PASS               1
+  model-reproducible      PASS               0
+  gen-regs-tests          PASS               1
+  build-gcc               PASS               0
+  unit-gcc                PASS              13
+  runner-tests            PASS               0
+  riscv-tests             PASS               2
+  diff-trace-tests        PASS               0
+  diff-spike-tests        PASS               1
+  spike-diff              PASS              24
+  fw-apps-tests           PASS               3
+  fw-apps                 PASS               0
+  bench-tests             PASS               1
+  npu-run-tests           PASS               2
+  e2e-cnn                 PASS               0
+  cycle-vs-functional     PASS               3
+  e2e-cycle               PASS               1
+  npu-fw                  PASS              54
+  regress-self-test       略過（--quick）
+  regress-locate-tests    略過（--quick）
+
+通過 29、失敗 0

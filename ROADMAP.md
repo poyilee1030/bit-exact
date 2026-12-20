@@ -58,7 +58,7 @@ Step 編號跨 Phase 連續。
 - [x] Step 16 — 切塊、緩衝區與 DMA
 - [x] Step 17 — NPU 接上匯流排
 - [x] Step 18 — 韌體驅動與中斷
-- [ ] Step 19 — 一鍵回歸與問題定位
+- [x] Step 19 — 一鍵回歸與問題定位
 
 另有兩份規劃文件（Step 1 建立）：
 - `docs/planning-review.md` — 版本查證來源、決策記錄與後備方案

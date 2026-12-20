@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""tests/test_locate_failure.py — scripts/locate_failure.py 每一種定位，用假的 log 與張量檢查（Step 19）。
+
+真的突變（改壞模型、看 regress.sh 指對地方）在 tests/test_regress_locate.sh；這裡只檢查從 log 撿資訊、
+分類「錯在再量化還是乘加」、找兩份傾印第一個不同的地方這些純函式，跑得很快。
+結束碼：0 = 全過、1 = 有失敗。
+"""
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import locate_failure as lf  # noqa: E402
+
+
+class FromLogs(unittest.TestCase):
+    def test_build_points_at_the_first_compiler_error(self):
+        log = "[1/9] Building\n/src/a.cpp:12:5: error: expected ';'\n/src/b.cpp:3:1: error: second\n"
+        self.assertEqual(lf.locate_build(log), ["定位：/src/a.cpp:12:5：expected ';'"])
+
+    def test_unit_lists_failed_tests_and_the_first_failing_check(self):
+        log = ("/x/test/test_hart.cpp:42: Failure\nExpected equality\n[  FAILED  ] Hart.Add (0 ms)\n"
+               "[  FAILED  ] 2 tests, listed below:\n[  FAILED  ] Hart.Add\n[  FAILED  ] Csr.Write\n")
+        lines = lf.locate_unit(log)
+        self.assertEqual(lines[0], "定位：2 個單元測試沒過，第一個是 Hart.Add")
+        self.assertIn("test_hart.cpp:42", lines[1])
+
+    def test_spike_diff_gives_the_instruction_number_and_pc(self):
+        log = ("SAME     a.elf：120 條\nDIFF     rv32ui-p-sltu\n    不同：第 57 條（上一條 pc=0x80000188）\n"
+               "      pc=0x8000018c（0x00b6b733）\n      x14：本模型 0x00000000，Spike 0x00000001\n")
+        lines = lf.locate_spike_diff(log)
+        self.assertEqual(lines[0], "定位：rv32ui-p-sltu 和 Spike 逐指令比：第 57 條 pc=0x8000018c（指令 0x00b6b733）")
+        self.assertIn("x14：本模型 0x00000000，Spike 0x00000001", lines[2])
+
+    def test_nothing_to_locate_says_so(self):
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "locate_failure.py"), "book"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("沒有更細的位置", r.stdout)
+
+
+class Tensors(unittest.TestCase):
+    def test_same_accumulator_means_requantize(self):
+        acc = np.array([[[[5, 7]]]])
+        self.assertIn("錯在再量化", lf.classify(acc, acc.copy(), (0, 0, 0, 1), "conv2d"))
+
+    def test_different_accumulator_means_mac(self):
+        a, b = np.array([[[[5, 7]]]]), np.array([[[[5, 8]]]])
+        self.assertIn("錯在乘加", lf.classify(a, b, (0, 0, 0, 1), "conv2d"))
+
+    def test_no_accumulator_means_the_layer_itself(self):
+        self.assertIn("沒有累加器", lf.classify(None, None, (0, 0, 0, 0), "relu"))
+
+    def test_first_between_finds_image_layer_and_coordinate(self):
+        same = (np.zeros((1, 2, 2, 1), np.int8), None)
+        a = [[same, same], [same, (np.zeros((1, 1, 1, 3), np.int8), np.zeros((1, 1, 1, 3), np.int32))]]
+        b = [[same, same], [same, (np.zeros((1, 1, 1, 3), np.int8), np.array([[[[0, 0, 9]]]], np.int32))]]
+        self.assertEqual(lf.first_between(a, b)[:3], (1, 1, (0, 0, 0, 2)))
+        self.assertIsNone(lf.first_between(a, a))
+
+
+class WithAFakeSimulator(unittest.TestCase):
+    """用一支假的 bitexact（shell 腳本）重現「只有某一種模式出錯」的情況。"""
+
+    def fake(self, body):
+        import os
+        import tempfile
+        d = tempfile.mkdtemp()
+        path = Path(d) / "bitexact"
+        path.write_text("#!/usr/bin/env bash\n" + body)
+        os.chmod(path, 0o755)
+        (Path(d) / "npu_demo_poll.elf").write_text("")
+        (Path(d) / "npu_demo_irq.elf").write_text("")
+        return str(path), d
+
+    def test_firmware_error_only_with_the_cycle_model_is_found(self):
+        bx, d = self.fake(
+            'case "$*" in\n'
+            '  *--npu-model=cycle*) echo "npu error 6 (OVERFLOW) at image 3 layer 2"; exit 1 ;;\n'
+            '  *) echo "layer 0 8x8x8 crc 0x00000000"; exit 0 ;;\n'
+            'esac\n')
+        lines = lf.locate_fw(bitexact=bx, root=str(ROOT), fw_dir=d)
+        self.assertIsNotNone(lines)
+        self.assertIn("錯誤碼 6（OVERFLOW）：第 3 張第 2 層", lines[0])
+        self.assertIn("NPU 架構模型", lines[0])
+
+    def test_explain_failure_shows_the_reason(self):
+        bx, _ = self.fake('echo "npu-run：沒有第 9 層" >&2; exit 2\n')
+        lines = lf.explain(bx, "m", "i", (0, 9, (0, 0, 0, 0)))
+        self.assertTrue(any("沒有第 9 層" in l for l in lines), lines)
+
+    def test_shapes_that_differ_are_a_location_not_a_crash(self):
+        a = [[(np.zeros((1, 7, 8, 8), np.int8), None)]]
+        b = [[(np.zeros((1, 8, 8, 8), np.int8), None)]]
+        hit = lf.first_between(a, b)
+        self.assertEqual(hit[:3], (0, 0, None))
+
+
+if __name__ == "__main__":
+    unittest.main()
