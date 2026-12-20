@@ -34,6 +34,20 @@ struct Layer {
     Shape output_shape;
 };
 
+// 一筆層紀錄（docs/model-format.md 的一層）檢查出的問題，照 NPU 規格 7.2 的錯誤碼分類。
+enum class RecordError : uint8_t { None, Size, Shape, TooLarge };
+struct RecordCheck {
+    RecordError error = RecordError::None;
+    std::string why;  // 給人看的原因（沒有錯時是空的）
+};
+
+// 解析並檢查一筆層紀錄：種類 type（1–6，呼叫者先檢查）、bytes[begin, begin + size) 是內容（B 位元組），
+// 配上這一層輸入的形狀與 zero point。合格時寫進 *out（含輸出形狀）。
+// 模型檔的讀取器（Model::parse）與 NPU 裝置（Step 17）共用這一份，兩邊拒收同樣的東西。
+// shape_first：模型檔先報「C_in、K 接不上」（比「位元組數不對」好懂，Step 13）；NPU 照規格 7.2 先報位元組數。
+RecordCheck parse_layer_record(uint32_t type, const std::vector<unsigned char>& bytes, size_t begin, size_t size,
+                               const Shape& input, int32_t input_zero_point, Layer* out, bool shape_first);
+
 // 一層的輸出；acc 只有 conv2d、depthwise、fully_connected 有。
 struct LayerOutput {
     Tensor<int8_t> out;

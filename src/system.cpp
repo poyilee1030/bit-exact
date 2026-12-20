@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <string>
 
+#include "bitexact/npu/regs.h"
 #include "bitexact/trace.h"
 
 namespace bitexact {
@@ -33,9 +34,12 @@ class System::RamView : public Device {
     uint32_t offset_, size_;
 };
 
-System::System(uint32_t ram_size, std::FILE* console)
-    : ram_(ram_size), console_(console), hart_(bus_) {
+static_assert(System::kNpuBase == NPU_BASE_ADDR, "NPU 的位址要和暫存器表（spec/npu_regs.toml）一致");
+
+System::System(uint32_t ram_size, std::FILE* console, npu::NpuDevice::Mode npu_mode)
+    : ram_(ram_size), console_(console), npu_(bus_, kRamBase, ram_size, npu::NpuConfig{}, npu_mode), hart_(bus_) {
     bus_.map(kConsoleBase, console_);  // 和 Spike 的 UART 同一個位址（D20）
+    bus_.map(kNpuBase, npu_);
 }
 System::~System() = default;
 
@@ -76,6 +80,7 @@ RunResult System::run(uint64_t max_steps, std::FILE* trace) {
     while (!tohost_.done() && r.steps < max_steps) {
         const uint32_t pc = hart_.pc();
         const StepResult s = hart_.step();
+        npu_.tick();  // 這一步（退休一條指令或一次 trap）NPU 走一個週期：寫 START 的那一步就是第 1 個週期
         ++r.steps;
         if (s.trapped) {
             if (!r.first_trap) {

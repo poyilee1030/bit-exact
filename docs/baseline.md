@@ -1026,3 +1026,61 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 
 單元測試 228 個、`tests/test_report_npu.py` 5 個、`test_npu_run.sh` 26 個；回歸照樣 30 項。
 
+
+## Step 17 — NPU 接上匯流排（2026-12-20）
+
+### 驗收
+
+- `NpuDevice`（`include/bitexact/npu/device.h`、`src/npu/device.cpp`）：暫存器照 `spec/npu_regs.toml` 產生的遮罩反應（ro、rw、w1c、w1p；保留位元與沒有列出的位址讀 0；只接受對齊的 4 位元組）；寫 START 時照規格 7.2 的順序檢查；DMA 經系統匯流排在啟動時讀層紀錄與輸入、完成時寫輸出；`tick()` 一次一個週期。
+- `System` 把 NPU 接在 0x1001_0000，主迴圈每一步（退休或 trap）呼叫一次 `tick()`。
+- 規格 1.2：DMA 讀寫的時刻、一步的定義（第 10 節）；不在 BUSY 時 START 先清 DONE、ERROR；同一次寫入 SOFT_RESET 優先（7.1）；CONFIG 的 KiB 捨去與夾住（第 2 節）；`VERSION` 重置值 1.2。
+- 層紀錄的解析抽成 `parse_layer_record`，模型檔的讀取器與 NPU 共用（錯誤分成位元組數、形狀與參數、上限三類，對應 7.2 的錯誤碼）。
+- 小 CNN 7 層一層一層經暫存器跑 3 張影像：每一層的輸出等於功能模型，CYCLES 加起來 2453（每張）。
+- 組語程式 `test/asm/npu_relu.S` 在模擬器裡跑一層 ReLU（59 週期）：寫 START 之後第 58 條指令讀到 BUSY、第 59 條讀到 DONE，CYCLES = 59，輸出 = max(x, −5)。
+- 啟動時的錯誤：14 種情況（5 種錯誤碼，含「B 錯、C_in 也錯時報 LAYER_SIZE」「放不進、輸入也超出 RAM 時報 TOO_LARGE」兩個順序的情況），都在 4 個週期之後報、CYCLES = 4、OUT_* 與 RAM 不動。溢位走完總週期才報；BUSY 時 START 當下報、正在算的層照樣完成。
+- 單元測試 242 個全過（新增 14 個）；回歸照樣 30 項（新的測試都在單元測試裡）。自審之後是 243 個；`test_npu_run.sh` 29 個（見下）。
+
+### 先紅的證據
+
+- `test/test_npu_device.cpp` 13 個對著空殼（暫存器全讀 0、`tick()` 不做事）12 個失敗；「沒有列出的位址讀 0」空殼本來就做得到。
+- `System.NpuOnTheBusCountsOneCyclePerStep` 在 NPU 還沒接上匯流排時失敗（寫 0x1001_0020 就 access fault，程式跑不到 tohost）。
+- 實作之後 `OverflowReportsAfterTheFullTime` 還是紅的：讀檔時的試跑用全 0 的輸入，x − zp 不是 0，累加器在啟動時就溢位，被當成形狀錯誤；改成用填滿 zero point 的輸入試跑（見踩坑）。
+
+### 突變實驗
+
+完成晚一個週期（`--job_->remaining > 0` 改成先比較再減，`docs/examples/step17/late_done.sh`）：組語程式第 59 條指令讀到 1（還在忙），但 CYCLES 照樣是 59；裝置的單元測試 6 個失敗（所有數週期的測試），不量時間的照樣通過（自審之後是 8 個）。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| src/npu/device.cpp ＋ device.h | 約 210 |
+| src/npu/model.cpp（解析抽成函式，淨增約 20 行） | — |
+| src/system.cpp ＋ system.h | 約 10 |
+| test/test_npu_device.cpp | 約 365 |
+| test/asm/npu_relu.S | 約 40 |
+
+和預估的約 250 行相近（不含測試）。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 讀檔時用全 0 的輸入試跑一次，就能拿到輸出形狀而且不會出事 | 全 0 的輸入減掉 zero point 不是 0：bias 接近上限的層在試跑時就溢位，被當成「形狀或參數不合」；NPU 要在完成時才報 ERR_OVERFLOW | 試跑改用填滿輸入 zero point 的輸入：x − zp 全是 0，累加器只有 bias，絕不溢位；模型檔也跟著改，這種模型改在推論時報溢位（D35 已經會說出第幾張） |
+| 主迴圈先走核心還是先走 NPU 會影響時間 | 「這一步之後 tick」和「下一步之前 tick」看到的結果一樣；真正要寫死的是「寫 START 的那一步算第 1 個週期」與倒數的判斷 | 規格 1.2 寫明；突變改成「完成晚一個週期」才有對照 |
+| 規格寫「DMA 的讀寫在完成的那一刻一次做完」就夠了 | 寫成裝置時才發現讀的時刻也要定：啟動後核心改了輸入算不算數 | 規格 1.2：啟動時讀、完成時寫；測試在啟動後改輸入與層紀錄 |
+
+### Step 17 自審之後（同一個 PR）
+
+`/code-review` 找到 5 個問題（1 個重要），全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| 參數錯（例如 stride 0）而且大到超過上限時報 ERR_TOO_LARGE；規格 7.2 是 SHAPE（第 4 步）在前。原因是上限檢查在參數檢查之前，而且參數檢查藏在試跑裡（重要） | 共用的參數檢查加上「只看形狀」的版本，解析時先檢查參數、拿輸出形狀，再看上限；解析不再試跑 | 新的情況（1024 × 1024 的輸入、stride 0）先紅：報 7，應為 4 |
+| NPU 檢查順序下，維度超出範圍（FH = 0）而且 B 也錯時報 SHAPE，應先報 LAYER_SIZE | 依內容算大小時直接用原始欄位（負數或溢位就不可能相等），先比位元組數 | 新的情況先紅：報 4，應為 3 |
+| DMA 忽略匯流排的回應：範圍在「RAM」裡但沒有裝置或裝置拒收（例如 tohost）時，讀到 0、寫入被丟掉，照樣 DONE | 啟動時讀輸入、試讀輸出區，有讀不到的位元組就是 ERR_ADDR；完成時寫入失敗也報 ERR_ADDR；規格第 10 節寫明 | 新測試 `DmaRangeMustBeReachable` 先紅 |
+| `device.h` 的註解寫暫存器到 0x04C，實際到 0x048 | 改正 | — |
+| `bitexact run` 沒辦法選 NPU 的功能模型模式，規格第 10 節卻寫了這個模式 | `run` 加上 `--npu-model=cycle|functional` | 新的 npu-run 情境先紅（組語程式讀到的 CYCLES 是 16） |
+
+單元測試 243 個、`test_npu_run.sh` 29 個；回歸照樣 30 項。
+

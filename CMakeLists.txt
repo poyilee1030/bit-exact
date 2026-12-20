@@ -38,6 +38,7 @@ add_library(bitexact_core STATIC
     src/elf.cpp
     src/hart.cpp
     src/npu/conv.cpp
+    src/npu/device.cpp
     src/npu/layers.cpp
     src/npu/mac_array.cpp
     src/npu/dma.cpp

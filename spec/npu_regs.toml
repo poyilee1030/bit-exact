@@ -29,7 +29,7 @@ name = "VERSION"
 offset = 0x004
 desc = "規格版本"
 fields = [
-  { name = "MINOR", lsb = 0, width = 8, access = "ro", reset = 1, desc = "次版本" },
+  { name = "MINOR", lsb = 0, width = 8, access = "ro", reset = 2, desc = "次版本" },
   { name = "MAJOR", lsb = 8, width = 8, access = "ro", reset = 1, desc = "主版本" },
 ]
 

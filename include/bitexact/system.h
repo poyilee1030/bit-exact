@@ -1,4 +1,5 @@
-// 一台最小的機器：RAM、tohost、一個 Hart，接在同一條匯流排上；載入 ELF、跑到 tohost 有結果。
+// 一台最小的機器：RAM、tohost、console、NPU、一個 Hart，接在同一條匯流排上；載入 ELF、跑到 tohost 有結果。
+// 核心每走一步，NPU 前進一個週期（docs/npu-spec.md 第 10 節）。
 //
 // 記憶體配置照 riscv-tests 的 link.ld：RAM 從 0x80000000 開始。tohost 在 RAM 的中間
 // （ELF 的 .tohost 段），所以 RAM 被切成 tohost 前後兩個視窗，中間的 8 個位元組交給 ToHost 裝置。
@@ -13,6 +14,7 @@
 #include "bitexact/console.h"
 #include "bitexact/elf.h"
 #include "bitexact/hart.h"
+#include "bitexact/npu/device.h"
 #include "bitexact/ram.h"
 #include "bitexact/tohost.h"
 
@@ -36,7 +38,9 @@ class System {
   public:
     static constexpr uint32_t kRamBase = 0x80000000u;
     static constexpr uint32_t kConsoleBase = 0x10000000u;
-    explicit System(uint32_t ram_size = 16u << 20, std::FILE* console = nullptr);
+    static constexpr uint32_t kNpuBase = 0x10010000u;  // docs/npu-spec.md 第 6 節（regs.h 的 NPU_BASE_ADDR）
+    explicit System(uint32_t ram_size = 16u << 20, std::FILE* console = nullptr,
+                    npu::NpuDevice::Mode npu_mode = npu::NpuDevice::Mode::Cycle);
     ~System();
     System(const System&) = delete;
     System& operator=(const System&) = delete;
@@ -51,6 +55,7 @@ class System {
 
     Hart& hart() { return hart_; }
     SystemBus& bus() { return bus_; }
+    npu::NpuDevice& npu() { return npu_; }
 
   private:
     class RamView;  // RAM 的一段視窗（定義在 system.cpp）
@@ -59,6 +64,7 @@ class System {
     Console console_;
     std::unique_ptr<RamView> low_, high_;
     SystemBus bus_;
+    npu::NpuDevice npu_;  // 它的 DMA 經 bus_ 讀寫 RAM（匯流排的第二個 master）
     Hart hart_;
     bool loaded_ = false;
 };

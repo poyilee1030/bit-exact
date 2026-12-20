@@ -84,6 +84,19 @@ check "（上一項）CSV 有標頭與 3 層" 0 "^layer,type,tiles,compute,trans
 check "沒有影像時 --csv 照樣寫出標頭" 0 "^layer,type,tiles," \
     bash -c '"$0" npu-run "$1" "$2" --npu-model=cycle --csv "$3" > /dev/null && cat "$3"' \
     "$BITEXACT" "$WORK/tiny.bin" "$WORK/in_empty.bin" "$WORK/empty.csv"
+# run 也能選 NPU 的模型（規格第 10 節）：組語程式讀到的 CYCLES 是 16（功能模型）或 59（架構模型）。
+RELU_ELF="$(dirname "$BITEXACT")/test/asm/npu_relu.elf"
+if [[ -f "$RELU_ELF" ]]; then
+    check "run --npu-model=functional：NPU 固定 16 個週期" 0 "x13 0x00000010" \
+        bash -c '"$0" run "$1" --npu-model=functional --trace "$2" > /dev/null 2>&1 && grep "mem 0x1001001c" "$2"' \
+        "$BITEXACT" "$RELU_ELF" "$WORK/relu_f.log"
+    check "run 預設是架構模型：59 個週期" 0 "x13 0x0000003b" \
+        bash -c '"$0" run "$1" --trace "$2" > /dev/null 2>&1 && grep "mem 0x1001001c" "$2"' \
+        "$BITEXACT" "$RELU_ELF" "$WORK/relu_c.log"
+    check "run --npu-model 只收 functional 或 cycle" 2 "用法" "$BITEXACT" run "$RELU_ELF" --npu-model=fast
+else
+    echo "FAIL  找不到 $RELU_ELF（要先建置單元測試）"; FAILED=$((FAILED + 1))
+fi
 check "功能模型跑得動的大模型" 0 "1 張" "$BITEXACT" npu-run "$WORK/big.bin" "$WORK/in_big.bin"
 check "--npu-model=cycle：放不進 NPU 時說出影像、層與錯誤碼" 2 "影像 0|第 0 層|放不進|NPU 錯誤碼 7" \
     "$BITEXACT" npu-run "$WORK/big.bin" "$WORK/in_big.bin" --npu-model=cycle

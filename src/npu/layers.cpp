@@ -22,8 +22,11 @@ void check_act(const char* layer, int32_t act_min, int32_t act_max) {
 }  // namespace
 
 PoolGeometry check_pool_args(const char* name, const Tensor<int8_t>& in, const PoolParams& p) {
-    const Shape& is = in.shape();
     if (in.layout() != Layout::NHWC) fail(name, "輸入要是 NHWC");
+    return check_pool_args(name, in.shape(), p);
+}
+
+PoolGeometry check_pool_args(const char* name, const Shape& is, const PoolParams& p) {
     if (p.filter_h < 1 || p.filter_w < 1) fail(name, "濾波器要 ≥ 1");
     if (p.stride_h < 1 || p.stride_w < 1) fail(name, "stride 要 ≥ 1");
     check_act(name, p.act_min, p.act_max);
@@ -40,11 +43,16 @@ void check_relu_args(int32_t zero_point) {
 
 void check_fully_connected_args(const Tensor<int8_t>& input, const Tensor<int8_t>& weights,
                                 const std::vector<int32_t>& bias, const ConvParams& p) {
-    const Shape& is = input.shape();
+    if (input.layout() != Layout::NHWC) fail("fully_connected", "要是 NHWC");
+    check_fully_connected_args(input.shape(), weights, bias, p);
+}
+
+void check_fully_connected_args(const Shape& is, const Tensor<int8_t>& weights, const std::vector<int32_t>& bias,
+                                const ConvParams& p) {
     const Shape& ws = weights.shape();
     const int k = is.h * is.w * is.c;
     const int cout = ws.n;
-    if (input.layout() != Layout::NHWC || weights.layout() != Layout::NHWC) fail("fully_connected", "要是 NHWC");
+    if (weights.layout() != Layout::NHWC) fail("fully_connected", "要是 NHWC");
     if (ws.h != 1 || ws.w != 1 || ws.c != k) fail("fully_connected", "權重要是 [C_out, 1, 1, K]，K = H × W × C");
     if (!bias.empty() && bias.size() != static_cast<size_t>(cout)) fail("fully_connected", "bias 要有 C_out 個（或沒有）");
     if (p.output_multiplier.size() != static_cast<size_t>(cout) || p.output_shift.size() != static_cast<size_t>(cout))

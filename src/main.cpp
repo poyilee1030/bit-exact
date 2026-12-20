@@ -1,7 +1,7 @@
 // bitexact 命令列。
 //
 //   bitexact --version
-//   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]
+//   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache] [--npu-model=cycle|functional]
 //                                                       載入 ELF、跑到 tohost 有結果
 //   bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]
 //                    [--npu-buffers=I,W,O] [--csv FILE]
@@ -10,6 +10,7 @@
 // --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
 // --stats：結果之後多印指令數、秒數、MIPS 與解碼快取的命中次數（stats.h；scripts/bench.sh 用它量速度）。
 // --no-decode-cache：關掉解碼快取（量「沒有快取」的速度、懷疑快取時對照用）。
+// run 的 --npu-model：匯流排上 NPU（0x1001_0000）用哪個模型；預設 cycle（架構模型），functional 固定 16 個週期完成。
 //
 // npu-run：每張影像跑完整個模型，預測 = 最後一層輸出最大的那個通道（同分取小的），印出答對幾張。
 // --dump：每張、每一層的輸出（和累加器）寫到 FILE，給 scripts/e2e_compare.py 和 NumPy 逐層比對。
@@ -33,6 +34,7 @@
 #include <string_view>
 
 #include "bitexact/elf.h"
+#include "bitexact/npu/device.h"
 #include "bitexact/npu/mac_array.h"
 #include "bitexact/npu/model.h"
 #include "bitexact/stats.h"
@@ -47,6 +49,7 @@ int usage() {
     std::fprintf(stderr,
                  "用法：bitexact --version\n"
                  "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n"
+                 "                   [--npu-model=cycle|functional]\n"
                  "      bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]\n"
                  "                       [--npu-buffers=I,W,O] [--csv FILE]\n");
     return 2;
@@ -77,10 +80,10 @@ std::optional<uint64_t> parse_count(const char* s) {
 }
 
 int run(const std::string& path, uint64_t max_insns, const char* trace_path, bool stats,
-        bool decode_cache) {
+        bool decode_cache, bitexact::npu::NpuDevice::Mode npu_mode) {
     using Outcome = bitexact::RunResult::Outcome;
     // console 的輸出（程式印的字）走 stdout；PASS／FAIL 這些狀態走 stderr，兩者不混（D20）。
-    bitexact::System sys(16u << 20, stdout);
+    bitexact::System sys(16u << 20, stdout, npu_mode);
     sys.hart().set_decode_cache(decode_cache);
     try {
         sys.load(bitexact::load_elf_file(path));
@@ -308,8 +311,17 @@ int main(int argc, char** argv) {
         bool seen_max = false;
         bool stats = false;
         bool no_cache = false;
+        std::optional<bitexact::npu::NpuDevice::Mode> npu_mode;
         for (int i = 3; i < argc; i += 2) {
             const std::string_view opt = argv[i];
+            // --npu-model=…：一個參數。
+            if (opt.substr(0, 12) == "--npu-model=" && !npu_mode) {
+                const std::string_view v = opt.substr(12);
+                if (v != "functional" && v != "cycle") return usage();
+                npu_mode = v == "cycle" ? bitexact::npu::NpuDevice::Mode::Cycle : bitexact::npu::NpuDevice::Mode::Functional;
+                --i;
+                continue;
+            }
             // 不帶值的選項：只吃一個參數。
             if ((opt == "--stats" && !stats) || (opt == "--no-decode-cache" && !no_cache)) {
                 (opt == "--stats" ? stats : no_cache) = true;
@@ -328,7 +340,8 @@ int main(int argc, char** argv) {
                 return usage();
             }
         }
-        return run(argv[2], max_insns, trace_path, stats, !no_cache);
+        return run(argv[2], max_insns, trace_path, stats, !no_cache,
+                   npu_mode.value_or(bitexact::npu::NpuDevice::Mode::Cycle));
     }
     if (argc >= 4 && std::string_view(argv[1]) == "npu-run") {
         std::optional<uint64_t> count;

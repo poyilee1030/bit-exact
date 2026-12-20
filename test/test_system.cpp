@@ -8,6 +8,7 @@
 
 #include "bitexact/csr.h"
 #include "bitexact/elf.h"
+#include "bitexact/npu/regs.h"
 #include "bitexact/system.h"
 
 using bitexact::ElfError;
@@ -146,4 +147,25 @@ TEST(System, RejectsImagesItCannotPlace) {
     EXPECT_THROW(System().load(outside), ElfError);
 }
 
+// Step 17：NPU 接在 0x1001_0000，核心每走一步 NPU 前進一個週期（規格第 10 節）。
+// 程式寫完暫存器、寫 START，store 之後第 58 條指令讀到 BUSY、第 59 條讀到 DONE（這一層 59 週期）。
+TEST(System, NpuOnTheBusCountsOneCyclePerStep) {
+    System sys;
+    const ElfImage img = bitexact::load_elf_file(std::string(BITEXACT_ASM_DIR) + "/npu_relu.elf");
+    sys.load(img);
+    const RunResult r = sys.run(1000);
+    ASSERT_EQ(r.outcome, RunResult::Outcome::Passed);
+    EXPECT_FALSE(r.first_trap.has_value());
+    EXPECT_EQ(sys.hart().reg(11), NPU_STATUS_BUSY_MASK);  // a1
+    EXPECT_EQ(sys.hart().reg(12), NPU_STATUS_DONE_MASK);  // a2
+    EXPECT_EQ(sys.hart().reg(13), 59u);                   // a3 = CYCLES
+    // 輸出 = max(x, −5)。output 緊接在 input（4 位元組）後面；input 在 layer（8 位元組）後面。
+    uint32_t base = 0;
+    ASSERT_EQ(sys.bus().read(NPU_BASE_ADDR + NPU_OUT_ADDR_OFFSET, 4, base), MemResult::Ok);
+    uint32_t v = 0;
+    ASSERT_EQ(sys.bus().read(base, 4, v), MemResult::Ok);
+    EXPECT_EQ(v, 0xFB0AFB03u);  // 位元組 3、−5、10、−5（小端序）
+}
+
 }  // namespace
+
