@@ -304,3 +304,65 @@ PASS  regress-self-test        26s
   上面「新增 33 個」「87 個全過」是自審之前的數字；現在新增 34 個、共 88 個。
 - `hart.h` 裡「唯一丟掉 x0 寫入」的註解被 clang-format 搬到 `exec_csr` 旁邊，放回 `write_rd`。
 - 沒有採納：mtvec 還沒設定就出事時會跳到 0、一直取指令錯誤、蓋掉第一次的 mcause。硬體與 Spike 都是這樣；在 `trap.h` 註明執行器要記下第一次 trap 的原因（Step 6 的 `bitexact run` 會做）。
+
+## Step 6 — ELF 載入與官方一致性測試（2026-12-20）
+
+### 驗收
+
+- 官方 riscv-tests（submodule 釘在 `d11abcf`，env `6de71edb14`）的 rv32ui-p 43 個、rv32mi-p 16 個，共 59 個：**58 個通過、0 個失敗、1 個略過**（`rv32ui-p-ma_data`，理由見下方「範圍說明」）。
+  通過的清單：rv32ui-p 的 simple、add、addi、and、andi、auipc、beq、bge、bgeu、blt、bltu、bne、fence、fence_i、jal、jalr、lb、lbu、lh、lhu、lw、ld_st、lui、or、ori、sb、sh、sw、st_ld、sll、slli、slt、slti、sltiu、sltu、sra、srai、srl、srli、sub、xor、xori；
+  rv32mi-p 的 breakpoint、csr、mcsr、illegal、ma_fetch、ma_addr、scall、sbreak、shamt、lw/lh/sh/sw-misaligned、zicntr、instret_overflow、pmpaddr。
+- 單元測試 103 個全過（Debug + ASan/UBSan，GCC 與 clang）。這一步新增 15 個：`Elf` 7、`System` 5、`CsrFile` 3。
+- `tests/test_run_riscv_tests.sh` 9 個情境全過（用 riscv-tests 的 env 自己寫的「通過」「第 3 項失敗」「無窮迴圈」三個測試）。
+- 回歸 11 項全過（新增 `runner-tests`、`riscv-tests` 兩項）。
+- 命令列：`bitexact run <elf> [--max-insns N]`，預設上限 1,000,000 步；腳本用 100,000 步（最長的測試約 600 步）。
+
+### 先紅的證據
+
+- **第一次跑整套官方測試**（實作完 ELF 載入與 `bitexact run`、還沒補任何 CSR）：59 個中 **55 個通過、4 個失敗**。
+  失敗的是 `rv32ui-p-ma_data`（非對齊）、`rv32mi-p-breakpoint`（第 2 項）、`rv32mi-p-zicntr`（第 2 項）、`rv32mi-p-pmpaddr`（第 1 項）。後三個是第 5 章 CSR 清單的漏洞，見「踩坑與發現」。
+- 空殼實作（`load_elf` 丟例外、`System::run` 回逾時）：新增的 12 個 Elf／System 測試 11 個失敗；剩下的 `Elf.MissingFile` 用突變證明會紅（檔案不存在時丟 `std::runtime_error` 而不是 `ElfError`）。
+- 新增的 3 個 CSR 測試在補 CSR 之前失敗。
+- 腳本測試的突變：假的 `bitexact` 一律回 0 → 4 個情境失敗；腳本忽略結束碼 → 1 個情境失敗。
+
+### Spike 對照（`rv32ui-p-ma_data`）
+
+同一個 ELF：
+
+| 執行方式 | 結果 |
+|---|---|
+| `spike --isa=rv32i_zicsr --priv=m` | `*** FAILED *** (tohost = 668)`，結束碼 156 |
+| `spike --isa=rv32i_zicsr_zicclsm --priv=m` | 結束碼 0 |
+
+668 = 1337 >> 1，1337 是 riscv-tests 的「遇到無法處理的例外」；156 = 668 mod 256。也就是 Spike 預設和本模型一樣把非對齊讀寫當例外，這個測試只對支援 Zicclsm 的硬體有意義。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| include/bitexact/elf.h、system.h | 18 + 31 = 49 |
+| src/elf.cpp、system.cpp | 103 + 74 = 177 |
+| src/main.cpp（命令列） | 約 +55 |
+| csr.h／csr.cpp（補 CSR） | 約 +50 |
+| 合計（產品程式碼） | 約 330（預估約 200） |
+| scripts/run_riscv_tests.sh | 73 |
+
+超出預估的原因：ELF 的錯誤訊息逐項說明（7 種拒收原因）、`System` 這一層（RAM 的兩個視窗加 ToHost）原本沒算進 ROADMAP 的預估，以及官方測試逼出來的三組 CSR。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 第 5 章的 CSR 清單夠官方測試用 | `zicntr` 讀 cycle／instret（0xC00、0xC02 與高半部） | 加成 mcycle／minstret 的唯讀別名；time（0xC01）要有計時器，留到 Step 18（D14） |
+| 沒有 PMP 的 CSR 也沒關係 | `pmpaddr` 寫 pmpaddr0 全 1、讀回來算粒度；CSR 不存在就失敗 | pmpcfg0–3、pmpaddr0–15 當 WARL 儲存，粒度 4 位元組，鎖定位元 L 固定 0（D15） |
+| `breakpoint` 在 tselect 不存在時會自己跳過 | 它沒先設 mtvec 就寫 tselect（和第 5 章 mie 同一種情況），CSR 不存在就 trap 回上一段 | tselect 只能是 0、tdata1 讀 0（type = 0，「沒有 trigger」），測試看到就跳過那一段（D16） |
+| `-Ttext=0x80000000` 就能把小 ELF 放進 RAM | ld 把第一個段對齊到 0x7ffff000（ELF 標頭也算進段），超出 RAM 下限 | 改用和 riscv-tests 相同寫法的連結腳本 `test/asm/elf_sample.ld` |
+| 回歸自我測試複製整個 repo 沒問題 | `tests/test_regress.sh` 的 `fresh_copy` 連子模組一起複製，子模組裡有 CRLF 檔案，換行檢查失敗 | `fresh_copy` 排除 `third_party/`（換行檢查本來就只管自己的檔案） |
+| 官方測試在原始碼目錄建就好 | 在 `third_party/` 底下建會改變子模組的狀態（`git status` 不乾淨） | `make -C build/riscv-tests -f <子模組>/isa/Makefile src_dir=…`，產物全在 `build/` |
+
+### 範圍說明
+
+- **`rv32ui-p-ma_data` 略過**：ROADMAP 寫「rv32ui-p 全部通過」，這一項沒做到，照實記錄。它期待硬體直接做非對齊讀寫（Zicclsm）；規格允許「直接做」或「回報例外」，本模型照 D11 選例外（和 Spike 預設一致，上表）。rv32mi 的四個 `*-misaligned` 測試走的就是例外路徑，全過。腳本每次都印出 SKIP 和理由，結束碼不受影響。
+- 只建 `-p-` 的測試；`-v-`（虛擬記憶體）版不在範圍內。
+- 沒有 tohost 符號的 ELF 載入器照常載入，但 `bitexact run` 拒絕執行（結束碼 2），因為沒辦法知道結果。
+- time CSR（0xC01）讀取仍是非法指令，Step 18 加計時器時一起做（D14）。

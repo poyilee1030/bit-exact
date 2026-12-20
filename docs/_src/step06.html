@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 6 — ELF 載入與官方一致性測試：讓別人出的考卷來考我們 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step05.html">← Step 5：CSR 與 trap</a><span class="off">Step 7：和 Spike 逐指令比對（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 6</span>
+  <h1>ELF 載入與官方一致性測試：讓別人出的考卷來考我們</h1>
+  <p class="lede">到上一章為止，模擬器的每個測試都是我們自己寫的：出題的人和答題的人是同一個，盲點會一起出現。
+  這一章接上 RISC-V 官方的 <strong class="key">riscv-tests</strong>：59 個測試程式，每個是一個 ELF 檔。為了跑它們，要寫一個 <strong class="key">ELF 載入器</strong>和一個命令 <code>bitexact run</code>。
+  第一次跑，59 個過了 55 個；剩下 4 個，每一個都指出前幾章漏掉的東西。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-elf">2</a></td><td class="new">include/bitexact/elf.h、src/elf.cpp</td><td>讀 ELF32：入口、要載入的段、<code>tohost</code> 符號；每次讀取都檢查範圍</td></tr>
+  <tr><td><a href="#sec-system">3</a></td><td class="new">include/bitexact/system.h、src/system.cpp</td><td>一台機器：RAM 切成 tohost 前後兩個視窗，載入、跑到有結果或跑滿步數</td></tr>
+  <tr><td><a href="#sec-run-cmd">3.2</a></td><td>src/main.cpp</td><td><code>bitexact run &lt;elf&gt; [--max-insns N]</code>：結束碼 0／1／2</td></tr>
+  <tr><td><a href="#sec-suite">4</a></td><td class="new">third_party/riscv-tests（子模組）、scripts/run_riscv_tests.sh</td><td>在 build/ 底下建出 rv32ui-p、rv32mi-p，逐個跑、列表</td></tr>
+  <tr><td><a href="#sec-gaps">5</a></td><td>src/csr.cpp、include/bitexact/csr.h</td><td>官方測試抓到的缺口：cycle／instret、PMP 的 CSR、trigger 的 CSR</td></tr>
+  <tr><td><a href="#sec-test">6</a></td><td class="new">test/test_elf.cpp、test_system.cpp、tests/test_run_riscv_tests.sh</td><td>載入器（標準答案來自 objcopy、nm、strip）、System、腳本與命令列</td></tr>
+  <tr><td><a href="#sec-test">6</a></td><td>scripts/regress.sh、check_host_env.sh、tests/test_regress.sh</td><td>回歸多兩項（runner-tests、riscv-tests）；環境檢查多 make、nm、strip</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4><code>scripts/run_riscv_tests.sh</code> → 58 個通過、1 個照規格略過、0 個失敗；本機與 CI 跑同一支。</div>
+  <div><h4>這一章的互動雙方</h4>riscv-tests（別人寫的考卷）⇄ ELF 載入器與 <code>bitexact run</code>（我們）；Spike 當作「標準答案也這樣嗎」的對照。</div>
+  <div><h4>這一步不做</h4>不跑 rv32ui-v（虛擬記憶體版）、不做 RV32M（Step 8）；不和 Spike 逐指令比對（Step 7）。</div>
+</div>
+
+<div class="legend"><span class="model">我們寫的模型（C++）</span><span class="guest">在模型上跑的 RISC-V 程式</span><span class="tool">工具鏈／測試輔助</span><span class="ref">參考：riscv-tests、Spike、規格</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">1　從一個 .S 檔到一行 PASS</h2>
+<figure class="fig" id="fig-6-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="riscv-tests 的流程：測試原始碼和 env/p 的開機程式、連結腳本一起編成 ELF；ELF 載入器讀出段和 tohost 位址，放進 System；Hart 一直跑到 tohost 被寫入；bitexact run 用結束碼回報；腳本把 59 個結果列成表，接進回歸和 CI">
+  <defs><marker id="a61" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="20" y="30" width="190" height="110" rx="6"/>
+  <text class="s-lbl" x="36" y="56">riscv-tests</text>
+  <text class="s-mono" x="36" y="80">isa/rv32ui/add.S</text>
+  <text class="s-mono" x="36" y="100">env/p/riscv_test.h</text>
+  <text class="s-mono" x="36" y="120">env/p/link.ld</text>
+  <rect class="s-box tool" x="250" y="30" width="150" height="110" rx="6"/>
+  <text class="s-lbl" x="266" y="56">交叉 gcc</text>
+  <text class="s-sm" x="266" y="80">在 build/riscv-tests</text>
+  <text class="s-sm" x="266" y="100">底下編</text>
+  <rect class="s-box guest" x="440" y="30" width="140" height="110" rx="6"/>
+  <text class="s-lbl" x="456" y="56">ELF 檔</text>
+  <text class="s-mono" x="456" y="80">rv32ui-p-add</text>
+  <text class="s-sm" x="456" y="104">入口、段、符號表</text>
+  <rect class="s-box model" x="620" y="30" width="190" height="110" rx="6"/>
+  <text class="s-lbl" x="636" y="56">load_elf()</text>
+  <text class="s-sm" x="636" y="80">段 → RAM</text>
+  <text class="s-sm" x="636" y="100">tohost 的位址</text>
+  <text class="s-sm" x="636" y="120">入口 → PC</text>
+  <rect class="s-box model" x="850" y="30" width="170" height="110" rx="6"/>
+  <text class="s-lbl" x="866" y="56">System::run()</text>
+  <text class="s-sm" x="866" y="80">Hart 一步一步跑</text>
+  <text class="s-sm" x="866" y="100">直到 tohost 有值</text>
+  <text class="s-sm" x="866" y="120">或跑滿上限</text>
+  <line class="s-arrow" x1="210" y1="85" x2="248" y2="85" marker-end="url(#a61)"/>
+  <line class="s-arrow" x1="400" y1="85" x2="438" y2="85" marker-end="url(#a61)"/>
+  <line class="s-arrow" x1="580" y1="85" x2="618" y2="85" marker-end="url(#a61)"/>
+  <line class="s-arrow" x1="810" y1="85" x2="848" y2="85" marker-end="url(#a61)"/>
+  <rect class="s-box model" x="620" y="190" width="400" height="80" rx="6"/>
+  <text class="s-lbl" x="636" y="216">bitexact run（命令列）</text>
+  <text class="s-mono" x="636" y="242">PASS rv32ui-p-add（506 步）→ 結束碼 0</text>
+  <text class="s-sm" x="636" y="262">失敗 1、逾時 1、載入失敗 2</text>
+  <line class="s-arrow" x1="935" y1="140" x2="935" y2="188" marker-end="url(#a61)"/>
+  <rect class="s-box tool" x="20" y="190" width="540" height="80" rx="6"/>
+  <text class="s-lbl" x="36" y="216">scripts/run_riscv_tests.sh</text>
+  <text class="s-sm" x="36" y="242">建 59 個、逐個跑、列表；有一個沒過就回 1</text>
+  <text class="s-sm" x="36" y="262">接進 scripts/regress.sh：本機和 GitHub Actions 每次都跑</text>
+  <line class="s-arrow" x1="618" y1="230" x2="562" y2="230" marker-end="url(#a61)"/>
+  <text class="s-key" x="20" y="310">考卷是別人出的：我們能改的只有模型。測試沒過，要嘛模型錯，要嘛模型的選擇和考卷的假設不同（第 5 節）。</text>
+</svg>
+<figcaption>圖 6.1　這一章的流程。藍框是參考資料（riscv-tests 的原始碼，我們不修改），黃框是我們的模型。</figcaption>
+</figure>
+
+<h3 id="sec-run">1.1　先跑一次：整套跑完</h3>
+<!--@@run {"file": "step06/run_all.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\nscripts/run_riscv_tests.sh --bitexact build/dev/bitexact", "marks": {"PASS     rv32ui-p-simple": 1, "SKIP": 2, "rv32mi-p-breakpoint": 3, "通過 58": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">每一行是一個 ELF：<code>rv32ui</code> 是使用者層的整數指令，<code>-p-</code> 表示「實體位址、沒有虛擬記憶體」的環境（env/p）。「步」是執行的指令數，包含發生例外的那幾步。</li>
+  <li data-m="②"><code>ma_data</code> 照規格略過，理由在 <a href="#sec-ma">5.1</a>。</li>
+  <li data-m="③"><code>rv32mi</code> 是 M-mode 的特權測試：CSR、例外、mret。第一次跑時，這一組有 3 個沒過（第 5 節）。</li>
+  <li data-m="④">58 個通過、1 個略過、0 個失敗。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-elf">2　ELF：一個檔案，兩種看法</h2>
+<p>ELF（Executable and Linkable Format）是 Linux 和大部分嵌入式工具鏈的執行檔格式。同一個檔案有兩張目錄：給<strong>載入器</strong>看的 program header（「哪些位元組要放到記憶體的哪裡」），和給<strong>連結器、除錯器</strong>看的 section header（「這段是程式碼、那段是符號表」）。</p>
+<figure class="fig" id="fig-6-2">
+<svg viewBox="0 0 1040 470" role="img" aria-label="ELF 檔案的結構：開頭是 52 位元組的 ELF 標頭，記著入口位址、program header 表和 section header 表的位置。program header 表的每一項描述一個段：檔案位移、記憶體位址、檔案大小、記憶體大小；PT_LOAD 的段要載入記憶體。section header 表描述 .text、.tohost、.symtab、.strtab 等節。載入器只需要左邊的 program header，加上用 section header 找到符號表裡的 tohost">
+  <defs><marker id="a62" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="400" y="26">檔案（由上到下是位移）</text>
+  <rect class="s-box ref" x="400" y="40" width="240" height="56" rx="3"/>
+  <text class="s-lbl" x="414" y="62">ELF 標頭（52 B）</text><text class="s-mono" x="414" y="84">entry、phoff、shoff</text>
+  <rect class="s-box ref" x="400" y="96" width="240" height="44" rx="3"/>
+  <text class="s-mono" x="414" y="123">program header 表</text>
+  <rect class="s-box guest" x="400" y="160" width="240" height="44" rx="3"/>
+  <text class="s-mono" x="414" y="187">.text.init（程式）</text>
+  <rect class="s-box guest" x="400" y="204" width="240" height="44" rx="3"/>
+  <text class="s-mono" x="414" y="231">.tohost、.data</text>
+  <rect class="s-box" x="400" y="268" width="240" height="40" rx="3"/>
+  <text class="s-mono" x="414" y="293">.symtab（符號表）</text>
+  <rect class="s-box" x="400" y="308" width="240" height="40" rx="3"/>
+  <text class="s-mono" x="414" y="333">.strtab（名字）</text>
+  <rect class="s-box ref" x="400" y="368" width="240" height="44" rx="3"/>
+  <text class="s-mono" x="414" y="395">section header 表</text>
+  <text class="s-lbl" x="20" y="150">載入的看法（program header）</text>
+  <rect class="s-box model" x="20" y="164" width="330" height="90" rx="6"/>
+  <text class="s-mono" x="36" y="188">PT_LOAD #1 offset 0x1000</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="208">  paddr 0x80000000</text>
+  <text class="s-mono" x="36" y="228">PT_LOAD #2 offset 0x2000</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="248">  paddr 0x80001000</text>
+  <line class="s-arrow" x1="400" y1="118" x2="190" y2="162" marker-end="url(#a62)"/>
+  <line class="s-dash" x1="350" y1="190" x2="398" y2="182"/>
+  <line class="s-dash" x1="350" y1="236" x2="398" y2="226"/>
+  <text class="s-sm" x="20" y="282">載入器只要這張：照著把位元組搬進記憶體。</text>
+  <text class="s-lbl" x="690" y="150">連結的看法（section header）</text>
+  <rect class="s-box" x="690" y="164" width="330" height="190" rx="6"/>
+  <text xml:space="preserve" class="s-mono" x="706" y="188">.text.init  程式碼</text>
+  <text xml:space="preserve" class="s-mono" x="706" y="210">.tohost     回報用的變數</text>
+  <text xml:space="preserve" class="s-mono" x="706" y="232">.symtab     符號 → 位址</text>
+  <text xml:space="preserve" class="s-mono" x="706" y="254">.strtab     符號的名字</text>
+  <text class="s-sm" x="706" y="286">一個段可以裝好幾個節；</text>
+  <text class="s-sm" x="706" y="306">符號表不載入記憶體（沒有 PT_LOAD），</text>
+  <text class="s-sm" x="706" y="326">但我們要它來找 tohost。</text>
+  <line class="s-arrow" x1="640" y1="390" x2="850" y2="356" marker-end="url(#a62)"/>
+  <line class="s-dash" x1="640" y1="288" x2="688" y2="240"/>
+  <text class="s-key" x="20" y="450">讀 ELF 的三件事：ELF 標頭的 entry → PC；每個 PT_LOAD → RAM；.symtab 裡叫 tohost 的符號 → ToHost 裝置的位址。</text>
+</svg>
+<figcaption>圖 6.2　ELF 的兩張目錄。<code>readelf -l</code> 看 program header，<code>readelf -S</code> 看 section header，<code>nm</code> 看符號表。</figcaption>
+</figure>
+<p>用工具看真的 <code>rv32ui-p-add</code>：</p>
+<!--@@run {"file": "step06/readelf_add.txt", "cmd": "riscv64-unknown-elf-readelf -h -l build/riscv-tests/rv32ui-p-add |\n    grep -E 'Class|Machine|Type:|Entry|LOAD|ATTRIB|Segment Sections|^ +0[0-9] '", "marks": {"ELF32": 1, "Entry": 2, "LOAD           0x001000": 3, "RISCV_ATTRIBUT": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">32 位元、RISC-V、可執行檔：載入器第一件事就是檢查這三樣，不是就拒收。</li>
+  <li data-m="②">入口 <code>0x80000000</code>：riscv-tests 的 link.ld 把 <code>_start</code> 放在這裡。</li>
+  <li data-m="③">兩個 PT_LOAD：檔案位移 0x1000 的 0x6bc 位元組放到 0x80000000（程式），位移 0x2000 的 0x48 位元組放到 0x80001000（tohost）。</li>
+  <li data-m="④">這一項不是 PT_LOAD（是給工具看的屬性），載入器跳過。</li>
+</ol>
+<!--@@run {"file": "step06/nm_add.txt", "cmd": "riscv64-unknown-elf-nm build/riscv-tests/rv32ui-p-add | grep -E ' (_start|tohost|fromhost)$'", "marks": {"tohost": 1}, "label": "實跑輸出：符號表裡的 tohost"}@@-->
+
+<h3 id="sec-bss">2.1　檔案大小與記憶體大小</h3>
+<figure class="fig" id="fig-6-3">
+<svg viewBox="0 0 1040 220" role="img" aria-label="一個段有檔案大小 filesz 和記憶體大小 memsz。filesz 的部分從檔案搬進記憶體，memsz 比 filesz 多出來的部分補 0，這就是 .bss：初值是 0 的全域變數，不必佔檔案的空間">
+  <defs><marker id="a63" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">檔案</text>
+  <rect class="s-box guest" x="120" y="14" width="360" height="30" rx="3"/><text class="s-mono" x="136" y="34">filesz：.tohost + .data 的內容</text>
+  <text class="s-lbl" x="20" y="110">記憶體</text>
+  <rect class="s-box guest" x="120" y="94" width="360" height="30" rx="3"/><text class="s-mono" x="136" y="114">照搬</text>
+  <rect class="s-box" x="480" y="94" width="240" height="30" rx="3" stroke-dasharray="5 4"/><text class="s-mono" x="496" y="114">補 0（.bss）</text>
+  <line class="s-arrow" x1="300" y1="44" x2="300" y2="92" marker-end="url(#a63)"/>
+  <text class="s-mono" x="120" y="150">←──────── memsz ────────────────────→</text>
+  <text class="s-sm" x="20" y="190">.bss 是「初值為 0 的全域變數」：檔案裡不必真的存一堆 0，只記「還要多少位元組」。我們的 Ram 一開始就全是 0，</text>
+  <text class="s-sm" x="20" y="210">所以只要搬 filesz 的部分；測試檔 elf_sample.S 特意放了一個 .bss 變數，檢查它讀起來是 0。</text>
+</svg>
+<figcaption>圖 6.3　filesz 與 memsz。<code>filesz &gt; memsz</code> 的段不合法，載入器拒收。</figcaption>
+</figure>
+<!--@@excerpt {"src": "src/elf.cpp", "from": "    for (uint16_t i = 0; i < phnum; ++i) {", "to": "img.segments.push_back(std::move(seg));", "hl": ["if (r.u32(ph) != kPtLoad) continue;  // 只有 PT_LOAD 要放進記憶體", "r.need(offset, filesz, \"段的內容\");"], "cap": "逐項讀 program header，只收 PT_LOAD；段的內容先確認在檔案裡", "lang": "c++"}@@-->
+
+<h3 id="sec-symtab">2.2　在符號表裡找 tohost</h3>
+<figure class="fig" id="fig-6-4">
+<svg viewBox="0 0 1040 220" role="img" aria-label="符號表的每一項 16 位元組：st_name 是名字在字串表裡的位移，st_value 是位址。載入器逐項讀 st_name，到字串表看那個位置的名字是不是 tohost，是的話 st_value 就是 tohost 的位址 0x80001000">
+  <defs><marker id="a64" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">.symtab 的一項（16 位元組）</text>
+  <rect class="s-box model" x="20" y="42" width="120" height="44" rx="3"/><text class="s-mono" x="32" y="62">st_name</text><text class="s-mono" x="32" y="78">= 0x2a</text>
+  <rect class="s-box model" x="140" y="42" width="160" height="44" rx="3"/><text class="s-mono" x="152" y="62">st_value</text><text class="s-mono" x="152" y="78">= 0x80001000</text>
+  <rect class="s-box" x="300" y="42" width="200" height="44" rx="3"/><text class="s-mono" x="312" y="70">size、info、…</text>
+  <text class="s-lbl" x="600" y="28">.strtab（名字一個接一個，'\0' 結尾）</text>
+  <rect class="s-box" x="600" y="42" width="420" height="44" rx="3"/>
+  <text class="s-mono" x="612" y="70">… _start\0 … tohost\0 fromhost\0 …</text>
+  <path class="s-arrow" d="M80,86 C80,150 700,150 760,88" marker-end="url(#a64)"/>
+  <text class="s-sm" x="300" y="150">st_name 是字串表裡的位移：到那裡讀到 '\0' 為止</text>
+  <text class="s-key" x="20" y="196">名字是 "tohost" → st_value 就是 tohost 的位址。strip 過的檔案沒有符號表：載入照常，但 bitexact run 會拒絕（沒辦法知道結果）。</text>
+</svg>
+<figcaption>圖 6.4　符號查找。0x2a 只是示意；真正的位移由連結器決定。</figcaption>
+</figure>
+
+<h3 id="sec-bounds">2.3　不相信檔案：每次讀取都檢查範圍</h3>
+<p>ELF 裡的位移和大小都是「檔案說的」。一個被截斷或被改壞的檔案，<code>phoff</code> 可能指到檔案外面；照著讀就是讀到陣列外面（未定義行為，sanitizer 會抓到，正式建置就是讀到垃圾或當掉）。所有讀取都經過一個會檢查範圍的小類別：</p>
+<!--@@excerpt {"src": "src/elf.cpp", "from": "class Reader {", "to": "re:^};$", "hl": ["if (off + len > f_.size())"], "cap": "Reader：讀小端序整數前先檢查位移與長度（用 64 位元算，不會繞回）", "lang": "c++"}@@-->
+
+<div class="box" id="what-exception">
+  <h4>從經典 C++ 接過來：自訂例外 <code>class ElfError : public std::runtime_error</code></h4>
+  <p>載入失敗有很多種原因（不是 ELF、不是 RISC-V、截斷…），呼叫端只關心「載入失敗了，原因是什麼」。所以全部丟同一種例外，<code>what()</code> 是給人看的說明。宣告裡的 <code>using std::runtime_error::runtime_error;</code> 是 C++11 的<strong>繼承建構子</strong>：不用自己寫一個「收字串、轉交給基底」的建構子。</p>
+  <p><code>main()</code> 只在一個地方接：<code>catch (const bitexact::ElfError&amp; e)</code>，印出原因、結束碼 2。用 <code>const&amp;</code> 接，不會複製例外物件，也不會把子類別切成基底類別（slicing）。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-system">3　System：把 tohost 嵌進 RAM 中間</h2>
+<p>riscv-tests 的 tohost 在 RAM 裡面（<code>0x80001000</code>），但第 4 章的 SystemBus 不准兩個裝置的範圍重疊。解法是把 RAM 切成兩個<strong>視窗</strong>：</p>
+<figure class="fig" id="fig-6-5">
+<svg viewBox="0 0 1040 300" role="img" aria-label="System 的記憶體配置：一塊 16 MiB 的 Ram 當作底層儲存；匯流排上掛三個裝置：低視窗從 0x80000000 到 tohost 前、ToHost 佔 8 位元組、高視窗從 tohost 後到 RAM 結尾。兩個視窗把位移換算後轉交給同一塊 Ram">
+  <defs><marker id="a65" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">匯流排上看到的（SystemBus 的位址表）</text>
+  <rect class="s-box model" x="20" y="44" width="300" height="56" rx="3"/>
+  <text class="s-mono" x="32" y="66">RamView（低）</text><text class="s-sm" x="32" y="88">0x80000000 – tohost−1</text>
+  <rect class="s-box model" x="320" y="44" width="120" height="56" rx="3" style="stroke:var(--key)"/>
+  <text class="s-mono" x="332" y="66">ToHost</text><text class="s-sm" x="332" y="88">8 位元組</text>
+  <rect class="s-box model" x="440" y="44" width="580" height="56" rx="3"/>
+  <text class="s-mono" x="452" y="66">RamView（高）</text><text class="s-sm" x="452" y="88">tohost+8 – 0x80FFFFFF（16 MiB 的結尾）</text>
+  <text class="s-lbl" x="20" y="176">底下真正存資料的（一塊 Ram）</text>
+  <rect class="s-box model" x="20" y="190" width="1000" height="44" rx="3"/>
+  <text class="s-mono" x="32" y="217">Ram：16 MiB，位移 0 對到 0x80000000</text>
+  <rect class="s-box" x="320" y="190" width="120" height="44" rx="0" style="fill:var(--line);opacity:.5"/>
+  <line class="s-arrow" x1="170" y1="100" x2="170" y2="188" marker-end="url(#a65)"/>
+  <line class="s-arrow" x1="730" y1="100" x2="730" y2="188" marker-end="url(#a65)"/>
+  <text class="s-sm" x="180" y="150">位移照搬</text>
+  <text class="s-sm" x="740" y="150">位移 + (tohost−base+8)</text>
+  <text class="s-sm" x="330" y="262">這 8 個位元組在 Ram 裡也有，</text>
+  <text class="s-sm" x="330" y="282">但匯流排永遠不會送到這裡</text>
+</svg>
+<figcaption>圖 6.5　RAM 切成兩個視窗，中間留給 ToHost。載入 ELF 時直接寫進底下的 Ram（tohost 那段寫進去的是 0，之後被 ToHost 蓋住，看不到）。</figcaption>
+</figure>
+<!--@@excerpt {"src": "src/system.cpp", "from": "class System::RamView : public Device {", "to": "re:^};$", "cap": "RamView：Device 介面的一個小轉接器", "lang": "c++"}@@-->
+<p>RamView 證明了第 4 章「Hart 只認識 Bus、Bus 只認識 Device」的設計：要改變記憶體怎麼分配，只是多寫一個十幾行的 Device，Hart 和 SystemBus 一行都不用改。</p>
+
+<div class="box" id="what-unique-ptr">
+  <h4>從經典 C++ 接過來：<code>std::unique_ptr&lt;RamView&gt;</code> 與只宣告不定義的巢狀類別</h4>
+  <p><code>system.h</code> 裡只寫了 <code>class RamView;</code>，真正的定義在 <code>system.cpp</code>：用這個標頭檔的人不需要知道視窗怎麼實作。但編譯器不知道 RamView 多大，所以成員不能直接是 <code>RamView</code>，要用指標。</p>
+  <p>經典 C++ 會寫 <code>RamView* low_;</code>，再在解構子裡 <code>delete</code>：忘了寫就漏記憶體，複製 System 就會 delete 兩次。<code>std::unique_ptr</code>（C++11）是「唯一擁有者」的指標：物件跟著它一起消失、不能被複製。System 的解構子寫在 .cpp 裡（<code>System::~System() = default;</code>），因為那裡才看得到 RamView 的完整定義，unique_ptr 才知道怎麼刪它。</p>
+</div>
+
+<h3 id="sec-runloop">3.1　跑到有結果，或跑滿上限</h3>
+<figure class="fig" id="fig-6-6">
+<svg viewBox="0 0 1040 290" role="img" aria-label="System::run 的迴圈：每一步執行一條指令，第一次 trap 時記下 pc、mcause、mtval；tohost 有值或步數到上限就停。結果有四種：通過、失敗於第 n 項、不支援的 tohost 值、逾時；bitexact run 的結束碼分別是 0、1、1、1，載入失敗或用法錯誤是 2">
+  <defs><marker id="a66" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box model" x="20" y="40" width="300" height="150" rx="6"/>
+  <text class="s-lbl" x="36" y="66">while 沒結果 且 步數 &lt; 上限</text>
+  <text class="s-mono" x="36" y="96">hart.step()</text>
+  <text class="s-mono" x="36" y="120">++steps</text>
+  <text class="s-mono" x="36" y="144">第一次 trap？記下來</text>
+  <text class="s-sm" x="36" y="174">上限預設一百萬步（腳本用十萬）</text>
+  <line class="s-arrow" x1="320" y1="70" x2="478" y2="44" marker-end="url(#a66)"/>
+  <line class="s-arrow" x1="320" y1="100" x2="478" y2="100" marker-end="url(#a66)"/>
+  <line class="s-arrow" x1="320" y1="130" x2="478" y2="156" marker-end="url(#a66)"/>
+  <line class="s-arrow" x1="320" y1="160" x2="478" y2="212" marker-end="url(#a66)"/>
+  <text class="s-ok" x="480" y="48">tohost = 1 → PASS</text><text class="s-mono" x="880" y="48">結束碼 0</text>
+  <text class="s-bad" x="480" y="104">tohost = (n&lt;&lt;1)|1 → FAIL 第 n 項</text><text class="s-mono" x="880" y="104">結束碼 1</text>
+  <text class="s-bad" x="480" y="160">tohost 偶數 → FAIL 不支援</text><text class="s-mono" x="880" y="160">結束碼 1</text>
+  <text class="s-bad" x="480" y="216">跑滿上限 → TIMEOUT</text><text class="s-mono" x="880" y="216">結束碼 1</text>
+  <text class="s-sm" x="20" y="250">失敗和逾時都另外印出「第一次 trap」：程式在設好 mtvec 之前出事時，之後的 trap 會一直蓋掉 mcause（第 5 章自審的發現）。</text>
+  <text class="s-sm" x="20" y="274">載入失敗（不是 ELF、沒有 tohost、段不在 RAM 裡）與用法錯誤是結束碼 2：「沒辦法測」和「測了沒過」分開。</text>
+</svg>
+<figcaption>圖 6.6　執行迴圈與結果。沒有上限的話，一個跑進無窮迴圈的測試會卡住整個回歸。</figcaption>
+</figure>
+<!--@@excerpt {"src": "src/system.cpp", "from": "RunResult System::run(uint64_t max_steps) {", "to": "    r.tohost_value = tohost_.value();", "hl": ["while (!tohost_.done() && r.steps < max_steps) {", "if (s.trapped && !r.first_trap) {"], "cap": "執行迴圈：tohost 有結果或跑滿上限就停；記下第一次 trap", "lang": "c++"}@@-->
+
+<h3 id="sec-run-cmd">3.2　命令列：<code>bitexact run</code></h3>
+<p>用 riscv-tests 的巨集寫一個故意在第 3 項失敗的測試，看命令列怎麼回報：</p>
+<!--@@excerpt {"src": "docs/examples/step06/fail_at_3.S", "from": "RVTEST_RV32U", "to": "TEST_PASSFAIL", "hl": ["TEST_CASE(3, x1, 6, li x1, 7)       # 第 3 項：故意寫錯（期待 6，實際 7）"], "cap": "TEST_CASE(編號, 暫存器, 期待值, 指令)", "lang": "asm"}@@-->
+<!--@@run {"file": "step06/fail_at_3.txt", "cmd": "mkdir -p /tmp/step06 &&\nriscv64-unknown-elf-gcc -march=rv32i_zicsr -mabi=ilp32 -static -mcmodel=medany -nostdlib \\\n    -nostartfiles -Ithird_party/riscv-tests/env/p -Ithird_party/riscv-tests/isa/macros/scalar \\\n    -Tthird_party/riscv-tests/env/p/link.ld docs/examples/step06/fail_at_3.S -o /tmp/step06/fail_at_3 &&\nbuild/dev/bitexact run /tmp/step06/fail_at_3", "marks": {"第 3 項": 1, "第一次 trap": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">tohost = 7 = (3 &lt;&lt; 1) | 1：失敗於第 3 項。Step 7 會把「第 3 項」再往下追到是哪一條指令。</li>
+  <li data-m="②">這次的第一次 trap 是開機程式試探 <code>mnstatus</code>（<code>0x74445073</code> 就是 <code>csrwi mnstatus, 8</code>）：CSR 不存在、trap、跳過（第 5 章圖 5.4），不是失敗的原因。所以它只是線索，不是結論。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-suite">4　接上 riscv-tests</h2>
+<figure class="fig" id="fig-6-7">
+<svg viewBox="0 0 1040 290" role="img" aria-label="riscv-tests 以 git 子模組放在 third_party/riscv-tests，釘在一個 commit；它的 Makefile 在目前目錄產生檔案，所以腳本用 make -C build/riscv-tests -f 子模組的 Makefile src_dir=子模組，把 59 個 ELF 建在 build 底下，子模組保持乾淨。測試清單從 Makefrag 讀出來，不寫死">
+  <defs><marker id="a67" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="20" y="30" width="400" height="150" rx="6"/>
+  <text class="s-lbl" x="36" y="56">third_party/riscv-tests（子模組）</text>
+  <text class="s-mono" x="36" y="82">釘在 d11abcf438；env 子模組 6de71edb14</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="108">isa/rv32ui/Makefrag  → 43 個名字</text>
+  <text xml:space="preserve" class="s-mono" x="36" y="130">isa/rv32mi/Makefrag  → 16 個名字</text>
+  <text class="s-mono" x="36" y="152">共 59 個測試</text>
+  <text class="s-sm" x="36" y="172">只讀，不改；升級時改釘的 commit</text>
+  <rect class="s-box tool" x="500" y="30" width="520" height="150" rx="6"/>
+  <text class="s-lbl" x="516" y="56">scripts/run_riscv_tests.sh</text>
+  <text class="s-mono" x="516" y="84">make -C build/riscv-tests \</text>
+  <text xml:space="preserve" class="s-mono" x="516" y="104">     -f third_party/…/isa/Makefile \</text>
+  <text xml:space="preserve" class="s-mono" x="516" y="124">     src_dir=third_party/…/isa XLEN=32 \</text>
+  <text xml:space="preserve" class="s-mono" x="516" y="144">     RISCV_PREFIX=riscv64-unknown-elf- &lt;59 個名字&gt;</text>
+  <line class="s-arrow" x1="420" y1="105" x2="498" y2="105" marker-end="url(#a67)"/>
+  <text class="s-sm" x="20" y="214">-C：在 build/ 底下執行，產生的 ELF 和 .d 檔都在那裡，子模組不會變髒（git status 乾淨）。</text>
+  <text class="s-sm" x="20" y="238">XLEN=32：預設是 64 位元；RISCV_PREFIX：Makefile 預設找 riscv32-unknown-elf-gcc，我們只有 riscv64-（加 -march 就能編 32 位元）。</text>
+  <text class="s-sm" x="20" y="262">只建 -p- 的測試：Step 1 查過，-v- 版本需要虛擬記憶體，建起來會失敗，也不是這個模型的範圍。</text>
+</svg>
+<figcaption>圖 6.7　在 build/ 底下建 riscv-tests。清單從 Makefrag 讀：上游加了新測試，下次跑就會出現。</figcaption>
+</figure>
+<p>第 1 章釘的 commit 在這裡用上了：子模組釘的就是 Step 1 查證時的那個 commit。CI 的 checkout 原本就設了 <code>submodules: recursive</code>，所以 GitHub Actions 跑的是同一份考卷。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-gaps">5　第一次跑：59 個過 55 個</h2>
+<p>ROADMAP 要求「先接上整套測試、記下第一次的通過數」：之前的 Step 有漏洞，這裡會現形。第一次跑，4 個沒過。每一個都靠讀測試的原始碼找到原因：</p>
+<figure class="fig" id="fig-6-8">
+<svg viewBox="0 0 1040 420" role="img" aria-label="第一次跑沒過的四個測試與原因：zicntr 要讀 cycle 和 instret，補上唯讀別名；pmpaddr 要 PMP 的 CSR，補上沒有鎖定的 WARL 儲存；breakpoint 在沒有保護的情況下寫 tselect，補上沒有 trigger 的最小形式；ma_data 需要硬體直接做非對齊存取，和我們以及 Spike 預設的選擇不同，略過">
+  <rect class="s-box ref" x="20" y="20" width="240" height="80" rx="6"/>
+  <text class="s-mono" x="36" y="46">rv32mi-p-zicntr</text><text class="s-bad" x="36" y="72">第 2 項</text>
+  <rect class="s-box model" x="290" y="20" width="730" height="80" rx="6"/>
+  <text class="s-sm" x="306" y="44">測試：讀 cycle、instret（0xC00、0xC02，Zicntr 擴充）不能 trap。</text>
+  <text class="s-sm" x="306" y="66">補上：cycle、instret 與高半部，當成 mcycle、minstret 的唯讀別名。</text>
+  <text class="s-sm" x="306" y="88">time（0xC01）要有計時器，等 Step 18 的 CLINT（D14）。</text>
+  <rect class="s-box ref" x="20" y="116" width="240" height="80" rx="6"/>
+  <text class="s-mono" x="36" y="142">rv32mi-p-pmpaddr</text><text class="s-bad" x="36" y="168">第 1 項</text>
+  <rect class="s-box model" x="290" y="116" width="730" height="80" rx="6"/>
+  <text class="s-sm" x="306" y="140">測試：寫 pmpaddr0 全 1、讀回來算 PMP 的粒度；沒有 PMP 的 CSR 就失敗。</text>
+  <text class="s-sm" x="306" y="162">補上：16 個 PMP 項目的 CSR（pmpcfg0–3、pmpaddr0–15）當成 WARL 儲存，粒度 4 位元組。</text>
+  <text class="s-sm" x="306" y="184">鎖定位元 L 固定 0：沒有鎖定的項目，只有 M-mode 的模型就永遠不受 PMP 限制（D15）。</text>
+  <rect class="s-box ref" x="20" y="212" width="240" height="80" rx="6"/>
+  <text class="s-mono" x="36" y="238">rv32mi-p-breakpoint</text><text class="s-bad" x="36" y="264">第 2 項</text>
+  <rect class="s-box model" x="290" y="212" width="730" height="80" rx="6"/>
+  <text class="s-sm" x="306" y="236">測試：沒有用 mtvec 保護就寫 tselect（和圖 5.4 的 mie 同一種情況）。</text>
+  <text class="s-sm" x="306" y="258">補上：debug trigger 的最小形式：tselect 只能是 0，tdata1 讀回 0</text>
+  <text class="s-sm" x="306" y="280">（type = 0，「這裡沒有 trigger」），測試看到就跳過每一段（D16）。</text>
+  <rect class="s-box ref" x="20" y="308" width="240" height="80" rx="6"/>
+  <text class="s-mono" x="36" y="334">rv32ui-p-ma_data</text><text class="s-bad" x="36" y="360">tohost = 1337</text>
+  <rect class="s-box" x="290" y="308" width="730" height="80" rx="6" style="stroke:var(--key)"/>
+  <text class="s-sm" x="306" y="332">測試：lw 從奇數位址讀，期待硬體直接讀出正確的值；trap 就走到「無法處理的例外」。</text>
+  <text class="s-sm" x="306" y="354">不改：規格允許兩種做法，我們（和 Spike 的預設）選 trap，rv32mi 的四個 *-misaligned</text>
+  <text class="s-sm" x="306" y="376">測試走的就是 trap 路徑、全過。這個測試列為略過，理由寫在腳本裡（5.1）。</text>
+  <text class="s-key" x="20" y="410">前三個是 CSR 不夠（第 5 章的範圍），第四個是設計選擇。官方測試的價值就在這裡：它照的是規格，不是我們的理解。</text>
+</svg>
+<figcaption>圖 6.8　第一次跑沒過的 4 個測試。補上之後再跑：58 個通過、1 個略過。</figcaption>
+</figure>
+<!--@@excerpt {"src": "src/csr.cpp", "from": "uint32_t legal_pmpcfg(uint32_t v) {", "to": "re:^}$", "cap": "pmpcfg 的一個位元組：只留 R、W、X、A；R = 0、W = 1 的保留組合丟掉 W", "lang": "c++"}@@-->
+
+<h3 id="sec-ma">5.1　ma_data：選擇和考卷的假設不同</h3>
+<figure class="fig" id="fig-6-9">
+<svg viewBox="0 0 1040 250" role="img" aria-label="非對齊存取有兩種合法做法：硬體直接拆成兩次讀取，或報例外交給軟體。ma_data 只認第一種。用 Spike 驗證：Spike 預設跑 ma_data 失敗，tohost 668；加上 zicclsm 擴充讓 Spike 直接處理非對齊存取才通過">
+  <rect class="s-box ref" x="20" y="30" width="480" height="120" rx="6"/>
+  <text class="s-lbl" x="36" y="56">做法 A：硬體直接做</text>
+  <text class="s-sm" x="36" y="82">lw 從 0x1001 讀 → 硬體拆成兩次、拼起來</text>
+  <text class="s-sm" x="36" y="104">規格裡叫 Zicclsm（「主記憶體支援非對齊存取」）</text>
+  <text class="s-sm" x="36" y="126">ma_data 只認這種</text>
+  <rect class="s-box model" x="540" y="30" width="480" height="120" rx="6"/>
+  <text class="s-lbl" x="556" y="56">做法 B：報例外（我們的選擇，D11）</text>
+  <text class="s-sm" x="556" y="82">mcause = 4／6，mtval = 位址，交給軟體處理</text>
+  <text class="s-sm" x="556" y="104">rv32mi-p-lw／lh／sh／sw-misaligned 測這條路</text>
+  <text class="s-sm" x="556" y="126">Spike 不加選項時也是這種</text>
+  <text class="s-sm" x="20" y="190">用 Spike 驗證「略過」不是藉口：同一個 ELF，Spike 預設也失敗；加上 zicclsm 才通過（下面的實跑）。</text>
+  <text class="s-sm" x="20" y="214">1337 是 riscv-tests 的「遇到無法處理的例外」：TESTNUM | 1337。Spike 印的 668 = 1337 &gt;&gt; 1，結束碼 156 = 668 mod 256。</text>
+  <text class="s-key" x="20" y="240">略過的測試要寫明理由、能被重現；腳本只略過這一個，而且每次都印出 SKIP 和理由。</text>
+</svg>
+<figcaption>圖 6.9　非對齊存取的兩種做法。Step 7 和 Spike 逐指令比對時，雙方都用做法 B，結果才一致。</figcaption>
+</figure>
+<!--@@run {"file": "step06/spike_ma_data.txt", "cmd": "spike --isa=rv32i_zicsr --priv=m build/riscv-tests/rv32ui-p-ma_data\necho \"結束碼 $?\"\nspike --isa=rv32i_zicsr_zicclsm --priv=m build/riscv-tests/rv32ui-p-ma_data\necho \"結束碼 $?\"", "marks": {"FAILED": 1, "結束碼 0": 2}, "label": "實跑輸出：參考模擬器 Spike 跑同一個 ma_data"}@@-->
+<ol class="marks">
+  <li data-m="①">Spike 預設（做法 B）：失敗，和我們一樣。</li>
+  <li data-m="②">加上 <code>zicclsm</code>（做法 A）：通過。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">6　測試</h2>
+<figure class="fig" id="fig-6-10">
+<svg viewBox="0 0 1040 300" role="img" aria-label="載入器的標準答案來自三個獨立的工具：objcopy 產生記憶體內容，nm 產生符號位址，strip 產生沒有符號表的版本；測試把載入器的結果和它們比。另外有 System、CSR 新增的部分、跑測試腳本的行為測試">
+  <defs><marker id="a610" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="30" width="200" height="60" rx="6"/>
+  <text class="s-mono" x="36" y="56">elf_sample.S</text><text class="s-sm" x="36" y="76">.text .tohost .data .bss</text>
+  <rect class="s-box tool" x="270" y="20" width="230" height="36" rx="6"/><text class="s-mono" x="282" y="43">objcopy -O binary → .bin</text>
+  <rect class="s-box tool" x="270" y="64" width="230" height="36" rx="6"/><text class="s-mono" x="282" y="87">nm → 符號位址</text>
+  <rect class="s-box tool" x="270" y="108" width="230" height="36" rx="6"/><text class="s-mono" x="282" y="131">strip → 沒有符號表</text>
+  <line class="s-arrow" x1="220" y1="60" x2="268" y2="38" marker-end="url(#a610)"/>
+  <line class="s-arrow" x1="220" y1="60" x2="268" y2="82" marker-end="url(#a610)"/>
+  <line class="s-arrow" x1="220" y1="60" x2="268" y2="126" marker-end="url(#a610)"/>
+  <rect class="s-box model" x="560" y="20" width="460" height="124" rx="6"/>
+  <text class="s-lbl" x="576" y="44">test_elf（7 項）</text>
+  <text class="s-sm" x="576" y="68">攤平的段 = objcopy 的內容；entry、tohost = nm</text>
+  <text class="s-sm" x="576" y="90">.bss：memsz &gt; filesz、段尾 = _end；strip 過 → 沒有 tohost</text>
+  <text class="s-sm" x="576" y="112">拒收：不是 ELF、64 位元、大端序、.o、x86、截斷、檔案不在</text>
+  <line class="s-arrow" x1="500" y1="82" x2="558" y2="82" marker-end="url(#a610)"/>
+  <rect class="s-box model" x="20" y="170" width="490" height="110" rx="6"/>
+  <text class="s-lbl" x="36" y="196">test_system（5 項）、test_csr 新增（3 項）</text>
+  <text class="s-sm" x="36" y="220">跑到通過、.data／.bss 正確；tohost 前後的 RAM；逾時；第一次 trap</text>
+  <text class="s-sm" x="36" y="242">拒收：沒有 tohost、段在 RAM 外、tohost 在 RAM 外</text>
+  <text class="s-sm" x="36" y="264">cycle／instret 別名、PMP 的 WARL、沒有 trigger</text>
+  <rect class="s-box tool" x="530" y="170" width="490" height="110" rx="6"/>
+  <text class="s-lbl" x="546" y="196">tests/test_run_riscv_tests.sh（9 個情境）</text>
+  <text class="s-sm" x="546" y="220">用 riscv-tests 的巨集寫：一過、第 3 項失敗、永不寫 tohost</text>
+  <text class="s-sm" x="546" y="242">結束碼 1 並指出名字與項目；逾時；不是 ELF → 2；用法錯誤 → 2</text>
+  <text class="s-sm" x="546" y="264">bitexact run 逾時時印出第一次 trap、少了檔名 → 2</text>
+</svg>
+<figcaption>圖 6.10　這一步的測試。單元測試共 103 項（新增 15 項）；腳本的行為測試 9 個情境；回歸多兩項：runner-tests、riscv-tests。</figcaption>
+</figure>
+<!--@@excerpt {"src": "test/test_elf.cpp", "from": "TEST(Elf, LoadsWhatObjcopySees) {", "to": "re:^}$", "cap": "載入的結果和 objcopy 產生的純二進位逐位元組比較", "lang": "c++"}@@-->
+<!--@@run {"file": "step06/gtest_step6.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='Elf*:System*:CsrFile.User*:CsrFile.Pmp*:CsrFile.Trigger*' \\\n    --gtest_brief=1", "marks": {"PASSED": 1}}@@-->
+
+<div class="box" id="what-optional">
+  <h4>從經典 C++ 接過來：<code>std::optional&lt;uint32_t&gt;</code></h4>
+  <p>tohost 符號可能不存在。經典的做法是「回傳一個特殊值」（0 或 0xFFFFFFFF），但 0 也可能是合法位址；或者多一個 <code>bool found</code> 參數，呼叫端容易忘了檢查。C++17 的 <code>std::optional</code> 把「有沒有值」放進型別裡：<code>img.tohost.has_value()</code> 問有沒有，<code>*img.tohost</code> 取值，沒值時寫 <code>img.tohost.reset()</code>。<code>RunResult::first_trap</code> 也是同一個用法：沒有 trap 就是空的。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-verify">7　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過；子模組已初始化（<code>git submodule update --init --recursive</code>）</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄；riscv-tests 建在 <code>build/riscv-tests/</code>，暫存檔放 <code>/tmp/step06/</code></td></tr>
+</table>
+<!--@@cmd {"cmd": "git submodule update --init --recursive\nbash docs/_src/runs/step06/record.sh"}@@-->
+<p>步數不依賴機器；gtest 的毫秒數除外，輸出應該逐字相同。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>建 riscv-tests 時 <code>riscv_test.h: No such file</code></dd>
+  <dt>後果</dt><dd>子模組裡還有一層子模組（env），只 init 了外層</dd>
+  <dt>正解</dt><dd><code>git submodule update --init --recursive</code>；腳本先檢查 env 在不在，不在就回 2 並說怎麼補</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>建完測試，<code>git status</code> 顯示子模組被改過</dd>
+  <dt>後果</dt><dd>在子模組裡 make，產物留在裡面</dd>
+  <dt>正解</dt><dd><code>make -C build/riscv-tests -f &lt;子模組&gt;/isa/Makefile src_dir=…</code>：在 build/ 底下建</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>回歸的「完好的 repo」情境突然失敗：<code>mt/*.c 含 CR</code></dd>
+  <dt>後果</dt><dd>回歸自我測試把子模組的檔案也複製進副本，副本把它們當成本 repo 的檔案檢查換行</dd>
+  <dt>正解</dt><dd>副本不搬 <code>third_party/</code>；換行檢查本來就只看本 repo 追蹤的檔案（本章實際踩到）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>載入時說段在 <code>0x7ffff000</code>，不在 RAM 裡</dd>
+  <dt>後果</dt><dd>只用 <code>-Ttext</code> 連結，第一個段連同 ELF 標頭一起被放到 0x80000000 前面</dd>
+  <dt>正解</dt><dd>用連結腳本（照 riscv-tests 的 link.ld），或 <code>-Wl,-N</code>；第 1 章在 Spike 上踩過同一個坑</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>壞掉的 ELF 讓模擬器當掉或 sanitizer 報 heap-buffer-overflow</dd>
+  <dt>後果</dt><dd>照著檔案裡的位移直接讀</dd>
+  <dt>正解</dt><dd>所有讀取經過檢查範圍的 Reader；位移加長度用 64 位元算，不會繞回</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>SystemBus::map</code> 丟例外：和已經放好的裝置重疊</dd>
+  <dt>後果</dt><dd>tohost 在 RAM 中間，RAM 和 ToHost 範圍重疊</dd>
+  <dt>正解</dt><dd>RAM 切成 tohost 前後兩個視窗（圖 6.5）</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：riscv-tests 全過，就代表模擬器是對的嗎？</p>
+  <p>結論：<strong>代表「每條指令的基本行為」對，不代表「所有情況」對</strong>。理由：riscv-tests 每條指令測幾十個值，抓得到解碼、符號延伸、CSR 規則這類錯誤（這一章抓到 3 個缺口）；但它不會測每一種指令組合、每一個 CSR 欄位，也有像 ma_data 這種依賴實作選擇的測試。所以下一步是和參考模擬器 Spike 逐指令比對：同一個程式，每一步的 PC、暫存器都要一樣，差異出現的第一條指令就是 bug 的位置。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：ELF 的 segment 和 section 差在哪？</p>
+  <p>結論：<strong>segment 是給載入器的，section 是給連結器和除錯器的</strong>。理由：program header 描述 segment（從檔案哪裡、搬到記憶體哪裡、多大、權限），載入器只看它；section header 描述 section（.text、.data、.symtab…），連結時用來合併、重新定位。一個 segment 通常包含好幾個 section；符號表這種 section 不屬於任何 PT_LOAD segment，不會進記憶體。strip 掉 section header 照樣能執行，但除錯器就看不到符號了。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>ELF 載入器只讀三樣：entry、PT_LOAD 段（filesz 照搬、memsz 補 0）、符號表裡的 tohost；每次讀取都檢查範圍。</li>
+  <li>System 把 RAM 切成 tohost 前後兩個視窗；<code>bitexact run</code> 跑到 tohost 有結果或跑滿上限，結束碼 0／1／2。</li>
+  <li>riscv-tests 以子模組釘住、在 build/ 底下建；第一次跑 55／59，補上 cycle／instret、PMP 與 trigger 的 CSR 後 58 個通過，ma_data 照設計選擇略過。</li>
+  <li><strong class="ok">ELF 載入器的測試通過；rv32ui-p、rv32mi-p 除了 ma_data 全部通過（本機與 CI）</strong>。</li>
+</ul>
+<p><strong>目前的限制</strong>：測試失敗時只知道「第幾項」，不知道是哪一條指令、哪個暫存器先錯。Step 7 讓我們的模擬器印出和 Spike 一樣格式的逐指令紀錄，兩邊比對，第一個不同的地方就是 bug。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 一個 PT_LOAD 段 filesz = 0x100、memsz = 0x180。記憶體裡哪些位元組來自檔案、哪些是 0？</summary>
+<p>前 0x100 個位元組從檔案搬，後 0x80 個補 0（.bss）。</p></details>
+<details><summary>2. <code>bitexact run</code> 對一個 strip 過的 riscv-tests ELF 會怎樣？</summary>
+<p>載入器讀得出段和入口，但找不到 tohost 符號；System::load 丟 ElfError，命令列印出「找不到 tohost 符號」、結束碼 2（沒辦法測，不是測了沒過）。</p></details>
+<details><summary>3. 為什麼 run 要有步數上限，而且逾時算「失敗」（結束碼 1）而不是 2？</summary>
+<p>沒有上限，跑進無窮迴圈的測試會卡住整個回歸。逾時是程式（或模型）的行為有問題，是一個測試結果；2 留給「根本沒辦法測」，例如檔案不是 ELF。</p></details>
+<details><summary>4. 為什麼 ma_data 用 Spike 對照之後才決定略過？</summary>
+<p>略過一個測試很容易變成掩蓋 bug 的藉口。Spike 預設也失敗、加上 zicclsm 才通過，證明失敗來自「非對齊存取怎麼做」這個規格允許的選擇，而不是模型的錯。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step05.html">← Step 5：CSR 與 trap</a><span class="off">Step 7：和 Spike 逐指令比對（尚未寫成）→</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

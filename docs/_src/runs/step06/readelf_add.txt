@@ -1,0 +1,11 @@
+  Class:                             ELF32
+  Type:                              EXEC (Executable file)
+  Machine:                           RISC-V
+  Entry point address:               0x80000000
+  RISCV_ATTRIBUT 0x002048 0x00000000 0x00000000 0x00050 0x00000 R   0x1
+  LOAD           0x001000 0x80000000 0x80000000 0x006bc 0x006bc R E 0x1000
+  LOAD           0x002000 0x80001000 0x80001000 0x00048 0x00048 RW  0x1000
+  Segment Sections...
+   00     .riscv.attributes 
+   01     .text.init 
+   02     .tohost 
