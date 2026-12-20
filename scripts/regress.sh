@@ -120,6 +120,9 @@ item book python3 "$ROOT/scripts/check_book.py" "$ROOT/docs"
 item decode-vectors vectors_fresh
 # 量化的 NumPy 參考實作本身的測試（Step 11），含「入庫的 10 萬組向量和重新產生的逐位元組相同」。
 item golden-quant python3 "$ROOT/tests/test_golden_quant.py"
+# 卷積的 NumPy 參考實作（Step 12），含向量檔是最新的；兩份張量傾印的比對工具。
+item golden-conv python3 "$ROOT/tests/test_golden_conv.py"
+item compare-tensors-tests python3 "$ROOT/tests/test_compare_tensors.py"
 for cc in $COMPILERS; do
     item "build-$cc" build "$cc"
     # 建置失敗時單元測試不跑，但要明確記成 FAIL（不是略過）：總數裡看得到它沒過。

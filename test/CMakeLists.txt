@@ -5,8 +5,11 @@ include(GoogleTest)
 add_executable(bitexact_tests
     test_bus.cpp
     test_console.cpp
+    test_conv2d.cpp
+    test_conv_vectors.cpp
     test_csr.cpp
     test_decode_cache.cpp
+    test_depthwise.cpp
     test_decode.cpp
     test_elf.cpp
     test_hart.cpp

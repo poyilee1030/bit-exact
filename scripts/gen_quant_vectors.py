@@ -4,7 +4,7 @@
 用法：scripts/gen_quant_vectors.py <輸出目錄>            寫出 requant.bin 與 qmult.bin
       scripts/gen_quant_vectors.py --check <目錄>        重新產生，和目錄裡的兩個檔案逐位元組比較
 
-亂數用自己寫的 splitmix64（不用 NumPy 的亂數）：NumPy 不保證不同版本產生同樣的數列，
+亂數用 scripts/golden/rng.py 的 splitmix64（不用 NumPy 的亂數）：NumPy 不保證不同版本產生同樣的數列，
 回歸要重新產生一次、和入庫的檔案逐位元組比較，所以數列必須在任何版本、任何機器上都一樣。
 
 檔案格式（小端序）：
@@ -24,32 +24,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "golden"))
 import quant  # noqa: E402
+from rng import SplitMix64  # noqa: E402
 
 N_REQUANT = 100_000
 N_QMULT = 10_000
-MASK64 = (1 << 64) - 1
-
-
-class SplitMix64:
-    def __init__(self, seed):
-        self.state = seed & MASK64
-
-    def next(self):
-        self.state = (self.state + 0x9E3779B97F4A7C15) & MASK64
-        z = self.state
-        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK64
-        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK64
-        return z ^ (z >> 31)
-
-    def range(self, lo, hi):
-        """[lo, hi] 裡的整數（有一點點偏差無所謂：這裡要的是覆蓋，不是統計性質）。"""
-        return lo + self.next() % (hi - lo + 1)
-
-    def unit(self):
-        """[0, 1) 的 double，53 位元。"""
-        return (self.next() >> 11) / float(1 << 53)
-
-
 I32_MIN, I32_MAX = -(2**31), 2**31 - 1
 EDGES = [I32_MIN, I32_MIN + 1, -(2**30), -2, -1, 0, 1, 2, 2**30, I32_MAX - 1, I32_MAX]
 
