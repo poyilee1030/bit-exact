@@ -128,6 +128,7 @@ item compare-tensors-tests python3 "$ROOT/tests/test_compare_tensors.py"
 item golden-layers python3 "$ROOT/tests/test_golden_layers.py"
 item golden-model python3 "$ROOT/tests/test_golden_model.py"
 item export-model-tests python3 "$ROOT/tests/test_export_model.py"
+item report-npu-tests python3 "$ROOT/tests/test_report_npu.py"
 item model-reproducible python3 "$ROOT/scripts/export_model.py" --check
 # NPU 的暫存器表（Step 14）：產生器本身的測試，含「入庫的標頭和描述檔一致」與 C／C++／RV32 都能編。
 item gen-regs-tests python3 "$ROOT/tests/test_gen_regs.py"
@@ -149,7 +150,7 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
     BX="$ROOT/build/regress-$first_cc/bitexact"
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$first_cc "* ]]; then
         for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests \
-            npu-run-tests e2e-cnn cycle-vs-functional; do
+            npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle; do
             printf 'FAIL  %-24s 建置失敗，沒有 bitexact 可跑\n' "$name"
             N_FAIL=$((N_FAIL + 1))
             FAILED_ITEMS+=("$name")
@@ -187,6 +188,8 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
         # NPU 的架構模型（Step 15）：卷積向量與小 CNN 300 張，和 NumPy 逐位元相同、週期數照規格。
         item cycle-vs-functional bash "$ROOT/tests/test_cycle_vs_functional.sh" \
             "$ROOT/build/regress-$first_cc/test/bitexact_tests" "$BX"
+        # 切塊（Step 16）：緩衝區變小時照樣和 NumPy 逐位元相同；週期與流量 == 規格的公式（scripts/report_npu.py）。
+        item e2e-cycle bash "$ROOT/tests/test_e2e_cycle.sh" "$BX"
     fi
     item regress-self-test bash "$ROOT/tests/test_regress.sh"
 fi

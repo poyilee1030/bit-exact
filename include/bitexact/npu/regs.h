@@ -30,7 +30,7 @@
 #define NPU_VERSION_MAJOR_SHIFT 8u
 #define NPU_VERSION_MAJOR_MASK 0x0000ff00u
 #define NPU_VERSION_MAJOR_WIDTH 8u
-#define NPU_VERSION_RESET 0x00000100u
+#define NPU_VERSION_RESET 0x00000101u
 #define NPU_VERSION_RO_MASK 0x0000ffffu
 #define NPU_VERSION_RW_MASK 0x00000000u
 #define NPU_VERSION_W1C_MASK 0x00000000u
@@ -259,7 +259,7 @@
 // 每個暫存器一次，照位址排：X(名字, 位址, 重置值, rw 遮罩, w1c 遮罩, w1p 遮罩)
 #define NPU_REGISTER_LIST(X) \
     X(ID, 0x000u, 0x4e505530u, 0x00000000u, 0x00000000u, 0x00000000u) \
-    X(VERSION, 0x004u, 0x00000100u, 0x00000000u, 0x00000000u, 0x00000000u) \
+    X(VERSION, 0x004u, 0x00000101u, 0x00000000u, 0x00000000u, 0x00000000u) \
     X(CONFIG, 0x008u, 0x08080808u, 0x00000000u, 0x00000000u, 0x00000000u) \
     X(ACC_ROWS, 0x00cu, 0x00000100u, 0x00000000u, 0x00000000u, 0x00000000u) \
     X(CTRL, 0x010u, 0x00000000u, 0x00000002u, 0x00000000u, 0x80000001u) \
@@ -285,7 +285,7 @@
 #define NPU_ERR_SHAPE 4u  // 形狀或參數不合規格（含 C_in 和 IN_C 不同）
 #define NPU_ERR_ADDR 5u  // 位址不在 RAM 裡、或沒對齊
 #define NPU_ERR_OVERFLOW 6u  // 累加器超出 int32（規格 7.4）
-#define NPU_ERR_TOO_LARGE 7u  // 超過第 8 節的上限
+#define NPU_ERR_TOO_LARGE 7u  // 切到最小的塊仍放不進緩衝區（第 8.2 節）
 
 // OP：層的種類（和 docs/model-format.md 的種類相同）
 #define NPU_OP_CONV2D 1u  // 卷積

@@ -246,7 +246,7 @@ TEST(CycleModel, LayersThatDoNotFitAreRejected) {
     const auto model = npu::Model::load(std::string(BITEXACT_MODEL_DIR) + "/tiny_cnn.bin");
     const auto images = npu::load_test_images(std::string(BITEXACT_MODEL_DIR) + "/test_inputs.bin");
     npu::NpuConfig small;
-    small.obuf = 256;  // 第 0 層的輸出 8×8×8 = 512 位元組放不下
+    small.obuf = 4;  // Step 16 起放不下會切塊；連 1 列 × 1 個通道（8 位元組）都放不下才拒收
     try {
         npu::run_model_cycle(model, images.images[0], small);
         FAIL() << "沒有拒收";
@@ -255,7 +255,7 @@ TEST(CycleModel, LayersThatDoNotFitAreRejected) {
         EXPECT_NE(std::string(e.what()).find("第 0 層"), std::string::npos) << e.what();
     }
     npu::NpuConfig rows;
-    rows.acc_rows = 32;  // 第 0 層 P = 64 > 32
+    rows.acc_rows = 4;  // 第 0 層 1 列就有 8 個輸出位置 > 4
     EXPECT_THROW(npu::run_model_cycle(model, images.images[0], rows), npu::NpuError);
 }
 
@@ -263,7 +263,7 @@ TEST(CycleModel, LayersThatDoNotFitAreRejected) {
 TEST(CycleModel, ShapeErrorsComeBeforeTooLarge) {
     const auto model = npu::Model::load(std::string(BITEXACT_MODEL_DIR) + "/tiny_cnn.bin");
     npu::NpuConfig small;
-    small.obuf = 256;                       // 第 0 層的輸出放不下……
+    small.obuf = 4;                         // 第 0 層連 1 列都放不下……
     const Tensor<int8_t> wrong(Shape{1, 8, 8, 3});  // ……輸入通道也和權重接不上
     EXPECT_THROW(npu::check_fits(model.layers()[0], wrong, small), std::invalid_argument);
     const Tensor<int8_t> right(Shape{1, 8, 8, 1});

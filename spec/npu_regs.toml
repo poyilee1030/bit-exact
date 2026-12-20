@@ -29,7 +29,7 @@ name = "VERSION"
 offset = 0x004
 desc = "規格版本"
 fields = [
-  { name = "MINOR", lsb = 0, width = 8, access = "ro", reset = 0, desc = "次版本" },
+  { name = "MINOR", lsb = 0, width = 8, access = "ro", reset = 1, desc = "次版本" },
   { name = "MAJOR", lsb = 8, width = 8, access = "ro", reset = 1, desc = "主版本" },
 ]
 
@@ -179,7 +179,7 @@ values = [
   { name = "SHAPE", value = 4, desc = "形狀或參數不合規格（含 C_in 和 IN_C 不同）" },
   { name = "ADDR", value = 5, desc = "位址不在 RAM 裡、或沒對齊" },
   { name = "OVERFLOW", value = 6, desc = "累加器超出 int32（規格 7.4）" },
-  { name = "TOO_LARGE", value = 7, desc = "超過第 8 節的上限" },
+  { name = "TOO_LARGE", value = 7, desc = "切到最小的塊仍放不進緩衝區（第 8.2 節）" },
 ]
 
 [[enums]]

@@ -5,8 +5,10 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "bitexact/npu/dma.h"
 #include "bitexact/npu/quant.h"
 #include "bitexact/npu/regs.h"
+#include "bitexact/npu/tiling.h"
 
 namespace bitexact::npu {
 
@@ -100,120 +102,214 @@ uint64_t MacArray::gemm(int P, int K, int M, const std::vector<int32_t>& X, cons
 
 namespace {
 
-void add_compute(LayerStats* st, uint64_t cycles, uint64_t macs) {
-    if (!st) return;
-    st->compute_cycles += cycles;
-    st->useful_macs += macs;
-}
-
 int32_t to_acc32(int64_t v, const char* layer) {
     if (v < std::numeric_limits<int32_t>::min() || v > std::numeric_limits<int32_t>::max())
         throw std::overflow_error(std::string(layer) + "：累加器超出 int32（docs/quant-spec.md 第 7.4 節）");
     return static_cast<int32_t>(v);
 }
 
-// conv2d 與 depthwise：規格第 3 節的對應（不真的展開 im2col；這裡為了清楚，先依 (p, k) 把 X 填好）。
-Tensor<int8_t> conv_like(const Tensor<int8_t>& input, const Tensor<int8_t>& filter, const std::vector<int32_t>& bias,
-                         const ConvParams& p, const NpuConfig& cfg, LayerStats* st, Tensor<int32_t>* acc_out,
-                         bool depthwise) {
-    const ConvGeometry g = check_conv_args(input, filter, bias, p, depthwise);
-    const Shape& is = input.shape();
-    const Shape& fs = filter.shape();
-    const MacArray array(cfg.n);
-    const Shape os{is.n, g.oh, g.ow, g.cout};
-    Tensor<int8_t> out(os);
-    Tensor<int32_t> acc_t(os);
-    const int P = g.oh * g.ow;
-    const auto P_ = static_cast<size_t>(P);
-    // 輸入偏移單元（規格第 1 節）：座標 (iy, ix, ic) 的 x − zp；圖外是 0。
-    auto x_at = [&](int n, int py, int px, int fy, int fx, int ic) -> int32_t {
-        const int iy = py * p.stride_h - g.pad_top + fy, ix = px * p.stride_w - g.pad_left + fx;
-        if (iy < 0 || iy >= is.h || ix < 0 || ix >= is.w) return 0;
-        return int32_t{input.at(n, iy, ix, ic)} - p.input_zero_point;
-    };
-    const int groups = depthwise ? is.c : 1;                    // depthwise：每個輸入通道一次矩陣乘法
-    const int K = depthwise ? fs.h * fs.w : fs.h * fs.w * is.c;
-    const int M = depthwise ? p.depth_multiplier : g.cout;
-    for (int n = 0; n < is.n; ++n) {
-        for (int grp = 0; grp < groups; ++grp) {
-            std::vector<int32_t> X(P_ * static_cast<size_t>(K));
-            std::vector<int8_t> W(static_cast<size_t>(K) * static_cast<size_t>(M));
-            std::vector<int64_t> acc(P_ * static_cast<size_t>(M));
-            for (int py = 0; py < g.oh; ++py)
-                for (int px = 0; px < g.ow; ++px) {
-                    const auto pi = static_cast<size_t>(py * g.ow + px);
-                    for (int fy = 0; fy < fs.h; ++fy)
-                        for (int fx = 0; fx < fs.w; ++fx) {
-                            if (depthwise) {
-                                X[pi * static_cast<size_t>(K) + static_cast<size_t>(fy * fs.w + fx)] =
-                                    x_at(n, py, px, fy, fx, grp);
-                            } else {
-                                for (int ic = 0; ic < is.c; ++ic)  // k = (fy × FW + fx) × C_in + ic
-                                    X[pi * static_cast<size_t>(K) + static_cast<size_t>((fy * fs.w + fx) * is.c + ic)] =
-                                        x_at(n, py, px, fy, fx, ic);
-                            }
-                        }
-                }
-            for (int m = 0; m < M; ++m) {
-                const int oc = depthwise ? grp * M + m : m;  // depthwise：oc = ic × M + j
-                for (int fy = 0; fy < fs.h; ++fy)
-                    for (int fx = 0; fx < fs.w; ++fx) {
-                        if (depthwise) {
-                            W[static_cast<size_t>(fy * fs.w + fx) * static_cast<size_t>(M) + static_cast<size_t>(m)] =
-                                filter.at(0, fy, fx, oc);
-                        } else {
-                            for (int ic = 0; ic < is.c; ++ic)
-                                W[static_cast<size_t>((fy * fs.w + fx) * is.c + ic) * static_cast<size_t>(M) +
-                                  static_cast<size_t>(m)] = filter.at(oc, fy, fx, ic);
-                        }
-                    }
-                const int64_t b = bias.empty() ? 0 : bias[static_cast<size_t>(oc)];  // 累加器以 bias 為初值
-                for (size_t pi = 0; pi < P_; ++pi) acc[pi * static_cast<size_t>(M) + static_cast<size_t>(m)] = b;
+// 一層照塊算（規格第 8、9 節）。數值的每一步都從 IBUF 讀輸入：IBUF 在塊之間不清掉，
+// 所以要是某一塊少搬了一列（halo 算錯），讀到的就是上一塊留下的資料，結果會錯，不會當掉。
+class TiledLayer {
+  public:
+    TiledLayer(const Layer& L, const Tensor<int8_t>& input, const NpuConfig& cfg)
+        : L_(L), input_(input), cfg_(cfg), g_(layer_geometry(L, input)), plan_(plan_tiles(g_, cfg)),
+          array_(cfg.n), ibuf_(largest_tile_input(), 0),
+          out_(L.type == LayerType::FullyConnected ? Shape{1, 1, 1, g_.cout} : Shape{1, g_.oh, g_.ow, g_.cout}),
+          acc_(out_.shape()) {}
+
+    Tensor<int8_t> run(LayerStats* stats, Tensor<int32_t>* acc_out) {
+        bool first = true, loaded = false;
+        // 規格 8.3：只有 conv2d 與全連接（每組都用全部的輸入通道）而且只有一段列帶時，輸入只搬一次。
+        // 其他情況每一塊都搬，即使兩段要的輸入列剛好一樣（圖比濾波器矮時會夾成同一段）。
+        const bool reuse_input =
+            (L_.type == LayerType::Conv2d || L_.type == LayerType::FullyConnected) && plan_.bands == 1;
+        int group = -1;
+        for (const Tile& t : plan_.tiles) {
+            const int c = t.c1 - t.c0;
+            if (t.c0 != group) {  // 這組的權重與 m、s、bias；第一組和層紀錄的標頭一起搬
+                dma_.move(DmaKind::Record, (first ? 8 + record_header_bytes(g_.type) : 0) + group_param_bytes(g_, c));
+                group = t.c0;
+                first = false;
             }
-            add_compute(st, array.gemm(P, K, M, X, W, acc),
-                        static_cast<uint64_t>(P) * static_cast<uint64_t>(K) * static_cast<uint64_t>(M));
-            for (int py = 0; py < g.oh; ++py)
-                for (int px = 0; px < g.ow; ++px)
-                    for (int m = 0; m < M; ++m) {
-                        const int oc = depthwise ? grp * M + m : m;
-                        const int32_t a = to_acc32(
-                            acc[static_cast<size_t>(py * g.ow + px) * static_cast<size_t>(M) + static_cast<size_t>(m)],
-                            "卷積");
-                        acc_t.at(n, py, px, oc) = a;
-                        out.at(n, py, px, oc) =
-                            requantize(a, p.output_multiplier[static_cast<size_t>(oc)],
-                                       p.output_shift[static_cast<size_t>(oc)], p.output_zero_point, p.act_min, p.act_max);
-                    }
+            if (!loaded || !reuse_input) {
+                load(t);
+                loaded = true;
+            }
+            compute(t);
+            const int rows = t.y1 - t.y0;
+            dma_.move(DmaKind::Output, static_cast<uint64_t>(rows) * static_cast<uint64_t>(g_.ow) * static_cast<uint64_t>(c));
+        }
+        if (stats) {
+            const DmaStats& d = dma_.stats();
+            stats->compute_cycles = compute_;
+            stats->useful_macs = macs_;
+            stats->transfer_cycles = d.beats;
+            stats->wait_cycles = kNpuStartCycles + 16 * d.transfers;
+            stats->total_cycles = compute_ + stats->transfer_cycles + stats->wait_cycles;
+            stats->ext_bytes = d.total_bytes();
+            stats->tiles = plan_.tiles.size();
+        }
+        if (acc_out) *acc_out = std::move(acc_);
+        return std::move(out_);
+    }
+
+  private:
+    // IBUF 只配置最大的一塊要的大小（不超過 cfg.ibuf）：--npu-buffers 給到 16 MiB 時，不必每層都配置那麼大。
+    size_t largest_tile_input() const {
+        size_t most = 0;
+        for (const Tile& t : plan_.tiles)
+            most = std::max(most, static_cast<size_t>(t.iy1 - t.iy0) * static_cast<size_t>(g_.w) *
+                                      static_cast<size_t>(t.ic1 - t.ic0));
+        return std::min(most, cfg_.ibuf);
+    }
+
+    bool mac() const {
+        return L_.type == LayerType::Conv2d || L_.type == LayerType::Depthwise || L_.type == LayerType::FullyConnected;
+    }
+
+    // DMA：把這塊要的輸入列（只有這組的輸入通道）搬進 IBUF 的開頭，排成 [列][x][通道]。
+    void load(const Tile& t) {
+        const bool fc = L_.type == LayerType::FullyConnected;  // 全連接：輸入攤平成 1 × 1 × K（NHWC 的順序）
+        size_t k = 0;
+        for (int iy = t.iy0; iy < t.iy1; ++iy)
+            for (int ix = 0; ix < g_.w; ++ix)
+                for (int ic = t.ic0; ic < t.ic1; ++ic, ++k)
+                    ibuf_.at(k) = fc ? input_.data()[static_cast<size_t>(ic)] : input_.at(0, iy, ix, ic);
+        dma_.move(DmaKind::Input, k);
+    }
+
+    // 從 IBUF 讀圖裡的 (iy, ix, ic)。超出配置範圍的位址讀到 0。
+    int32_t ibuf_at(const Tile& t, int iy, int ix, int ic) const {
+        const int64_t idx = (static_cast<int64_t>(iy - t.iy0) * g_.w + ix) * (t.ic1 - t.ic0) + (ic - t.ic0);
+        return idx >= 0 && idx < static_cast<int64_t>(ibuf_.size()) ? ibuf_[static_cast<size_t>(idx)] : 0;
+    }
+
+    void compute(const Tile& t) {
+        switch (L_.type) {
+            case LayerType::Conv2d:
+            case LayerType::Depthwise:
+            case LayerType::FullyConnected: compute_mac(t); break;
+            case LayerType::MaxPool: compute_pool<true>(t); break;
+            case LayerType::AvgPool: compute_pool<false>(t); break;
+            case LayerType::Relu: compute_relu(t); break;
         }
     }
-    if (acc_out) *acc_out = std::move(acc_t);
-    return out;
-}
 
-// PPU（規格第 5 節）：N 條通道，一個週期對 N 個通道各處理窗口裡的一個位置。
-template <bool kMax>
-Tensor<int8_t> ppu_pool(const char* name, const Tensor<int8_t>& in, const PoolParams& p, const NpuConfig& cfg,
-                        LayerStats* st) {
-    const PoolGeometry g = check_pool_args(name, in, p);
-    const Shape& is = in.shape();
-    Tensor<int8_t> out(Shape{is.n, g.oh, g.ow, is.c});
-    uint64_t cycles = 0;
-    const int n_lanes = cfg.n;
-    for (int n = 0; n < is.n; ++n)
-        for (int oy = 0; oy < g.oh; ++oy)
-            for (int ox = 0; ox < g.ow; ++ox)
-                for (int c0 = 0; c0 < is.c; c0 += n_lanes) {
-                    const int lanes = std::min(n_lanes, is.c - c0);
+    // 一次矩陣乘法（規格第 3 節）：輸出位置 = 這段的列 × OW；X 由輸入偏移單元從 IBUF 讀（圖外送 0）。
+    void gemm_and_write(const Tile& t, int K, int M, const std::vector<int32_t>& X, const std::vector<int8_t>& W,
+                        const std::vector<int>& ocs) {
+        const ConvParams& p = L_.conv;
+        const int P = (t.y1 - t.y0) * g_.ow;
+        const auto M_ = static_cast<size_t>(M);
+        std::vector<int64_t> acc(static_cast<size_t>(P) * M_);
+        for (size_t pi = 0; pi < static_cast<size_t>(P); ++pi)
+            for (size_t m = 0; m < M_; ++m)  // 累加器以 bias 為初值
+                acc[pi * M_ + m] = L_.bias.empty() ? 0 : L_.bias[static_cast<size_t>(ocs[m])];
+        compute_ += array_.gemm(P, K, M, X, W, acc);
+        macs_ += static_cast<uint64_t>(P) * static_cast<uint64_t>(K) * static_cast<uint64_t>(M);
+        for (int pi = 0; pi < P; ++pi) {
+            const int oy = t.y0 + pi / g_.ow, ox = pi % g_.ow;
+            for (size_t m = 0; m < M_; ++m) {
+                const int oc = ocs[m];
+                const int32_t a = to_acc32(acc[static_cast<size_t>(pi) * M_ + m], layer_name(L_.type));
+                acc_.at(0, oy, ox, oc) = a;
+                out_.at(0, oy, ox, oc) = requantize(a, p.output_multiplier[static_cast<size_t>(oc)],
+                                                    p.output_shift[static_cast<size_t>(oc)], p.output_zero_point,
+                                                    p.act_min, p.act_max);
+            }
+        }
+    }
+
+    void compute_mac(const Tile& t) {
+        const ConvParams& p = L_.conv;
+        const int rows = t.y1 - t.y0, P = rows * g_.ow;
+        const auto P_ = static_cast<size_t>(P);
+        if (L_.type == LayerType::FullyConnected) {
+            const int K = g_.cin, M = t.c1 - t.c0;
+            std::vector<int32_t> X(static_cast<size_t>(K));
+            for (int k = 0; k < K; ++k) X[static_cast<size_t>(k)] = ibuf_at(t, 0, 0, k) - p.input_zero_point;
+            std::vector<int8_t> W(static_cast<size_t>(K) * static_cast<size_t>(M));
+            std::vector<int> ocs(static_cast<size_t>(M));
+            for (int m = 0; m < M; ++m) {
+                ocs[static_cast<size_t>(m)] = t.c0 + m;
+                for (int k = 0; k < K; ++k)  // 權重檔是 [C_out][K]，轉成 W[k][m]
+                    W[static_cast<size_t>(k) * static_cast<size_t>(M) + static_cast<size_t>(m)] =
+                        L_.weights.data()[static_cast<size_t>(t.c0 + m) * static_cast<size_t>(K) + static_cast<size_t>(k)];
+            }
+            gemm_and_write(t, K, M, X, W, ocs);
+            return;
+        }
+        // 輸入偏移單元：輸出位置 (oy, ox) 的窗口裡第 (fy, fx) 個、通道 ic 的 x − zp；圖外是 0。
+        auto x_at = [&](int pi, int fy, int fx, int ic) -> int32_t {
+            const int oy = t.y0 + pi / g_.ow, ox = pi % g_.ow;
+            const int iy = oy * g_.stride_h - g_.pad_top + fy, ix = ox * g_.stride_w - g_.pad_left + fx;
+            if (iy < 0 || iy >= g_.h || ix < 0 || ix >= g_.w) return 0;
+            return ibuf_at(t, iy, ix, ic) - p.input_zero_point;
+        };
+        const int fh = g_.fh, fw = g_.fw;
+        if (L_.type == LayerType::Conv2d) {  // 一次：K = FH × FW × C_in，k = (fy × FW + fx) × C_in + ic
+            const int K = fh * fw * g_.cin, M = t.c1 - t.c0;
+            const auto K_ = static_cast<size_t>(K), M_ = static_cast<size_t>(M);
+            std::vector<int32_t> X(P_ * K_);
+            for (size_t pi = 0; pi < P_; ++pi)
+                for (int fy = 0; fy < fh; ++fy)
+                    for (int fx = 0; fx < fw; ++fx)
+                        for (int ic = 0; ic < g_.cin; ++ic)
+                            X[pi * K_ + static_cast<size_t>((fy * fw + fx) * g_.cin + ic)] =
+                                x_at(static_cast<int>(pi), fy, fx, ic);
+            std::vector<int8_t> W(K_ * M_);
+            std::vector<int> ocs(M_);
+            for (int m = 0; m < M; ++m) {
+                ocs[static_cast<size_t>(m)] = t.c0 + m;
+                for (int fy = 0; fy < fh; ++fy)
+                    for (int fx = 0; fx < fw; ++fx)
+                        for (int ic = 0; ic < g_.cin; ++ic)
+                            W[static_cast<size_t>((fy * fw + fx) * g_.cin + ic) * M_ + static_cast<size_t>(m)] =
+                                L_.weights.at(t.c0 + m, fy, fx, ic);
+            }
+            gemm_and_write(t, K, M, X, W, ocs);
+            return;
+        }
+        // depthwise：這組的每個輸入通道各一次，K = FH × FW、M = depth multiplier，oc = ic × M + j。
+        const int K = fh * fw, M = g_.mult;
+        const auto K_ = static_cast<size_t>(K), M_ = static_cast<size_t>(M);
+        for (int ic = t.ic0; ic < t.ic1; ++ic) {
+            std::vector<int32_t> X(P_ * K_);
+            for (size_t pi = 0; pi < P_; ++pi)
+                for (int fy = 0; fy < fh; ++fy)
+                    for (int fx = 0; fx < fw; ++fx)
+                        X[pi * K_ + static_cast<size_t>(fy * fw + fx)] = x_at(static_cast<int>(pi), fy, fx, ic);
+            std::vector<int8_t> W(K_ * M_);
+            std::vector<int> ocs(M_);
+            for (int j = 0; j < M; ++j) {
+                ocs[static_cast<size_t>(j)] = ic * M + j;
+                for (int fy = 0; fy < fh; ++fy)
+                    for (int fx = 0; fx < fw; ++fx)
+                        W[static_cast<size_t>(fy * fw + fx) * M_ + static_cast<size_t>(j)] = L_.weights.at(0, fy, fx, ic * M + j);
+            }
+            gemm_and_write(t, K, M, X, W, ocs);
+        }
+    }
+
+    // PPU（規格第 5 節）：N 條通道，一個週期對 N 個通道各處理窗口裡的一個位置（圖外的位置也花一個週期）。
+    template <bool kMax>
+    void compute_pool(const Tile& t) {
+        const PoolParams& p = L_.pool;
+        for (int oy = t.y0; oy < t.y1; ++oy)
+            for (int ox = 0; ox < g_.ow; ++ox)
+                for (int c0 = t.c0; c0 < t.c1; c0 += cfg_.n) {
+                    const int lanes = std::min(cfg_.n, t.c1 - c0);
                     std::vector<int32_t> best(static_cast<size_t>(lanes), std::numeric_limits<int32_t>::min());
                     std::vector<int32_t> sum(static_cast<size_t>(lanes), 0);
                     int count = 0;
-                    for (int fy = 0; fy < p.filter_h; ++fy)
-                        for (int fx = 0; fx < p.filter_w; ++fx, ++cycles) {  // 圖外的位置也花一個週期
-                            const int iy = oy * p.stride_h - g.top + fy, ix = ox * p.stride_w - g.left + fx;
-                            if (iy < 0 || iy >= is.h || ix < 0 || ix >= is.w) continue;
+                    for (int fy = 0; fy < g_.fh; ++fy)
+                        for (int fx = 0; fx < g_.fw; ++fx, ++compute_) {
+                            const int iy = oy * g_.stride_h - g_.pad_top + fy, ix = ox * g_.stride_w - g_.pad_left + fx;
+                            if (iy < 0 || iy >= g_.h || ix < 0 || ix >= g_.w) continue;
                             ++count;
                             for (int l = 0; l < lanes; ++l) {
-                                const int32_t v = in.at(n, iy, ix, c0 + l);
+                                const int32_t v = ibuf_at(t, iy, ix, c0 + l);
                                 best[static_cast<size_t>(l)] = std::max(best[static_cast<size_t>(l)], v);
                                 sum[static_cast<size_t>(l)] += v;
                             }
@@ -222,86 +318,124 @@ Tensor<int8_t> ppu_pool(const char* name, const Tensor<int8_t>& in, const PoolPa
                         int32_t v;
                         if (kMax) {
                             v = best[static_cast<size_t>(l)];
-                        } else {  // 規格 8.1：.5 遠離 0
+                        } else {  // docs/quant-spec.md 第 8.1 節：.5 遠離 0
                             const int32_t s = sum[static_cast<size_t>(l)];
                             v = s > 0 ? (s + count / 2) / count : (s - count / 2) / count;
                         }
-                        out.at(n, oy, ox, c0 + l) = static_cast<int8_t>(std::clamp(v, p.act_min, p.act_max));
+                        out_.at(0, oy, ox, c0 + l) = static_cast<int8_t>(std::clamp(v, p.act_min, p.act_max));
                     }
                 }
-    add_compute(st, cycles, 0);
-    return out;
+    }
+
+    void compute_relu(const Tile& t) {
+        for (int y = t.y0; y < t.y1; ++y)
+            for (int x = 0; x < g_.w; ++x)
+                for (int c0 = t.c0; c0 < t.c1; c0 += cfg_.n, ++compute_)
+                    for (int c = c0; c < std::min(t.c1, c0 + cfg_.n); ++c)
+                        out_.at(0, y, x, c) = static_cast<int8_t>(std::max<int32_t>(ibuf_at(t, y, x, c), L_.relu_zero_point));
+    }
+
+    const Layer& L_;
+    const Tensor<int8_t>& input_;
+    const NpuConfig& cfg_;
+    const LayerGeometry g_;
+    const TilePlan plan_;
+    const MacArray array_;
+    std::vector<int8_t> ibuf_;
+    Tensor<int8_t> out_;
+    Tensor<int32_t> acc_;
+    Dma dma_;
+    uint64_t compute_ = 0, macs_ = 0;
+};
+
+Layer make_layer(LayerType type, const Tensor<int8_t>& weights, const std::vector<int32_t>& bias, const ConvParams& p) {
+    Layer L;
+    L.type = type;
+    L.weights = weights;
+    L.bias = bias;
+    L.conv = p;
+    return L;
 }
 
 }  // namespace
 
+Tensor<int8_t> run_layer_cycle(const Layer& layer, const Tensor<int8_t>& input, const NpuConfig& cfg,
+                               LayerStats* stats, Tensor<int32_t>* acc) {
+    const Shape& is = input.shape();
+    if (is.n <= 1) return TiledLayer(layer, input, cfg).run(stats, acc);
+    // 一批：NPU 一次只算 1 張，所以一張一張啟動，統計加總（每張各付一次啟動與 DMA）。
+    const size_t per = static_cast<size_t>(is.h) * static_cast<size_t>(is.w) * static_cast<size_t>(is.c);
+    std::vector<int8_t> out_data;
+    std::vector<int32_t> acc_data;
+    Shape os{};
+    LayerStats sum;
+    for (int b = 0; b < is.n; ++b) {
+        Tensor<int8_t> one(Shape{1, is.h, is.w, is.c});
+        std::copy_n(input.data().begin() + static_cast<std::ptrdiff_t>(per * static_cast<size_t>(b)), per,
+                    one.data().begin());
+        LayerStats st;
+        Tensor<int32_t> a(Shape{1, 1, 1, 1});
+        const Tensor<int8_t> o = TiledLayer(layer, one, cfg).run(&st, acc ? &a : nullptr);
+        os = o.shape();
+        out_data.insert(out_data.end(), o.data().begin(), o.data().end());
+        if (acc) acc_data.insert(acc_data.end(), a.data().begin(), a.data().end());
+        sum.compute_cycles += st.compute_cycles;
+        sum.total_cycles += st.total_cycles;
+        sum.useful_macs += st.useful_macs;
+        sum.ext_bytes += st.ext_bytes;
+        sum.transfer_cycles += st.transfer_cycles;
+        sum.wait_cycles += st.wait_cycles;
+        sum.tiles += st.tiles;
+    }
+    const Shape batch{is.n, os.h, os.w, os.c};
+    Tensor<int8_t> out(batch);
+    out.data() = std::move(out_data);
+    if (acc) {
+        *acc = Tensor<int32_t>(batch);
+        acc->data() = std::move(acc_data);
+    }
+    if (stats) *stats = sum;
+    return out;
+}
+
 Tensor<int8_t> cycle_conv2d(const Tensor<int8_t>& input, const Tensor<int8_t>& filter, const std::vector<int32_t>& bias,
                             const ConvParams& p, const NpuConfig& cfg, LayerStats* stats, Tensor<int32_t>* acc) {
-    return conv_like(input, filter, bias, p, cfg, stats, acc, false);
+    return run_layer_cycle(make_layer(LayerType::Conv2d, filter, bias, p), input, cfg, stats, acc);
 }
 
 Tensor<int8_t> cycle_depthwise_conv2d(const Tensor<int8_t>& input, const Tensor<int8_t>& filter,
                                       const std::vector<int32_t>& bias, const ConvParams& p, const NpuConfig& cfg,
                                       LayerStats* stats, Tensor<int32_t>* acc) {
-    return conv_like(input, filter, bias, p, cfg, stats, acc, true);
+    return run_layer_cycle(make_layer(LayerType::Depthwise, filter, bias, p), input, cfg, stats, acc);
 }
 
 Tensor<int8_t> cycle_fully_connected(const Tensor<int8_t>& input, const Tensor<int8_t>& weights,
                                      const std::vector<int32_t>& bias, const ConvParams& p, const NpuConfig& cfg,
-                                     LayerStats* stats, Tensor<int32_t>* acc_out) {
-    check_fully_connected_args(input, weights, bias, p);
-    const Shape& is = input.shape();
-    const int K = is.h * is.w * is.c, M = weights.shape().n;
-    const auto K_ = static_cast<size_t>(K), M_ = static_cast<size_t>(M);
-    const Shape os{is.n, 1, 1, M};
-    Tensor<int8_t> out(os);
-    Tensor<int32_t> acc_t(os);
-    const MacArray array(cfg.n);
-    std::vector<int8_t> W(K_ * M_);  // [K][M]：權重檔是 [C_out][K]，轉過來
-    for (size_t m = 0; m < M_; ++m)
-        for (size_t k = 0; k < K_; ++k) W[k * M_ + m] = weights.data()[m * K_ + k];
-    for (int n = 0; n < is.n; ++n) {
-        std::vector<int32_t> X(K_);  // P = 1：攤平的輸入（NHWC 的順序）
-        for (size_t k = 0; k < K_; ++k)
-            X[k] = int32_t{input.data()[static_cast<size_t>(n) * K_ + k]} - p.input_zero_point;
-        std::vector<int64_t> acc(M_);
-        for (size_t m = 0; m < M_; ++m) acc[m] = bias.empty() ? 0 : bias[m];
-        add_compute(stats, array.gemm(1, K, M, X, W, acc), static_cast<uint64_t>(K) * static_cast<uint64_t>(M));
-        for (int m = 0; m < M; ++m) {
-            const int32_t a = to_acc32(acc[static_cast<size_t>(m)], "fully_connected");
-            acc_t.at(n, 0, 0, m) = a;
-            out.at(n, 0, 0, m) = requantize(a, p.output_multiplier[static_cast<size_t>(m)],
-                                            p.output_shift[static_cast<size_t>(m)], p.output_zero_point, p.act_min,
-                                            p.act_max);
-        }
-    }
-    if (acc_out) *acc_out = std::move(acc_t);
-    return out;
+                                     LayerStats* stats, Tensor<int32_t>* acc) {
+    return run_layer_cycle(make_layer(LayerType::FullyConnected, weights, bias, p), input, cfg, stats, acc);
 }
 
 Tensor<int8_t> cycle_max_pool(const Tensor<int8_t>& input, const PoolParams& p, const NpuConfig& cfg,
                               LayerStats* stats) {
-    return ppu_pool<true>("max_pool", input, p, cfg, stats);
+    Layer L;
+    L.type = LayerType::MaxPool;
+    L.pool = p;
+    return run_layer_cycle(L, input, cfg, stats, nullptr);
 }
 
 Tensor<int8_t> cycle_avg_pool(const Tensor<int8_t>& input, const PoolParams& p, const NpuConfig& cfg,
                               LayerStats* stats) {
-    return ppu_pool<false>("avg_pool", input, p, cfg, stats);
+    Layer L;
+    L.type = LayerType::AvgPool;
+    L.pool = p;
+    return run_layer_cycle(L, input, cfg, stats, nullptr);
 }
 
 Tensor<int8_t> cycle_relu(const Tensor<int8_t>& input, int32_t zero_point, const NpuConfig& cfg, LayerStats* stats) {
-    check_relu_args(zero_point);
-    const Shape& is = input.shape();
-    Tensor<int8_t> out(is);
-    uint64_t cycles = 0;
-    for (int n = 0; n < is.n; ++n)
-        for (int y = 0; y < is.h; ++y)
-            for (int x = 0; x < is.w; ++x)
-                for (int c0 = 0; c0 < is.c; c0 += cfg.n, ++cycles)
-                    for (int c = c0; c < std::min(is.c, c0 + cfg.n); ++c)
-                        out.at(n, y, x, c) = static_cast<int8_t>(std::max<int32_t>(input.at(n, y, x, c), zero_point));
-    add_compute(stats, cycles, 0);
-    return out;
+    Layer L;
+    L.type = LayerType::Relu;
+    L.relu_zero_point = zero_point;
+    return run_layer_cycle(L, input, cfg, stats, nullptr);
 }
 
 uint64_t layer_record_bytes(const Layer& L) {
@@ -318,51 +452,8 @@ uint64_t layer_record_bytes(const Layer& L) {
     return 8;
 }
 
-namespace {
-
-// 規格 7.2 第 4 步：用真正的輸入檢查形狀與參數（和功能模型同一組檢查），算出這一層的輸出形狀。
-Shape checked_output_shape(const Layer& L, const Tensor<int8_t>& input) {
-    const Shape& is = input.shape();
-    switch (L.type) {
-        case LayerType::Conv2d:
-        case LayerType::Depthwise: {
-            const ConvGeometry g =
-                check_conv_args(input, L.weights, L.bias, L.conv, L.type == LayerType::Depthwise);
-            return Shape{is.n, g.oh, g.ow, g.cout};
-        }
-        case LayerType::MaxPool:
-        case LayerType::AvgPool: {
-            const PoolGeometry g = check_pool_args(layer_name(L.type), input, L.pool);
-            return Shape{is.n, g.oh, g.ow, is.c};
-        }
-        case LayerType::Relu: check_relu_args(L.relu_zero_point); return is;
-        case LayerType::FullyConnected:
-            check_fully_connected_args(input, L.weights, L.bias, L.conv);
-            return Shape{is.n, 1, 1, L.weights.shape().n};
-    }
-    return is;
-}
-
-}  // namespace
-
 void check_fits(const Layer& L, const Tensor<int8_t>& input, const NpuConfig& cfg) {
-    const Shape& in = input.shape();
-    const Shape out = checked_output_shape(L, input);  // 不合丟 std::invalid_argument（先於第 5 步）
-    auto fail = [&](const std::string& why) {
-        throw NpuError(NPU_ERR_TOO_LARGE, std::string(layer_name(L.type)) + "：放不進緩衝區（規格第 8 節）：" + why);
-    };
-    if (in.elements() > cfg.ibuf) fail("輸入 " + std::to_string(in.elements()) + " 位元組 > IBUF " + std::to_string(cfg.ibuf));
-    const bool mac = L.type == LayerType::Conv2d || L.type == LayerType::Depthwise ||
-                     L.type == LayerType::FullyConnected;
-    if (mac) {
-        const uint64_t wbytes = L.weights.shape().elements() + 12 * L.conv.output_multiplier.size();
-        if (wbytes > cfg.wbuf) fail("權重與參數 " + std::to_string(wbytes) + " 位元組 > WBUF " + std::to_string(cfg.wbuf));
-        const uint64_t P = static_cast<uint64_t>(out.h) * static_cast<uint64_t>(out.w);
-        if (P > static_cast<uint64_t>(cfg.acc_rows))
-            fail("輸出位置 P = " + std::to_string(P) + " > 累加器 " + std::to_string(cfg.acc_rows) + " 列");
-    }
-    if (out.elements() > cfg.obuf)
-        fail("輸出 " + std::to_string(out.elements()) + " 位元組 > OBUF " + std::to_string(cfg.obuf));
+    plan_tiles(layer_geometry(L, input), cfg);
 }
 
 std::vector<LayerOutput> run_model_cycle(const Model& model, const Tensor<int8_t>& input, const NpuConfig& cfg,
@@ -376,32 +467,17 @@ std::vector<LayerOutput> run_model_cycle(const Model& model, const Tensor<int8_t
     const Tensor<int8_t>* cur = &input;
     size_t i = 0;
     for (const Layer& L : model.layers()) {
-        try {
-            check_fits(L, *cur, cfg);
-        } catch (const NpuError& e) {
-            throw NpuError(e.code, "第 " + std::to_string(i) + " 層 " + e.what());
-        }
         LayerStats st;
         LayerOutput o{Tensor<int8_t>(Shape{1, 1, 1, 1}), std::nullopt};
         Tensor<int32_t> acc(Shape{1, 1, 1, 1});
-        switch (L.type) {
-            case LayerType::Conv2d: o.out = cycle_conv2d(*cur, L.weights, L.bias, L.conv, cfg, &st, &acc); o.acc = acc; break;
-            case LayerType::Depthwise:
-                o.out = cycle_depthwise_conv2d(*cur, L.weights, L.bias, L.conv, cfg, &st, &acc);
-                o.acc = acc;
-                break;
-            case LayerType::MaxPool: o.out = cycle_max_pool(*cur, L.pool, cfg, &st); break;
-            case LayerType::AvgPool: o.out = cycle_avg_pool(*cur, L.pool, cfg, &st); break;
-            case LayerType::Relu: o.out = cycle_relu(*cur, L.relu_zero_point, cfg, &st); break;
-            case LayerType::FullyConnected:
-                o.out = cycle_fully_connected(*cur, L.weights, L.bias, L.conv, cfg, &st, &acc);
-                o.acc = acc;
-                break;
+        const bool mac = L.type == LayerType::Conv2d || L.type == LayerType::Depthwise ||
+                         L.type == LayerType::FullyConnected;
+        try {
+            o.out = run_layer_cycle(L, *cur, cfg, &st, mac ? &acc : nullptr);
+        } catch (const NpuError& e) {
+            throw NpuError(e.code, "第 " + std::to_string(i) + " 層 " + e.what());
         }
-        // 規格第 9 節：啟動、讀紀錄、讀輸入、計算、寫輸出，彼此不重疊。
-        const uint64_t rec = layer_record_bytes(L), in_b = cur->shape().elements(), out_b = o.out.shape().elements();
-        st.total_cycles = kNpuStartCycles + dma_cycles(rec) + dma_cycles(in_b) + st.compute_cycles + dma_cycles(out_b);
-        st.ext_bytes = rec + in_b + out_b;
+        if (mac) o.acc = std::move(acc);
         if (stats) stats->push_back(st);
         outs.push_back(std::move(o));
         cur = &outs.back().out;

@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 16 — 切塊、緩衝區與 DMA：放不下就切，切了結果不能變 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step15.html">← Step 15：MAC 陣列的週期模型</a><span class="off">Step 17：NPU 接上匯流排（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 16</span>
+  <h1>切塊、緩衝區與 DMA：放不下就切，切了結果不能變</h1>
+  <p class="lede">真的晶片上，緩衝區永遠比某一層小。這一章讓 NPU 把放不下的層<strong class="key">切成塊</strong>：一組輸出通道 × 一段輸出列，一塊一塊搬進來、算、搬出去。
+  切塊有兩個考試：<strong class="key">結果和不切一樣</strong>（小 CNN 100 張 × 7 層，緩衝區縮到 256、128 位元組照樣和 NumPy 逐位元相同），<strong class="key">週期與流量照公式變</strong>（三種緩衝區大小，C++ 每一層的六個數字和另外寫的公式完全相同）。故意讓每一段少搬一列輸入，第 0 層就錯。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-why">2</a></td><td>docs/npu-spec.md、spec/npu_regs.toml</td><td>規格 1.1：切塊的規則（第 8 節）、切塊時的總週期與流量（第 9 節）、手算例子 D</td></tr>
+  <tr><td><a href="#sec-plan">3</a>、<a href="#sec-halo">4</a></td><td class="new">include/bitexact/npu/tiling.h、src/npu/tiling.cpp</td><td>選塊的大小、列出每一塊要的輸入列（halo）</td></tr>
+  <tr><td><a href="#sec-dma">5</a></td><td class="new">include/bitexact/npu/dma.h、src/npu/dma.cpp</td><td>DMA 的記帳：搬了幾次、幾拍、多少位元組</td></tr>
+  <tr><td><a href="#sec-dma">5</a></td><td>src/npu/mac_array.cpp</td><td>每一層照塊算：輸入一律從 IBUF 讀，報告計算、搬運、等待</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td>src/main.cpp</td><td><code>--npu-buffers=I,W,O</code>、<code>--csv</code></td></tr>
+  <tr><td><a href="#sec-size">6</a>、<a href="#sec-test">7</a></td><td class="new">scripts/report_npu.py、test/test_tiling.cpp、tests/test_e2e_cycle.sh、tests/test_report_npu.py</td><td>另外寫一份公式和 C++ 比；切塊 == 不切；端到端</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>緩衝區各 256 位元組時，小 CNN 一張從 2453 週期變成 3119，答案一個位元都沒變；每一層的週期與流量都等於規格的公式。</div>
+  <div><h4>這一章的互動雙方</h4>規格第 8、9 節 ⇄ 架構模型（照塊走）；功能模型是數值的裁判，<code>report_npu.py</code> 的公式是週期與流量的裁判。</div>
+  <div><h4>這一步不做</h4>計算與搬運不重疊（沒有雙緩衝），DRAM 是固定頻寬：先量出基線，之後的改進才有得比。</div>
+</div>
+
+<div class="legend"><span class="model">架構模型（這一章寫的）</span><span class="guest">資料、緩衝區</span><span class="tool">工具、測試</span><span class="ref">裁判：功能模型、公式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：緩衝區縮成 256 位元組，答案不變、週期變多</h2>
+<!--@@run {"file": "step16/run_tiled.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/bitexact npu-run models/tiny_cnn.bin models/test_inputs.bin --npu-model=cycle --npu-buffers=256,256,256", "marks": {"300 張，答對 287 張": 1, "每張 3119 週期（計算 2030）": 2, "0  conv2d               2   280   102    84     466": 3, "6  fully_connected      4   740   113   148    1001": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">答對的張數和緩衝區 8 KiB 時一樣：切塊只改變「怎麼搬、怎麼排」，不改變算出來的數字（第 7 節逐層驗證）。</li>
+  <li data-m="②">2453 → 3119 週期。多出來的 666 週期，計算佔 468、等待佔 192、搬運只佔 6：切塊的代價主要不是多搬資料，而是多付「啟動陣列」與「每次搬運的固定成本」。</li>
+  <li data-m="③">第 0 層切成 2 塊，466 週期、812 位元組：就是規格 9.2 手算的例子 D（第 5 節的圖 16.4）。</li>
+  <li data-m="④">全連接切成 4 塊，從 531 變 1001 週期：權重放不下，10 個輸出通道分 4 組，每組都要付一整輪陣列的填滿與排空（自我測驗第 5 題）。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　為什麼要切：一層比緩衝區大</h2>
+<figure class="fig" id="fig-16-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="小 CNN 第 0 層要用的三種資料和三個緩衝區比大小（緩衝區各 256 位元組）。輸入 8×8×1 = 64 位元組，放得進 IBUF；權重與參數 8 個通道 × 21 = 168 位元組，放得進 WBUF；輸出 8×8×8 = 512 位元組，是 OBUF 的兩倍，放不下。Step 15 的做法是回報 ERR_TOO_LARGE；Step 16 把輸出切成上下兩段，每段 4 列 × 8 × 8 = 256 位元組，剛好放得進。每一段要的輸入是 5 列：上下兩段共用中間兩列">
+  <defs><marker id="a161" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">第 0 層（conv2d 3×3，8×8×1 → 8×8×8）和緩衝區（各 256 位元組）比大小</text>
+  <text class="s-sm" x="20" y="64">輸入 → IBUF</text>
+  <rect class="s-box guest" x="160" y="48" width="256" height="24" rx="3"/>
+  <rect class="s-box model" x="160" y="52" width="64" height="16" rx="2"/>
+  <text class="s-ok" x="700" y="65">64 ≤ 256：放得進</text>
+  <text class="s-sm" x="20" y="108">權重 → WBUF</text>
+  <rect class="s-box guest" x="160" y="92" width="256" height="24" rx="3"/>
+  <rect class="s-box model" x="160" y="96" width="168" height="16" rx="2"/>
+  <text class="s-ok" x="700" y="109">8 × (9 + 12) = 168 ≤ 256：放得進</text>
+  <text class="s-sm" x="20" y="152">輸出 → OBUF</text>
+  <rect class="s-box guest" x="160" y="136" width="256" height="24" rx="3"/>
+  <rect class="s-box ref" x="160" y="140" width="512" height="16" rx="2"/>
+  <text class="s-bad" x="700" y="153">8 × 8 × 8 = 512 &gt; 256：放不下</text>
+  <line class="s-dash" x1="416" y1="40" x2="416" y2="176"/>
+  <text class="s-sm" x="380" y="192">緩衝區 256 位元組（每像素 1 位元組）</text>
+  <rect class="s-box tool" x="20" y="210" width="480" height="104" rx="6"/>
+  <text class="s-lbl" x="36" y="236">Step 15：整層放不進就拒收</text>
+  <text class="s-sm" x="36" y="262">回報 ERR_TOO_LARGE，韌體只能換一個小模型</text>
+  <text class="s-sm" x="36" y="284">真的晶片上，總有某一層比緩衝區大</text>
+  <rect class="s-box model" x="540" y="210" width="480" height="104" rx="6"/>
+  <text class="s-lbl" x="556" y="236">Step 16：切成兩段</text>
+  <text class="s-sm" x="556" y="262">每段 4 列輸出 × 8 × 8 = 256 位元組，剛好放得進</text>
+  <text class="s-sm" x="556" y="284">每段要 5 列輸入：中間 2 列兩段都要（第 4 節）</text>
+  <line class="s-arrow" x1="500" y1="262" x2="538" y2="262" marker-end="url(#a161)"/>
+</svg>
+<figcaption>圖 16.1　第 0 層只有輸出放不下。切塊不是讓資料變少，而是讓每一次放進緩衝區的那一份變小。</figcaption>
+</figure>
+<p>緩衝區是晶片上的 SRAM：貴、佔面積，所以永遠不夠大。外面的 DRAM 夠大，但每次搬都要時間。NPU 的工作就是在這兩者之間來回搬：一次搬一塊進來、算完、搬出去。這個「怎麼切、怎麼排」的決定，在真的晶片上通常是編譯器（或韌體）做的；這裡我們把規則寫進規格，讓 NPU 自己照規則切，兩個人照規格寫的模型才會切出一模一樣的塊。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-plan">3　怎麼切：一組通道 × 一段列</h2>
+<figure class="fig" id="fig-16-2">
+<svg viewBox="0 0 1040 360" role="img" aria-label="輸出張量畫成一個長方形：橫軸是輸出通道，縱軸是輸出列。切塊把它切成格子：每一欄是一組輸出通道（寬 c），每一列是一段輸出列（高 r）。規則分三步：第一步，c 從 C_out 往下找，取第一個權重放得進 WBUF、而且 1 列輸出放得進的值；第二步，在這個 c 下取最大的 r，讓輸入（含 halo）、輸出、累加器都放得進；第三步，照通道組在外、列帶在內的順序一塊一塊做。c 先選大的，是因為每換一組通道就要重新搬權重；r 再選大的，是因為每多一段就要多搬一次 halo、多付一次陣列的填滿與排空">
+  <text class="s-lbl" x="20" y="28">輸出張量切成格子（例：c = 3 個通道一組、r = 2 列一段）</text>
+  <rect class="s-box guest" x="60" y="50" width="360" height="240" rx="2"/>
+  <line class="s-dash" x1="180" y1="50" x2="180" y2="290"/>
+  <line class="s-dash" x1="300" y1="50" x2="300" y2="290"/>
+  <line class="s-dash" x1="60" y1="110" x2="420" y2="110"/>
+  <line class="s-dash" x1="60" y1="170" x2="420" y2="170"/>
+  <line class="s-dash" x1="60" y1="230" x2="420" y2="230"/>
+  <rect class="s-box model" x="62" y="52" width="116" height="56" rx="2"/>
+  <text class="s-key" x="100" y="85">塊 1</text>
+  <text class="s-sm" x="104" y="145">塊 2</text>
+  <text class="s-sm" x="104" y="205">塊 3</text>
+  <text class="s-sm" x="104" y="265">塊 4</text>
+  <text class="s-sm" x="224" y="85">塊 5</text>
+  <text class="s-sm" x="224" y="145">塊 6</text>
+  <text class="s-sm" x="344" y="85">塊 9</text>
+  <text class="s-sm" x="96" y="310">通道 0–2</text>
+  <text class="s-sm" x="216" y="310">通道 3–5</text>
+  <text class="s-sm" x="336" y="310">通道 6–8</text>
+  <text class="s-sm" x="190" y="340">輸出通道 →（一組 = c 個）</text>
+  <text class="s-sm" x="14" y="84">列 0–1</text>
+  <text class="s-sm" x="14" y="144">列 2–3</text>
+  <text class="s-sm" x="14" y="204">列 4–5</text>
+  <text class="s-sm" x="14" y="264">列 6–7</text>
+  <rect class="s-box tool" x="470" y="50" width="550" height="70" rx="6"/>
+  <text class="s-lbl" x="486" y="76">① 先選 c：從 C_out 往下找</text>
+  <text class="s-sm" x="486" y="100">取第一個「權重放得進 WBUF、1 列輸出也放得進」的值</text>
+  <rect class="s-box tool" x="470" y="134" width="550" height="70" rx="6"/>
+  <text class="s-lbl" x="486" y="160">② 再選 r：這個 c 下最大的列數</text>
+  <text class="s-sm" x="486" y="184">輸入（含 halo）、輸出、累加器都放得進</text>
+  <rect class="s-box tool" x="470" y="218" width="550" height="70" rx="6"/>
+  <text class="s-lbl" x="486" y="244">③ 順序：通道組在外、列帶在內</text>
+  <text class="s-sm" x="486" y="268">同一組的權重只搬一次；連最小的塊都放不下才拒收</text>
+  <text class="s-sm" x="470" y="316">為什麼 c 先選大：每換一組通道，就要重新搬權重</text>
+  <text class="s-sm" x="470" y="338">為什麼 r 再選大：每多一段，就多搬一次 halo、多一次陣列的填滿與排空</text>
+</svg>
+<figcaption>圖 16.2　塊的形狀與選法（規格 8.2）。規則故意簡單、寫得死：同一層、同樣的緩衝區，兩個模型一定切出同樣的塊。</figcaption>
+</figure>
+<p>程式碼就是這三步。<code>why_not</code> 照規格 8.1 的表檢查一個 (c, r) 放不放得進，放不進時說出是哪個緩衝區：</p>
+<!--@@excerpt {"src": "src/npu/tiling.cpp", "from": "    for (int c = g.cout; c >= u; c -= u) {", "to": "    while (plan.r < g.oh && why_not(g, plan.c, plan.r + 1, cfg).empty()) ++plan.r;", "hl": ["        if (!why_not(g, c, 1, cfg).empty()) continue;", "    while (plan.r < g.oh && why_not(g, plan.c, plan.r + 1, cfg).empty()) ++plan.r;"], "cap": "規格 8.2 的第 1、2 步：c 取最大、再取最大的 r；連最小的 c 都不行就是 ERR_TOO_LARGE", "lang": "c++"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-halo">4　halo：相鄰兩段共用的輸入列</h2>
+<figure class="fig" id="fig-16-3">
+<svg viewBox="0 0 1040 380" role="img" aria-label="例子 D 的輸入與輸出。輸出 8 列切成兩段：第 0 段是輸出列 0 到 3，第 1 段是輸出列 4 到 7。3×3 卷積、same padding：輸出第 y 列要用輸入列 y−1、y、y+1。所以第 0 段要輸入列 −1 到 4，圖外的 −1 不搬，實際搬 0 到 4 共 5 列；第 1 段要 3 到 8，實際搬 3 到 7 共 5 列。輸入列 3 和 4 兩段都要搬，這就是 halo，大小是 FH − stride = 2 列。突變：每段少搬一列，第 0 段只搬 0 到 3；輸出第 3 列的窗口要輸入列 2、3、4，其中第 4 列沒搬進 IBUF，讀到的是緩衝區裡原本的資料，結果錯">
+  <defs><marker id="a163" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">輸入（8 列，上下各一列 padding）</text>
+  <rect class="s-box" x="60" y="44" width="200" height="28" rx="2" style="stroke-dasharray:4 4"/>
+  <text class="s-sm" x="20" y="63">−1</text>
+  <text class="s-sm" x="96" y="63">padding（不搬，送 0）</text>
+  <rect class="s-box guest" x="60" y="76" width="200" height="28" rx="2"/><text class="s-sm" x="28" y="95">0</text>
+  <rect class="s-box guest" x="60" y="108" width="200" height="28" rx="2"/><text class="s-sm" x="28" y="127">1</text>
+  <rect class="s-box guest" x="60" y="140" width="200" height="28" rx="2"/><text class="s-sm" x="28" y="159">2</text>
+  <rect class="s-box model" x="60" y="172" width="200" height="28" rx="2"/><text class="s-sm" x="28" y="191">3</text>
+  <rect class="s-box model" x="60" y="204" width="200" height="28" rx="2"/><text class="s-sm" x="28" y="223">4</text>
+  <text class="s-key" x="100" y="191">halo：兩段都搬</text>
+  <rect class="s-box guest" x="60" y="236" width="200" height="28" rx="2"/><text class="s-sm" x="28" y="255">5</text>
+  <rect class="s-box guest" x="60" y="268" width="200" height="28" rx="2"/><text class="s-sm" x="28" y="287">6</text>
+  <rect class="s-box guest" x="60" y="300" width="200" height="28" rx="2"/><text class="s-sm" x="28" y="319">7</text>
+  <rect class="s-box" x="60" y="332" width="200" height="28" rx="2" style="stroke-dasharray:4 4"/><text class="s-sm" x="28" y="351">8</text>
+  <line class="s-arrow" x1="278" y1="76" x2="278" y2="232"/>
+  <text class="s-sm" x="286" y="150">第 0 段：搬 0–4</text>
+  <text class="s-sm" x="286" y="168">（5 列 40 位元組）</text>
+  <line class="s-arrow" x1="372" y1="172" x2="372" y2="328"/>
+  <text class="s-sm" x="380" y="262">第 1 段：搬 3–7</text>
+  <text class="s-sm" x="380" y="280">（5 列 40 位元組）</text>
+  <text class="s-lbl" x="560" y="28">輸出（8 列）</text>
+  <rect class="s-box model" x="560" y="76" width="200" height="124" rx="2"/>
+  <text class="s-lbl" x="580" y="142">第 0 段：列 0–3</text>
+  <rect class="s-box model" x="560" y="204" width="200" height="124" rx="2"/>
+  <text class="s-lbl" x="580" y="270">第 1 段：列 4–7</text>
+  <text class="s-sm" x="560" y="356">輸出第 y 列 ← 輸入列 y−1、y、y+1（3×3、same）</text>
+  <rect class="s-box ref" x="790" y="76" width="230" height="252" rx="6"/>
+  <text class="s-lbl" x="806" y="102">突變：每段少搬一列</text>
+  <text class="s-sm" x="806" y="128">第 0 段只搬 0–3</text>
+  <text class="s-sm" x="806" y="150">輸出第 3 列要輸入列 2、3、4</text>
+  <text class="s-sm" x="806" y="172">第 4 列不在 IBUF 裡：</text>
+  <text class="s-sm" x="806" y="194">讀到緩衝區原本的資料</text>
+  <text class="s-bad" x="806" y="222">(0, 3, 0, 0)：C++ −97</text>
+  <text class="s-ok" x="806" y="244">NumPy −117</text>
+  <text class="s-sm" x="806" y="272">第 1 段不受影響：</text>
+  <text class="s-sm" x="806" y="294">它要的第 8 列本來就是 padding</text>
+</svg>
+<figcaption>圖 16.3　例子 D 的 halo。halo 的大小是 FH − stride_h 列；每多切一段，就多搬一次這幾列。</figcaption>
+</figure>
+<p>「第幾列輸出要哪幾列輸入」整個專案只在一個函式裡算，選塊的大小與真的搬輸入都用它的規則：</p>
+<!--@@excerpt {"src": "src/npu/tiling.cpp", "from": "void input_rows(const LayerGeometry& g, int y0, int y1, int* iy0, int* iy1) {", "to": "    *iy1 = std::max(*iy0, std::min(g.h, (y1 - 1) * g.stride_h - g.pad_top + g.fh));", "hl": ["    *iy1 = std::max(*iy0, std::min(g.h, (y1 - 1) * g.stride_h - g.pad_top + g.fh));"], "cap": "halo：最後一列輸出的窗口從 (y1 − 1) × stride − pad_top 開始，往下 FH 列；圖外的列不搬", "lang": "c++"}@@-->
+<h3>突變實驗：每一段少搬一列</h3>
+<!--@@run {"file": "step16/halo.txt", "cmd": "bash docs/examples/step16/halo.sh", "marks": {"  plan.tiles[0].iy1": 1, "    Which is: 465": 2, "座標 (0, 3, 0, 0)：C++ 輸出 -97、累加器 18556；NumPy 輸出 -117、累加器 6268": 3, "分類：C++ 答對 1/5，NumPy 答對 5/5": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">把 <code>+ g.fh</code> 改成 <code>+ g.fh - 1</code>：第 0 段的輸入只到第 4 列之前（iy1 = 4），規格要 5。</li>
+  <li data-m="②">週期與流量也跟著少了一點：少搬一列 8 位元組，少 1 拍。只看「總週期大概對」是抓不到的。</li>
+  <li data-m="③">第一個錯的就在圖 16.3 推出來的位置：第 0 層、第 3 列（第 0 段的最後一列），累加器就不同。</li>
+  <li data-m="④">5 張的每一層都不同，只剩 1 張碰巧答對。程式沒有當掉，只是讀到了 IBUF 裡沒搬進來的位置。模型刻意讓 IBUF 在塊之間不清掉，就是為了讓這種錯「安靜地錯」，跟真的硬體一樣。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-dma">5　搬運的順序：例子 D 一個週期一個週期</h2>
+<figure class="fig" id="fig-16-4">
+<svg viewBox="0 0 1040 300" role="img" aria-label="例子 D 的時間軸，466 個週期。依序是：啟動 4 週期；讀層紀錄 220 位元組，44 週期（16 等待加 28 搬運）；讀第 0 段的輸入 40 位元組，21 週期；算第 0 段 140 週期；寫第 0 段的輸出 256 位元組，48 週期；讀第 1 段的輸入 21 週期；算第 1 段 140 週期；寫第 1 段的輸出 48 週期。全部不重疊。總週期拆成三份：計算 280，搬運 102（每次搬運的 ceil(n/8) 加總），等待 84（啟動 4 加上 5 次搬運各 16）。和不切比：計算多 44（每段各自填滿、排空陣列），等待多 32（多兩次搬運），搬運多 2">
+  <text class="s-lbl" x="20" y="28">例子 D：第 0 層、WBUF 256、OBUF 256（每格寬 = 週期數 × 2 像素）</text>
+  <rect class="s-box" x="40" y="60" width="8" height="50" rx="1"/>
+  <rect class="s-box guest" x="48" y="60" width="88" height="50" rx="1"/>
+  <text class="s-sm" x="56" y="90">讀紀錄 44</text>
+  <rect class="s-box guest" x="136" y="60" width="42" height="50" rx="1"/>
+  <text class="s-sm" x="138" y="130">輸入 21</text>
+  <rect class="s-box model" x="178" y="60" width="280" height="50" rx="1"/>
+  <text class="s-lbl" x="250" y="90">算第 0 段 140</text>
+  <rect class="s-box guest" x="458" y="60" width="96" height="50" rx="1"/>
+  <text class="s-sm" x="466" y="90">寫輸出 48</text>
+  <rect class="s-box guest" x="554" y="60" width="42" height="50" rx="1"/>
+  <text class="s-sm" x="556" y="130">輸入 21</text>
+  <rect class="s-box model" x="596" y="60" width="280" height="50" rx="1"/>
+  <text class="s-lbl" x="668" y="90">算第 1 段 140</text>
+  <rect class="s-box guest" x="876" y="60" width="96" height="50" rx="1"/>
+  <text class="s-sm" x="884" y="90">寫輸出 48</text>
+  <text class="s-sm" x="34" y="130">啟動 4</text>
+  <text class="s-key" x="940" y="140">= 466</text>
+  <rect class="s-box tool" x="20" y="164" width="320" height="116" rx="6"/>
+  <text class="s-lbl" x="36" y="190">計算 280</text>
+  <text class="s-sm" x="36" y="216">陣列真的在做事（含載入權重、</text>
+  <text class="s-sm" x="36" y="238">填滿、排空、再量化）</text>
+  <text class="s-sm" x="36" y="262">不切時 236：每段各付一次固定成本</text>
+  <rect class="s-box tool" x="360" y="164" width="320" height="116" rx="6"/>
+  <text class="s-lbl" x="376" y="190">搬運 102</text>
+  <text class="s-sm" x="376" y="216">每次 ceil(位元組 ÷ 8)：真的在搬</text>
+  <text class="s-sm" x="376" y="238">28 + 5 + 32 + 5 + 32</text>
+  <text class="s-sm" x="376" y="262">不切時 100：只多了 halo 的 2 拍</text>
+  <rect class="s-box tool" x="700" y="164" width="320" height="116" rx="6"/>
+  <text class="s-lbl" x="716" y="190">等待 84</text>
+  <text class="s-sm" x="716" y="216">啟動 4 ＋ 每次搬運固定 16 × 5 次</text>
+  <text class="s-sm" x="716" y="238">什麼都沒搬，只是在等</text>
+  <text class="s-sm" x="716" y="262">不切時 52：搬運從 3 次變 5 次</text>
+</svg>
+<figcaption>圖 16.4　例子 D 的時間軸（規格 9.2）。所有事情排成一列、彼此不重疊：這是最慢、也最容易驗證的基線。</figcaption>
+</figure>
+<p>模型的主迴圈照圖 16.4 走：換一組通道就搬那組的權重（第一組和層紀錄的標頭一起搬），IBUF 裡不是這塊要的輸入就搬輸入，算完寫出輸出。每次搬運都交給 <code>Dma</code> 記帳，報告的搬運與等待就從它來：</p>
+<!--@@excerpt {"src": "src/npu/mac_array.cpp", "from": "        const bool reuse_input =", "to": "            dma_.move(DmaKind::Output, static_cast<uint64_t>(rows) * static_cast<uint64_t>(g_.ow) * static_cast<uint64_t>(c));", "hl": ["            (L_.type == LayerType::Conv2d || L_.type == LayerType::FullyConnected) && plan_.bands == 1;"], "cap": "規格 8.3 的順序：權重（換組時）、輸入（除了下面標出的情況，每一塊都搬）、計算、輸出", "lang": "c++"}@@-->
+<p>標出來的那一行是唯一的「省」：conv2d 與全連接每一組都用全部的輸入通道，只有一段列帶時，IBUF 裡的輸入對下一組照樣能用，就不再搬。規則寫成「哪種層、幾段」而不是「IBUF 裡剛好是同樣的列就不搬」，是為了讓規格和公式好寫、好驗：自審時就抓到一個圖比濾波器矮的例子，兩段被夾成同樣的輸入列，後一種寫法會少算一次搬運，和規格的公式對不上。計算時輸入一律經過 <code>ibuf_at</code> 從 IBUF 讀，從不直接讀原始的張量，所以搬錯的東西一定會反映在結果上：</p>
+<!--@@excerpt {"src": "src/npu/mac_array.cpp", "from": "    int32_t ibuf_at(const Tile& t, int iy, int ix, int ic) const {", "to": "        return idx >= 0 && idx < static_cast<int64_t>(ibuf_.size()) ? ibuf_[static_cast<size_t>(idx)] : 0;", "hl": [], "cap": "輸入偏移單元讀的是 IBUF：位置 = (列 − 這段的第一列) × W ＋ x，再乘上這組的通道數", "lang": "c++"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-size">6　換緩衝區大小：週期與流量照公式變</h2>
+<figure class="fig" id="fig-16-5">
+<svg viewBox="0 0 1040 330" role="img" aria-label="小 CNN 一張影像，三種緩衝區大小的總週期，每條拆成計算、搬運、等待。8192 位元組：計算 1562、搬運 527、等待 364，共 2453，7 塊，流量 4190 位元組。256 位元組：計算 2030、搬運 533、等待 556，共 3119，13 塊，流量 4206。128 位元組：計算 3596、搬運 562、等待 1132，共 5290，30 塊，流量 4350。緩衝區縮小 64 倍，流量只多 4 %，但總週期多了一倍多：增加的幾乎都是計算（每塊各自付陣列的固定成本）與等待（每次搬運的固定 16 週期）。64 位元組時全連接一個通道的權重就放不下，拒收">
+  <text class="s-lbl" x="20" y="28">小 CNN 一張：總週期 = 計算 ＋ 搬運 ＋ 等待（每像素 = 6.5 週期）</text>
+  <text class="s-sm" x="20" y="74">8192</text>
+  <rect class="s-box model" x="80" y="54" width="240" height="32" rx="2"/>
+  <rect class="s-box guest" x="320" y="54" width="81" height="32" rx="2"/>
+  <rect class="s-box ref" x="401" y="54" width="56" height="32" rx="2"/>
+  <text class="s-key" x="470" y="75">2453 週期、7 塊、4190 位元組</text>
+  <text class="s-sm" x="20" y="134">256</text>
+  <rect class="s-box model" x="80" y="114" width="312" height="32" rx="2"/>
+  <rect class="s-box guest" x="392" y="114" width="82" height="32" rx="2"/>
+  <rect class="s-box ref" x="474" y="114" width="86" height="32" rx="2"/>
+  <text class="s-key" x="572" y="135">3119 週期、13 塊、4206 位元組</text>
+  <text class="s-sm" x="20" y="194">128</text>
+  <rect class="s-box model" x="80" y="174" width="553" height="32" rx="2"/>
+  <rect class="s-box guest" x="633" y="174" width="86" height="32" rx="2"/>
+  <rect class="s-box ref" x="719" y="174" width="174" height="32" rx="2"/>
+  <text class="s-key" x="904" y="195">5290、30 塊</text>
+  <text class="s-sm" x="20" y="244">64</text>
+  <text class="s-bad" x="80" y="244">第 6 層（全連接）1 個通道的權重 64 ＋ 12 位元組就放不下：ERR_TOO_LARGE</text>
+  <rect class="s-box model" x="80" y="270" width="18" height="14" rx="2"/><text class="s-sm" x="104" y="282">計算</text>
+  <rect class="s-box guest" x="160" y="270" width="18" height="14" rx="2"/><text class="s-sm" x="184" y="282">搬運</text>
+  <rect class="s-box ref" x="240" y="270" width="18" height="14" rx="2"/><text class="s-sm" x="264" y="282">等待</text>
+  <text class="s-sm" x="20" y="314">緩衝區縮小 64 倍：流量只多 4 %，總週期卻多一倍多。多出來的是計算與等待，不是搬資料。</text>
+</svg>
+<figcaption>圖 16.5　三種緩衝區大小（規格的公式算的，和 C++ 每一層都相同）。「切越碎越慢」的原因在固定成本，不在頻寬。</figcaption>
+</figure>
+<p>這張圖的數字不是從模型抄的。<code>scripts/report_npu.py</code> 照規格的文字另外寫了一份公式（Python，不看 C++），對每一種大小跑一次 C++、逐層比六個數字：</p>
+<!--@@run {"file": "step16/report.txt", "cmd": "python3 scripts/report_npu.py models/tiny_cnn.bin --bitexact build/dev/bitexact --images models/test_inputs.bin | tail -9", "marks": {"| 256／256／256 | 13 | 2030 | 533 | 556 | 3119 | 4206 |": 1, "| 128／128／128 | 30 | 3596 | 562 | 1132 | 5290 | 4350 |": 2, "C++ 每一層都和公式相同": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">256 位元組：13 塊。這是總表；每一層的表在總表上面（這裡用 <code>tail</code> 只留總表）。</li>
+  <li data-m="②">128 位元組：30 塊，流量 4350。流量多出來的 160 位元組幾乎都是 halo 與重複搬的輸入。</li>
+  <li data-m="③">三種大小 × 7 層 × 6 個數字（塊數、計算、搬運、等待、總週期、流量），全部和公式相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">7　驗證：切了，結果要和不切一樣</h2>
+<figure class="fig" id="fig-16-6">
+<svg viewBox="0 0 1040 290" role="img" aria-label="切塊的四道檢查。第一，規格的手算例子 D：塊的形狀、每段的輸入列、六個數字都要對。第二，隨機 150 組層（6 種）× 隨機的緩衝區大小：測試裡另外寫一次規格 8.2 的選法與第 9 節的公式，C++ 選的 c、r、結果、週期、流量都要相同；放不下時兩邊都拒收；這組亂數裡切塊超過 100 次、拒收超過 20 次。第三，小 CNN 100 張 × 7 層，緩衝區 256 與 128 位元組：和 NumPy 逐位元相同。第四，report_npu.py：三種大小，每一層的數字和 Python 的公式相同">
+  <rect class="s-box tool" x="20" y="20" width="490" height="116" rx="6"/>
+  <text class="s-lbl" x="36" y="46">① 手算例子 D（規格 9.2）</text>
+  <text class="s-sm" x="36" y="72">c = 8、r = 4，兩段的輸入列 0–4、3–7</text>
+  <text class="s-sm" x="36" y="94">計算 280、搬運 102、等待 84、466 週期、812 位元組</text>
+  <text class="s-sm" x="36" y="116">結果與累加器 == 功能模型</text>
+  <rect class="s-box tool" x="530" y="20" width="490" height="116" rx="6"/>
+  <text class="s-lbl" x="546" y="46">② 隨機 150 組 × 6 種層 × 隨機緩衝區</text>
+  <text class="s-sm" x="546" y="72">測試裡另外寫一次選法（8.2）與公式（第 9 節）</text>
+  <text class="s-sm" x="546" y="94">c、r、結果、六個數字都相同；放不下時都拒收</text>
+  <text class="s-sm" x="546" y="116">切塊超過 100 次、拒收超過 20 次（測試自己檢查）</text>
+  <rect class="s-box ref" x="20" y="156" width="490" height="116" rx="6"/>
+  <text class="s-lbl" x="36" y="182">③ 小 CNN 100 張 × 7 層</text>
+  <text class="s-sm" x="36" y="208">緩衝區各 256、各 128 位元組（每一層都要切）</text>
+  <text class="s-sm" x="36" y="230">傾印和 NumPy 逐位元相同（第 13 章的比對工具）</text>
+  <rect class="s-box ref" x="530" y="156" width="490" height="116" rx="6"/>
+  <text class="s-lbl" x="546" y="182">④ report_npu.py（Python 的公式）</text>
+  <text class="s-sm" x="546" y="208">8192、256、128 三種大小</text>
+  <text class="s-sm" x="546" y="230">每一層的六個數字 == C++</text>
+  <text class="s-sm" x="546" y="252">它自己先通過規格的手算例子 C、D</text>
+</svg>
+<figcaption>圖 16.6　四道檢查。上面兩道查「怎麼切」與公式，下面兩道查整個模型。</figcaption>
+</figure>
+<!--@@run {"file": "step16/e2e.txt", "cmd": "bash tests/test_e2e_cycle.sh build/dev/bitexact", "marks": {"PASS  （上一項）100 張 × 7 層 == NumPy": 1, "PASS  三種緩衝區大小：每一層的週期與流量 == 規格的公式": 2, "PASS  緩衝區各 64 位元組：第 6 層連最小的塊都放不下": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">緩衝區 256 與 128 位元組各跑 100 張，每一層的輸出與累加器都和 NumPy 相同。</li>
+  <li data-m="②">就是第 6 節的 <code>report_npu.py</code>，結束碼 0 才算過。</li>
+  <li data-m="③">放不下時拒收，訊息說出第幾層與錯誤碼 7，不是當掉或算出亂碼。</li>
+</ol>
+<!--@@run {"file": "step16/tests_step16.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='Dma*:Tiling*' --gtest_brief=1 &&\npython3 tests/test_report_npu.py 2>&1 | tail -1", "marks": {"7 tests from 2 test suites": 1, "OK": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">C++ 7 項：DMA 記帳、例子 D、隨機 150 組、圖比濾波器矮時照規格重搬輸入、放得進時只有一塊（2453）、小 CNN 20 張、放不下時拒收。「拒收」那一項在 Step 15 的程式就已經會過，其他都先紅過（「重搬輸入」是自審時補的）。</li>
+  <li data-m="②">Python 的 5 個測試（例子 C、例子 D、拒收、緩衝區越小越慢、配 bitexact 時硬體參數只能用預設），都先紅過。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄</td></tr>
+</table>
+<!--@@cmd {"cmd": "bash docs/_src/runs/step16/record.sh"}@@-->
+<p>除了 gtest 印的毫秒數，輸出應該逐字相同。想看其他大小，把 <code>--npu-buffers</code> 換掉，或給 <code>report_npu.py</code> 多個 <code>--buffers</code>。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>只有每一段的最後一列（或第一列）錯</dd>
+  <dt>後果</dt><dd>halo 算少了一列，窗口的邊緣讀到緩衝區裡別的資料</dd>
+  <dt>正解</dt><dd>輸入列的範圍只在一個函式裡算；計算一律從緩衝區讀，不要偷讀原始張量</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>切塊後結果完全對，但真的硬體上錯</dd>
+  <dt>後果</dt><dd>模型計算時直接讀整個輸入張量，搬錯了也看不出來</dd>
+  <dt>正解</dt><dd>模型裡要有真的緩衝區，而且在塊之間不清掉</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>同一層，兩個模型切出不同的塊</dd>
+  <dt>後果</dt><dd>「怎麼切」沒寫進規格，各自挑了自認為好的切法</dd>
+  <dt>正解</dt><dd>選法寫死在規格（8.2），測試檢查選出的 c、r 是最大的</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>padding 的列也算進流量</dd>
+  <dt>後果</dt><dd>把圖外的列當成要搬的資料</dd>
+  <dt>正解</dt><dd>只搬圖裡的列，圖外由輸入偏移單元送 0</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>以為切塊的代價是頻寬</dd>
+  <dt>後果</dt><dd>只看流量，流量只多 4 % 就說沒影響</dd>
+  <dt>正解</dt><dd>看計算與等待：每塊的陣列固定成本、每次搬運的固定延遲</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>depthwise 的一組通道切在 multiplier 中間</dd>
+  <dt>後果</dt><dd>一個輸入通道的輸出被拆到兩組，輸入要搬兩次、對應關係也亂了</dd>
+  <dt>正解</dt><dd>depthwise 的 c 一律是 depth multiplier 的倍數</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：卷積切塊時要注意什麼？切塊對效能有什麼影響？</p>
+  <p>結論：<strong>空間上切要多帶 halo（FH − stride 列），而切塊的主要代價是每塊的固定成本，不是頻寬</strong>。理由：相鄰兩段的窗口重疊，重疊的輸入兩段都要搬；每一塊都要重新載入權重、填滿與排空陣列，每次 DMA 也有固定的延遲。我做過的例子：8×8 陣列跑一個小 CNN，緩衝區從 8 KiB 縮到 128 位元組，流量只多 4 %（4190 → 4350 位元組），總週期卻從 2453 變成 5290，多出來的幾乎全是計算與等待。所以要切的話，先讓一組通道盡量大（權重少搬幾次），再讓一段列盡量長。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼驗證切塊的實作是對的？</p>
+  <p>結論：<strong>結果和不切比、數字和獨立寫的公式比，再用突變確認測試抓得到錯</strong>。理由：切塊不應該改變任何一個輸出，所以同一層、不同緩衝區大小，結果都要和功能模型逐位元相同；週期與流量則由規格的公式定義，我另外用 Python 照規格寫一份，三種大小逐層比六個數字。最後故意讓 halo 少一列：模型的輸入緩衝區在塊之間不清掉，所以錯是「安靜地錯」，比對工具指出第 0 層、第 0 段的最後一列，累加器就不同。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>放不下的層切成「一組輸出通道 × 一段輸出列」；先選最大的 c，再選最大的 r；通道組在外、列帶在內。</li>
+  <li>空間上切要多搬 halo：r 列輸出要 min(H, (r − 1) × stride + FH) 列輸入，圖外的列不搬。</li>
+  <li>總週期 = 計算 ＋ 搬運 ＋ 等待；切得越碎，計算（每塊的固定成本）與等待（每次 DMA 的 16 週期）越多。</li>
+  <li><strong class="ok">結果：小 CNN 100 張 × 7 層，緩衝區 256、128 位元組照樣和 NumPy 逐位元相同；三種大小每一層的六個數字都等於獨立寫的公式</strong>。</li>
+  <li>模型的 IBUF 在塊之間不清掉，計算只從 IBUF 讀：halo 少一列，結果就安靜地錯。</li>
+</ul>
+<p><strong>下一步</strong>：Phase 5。Step 17 把 NPU 接上模擬器的匯流排：暫存器照第 14 章的表做成 MMIO，DMA 真的讀寫模擬器的 RAM，核心退休一條指令、NPU 前進一個週期；同一層從韌體啟動，結果與 <code>CYCLES</code> 要和這一章的架構模型相同。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 例子 D 如果只把 OBUF 改成 128 位元組（WBUF 仍是 256），第 0 層怎麼切？要幾個週期？</summary>
+<p>c = 8（權重 168 ≤ 256、1 列 64 ≤ 128），r = 2（2 列 × 64 = 128），4 段。輸入列 0–2、1–4、3–6、5–7，共 3 + 4 + 4 + 3 列 = 112 位元組。每段 P = 16：G = 2 × (24 + 16 − 2) + 16 = 92，4 段 368。總週期 = 4 + 44 + (19 + 20 + 20 + 19) + 368 + 4 × 32 = 622，流量 220 + 112 + 512 = 844 位元組（可以用 <code>report_npu.py --buffers 8192,256,128</code> 對答案）。</p></details>
+<details><summary>2. 緩衝區 128 位元組時，depthwise 切成 2 塊，計算週期卻和不切一樣（736），為什麼？</summary>
+<p>depthwise 本來就是每個輸入通道各做一次矩陣乘法（第 15 章）。按通道分組只是把這 8 次分到兩組裡，次數與每次的大小都沒變，所以計算週期不變；多出來的只有搬運次數帶來的等待。</p></details>
+<details><summary>3. conv2d 只有一段列帶時，第二組通道為什麼不用再搬輸入？有好幾段時呢？</summary>
+<p>conv2d 每一組輸出通道都用全部的輸入通道。只有一段時，IBUF 裡的那份輸入對下一組完全一樣，不用再搬。有好幾段時，算完一組的最後一段，IBUF 裡是最後一段的輸入，下一組要從第一段開始，所以要重搬：通道組在外的代價是輸入可能搬好幾次。</p></details>
+<details><summary>4. halo 的突變為什麼只有第 0 段錯，第 1 段沒事？</summary>
+<p>第 1 段要的輸入列是 3–8，第 8 列是 padding（圖外），本來就只搬到第 7 列。少算一列之後上限變成 min(8, 8) = 8，還是一樣。所以只有「下一列還在圖裡」的那一段會少搬到東西。</p></details>
+<details><summary>5. 緩衝區 256 位元組時，全連接為什麼從 531 變成 1001 週期？</summary>
+<p>一個輸出通道的參數是 64 ＋ 12 = 76 位元組，256 只放得下 3 個，所以 10 個通道分成 3、3、3、1 四組。每組 M ≤ 8，都要付一整輪 G(1, 64, M) = 8 × 23 ＋ 1 = 185 週期，4 組 740；不切時 10 個通道只要 2 輪（370）。再加上多 3 次讀權重的等待。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step15.html">← Step 15：MAC 陣列的週期模型</a><span class="off">Step 17：NPU 接上匯流排（尚未寫成）→</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>
