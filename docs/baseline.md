@@ -692,3 +692,63 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | `is_valid_weight({}, 0)` 回傳 true | 要至少一個通道、至少一個 scale | 新斷言先紅 |
 
 單元測試 175 個（Step 11 新增 22 個）；`tests/test_golden_quant.py` 18 個；`qmult.bin` 重新產生（大小不變，`requant.bin` 不變）。
+
+## Step 12 — 卷積與 depthwise 卷積（2026-12-20）
+
+### 驗收
+
+- 規格補上第 7 節：形狀、輸出大小與 padding、累加（padding 等於填輸入的 zero point）、累加器不會溢位的條件（每項最多 32385；bias = 0 時 K ≤ 66311）（D27）。
+- C++（`src/npu/conv.cpp`）與 NumPy 參考實作（`scripts/golden/conv.py`，做法刻意不同，D28）：卷積 1000 組、depthwise 1000 組隨機形狀與參數，每一個輸出的累加器與 int8 都相同（`ConvVectors` 2 個測試）。輸出共 100238 個值，11.2 % 飽和。
+- `scripts/compare_tensors.py`：比較兩份 .npz 傾印，指出第一個不同的 (n, y, x, c)、兩邊的輸出與累加器。
+- 單元測試 188 個全過（新增 13 個：`Conv2d` 7、`Depthwise` 4、`ConvVectors` 2）；`tests/test_golden_conv.py` 9 個、`tests/test_compare_tensors.py` 5 個全過。回歸 20 項全過（新增 golden-conv、compare-tensors-tests）。
+
+### 先紅的證據
+
+- C++ 的 11 個手算測試對著空殼（輸出永遠是 1×1×1×1 的 0、尺寸公式回傳常數）全部失敗；向量的 2 個測試對著空殼失敗（第 0 組：輸出形狀不同）。
+- NumPy 參考實作的 8 個手算測試對著空殼 7 個失敗；剩下的 `Depthwise.test_padding_contributes_the_zero_point`（期待全是 0）在空殼下剛好會過，用突變證明會紅：padding 改填 0 時它和卷積的 padding 測試、向量是最新的測試都失敗。
+- `tests/test_compare_tensors.py` 5 個對著空殼（結束碼 3）全部失敗。
+- **突變實驗**（`docs/examples/step12/pad_zero.sh`，只改 /tmp 的副本）：padding 改成填 0。卷積：第一個不同是第 0 組的 (n=0, y=3, x=0, c=0)（輸入 7×2×6、濾波器 2×1、stride 2×3、SAME、輸入 zero point −55），累加器 C++ −28881、NumPy −39551，輸出 −56 對 −70；430 組不同。depthwise：第 0 組 (0, 0, 0, 0)，累加器 4632 對 12367；422 組不同。第一個不同都在邊緣，而且累加器就不同：一看就知道是累加錯、不是再量化錯。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| src/npu/conv.cpp、include/bitexact/npu/conv.h | 106 |
+| scripts/golden/conv.py（參考實作） | 61 |
+| scripts/gen_conv_vectors.py（向量產生器） | 109 |
+| scripts/compare_tensors.py（比對工具） | 48 |
+| 合計 | 324（預估約 250） |
+
+比預估多：預估沒算向量產生器；產品程式碼（C++）只有 106 行，卷積與 depthwise 共用一份迴圈與參數檢查。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| zero point 是 0 的測試也能抓到 padding 的錯 | zero point = 0 時填 0 和填 zero point 一樣：測試照樣過 | 手算例子與向量都用非 0 的 zero point；章裡寫成常見錯誤 |
+| 突變後 430／1000 組不同，「少了一半」是向量不夠 | VALID 的組沒有 padding（約一半），這些組本來就不受影響 | 記在章裡；真的有 padding 的組幾乎都抓到 |
+| 隨便選比例就好 | 比例要照累加器的大小（√K × 10^4）選，否則大多飽和 | 產生器照 K 選比例；11.2 % 飽和 |
+| splitmix64 放在各自的產生器裡就好 | 第二支產生器也要用；複製一份會分岔 | 抽成 `scripts/golden/rng.py`；量化向量重新產生，逐位元組相同 |
+| 錄書的 `python3 -c` 可以在 f-string 裡用 `\"` | Python 3.13 之前的 f-string 不能有反斜線，錄製失敗 | 先算好變數再 print |
+
+### 範圍說明
+
+- 不做 dilation、group convolution（depthwise 以外）；不做效能優化。
+- 只收 NHWC；濾波器是 OHWI（卷積）與 [1, FH, FW, C_in × M]（depthwise），和 TFLite 相同。
+
+### Step 12 自審之後（同一個 PR）
+
+`/code-review` 找到 8 個問題（2 個重要），全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| `compare_tensors.py`：.npz 壞掉時丟出沒接住的 `BadZipFile`，結束碼 1，看起來像「不同」 | 讀檔（含成員）都在 try 裡，壞掉一律結束碼 2 | 新測試先紅 |
+| `compare_tensors.py`：累加器形狀和輸出不同、或只有一邊有累加器時，不比也不說，可能印 SAME | 兩邊形狀不同 → DIFF；形狀和 out 不同但兩邊一樣 → 分開比；只有一邊有 → 註明「累加器沒有比」 | 2 個新測試先紅 |
+| `compare_tensors.py`：非 4 維的張量把扁平索引印成 (n=0, y=0, x=0, c=…) | 印真正的索引 | 新測試先紅 |
+| `conv.cpp`：act 範圍、shift 要等到 requantize 才檢查，累加器先溢位時丟的是 overflow_error；−128 的權重沒有拒絕（規格說對稱） | 迴圈之前一起檢查，都丟 invalid_argument | `Conv2d.RejectsInconsistentArguments` 加的 3 條先紅 |
+| `golden/conv.py` 用 assert 檢查參數（`python -O` 會拿掉），沒查 stride、zero point | 改成 ValueError，和 C++ 檢查同樣的東西 | 新測試先紅 |
+| `test_conv_vectors.cpp`：向量檔截斷時只檢查了標頭，之後的 memcpy 會讀過頭 | 每一塊讀之前照標頭算好的大小檢查 | — |
+| `test_conv_vectors.cpp`：C++ 丟例外時整個測試中止、看不出是哪一組 | 接住，說出組號與訊息，繼續下一組 | — |
+| `test/CMakeLists.txt` 的檔名順序 | 移到 test_decode.cpp 之後 | — |
+
+`tests/test_golden_conv.py` 10 個、`tests/test_compare_tensors.py` 9 個；單元測試照樣 188 個（擴充既有的測試）。

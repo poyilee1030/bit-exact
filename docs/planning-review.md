@@ -236,3 +236,18 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D24 | 量化規格採用 TFLite v2.16.1 的參考實作、雙次捨入版本（gemmlowp 的 SRDHM + RDBPOT）；寫成 `docs/quant-spec.md` | 嵌入式 int8 推論的事實標準；CMSIS-NN 預設也是雙次捨入，選修主題可以直接和 STM32 比對 | 換成單次捨入（`TFLITE_SINGLE_ROUNDING`）：只改 MBQM 一個函式與文件、重產向量 |
 | D25 | MBQM 左移時 `x × 2^left` 超出 int32：先夾到 int32 再相乘（TFLite 在這裡是未定義行為） | 功能模型的每一個輸入都要有確定的輸出；不溢位時和 TFLite 完全相同 | — |
 | D26 | 測試向量入庫（1.6 MB），亂數用自己寫的 splitmix64；回歸重新產生並逐位元組比較 | NumPy 不保證不同版本的亂數相同；入庫讓 C++ 測試不依賴 Python；重新產生能抓到參考實作被改動卻沒重產 | 向量改成建置時產生（C++ 測試就要依賴 Python） |
+
+## 2026-12-20 查證（Step 12）
+
+工具版本與前幾步相同。
+
+- 讀 TFLite v2.16.1 的 `reference/integer_ops/conv.h`（`ConvPerChannel`）與 `depthwise_conv.h`（`DepthwiseConvPerChannel`）：累加是 `filter × (input + input_offset)`，`input_offset` = −輸入 zero point；圖外的點用 `continue` 跳過（註解寫 zero padding，因為跳過等於減掉 zero point 之後的 0）；int32 累加不檢查溢位（註解：看過的模型都沒超過 2^16 項）；depthwise 的輸出通道 `m + in_channel × depth_multiplier`。
+- 讀 `tensorflow/lite/kernels/padding.h`：SAME 的輸出 = `(in + stride − 1) / stride`、VALID = `(in + stride − filter) / stride`；`ComputePaddingWithOffset` 的總 padding `(out − 1) × stride + filter − in`（小於 0 當成 0），前面取 `total / 2`，奇數時多的一格（offset）在後面。
+- 濾波器的排列：卷積 OHWI `[C_out, FH, FW, C_in]`、depthwise `[1, FH, FW, C_in × M]`（TFLite 的格式）。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D27 | 功能模型的卷積用 int64 累加，最後的值超出 int32 時丟錯（NumPy 同樣丟錯），條件寫進規格 7.4 | TFLite 用 int32 且不檢查，溢位時結果沒有定義；功能模型的每一個輸入都要有確定的結果或明確的錯誤；沒有溢位時和 TFLite 完全相同 | — |
+| D28 | NumPy 參考實作刻意用和 C++ 不同的做法（真的填 zero point、取窗口、einsum；C++ 照 TFLite 跳過圖外的點） | 寫法一樣，同一個誤解會在兩邊同時出現；做法不同、結果相同，才證明兩邊都照規格 | — |

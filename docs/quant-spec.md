@@ -109,5 +109,62 @@ QuantizeMultiplier(M)：                                   M 是有限的 double
 |---|---|---|
 | `test/vectors/requant.bin` | 100000 組 (acc, m, s, output_zero_point) 與 MBQM、最後的 int8 | 1500016 位元組 |
 | `test/vectors/qmult.bin` | 10000 個浮點比例與它的 (m, s) | 160016 位元組 |
+| `test/vectors/conv.bin` | 1000 組卷積：形狀、參數、輸入、濾波器、累加器、輸出（Step 12，`scripts/gen_conv_vectors.py`） | 428205 位元組 |
+| `test/vectors/dwconv.bin` | 1000 組 depthwise 卷積，同上 | 610643 位元組 |
 
 格式見 `scripts/gen_quant_vectors.py` 開頭。回歸會重新產生一次，和入庫的檔案逐位元組比較。
+
+## 7. 卷積與 depthwise 卷積（Step 12）
+
+依據：TFLite v2.16.1 的 `reference_integer_ops::ConvPerChannel`、`DepthwiseConvPerChannel`（`tensorflow/lite/kernels/internal/reference/integer_ops/`）
+與 `tensorflow/lite/kernels/padding.h`。本 repo 不做 dilation（= 1）、不做 group convolution（depthwise 以外）。
+
+### 7.1 形狀
+
+| 張量 | 形狀 | 型別 |
+|---|---|---|
+| 輸入 | `[N, H, W, C_in]`（NHWC） | int8 |
+| 卷積的濾波器 | `[C_out, FH, FW, C_in]`（OHWI） | int8，對稱 |
+| depthwise 的濾波器 | `[1, FH, FW, C_in × M]`（M = depth multiplier） | int8，對稱 |
+| bias | `C_out` 個（可以沒有） | int32 |
+| 輸出 | `[N, OH, OW, C_out]` | int8 |
+
+每個輸出通道各有一組 (m, s)（per-channel）。depthwise 的輸出通道 `oc = ic × M + j`（j ∈ [0, M)）只看輸入通道 `ic`。
+
+### 7.2 輸出大小與 padding
+
+```text
+VALID：OH = (H + stride − FH) ÷ stride（整數除法），pad = 0；H < FH 時沒有輸出，是錯誤
+SAME： OH = (H + stride − 1) ÷ stride
+       total = max((OH − 1) × stride + FH − H, 0)
+       pad_top = total ÷ 2（向下），多出來的那一格放在底下
+```
+
+寬度同理。輸出座標 (oy, ox) 的感受野左上角是 `(oy × stride − pad_top, ox × stride − pad_left)`。
+
+### 7.3 累加
+
+```text
+acc[n, oy, ox, oc] = Σ  w[oc, fy, fx, ic] × (x[n, iy, ix, ic] − input_zero_point)  +  bias[oc]
+                   fy, fx, ic，且 (iy, ix) 在輸入裡
+```
+
+**padding 的位置不加任何東西**。等價的說法：padding 填的是輸入的 zero point（實數的 0），它減掉 zero point 之後是 0。
+填 0 是錯的：量化後的 0 代表的實數是 `scale × (0 − zero_point)`，zero point 不是 0 時就不是實數的 0。
+
+### 7.4 累加器不會溢位的條件
+
+每一項 `|w × (x − zp)|` ≤ 127 × 255 = 32385（w ∈ [−127, 127]，x − zp ∈ [−255, 255]）。
+一個輸出加總 K = FH × FW × C_in 項（depthwise 是 FH × FW 項），所以
+
+```text
+K × 32385 + |bias| ≤ 2^31 − 1   就不會溢位
+bias = 0 時 K ≤ 66311；|bias| ≤ 2^30 時 K ≤ 33155
+```
+
+TFLite 用 int32 累加、不檢查（註解說「模型都沒超過 2^16」）。本 repo 的功能模型用 int64 累加，最後的值超出 int32 時是錯誤
+（C++ 丟 `std::overflow_error`，NumPy 丟 `OverflowError`），不讓溢位悄悄發生。
+
+### 7.5 再量化
+
+`out[n, oy, ox, oc] = requantize(acc, m[oc], s[oc], output_zero_point, act_min, act_max)`（第 3 節）。
