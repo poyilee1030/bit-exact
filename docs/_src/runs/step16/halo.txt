@@ -1,0 +1,24 @@
+== 規格 9.2 的例子 D（每一段要的輸入列）
+  plan.tiles[0].iy1
+    Which is: 4
+  5
+  st.transfer_cycles
+    Which is: 101
+  102u
+  st.total_cycles
+    Which is: 465
+  466u
+  st.ext_bytes
+    Which is: 804
+  812u
+== 小 CNN 5 張、緩衝區各 256 位元組，和 NumPy 逐層比
+第一個不同：影像 0（答案 2）第 0 層 conv2d 的輸出
+  座標 (0, 3, 0, 0)：C++ 輸出 -97、累加器 18556；NumPy 輸出 -117、累加器 6268
+  第 0 層 conv2d            5/5
+  第 1 層 max_pool          5/5
+  第 2 層 depthwise_conv2d  5/5
+  第 3 層 relu              5/5
+  第 4 層 conv2d            5/5
+  第 5 層 avg_pool          5/5
+  第 6 層 fully_connected   5/5
+分類：C++ 答對 0/5，NumPy 答對 5/5
