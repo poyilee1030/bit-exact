@@ -42,6 +42,12 @@ open('$WORK/tiny.bin', 'wb').write(model.pack_model(t.tiny()))
 imgs = np.array([[3, -7, 10, 2], [1, 2, 3, 4], [-100, 50, 127, -128]]).reshape(3, 2, 2, 1)
 open('$WORK/in.bin', 'wb').write(model.pack_images(imgs, [0, 0, 1]))
 open('$WORK/in_wrong_shape.bin', 'wb').write(model.pack_images(np.zeros((1, 3, 3, 1)), [0]))
+# 讀檔時（全 0 的輸入）累加器只有 bias，放得下；第二張影像讓累加器超出 int32。
+fc = {'type': 'fully_connected', 'weights': np.full((1, 4), 127), 'bias': [2**31 - 1 - 100], 'm': [1 << 30],
+      's': [1], 'act': (-128, 127), 'out_zp': 0, 'out_scale': 1.0}
+m = {'input_shape': (2, 2, 1), 'input_scale': 1.0, 'input_zp': 0, 'layers': [fc]}
+open('$WORK/overflow.bin', 'wb').write(model.pack_model(m))
+open('$WORK/in_overflow.bin', 'wb').write(model.pack_images(np.array([0, 0, 0, 0, 1, 1, 1, 1]).reshape(2, 2, 2, 1), [0, 0]))
 "
 printf 'XXXX' >"$WORK/junk.bin"
 
@@ -51,6 +57,10 @@ check "影像的形狀和模型不同" 2 "形狀" "$BITEXACT" npu-run "$WORK/tin
 check "跑三張、印出答對幾張" 0 "3 張|答對 2 張" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin"
 check "--count 只跑前幾張" 0 "2 張|答對 2 張" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --count 2
 check "--count 比張數多是用法錯誤" 2 "用法|張數" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --count 4
+check "--count 0 是用法錯誤" 2 "用法" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --count 0
+check "跑到一半累加器溢位：說出第幾張，不留下半個傾印檔" 2 "影像 1|累加器超出 int32" \
+    "$BITEXACT" npu-run "$WORK/overflow.bin" "$WORK/in_overflow.bin" --dump "$WORK/partial.bin"
+check "（上一項）傾印檔不在" 0 "" test ! -e "$WORK/partial.bin"
 check "--dump 寫出逐層傾印" 0 "" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --dump "$WORK/dump.bin"
 check "C++ 和 NumPy 每一層都相同" 0 "3 張 × 3 層|全部相同" \
     python3 "$COMPARE" "$WORK/tiny.bin" "$WORK/in.bin" "$WORK/dump.bin"

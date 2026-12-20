@@ -66,6 +66,11 @@ void read_per_channel(Reader& r, Layer& L, int cout) {
 // 1–1024 的維度；先檢查再相乘，避免奇怪的檔案讓大小算出來溢位。
 bool sane_dim(int32_t v) { return v >= 1 && v <= 1024; }
 
+// 讀檔時每一層都用全 0 的輸入真的跑一次（D31），所以先擋掉跑起來太花時間或記憶體的檔案：
+// 一個 40 位元組的檔案就能宣告 1 GiB 的輸入。上限遠大於這個專案會用到的模型。
+constexpr uint64_t kMaxElements = uint64_t{1} << 22;  // 每個張量最多約 400 萬個值
+constexpr uint64_t kMaxWork = uint64_t{1} << 28;      // 每一層最多約 2.7 億次乘加（或比較）
+
 Padding to_padding(int32_t v, size_t i, LayerType t) {
     if (v != 0 && v != 1) bad(i, t, "padding 要是 0（VALID）或 1（SAME）");
     return v ? Padding::Same : Padding::Valid;
@@ -85,6 +90,7 @@ Model Model::parse(const std::vector<unsigned char>& bytes) {
     const int32_t h = r.get<int32_t>("輸入形狀"), w = r.get<int32_t>("輸入形狀"), c = r.get<int32_t>("輸入形狀");
     if (!sane_dim(h) || !sane_dim(w) || !sane_dim(c)) throw ModelError("輸入形狀的每一維要在 1–1024");
     m.input_shape_ = Shape{1, h, w, c};
+    if (m.input_shape_.elements() > kMaxElements) throw ModelError("輸入太大：超過功能模型的上限");
     m.input_scale_ = r.get<float>("輸入 scale");
     m.input_zero_point_ = r.get<int32_t>("輸入 zero point");
     if (!(std::isfinite(m.input_scale_) && m.input_scale_ > 0.0f)) throw ModelError("輸入 scale 要是正數");
@@ -138,6 +144,8 @@ Model Model::parse(const std::vector<unsigned char>& bytes) {
                 if (want != size) break;
                 int32_t v[7];
                 for (auto& x : v) x = b.get<int32_t>("池化的參數");
+                if (!sane_dim(v[0]) || !sane_dim(v[1]) || !sane_dim(v[2]) || !sane_dim(v[3]))
+                    bad(i, L.type, "濾波器與 stride 要在 1–1024");
                 L.pool = PoolParams{v[0], v[1], v[2], v[3], to_padding(v[4], i, L.type), v[5], v[6]};
                 break;
             }
@@ -171,6 +179,33 @@ Model Model::parse(const std::vector<unsigned char>& bytes) {
             std::ostringstream o;
             o << "位元組數是 " << size << "，依內容應該是 " << want;
             bad(i, L.type, o.str());
+        }
+        // 輸出的每一維不會比輸入大（stride ≥ 1），所以用輸入的 H、W 估上限。
+        {
+            const uint64_t hw = static_cast<uint64_t>(cur.h) * static_cast<uint64_t>(cur.w);
+            const uint64_t c = static_cast<uint64_t>(cur.c);
+            const Shape& ws = L.weights.shape();
+            uint64_t out = hw * c, work = out;
+            switch (L.type) {
+                case LayerType::Conv2d:
+                    out = hw * static_cast<uint64_t>(ws.n);
+                    work = out * static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w) * c;
+                    break;
+                case LayerType::Depthwise:
+                    out = hw * static_cast<uint64_t>(ws.c);
+                    work = out * static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w);
+                    break;
+                case LayerType::MaxPool:
+                case LayerType::AvgPool:
+                    work = out * static_cast<uint64_t>(L.pool.filter_h) * static_cast<uint64_t>(L.pool.filter_w);
+                    break;
+                case LayerType::Relu: break;
+                case LayerType::FullyConnected:
+                    out = static_cast<uint64_t>(ws.n);
+                    work = out * static_cast<uint64_t>(ws.c);
+                    break;
+            }
+            if (out > kMaxElements || work > kMaxWork) bad(i, L.type, "太大：輸出或運算量超過功能模型的上限");
         }
         // 用全 0 的輸入真的跑一次，拿到輸出形狀；形狀或參數不合規格時，各層的函式會丟 invalid_argument。
         try {

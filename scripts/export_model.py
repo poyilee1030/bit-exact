@@ -47,11 +47,16 @@ def sig3(v):
 
 
 def relu_range(a):
-    return sig3(float(a.max())) / 255.0, -128
+    hi = sig3(float(a.max()))
+    if not hi > 0:
+        raise ValueError("ReLU 之後的範圍是 0（這一層的輸出全是 0）：scale 會是 0，沒辦法量化")
+    return hi / 255.0, -128
 
 
 def full_range(z):
     lo, hi = min(sig3(float(z.min())), 0.0), max(sig3(float(z.max())), 0.0)  # 範圍要含 0，0 才能精確表示
+    if not hi > lo:
+        raise ValueError("這一層輸出的範圍是 0：scale 會是 0，沒辦法量化")
     scale = (hi - lo) / 255.0
     zp = int(np.clip(rnd(-128 - lo / scale), -128, 127))
     return scale, zp
@@ -70,6 +75,8 @@ def per_channel(w, axis):
 
 def finish(q, s_w, b, s_in, s_out):
     bias = rnd(b / (s_in * s_w))
+    if bias.min() < -(2**31) or bias.max() > 2**31 - 1:
+        raise ValueError("bias 換算成 int32 之後超出範圍（這個通道的權重太小、bias 太大）")
     ms = [quant.quantize_multiplier(float(s_in * sw / s_out)) for sw in s_w]
     return {"weights": q, "bias": bias.tolist(), "m": [m for m, _ in ms], "s": [s for _, s in ms]}
 

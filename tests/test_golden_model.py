@@ -58,6 +58,23 @@ class Format(unittest.TestCase):
         self.assertIn("位元組數", str(e.exception))
 
 
+    def test_rejects_out_of_range_numbers_before_using_them(self):
+        b = bytearray(model.pack_model(tiny()))
+        cases = []
+        x = bytearray(b); x[8:12] = struct.pack("<I", 2**32 - 1); cases.append((x, "層數"))
+        x = bytearray(b); x[12:16] = struct.pack("<i", -1); cases.append((x, "輸入形狀"))
+        x = bytearray(b); x[118:122] = struct.pack("<i", 2**31 - 1); cases.append((x, "1–1024"))  # 池化的 FH
+        for broken, word in cases:
+            with self.assertRaises(ValueError) as e:
+                model.parse_model(bytes(broken))
+            self.assertIn(word, str(e.exception))
+        bad = model.pack_images(np.zeros((1, 1, 1, 1)), [0])
+        bad = bad[:12] + struct.pack("<iii", -1, -1, 1) + bad[24:]
+        with self.assertRaises(ValueError) as e:
+            model.parse_images(bad)
+        self.assertIn("形狀", str(e.exception))
+
+
 class Run(unittest.TestCase):
     def test_tiny_model(self):
         outs = model.run_model(model.parse_model(model.pack_model(tiny())), X)

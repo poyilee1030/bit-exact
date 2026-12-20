@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -142,6 +143,7 @@ void put(std::ofstream& f, T v) {
 int npu_run(const char* model_path, const char* images_path, std::optional<uint64_t> count,
             const char* dump_path) {
     using namespace bitexact::npu;
+    std::ofstream dump;
     try {
         const Model model = Model::load(model_path);
         const TestImages t = load_test_images(images_path);
@@ -156,7 +158,6 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
             std::fprintf(stderr, "npu-run：--count %zu 比影像檔的張數 %zu 多\n", n, t.images.size());
             return usage();
         }
-        std::ofstream dump;
         if (dump_path) {
             dump.open(dump_path, std::ios::binary);
             if (!dump) {
@@ -170,7 +171,13 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
         }
         size_t correct = 0;
         for (size_t i = 0; i < n; ++i) {
-            const std::vector<LayerOutput> outs = model.run(t.images[i]);
+            std::vector<LayerOutput> outs;
+            try {
+                outs = model.run(t.images[i]);
+            } catch (const std::exception& e) {
+                // 讀檔時用全 0 的輸入檢查過，真的影像仍可能讓累加器超出 int32（規格 7.4）。
+                throw std::runtime_error("影像 " + std::to_string(i) + "：" + e.what());
+            }
             const std::vector<int8_t>& last = outs.back().out.data();
             size_t best = 0;
             for (size_t k = 1; k < last.size(); ++k)
@@ -197,6 +204,10 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
     } catch (const std::exception& e) {
         // ModelError（格式不對）、invalid_argument／overflow_error（參數或累加器超出規格）都到這裡。
         std::fprintf(stderr, "npu-run：%s\n", e.what());
+        if (dump.is_open()) {  // 不留下半個傾印檔：比對工具會把它當成格式錯誤，看不出真正的原因
+            dump.close();
+            std::remove(dump_path);
+        }
         return 2;
     }
 }

@@ -74,6 +74,7 @@ save avg_truncate.txt 0 $?
 ./build/dev/test/bitexact_tests --gtest_filter='MaxPool*:AvgPool*:Pool*:Relu*:FullyConnected*:ModelFormat*:TestImages*' --gtest_brief=1 &&
 python3 tests/test_golden_layers.py 2>&1 | tail -3 &&
 python3 tests/test_golden_model.py 2>&1 | tail -3 &&
+python3 tests/test_export_model.py 2>&1 | tail -3 &&
 bash tests/test_npu_run.sh build/dev/bitexact | tail -1 &&
 bash tests/test_e2e_cnn.sh build/dev/bitexact | tail -1
 } > $OUT/tests_step13.txt.tmp 2>&1

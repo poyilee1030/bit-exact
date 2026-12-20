@@ -87,6 +87,11 @@ def pack_images(images, labels):
 
 # ---------- 讀 ----------
 
+def _dims_ok(*vals):
+    """和 C++ 一樣：每一維 1–1024（先檢查再相乘）。"""
+    return all(1 <= v <= 1024 for v in vals)
+
+
 def _padding(code, i):
     if code not in PADDING:
         raise ValueError(f"第 {i} 層：padding 要是 0（VALID）或 1（SAME）")
@@ -123,6 +128,10 @@ def parse_model(b):
     version, count, h, w, c, scale, zp = r.unpack("<IIiiifi", "檔頭")
     if version != 1:
         raise ValueError("版本不是 1")
+    if not 1 <= count <= 64:
+        raise ValueError("層數要在 1–64")
+    if not _dims_ok(h, w, c):
+        raise ValueError("輸入形狀的每一維要在 1–1024")
     m = {"input_shape": (h, w, c), "input_scale": scale, "input_zp": zp, "layers": []}
     for i in range(count):
         code, size = r.unpack("<II", "層的種類與位元組數")
@@ -135,6 +144,8 @@ def parse_model(b):
         t = L["type"]
         if t in ("conv2d", "depthwise_conv2d"):
             fh, fw, cin, k, sh, sw, pad, amin, amax, ozp = body.unpack("<10i", "卷積的參數")
+            if not _dims_ok(fh, fw, cin, k):
+                raise ValueError(f"第 {i} 層：維度要在 1–1024")
             cout = cin * k if t == "depthwise_conv2d" else k
             want = 44 + 12 * cout + fh * fw * (cout if t == "depthwise_conv2d" else cout * cin)
             if want != size:
@@ -151,12 +162,16 @@ def parse_model(b):
             if size != 28:
                 raise ValueError(f"第 {i} 層：位元組數是 {size}，依內容應該是 28")
             fh, fw, sh, sw, pad, amin, amax = body.unpack("<7i", "池化的參數")
+            if not _dims_ok(fh, fw, sh, sw):
+                raise ValueError(f"第 {i} 層：濾波器與 stride 要在 1–1024")
             L.update(filter=(fh, fw), stride=(sh, sw), padding=_padding(pad, i), act=(amin, amax))
         elif t == "relu":
             if size != 0:
                 raise ValueError(f"第 {i} 層：位元組數是 {size}，依內容應該是 0")
         else:
             k, cout, amin, amax, ozp = body.unpack("<5i", "全連接的參數")
+            if not (1 <= k <= 1 << 20 and _dims_ok(cout)):
+                raise ValueError(f"第 {i} 層：K、C_out 超出範圍")
             want = 24 + 12 * cout + cout * k
             if want != size:
                 raise ValueError(f"第 {i} 層：位元組數是 {size}，依內容應該是 {want}")
@@ -178,6 +193,8 @@ def parse_images(b):
     version, n, h, w, c = r.unpack("<IIiii", "檔頭")
     if version != 1:
         raise ValueError("版本不是 1")
+    if not _dims_ok(h, w, c):
+        raise ValueError("形狀的每一維要在 1–1024")
     if len(b) - r.pos != n * (1 + h * w * c):
         raise ValueError("檔案大小和張數對不上（截斷或有多餘的位元組）")
     labels, imgs = [], []

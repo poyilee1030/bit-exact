@@ -807,3 +807,19 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 
 - 不讀現成的模型格式（TFLite、ONNX）；不做週期與時間（Phase 4）。
 - 網路故意很小（8×8 的輸入），重點是逐位元，不是準確率。
+
+### Step 13 自審之後（同一個 PR）
+
+`/code-review` 找到 7 個問題（2 個重要）。6 個修正，1 個不成立：
+
+| 問題 | 處理 | 證據 |
+|---|---|---|
+| 池化的濾波器大小沒有檢查：FH = FW = 2^31 − 1 的檔案讓讀檔卡住（重要） | 濾波器與 stride 要在 1–1024（C++ 與 Python 都查） | `ModelFormat.RejectsModelsTooCostlyToRun` 修之前逾時；Python 新測試先紅 |
+| 讀檔時真的跑一次（D31）：40 位元組的檔案可以宣告 1 GiB 的輸入；乘加次數也沒有上限（重要） | 先估輸出與運算量，超過 2^22 個值或 2^28 次乘加就拒收（D34） | 同一個測試的另外兩條 |
+| 讀檔時用全 0 的輸入檢查，真的影像仍可能讓累加器溢位：中途結束、留下半個傾印檔 | 說出第幾張影像、刪掉傾印檔（D35） | `test_npu_run.sh` 新情境先紅 |
+| `npu-run --count 0` 和比對工具不一致 | **不成立**：`--count 0` 本來就是用法錯誤（`parse_count` 不收 0）；加一個情境把它固定下來 | 新情境一開始就過 |
+| 量化腳本：範圍是 0 時 scale = 0、除以 0；bias 超出 int32 時 `struct.error` | 說清楚原因的 ValueError | `tests/test_export_model.py` 3 個，修之前 2 個失敗 |
+| Python 讀檔沒有檢查層數、形狀、池化參數 | 和 C++ 同樣的範圍檢查 | `test_golden_model.py` 新測試先紅 |
+| scikit-learn 不在時環境檢查是 FAIL，但只有重新產生模型時要用 | 改成 WARN（D36） | 環境檢查的測試先改、先紅 |
+
+單元測試 207 個（新增 1 個）；`tests/test_golden_model.py` 7 個、`tests/test_export_model.py` 3 個、`tests/test_npu_run.sh` 13 個情境；回歸 26 項（新增 export-model-tests）。

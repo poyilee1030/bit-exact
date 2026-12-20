@@ -222,7 +222,7 @@ if have python3; then
     if sk_ver="$(python3 -c 'import sklearn; print(sklearn.__version__)' 2>/dev/null)" && [[ -n "$sk_ver" ]]; then
         pass "scikit-learn" "$sk_ver"
     else
-        fail "scikit-learn" "import sklearn 失敗；安裝：sudo apt install python3-sklearn"
+        warn "scikit-learn" "import sklearn 失敗（只有重新產生 models/ 時要用；回歸的 model-reproducible 會失敗）；安裝：sudo apt install python3-sklearn"
     fi
 fi
 

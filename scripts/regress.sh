@@ -127,6 +127,7 @@ item compare-tensors-tests python3 "$ROOT/tests/test_compare_tensors.py"
 # 可以從入庫的浮點權重重新產生、逐位元組相同（要 scikit-learn：測試影像來自它內附的 digits 資料）。
 item golden-layers python3 "$ROOT/tests/test_golden_layers.py"
 item golden-model python3 "$ROOT/tests/test_golden_model.py"
+item export-model-tests python3 "$ROOT/tests/test_export_model.py"
 item model-reproducible python3 "$ROOT/scripts/export_model.py" --check
 for cc in $COMPILERS; do
     item "build-$cc" build "$cc"

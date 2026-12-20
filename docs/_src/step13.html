@@ -355,7 +355,7 @@
 </figure>
 <p>為什麼不直接讀 TFLite？TFLite 是 FlatBuffers 格式，解析它本身就是一個專案，而且和「逐位元正確」無關。自己定義一個簡單格式，C++ 與 Python 各自照文件寫讀檔程式（不共用程式碼），兩邊讀同一個檔案得到同樣的每一層，就同時證明了格式與推論都對。</p>
 <p>讀檔是 C-Model 的「入口」，所以要特別嚴格：檔案壞掉時，一定要在讀檔時說清楚，而不是跑出一堆奇怪的數字。每一層讀到參數就算出應有的大小，和檔案裡寫的長度比：</p>
-<!--@@excerpt {"src": "src/npu/model.cpp", "from": "        if (want != size) {", "to": "        // 用全 0 的輸入真的跑一次，拿到輸出形狀；形狀或參數不合規格時，各層的函式會丟 invalid_argument。", "hl": ["            o << \"位元組數是 \" << size << \"，依內容應該是 \" << want;"], "cap": "長度對不上就拒收，說出兩個數字；接著用全 0 的輸入真的跑一次，借各層自己的檢查確認形狀與參數", "lang": "c++"}@@-->
+<!--@@excerpt {"src": "src/npu/model.cpp", "from": "        if (want != size) {", "to": "        // 用全 0 的輸入真的跑一次，拿到輸出形狀；形狀或參數不合規格時，各層的函式會丟 invalid_argument。", "hl": ["            o << \"位元組數是 \" << size << \"，依內容應該是 \" << want;"], "cap": "長度對不上就拒收，說出兩個數字；再估這一層的輸出與運算量，擋掉小檔案宣告的巨大網路（下一步要用全 0 的輸入真的跑一次，借各層自己的檢查確認形狀與參數）", "lang": "c++"}@@-->
 <!--@@run {"file": "step13/bad_model.txt", "cmd": "python3 -c '\nimport struct\nb = bytearray(open(\"models/tiny_cnn.bin\", \"rb\").read())\nopen(\"/tmp/step13_trailing.bin\", \"wb\").write(bytes(b) + b\"\\0\")\nb[36] += 1                       # 第 0 層的位元組數\nopen(\"/tmp/step13_size.bin\", \"wb\").write(bytes(b))'\nfor f in trailing size; do ./build/dev/bitexact npu-run /tmp/step13_$f.bin models/test_inputs.bin; done", "marks": {"多餘的位元組": 1, "位元組數是 213，依內容應該是 212": 2}}@@-->
 <ol class="marks">
   <li data-m="①">檔案最後多一個位元組：拒收（結束碼 2）。多出來的資料代表寫的人和讀的人對格式的理解不同，不能忽略。</li>
@@ -408,40 +408,41 @@
 <!-- ============================================================ -->
 <h2 id="sec-test">7　測試</h2>
 <figure class="fig" id="fig-13-10">
-<svg viewBox="0 0 1040 270" role="img" aria-label="這一步的測試。C++ 18 項：池化、ReLU、全連接 11 項手算；模型檔 7 項：小模型讀進來跑出手算的值、壞掉的標頭、長度不對與截斷、不認得的層、形狀接不上、參數超出規格、測試影像檔。Python 14 項：各層的參考實作 8 項、模型讀寫與推論 6 項。命令列 10 個情境：用法錯誤、壞檔案、形狀不同、答對幾張、count、dump、逐層相同、改壞傾印時指出第一個不同、張數不同。端到端 2 個情境：300 張的準確率、每一層相同。回歸新增五項">
+<svg viewBox="0 0 1040 270" role="img" aria-label="這一步的測試。C++ 19 項：池化、ReLU、全連接 11 項手算；模型檔 8 項：小模型讀進來跑出手算的值、壞掉的標頭、長度不對與截斷、不認得的層、形狀接不上、參數超出規格、測試影像檔。Python 18 項：各層的參考實作 8 項、模型讀寫與推論 7 項、量化腳本 3 項。命令列 13 個情境：用法錯誤、壞檔案、形狀不同、答對幾張、count、dump、逐層相同、改壞傾印時指出第一個不同、張數不同。端到端 2 個情境：300 張的準確率、每一層相同。回歸新增六項">
   <rect class="s-box model" x="20" y="20" width="320" height="180" rx="6"/>
-  <text class="s-lbl" x="36" y="46">C++（18 項）</text>
+  <text class="s-lbl" x="36" y="46">C++（19 項）</text>
   <text class="s-sm" x="36" y="74">池化 7、ReLU 1、全連接 3：手算的例子</text>
   <text class="s-sm" x="36" y="98">小模型：池化 [10, 7]、全連接 22</text>
   <text class="s-sm" x="36" y="122">壞的標頭、長度、截斷、多餘</text>
   <text class="s-sm" x="36" y="146">不認得的層、K 接不上、−128 權重</text>
-  <text class="s-sm" x="36" y="170">測試影像檔的讀取與拒收</text>
+  <text class="s-sm" x="36" y="170">太花時間或記憶體的檔案；測試影像檔</text>
   <rect class="s-box ref" x="360" y="20" width="320" height="180" rx="6"/>
-  <text class="s-lbl" x="376" y="46">Python（8 + 6 項）</text>
+  <text class="s-lbl" x="376" y="46">Python（8 + 7 + 3 項）</text>
   <text class="s-sm" x="376" y="74">各層的參考實作：同樣的手算例子</text>
   <text class="s-sm" x="376" y="98">模型檔寫了再讀，逐位元組相同</text>
   <text class="s-sm" x="376" y="122">壞檔案拒收；小模型跑出同樣的值</text>
   <text class="s-sm" x="376" y="146">relu 用上一層的 zero point</text>
-  <text class="s-sm" x="376" y="170">測試影像、傾印檔的讀取</text>
+  <text class="s-sm" x="376" y="170">傾印檔；量化腳本的退化情形</text>
   <rect class="s-box tool" x="700" y="20" width="320" height="180" rx="6"/>
-  <text class="s-lbl" x="716" y="46">命令列 10 ＋ 端到端 2</text>
+  <text class="s-lbl" x="716" y="46">命令列 13 ＋ 端到端 2</text>
   <text class="s-sm" x="716" y="74">用法錯誤、壞檔案、形狀不同 → 2</text>
-  <text class="s-sm" x="716" y="98">答對幾張、--count、--dump</text>
+  <text class="s-sm" x="716" y="98">答對幾張、--count、--dump、中途溢位</text>
   <text class="s-sm" x="716" y="122">改壞傾印的一個位元組 → 指出</text>
   <text class="s-sm" x="716" y="146">影像 2、第 2 層、座標</text>
   <text class="s-sm" x="716" y="170">入庫模型：300 張 × 7 層相同</text>
-  <text class="s-key" x="20" y="236">回歸新增 5 項：golden-layers、golden-model、model-reproducible、npu-run-tests、e2e-cnn（共 25 項）。</text>
-  <text class="s-sm" x="20" y="260">單元測試共 206 項（新增 18 項）。model-reproducible 要 scikit-learn（環境檢查多一項，CI 也裝了）。</text>
+  <text class="s-key" x="20" y="236">回歸新增 6 項：golden-layers、golden-model、export-model-tests、model-reproducible、npu-run-tests、e2e-cnn（共 26 項）。</text>
+  <text class="s-sm" x="20" y="260">單元測試共 207 項（新增 19 項）。model-reproducible 要 scikit-learn（環境檢查多一項 WARN，CI 也裝了）。</text>
 </svg>
 <figcaption>圖 13.10　這一步的測試。每一項都先紅過。</figcaption>
 </figure>
-<!--@@run {"file": "step13/tests_step13.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='MaxPool*:AvgPool*:Pool*:Relu*:FullyConnected*:ModelFormat*:TestImages*' --gtest_brief=1 &&\npython3 tests/test_golden_layers.py 2>&1 | tail -3 &&\npython3 tests/test_golden_model.py 2>&1 | tail -3 &&\nbash tests/test_npu_run.sh build/dev/bitexact | tail -1 &&\nbash tests/test_e2e_cnn.sh build/dev/bitexact | tail -1", "marks": {"18 tests from 7 test suites": 1, "Ran 8 tests": 2, "Ran 6 tests": 3, "test_npu_run: 10 passed": 4, "test_e2e_cnn: 2 passed": 5}}@@-->
+<!--@@run {"file": "step13/tests_step13.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='MaxPool*:AvgPool*:Pool*:Relu*:FullyConnected*:ModelFormat*:TestImages*' --gtest_brief=1 &&\npython3 tests/test_golden_layers.py 2>&1 | tail -3 &&\npython3 tests/test_golden_model.py 2>&1 | tail -3 &&\npython3 tests/test_export_model.py 2>&1 | tail -3 &&\nbash tests/test_npu_run.sh build/dev/bitexact | tail -1 &&\nbash tests/test_e2e_cnn.sh build/dev/bitexact | tail -1", "marks": {"19 tests from 7 test suites": 1, "Ran 8 tests": 2, "Ran 7 tests": 3, "Ran 3 tests": 4, "test_npu_run: 13 passed": 5, "test_e2e_cnn: 2 passed": 6}}@@-->
 <ol class="marks">
-  <li data-m="①">C++ 18 項：三種層的 11 項對著空殼（輸出永遠是 1×1×1×1 的 0）全部先紅；模型檔的 7 項對著空殼（讀檔回傳空的模型）全部先紅。</li>
+  <li data-m="①">C++ 19 項：三種層的 11 項對著空殼（輸出永遠是 1×1×1×1 的 0）全部先紅；模型檔的 7 項對著空殼（讀檔回傳空的模型）全部先紅；自審後加的「太花時間或記憶體的檔案要拒收」在修之前讀檔卡住（逾時）。</li>
   <li data-m="②">各層的 NumPy 參考實作 8 項，對著空殼全部先紅。</li>
-  <li data-m="③">模型讀寫與推論 6 項，對著空殼全部先紅。</li>
-  <li data-m="④">命令列與比對腳本 10 個情境：命令列還不認得 <code>npu-run</code>、比對腳本是空殼時，「沒給檔案是用法錯誤」本來就會過，其餘都先紅（最後 3 個因為沒有傾印檔，腳本先中止）。</li>
-  <li data-m="⑤">端到端：第 6 節的突變就是它的紅：平均池化一改錯，兩個情境都失敗。</li>
+  <li data-m="③">模型讀寫與推論 7 項，對著空殼全部先紅（第 7 項是自審後加的：數字超出範圍要先擋下）。</li>
+  <li data-m="④">量化腳本遇到退化的情形（範圍是 0、bias 超出 int32）要說清楚：自審後加，修之前 2 項失敗。</li>
+  <li data-m="⑤">命令列與比對腳本 13 個情境（自審後多了 --count 0、跑到一半溢位時說出第幾張並刪掉半個傾印檔）。最早的 10 個：命令列還不認得 <code>npu-run</code>、比對腳本是空殼時，「沒給檔案是用法錯誤」本來就會過，其餘都先紅（最後 3 個因為沒有傾印檔，腳本先中止）。</li>
+  <li data-m="⑥">端到端：第 6 節的突變就是它的紅：平均池化一改錯，兩個情境都失敗。</li>
 </ol>
 
 <!-- ============================================================ -->

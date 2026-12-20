@@ -55,7 +55,7 @@ Bytes tiny_model() {
 
 // 位置：標頭 32 位元組；第一層的種類在 32、B 在 36、內容從 40 開始（70 位元組）；
 // 第二層從 110 開始（8 + 28）；第三層從 146 開始，內容從 154 開始。
-constexpr size_t kL1Type = 32, kL1Size = 36, kL1Body = 40, kL3Body = 154;
+constexpr size_t kL1Type = 32, kL1Size = 36, kL1Body = 40, kL2Body = 118, kL3Body = 154;
 
 std::string error_of(const std::vector<unsigned char>& bytes) {
     try {
@@ -126,6 +126,31 @@ TEST(ModelFormat, RejectsParametersOutsideTheSpec) {
     auto b = tiny_model().b;
     b[kL1Body + 68] = 0x80;  // 第一層的第一個權重：-128
     EXPECT_NE(error_of(b).find("-128"), std::string::npos) << error_of(b);
+}
+
+// 檔案很小，卻要讀檔時花掉大量時間或記憶體：讀檔就要拒收，不能卡住。
+TEST(ModelFormat, RejectsModelsTooCostlyToRun) {
+    auto b = tiny_model().b;
+    const int32_t huge = 0x7fffffff;
+    std::memcpy(&b[kL2Body], &huge, 4);  // 池化的 FH：2^31 − 1
+    EXPECT_NE(error_of(b).find("1–1024"), std::string::npos) << error_of(b);
+
+    Bytes m;  // 輸入 1024×1024×1024（1 GiB）＋ 一層 relu：只有 40 位元組
+    m.raw("BXNN").put<uint32_t>(1).put<uint32_t>(1);
+    m.put<int32_t>(1024).put<int32_t>(1024).put<int32_t>(1024).put<float>(0.1f).put<int32_t>(0);
+    m.put<uint32_t>(5).put<uint32_t>(0);
+    EXPECT_NE(error_of(m.b).find("太大"), std::string::npos) << error_of(m.b);
+
+    Bytes c;  // 輸入 64×64×64，conv 64×64、64→1024、SAME：輸出不大，但乘加次數 = 4096 × 1024 × 64 × 64 × 64
+    c.raw("BXNN").put<uint32_t>(1).put<uint32_t>(1);
+    c.put<int32_t>(64).put<int32_t>(64).put<int32_t>(64).put<float>(0.1f).put<int32_t>(0);
+    const size_t weights = size_t{1024} * 64 * 64 * 64;
+    c.put<uint32_t>(1).put<uint32_t>(static_cast<uint32_t>(44 + 12 * 1024 + weights));
+    for (int32_t v : {64, 64, 64, 1024, 1, 1, 1, -128, 127, 0}) c.put<int32_t>(v);
+    c.put<float>(0.1f);
+    for (int k = 0; k < 1024; ++k) c.put<int32_t>(1 << 30).put<int32_t>(0).put<int32_t>(0);
+    c.b.resize(c.b.size() + weights, 0);
+    EXPECT_NE(error_of(c.b).find("太大"), std::string::npos) << error_of(c.b);
 }
 
 TEST(TestImages, ParsesAndRejects) {
