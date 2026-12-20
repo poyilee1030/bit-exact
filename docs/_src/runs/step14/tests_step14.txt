@@ -1,0 +1,6 @@
+Running main() from ./googletest/src/gtest_main.cc
+[==========] 4 tests from 1 test suite ran. (0 ms total)
+[  PASSED  ] 4 tests.
+Ran 14 tests in 0.550s
+
+OK

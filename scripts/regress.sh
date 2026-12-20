@@ -129,6 +129,8 @@ item golden-layers python3 "$ROOT/tests/test_golden_layers.py"
 item golden-model python3 "$ROOT/tests/test_golden_model.py"
 item export-model-tests python3 "$ROOT/tests/test_export_model.py"
 item model-reproducible python3 "$ROOT/scripts/export_model.py" --check
+# NPU 的暫存器表（Step 14）：產生器本身的測試，含「入庫的標頭和描述檔一致」與 C／C++／RV32 都能編。
+item gen-regs-tests python3 "$ROOT/tests/test_gen_regs.py"
 for cc in $COMPILERS; do
     item "build-$cc" build "$cc"
     # 建置失敗時單元測試不跑，但要明確記成 FAIL（不是略過）：總數裡看得到它沒過。

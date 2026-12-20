@@ -1,0 +1,195 @@
+# spec/npu_regs.toml — NPU 的暫存器表（docs/npu-spec.md 第 6 節）。
+#
+# 這是唯一的一份：scripts/gen_regs.py 由它產生 include/bitexact/npu/regs.h，
+# 模擬器的 NPU 裝置（C++，Step 17）與 RISC-V 韌體（C，Step 18）都 include 同一個標頭，不手抄位址。
+#
+# 每個暫存器 32 位元、位址 4 位元組對齊。access：
+#   ro   唯讀：寫入沒有作用
+#   rw   可讀可寫
+#   w1c  寫 1 清除（狀態旗標）：寫 0 沒有作用
+#   w1p  寫 1 觸發一次（脈衝）：讀回永遠是 0
+# 沒有列出的位元是保留位元：讀回 0、寫入沒有作用。
+
+[block]
+name = "NPU"
+base = 0x10010000
+size = 0x1000
+desc = "玩具 NPU（docs/npu-spec.md）"
+
+[[registers]]
+name = "ID"
+offset = 0x000
+desc = "識別碼：ASCII 的 NPU0"
+fields = [
+  { name = "VALUE", lsb = 0, width = 32, access = "ro", reset = 0x4E505530, desc = "固定是 0x4E505530" },
+]
+
+[[registers]]
+name = "VERSION"
+offset = 0x004
+desc = "規格版本"
+fields = [
+  { name = "MINOR", lsb = 0, width = 8, access = "ro", reset = 0, desc = "次版本" },
+  { name = "MAJOR", lsb = 8, width = 8, access = "ro", reset = 1, desc = "主版本" },
+]
+
+[[registers]]
+name = "CONFIG"
+offset = 0x008
+desc = "硬體參數（第 2 節）"
+fields = [
+  { name = "ARRAY_N", lsb = 0, width = 8, access = "ro", reset = 8, desc = "MAC 陣列是 N×N" },
+  { name = "IBUF_KIB", lsb = 8, width = 8, access = "ro", reset = 8, desc = "輸入緩衝區（KiB）" },
+  { name = "WBUF_KIB", lsb = 16, width = 8, access = "ro", reset = 8, desc = "權重緩衝區（KiB）" },
+  { name = "OBUF_KIB", lsb = 24, width = 8, access = "ro", reset = 8, desc = "輸出緩衝區（KiB）" },
+]
+
+[[registers]]
+name = "ACC_ROWS"
+offset = 0x00C
+desc = "累加器緩衝區的列數（每列 N 個 int32）"
+fields = [
+  { name = "ROWS", lsb = 0, width = 16, access = "ro", reset = 256, desc = "列數" },
+]
+
+[[registers]]
+name = "CTRL"
+offset = 0x010
+desc = "控制"
+fields = [
+  { name = "START", lsb = 0, width = 1, access = "w1p", reset = 0, desc = "寫 1 啟動一層（第 7 節）" },
+  { name = "IRQ_EN", lsb = 1, width = 1, access = "rw", reset = 0, desc = "1：DONE 或 ERROR 時拉中斷" },
+  { name = "SOFT_RESET", lsb = 31, width = 1, access = "w1p", reset = 0, desc = "寫 1 回到重置狀態（中止進行中的一層）" },
+]
+
+[[registers]]
+name = "STATUS"
+offset = 0x014
+desc = "狀態"
+fields = [
+  { name = "BUSY", lsb = 0, width = 1, access = "ro", reset = 0, desc = "正在算一層" },
+  { name = "DONE", lsb = 1, width = 1, access = "w1c", reset = 0, desc = "一層算完、輸出已寫進 RAM" },
+  { name = "ERROR", lsb = 2, width = 1, access = "w1c", reset = 0, desc = "這一層出錯，原因在 ERR_CODE" },
+]
+
+[[registers]]
+name = "ERR_CODE"
+offset = 0x018
+desc = "最近一次錯誤的原因（NPU_ERR_*）"
+fields = [
+  { name = "CODE", lsb = 0, width = 8, access = "ro", reset = 0, desc = "錯誤碼" },
+]
+
+[[registers]]
+name = "CYCLES"
+offset = 0x01C
+desc = "最近一層用的週期數（第 4、5 節的公式）"
+fields = [
+  { name = "VALUE", lsb = 0, width = 32, access = "ro", reset = 0, desc = "週期數（超過 2^32 − 1 時夾住）" },
+]
+
+[[registers]]
+name = "LAYER_ADDR"
+offset = 0x020
+desc = "這一層的描述在 RAM 裡的位址（docs/model-format.md 的一筆層紀錄：種類、長度、內容）"
+fields = [
+  { name = "ADDR", lsb = 0, width = 32, access = "rw", reset = 0, desc = "位元組位址，4 位元組對齊" },
+]
+
+[[registers]]
+name = "IN_ADDR"
+offset = 0x024
+desc = "輸入張量（NHWC 的 int8）在 RAM 裡的位址"
+fields = [
+  { name = "ADDR", lsb = 0, width = 32, access = "rw", reset = 0, desc = "位元組位址" },
+]
+
+[[registers]]
+name = "OUT_ADDR"
+offset = 0x028
+desc = "輸出張量（NHWC 的 int8）寫到 RAM 的位址"
+fields = [
+  { name = "ADDR", lsb = 0, width = 32, access = "rw", reset = 0, desc = "位元組位址" },
+]
+
+[[registers]]
+name = "IN_H"
+offset = 0x030
+desc = "輸入的高"
+fields = [
+  { name = "VALUE", lsb = 0, width = 11, access = "rw", reset = 0, desc = "1–1024" },
+]
+
+[[registers]]
+name = "IN_W"
+offset = 0x034
+desc = "輸入的寬"
+fields = [
+  { name = "VALUE", lsb = 0, width = 11, access = "rw", reset = 0, desc = "1–1024" },
+]
+
+[[registers]]
+name = "IN_C"
+offset = 0x038
+desc = "輸入的通道數"
+fields = [
+  { name = "VALUE", lsb = 0, width = 11, access = "rw", reset = 0, desc = "1–1024" },
+]
+
+[[registers]]
+name = "IN_ZP"
+offset = 0x03C
+desc = "輸入的 zero point"
+fields = [
+  { name = "VALUE", lsb = 0, width = 8, access = "rw", reset = 0, desc = "int8 的二補數（0x80 = −128）" },
+]
+
+[[registers]]
+name = "OUT_H"
+offset = 0x040
+desc = "輸出的高（DONE 時設好）"
+fields = [
+  { name = "VALUE", lsb = 0, width = 11, access = "ro", reset = 0, desc = "輸出的高" },
+]
+
+[[registers]]
+name = "OUT_W"
+offset = 0x044
+desc = "輸出的寬（DONE 時設好）"
+fields = [
+  { name = "VALUE", lsb = 0, width = 11, access = "ro", reset = 0, desc = "輸出的寬" },
+]
+
+[[registers]]
+name = "OUT_C"
+offset = 0x048
+desc = "輸出的通道數（DONE 時設好）"
+fields = [
+  { name = "VALUE", lsb = 0, width = 11, access = "ro", reset = 0, desc = "輸出的通道數" },
+]
+
+[[enums]]
+name = "ERR"
+desc = "ERR_CODE 的值（第 7.3 節）"
+values = [
+  { name = "NONE", value = 0, desc = "沒有錯誤" },
+  { name = "BUSY", value = 1, desc = "BUSY 時又寫了 START" },
+  { name = "LAYER_TYPE", value = 2, desc = "層的種類不認得" },
+  { name = "LAYER_SIZE", value = 3, desc = "層紀錄的長度和內容對不上" },
+  { name = "SHAPE", value = 4, desc = "形狀或參數不合規格（含 C_in 和 IN_C 不同）" },
+  { name = "ADDR", value = 5, desc = "位址不在 RAM 裡、或沒對齊" },
+  { name = "OVERFLOW", value = 6, desc = "累加器超出 int32（規格 7.4）" },
+  { name = "TOO_LARGE", value = 7, desc = "超過第 8 節的上限" },
+]
+
+[[enums]]
+name = "OP"
+desc = "層的種類（和 docs/model-format.md 的種類相同）"
+values = [
+  { name = "CONV2D", value = 1, desc = "卷積" },
+  { name = "DEPTHWISE", value = 2, desc = "depthwise 卷積" },
+  { name = "MAX_POOL", value = 3, desc = "最大池化" },
+  { name = "AVG_POOL", value = 4, desc = "平均池化" },
+  { name = "RELU", value = 5, desc = "ReLU" },
+  { name = "FULLY_CONNECTED", value = 6, desc = "全連接" },
+]
