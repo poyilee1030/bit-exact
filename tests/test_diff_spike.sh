@@ -104,6 +104,12 @@ check "沒有 ELF → 2" 2 "沒有給 ELF" bash "$SCRIPT" --bitexact "$BITEXACT"
 # bitexact run --trace 本身
 check "--trace 寫不進去 → 2" 2 "無法寫入紀錄檔" \
     "$BITEXACT" run "$WORK/pass" --trace /nonexistent-dir/x.log
+check "--trace 寫到一半失敗（/dev/full）→ 2" 2 "寫入紀錄檔.*失敗" \
+    "$BITEXACT" run "$WORK/pass" --trace /dev/full
+check "兩個 ELF 同名也各自留下紀錄" 0 "" \
+    bash -c "mkdir -p '$WORK/a' '$WORK/b' && cp '$WORK/pass' '$WORK/a/t' && cp '$WORK/fail_at_3' '$WORK/b/t' &&
+             bash '$SCRIPT' --bitexact '$BITEXACT' --keep '$WORK/keep2' '$WORK/a/t' '$WORK/b/t' >/dev/null &&
+             test \$(ls '$WORK/keep2' | wc -l) -eq 4"
 check "--trace 給兩次 → 2" 2 "用法" \
     "$BITEXACT" run "$WORK/pass" --trace "$WORK/a.log" --trace "$WORK/b.log"
 check "--trace 後面沒有檔名 → 2" 2 "用法" "$BITEXACT" run "$WORK/pass" --trace

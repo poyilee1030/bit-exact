@@ -49,8 +49,15 @@ trap 'rm -rf "$WORK"' EXIT
 [[ -z "$KEEP" ]] || mkdir -p "$KEEP"
 
 same=0; diff=0
+declare -A SEEN=()
 for elf in "${ELFS[@]}"; do
     name="$(basename "$elf")"
+    # 同名的 ELF（不同目錄）：紀錄檔加上第幾個，免得互相蓋掉。
+    if [[ -n "${SEEN[$name]:-}" ]]; then
+        SEEN[$name]=$((SEEN[$name] + 1)); name="$name.${SEEN[$name]}"
+    else
+        SEEN[$name]=1
+    fi
     [[ -f "$elf" ]] || die2 "找不到 $elf"
     # 不是 ELF 時 readelf／nm 會失敗；在 pipefail 下要接住，改成下一行的「讀不到」。
     entry="$(riscv64-unknown-elf-readelf -h "$elf" 2>/dev/null | awk '/Entry point address/ {print $4}')" || true

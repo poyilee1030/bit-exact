@@ -163,6 +163,14 @@ TEST(CsrFile, McountinhibitStopsTheCounters) {
     f.retire();
     EXPECT_EQ(rd(f, csr::kMcycle), 1u);
     EXPECT_EQ(rd(f, csr::kMinstret), 0u);
+    // 寫 mcountinhibit 的那條指令自己照舊值計數（Spike 的 execute.cc 也是在執行前讀 mcountinhibit）。
+    f.begin_instruction();
+    ASSERT_TRUE(f.write(0x320, 0x0));  // 這條指令執行中解除：它自己還是照「停 minstret」
+    f.retire();
+    EXPECT_EQ(rd(f, csr::kMinstret), 0u);
+    f.begin_instruction();
+    f.retire();  // 下一條才生效
+    EXPECT_EQ(rd(f, csr::kMinstret), 1u);
 }
 
 TEST(CsrFile, CountersCountRetiredInstructions) {

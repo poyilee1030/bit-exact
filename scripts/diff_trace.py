@@ -88,25 +88,34 @@ def reads_uncompared_csr(insn):
     return insn & 0x7F == 0x73 and (insn >> 12) & 7 != 0 and (insn >> 20) in UNCOMPARED_READS
 
 
+def write_depends_on_old_value(insn):
+    """CSRRS／CSRRC（含立即數版）寫進去的值 = 舊值做位元運算，和舊值有關；CSRRW／CSRRWI 不是。"""
+    return (insn >> 12) & 3 in (2, 3)
+
+
 def normalize(entries, entry, tohost):
     """照模組開頭的四條規則整理一份紀錄。entries 是 parse_line 的結果（已去掉 None）。
 
-    計數器被寫的時候（csrw minstret），寫進去的值照樣比；只有讀到的值不比。
+    計數器被寫的時候（csrw minstret），寫進去的值照樣比；只有讀到的值、以及由舊值算出的寫入
+    （csrs／csrc）不比。回傳 (整理過的紀錄, 有沒有寫到 tohost)。
     """
     start = next((i for i, e in enumerate(entries) if e.pc == entry), None)
     if start is None:
         raise TraceError("紀錄裡沒有執行到入口 0x%08x 的指令" % entry)
     out = []
+    reached = False
     for e in entries[start:]:
         regs = {r: v for r, v in e.regs.items() if r != 0}
         csrs = dict(e.csrs)
         if reads_uncompared_csr(e.insn):
             regs = {r: IGNORED for r in regs}
-            csrs = {c: (IGNORED if c in COUNTER_CSRS else v) for c, v in csrs.items()}
+            if write_depends_on_old_value(e.insn):
+                csrs = {c: (IGNORED if c in COUNTER_CSRS else v) for c, v in csrs.items()}
         out.append(Entry(e.pc, e.insn, regs, csrs, e.mem, e.line))
         if e.mem and e.mem[0] == tohost and e.mem[1] is not None:
+            reached = True
             break  # 寫 tohost：程式的結果出來了
-    return out
+    return out, reached
 
 
 def read_trace(path):
@@ -134,8 +143,12 @@ def describe(a, b, na, nb):
     return out
 
 
-def compare(ours, ref, na="本模型", nb="Spike"):
-    """回傳 (結束碼, 訊息)。"""
+def compare(ours, ref, na="本模型", nb="Spike", both_unfinished=False):
+    """回傳 (結束碼, 訊息)。both_unfinished：兩邊都沒寫 tohost（跑到步數上限），只比到較短的一邊。
+
+    兩邊的上限算法不同（Spike 的上限包含開機 ROM 的幾條、本模型的包含發生例外的步數），
+    所以跑到上限時行數本來就會差一點，不能當成分歧。
+    """
     for i, (a, b) in enumerate(zip(ours, ref), start=1):
         if a.key() == b.key():
             continue
@@ -149,6 +162,9 @@ def compare(ours, ref, na="本模型", nb="Spike"):
             lines += describe(a, b, na, nb)
         lines += ["  %s：%s" % (na, a.line), "  %s：%s" % (nb, b.line)]
         return 1, "\n".join(lines)
+    if both_unfinished:
+        n = min(len(ours), len(ref))
+        return 0, "相同：前 %d 條逐指令一致（兩邊都沒有寫 tohost，比到較短的一邊為止）" % n
     if len(ours) != len(ref):
         short, long_, ns, nl = (ours, ref, na, nb) if len(ours) < len(ref) else (ref, ours, nb, na)
         nxt = long_[len(short)]
@@ -172,12 +188,13 @@ def main(argv):
     except SystemExit as e:
         return 2 if e.code else 0
     try:
-        ours = normalize(read_trace(args.ours), args.entry, args.tohost)
-        ref = normalize(read_trace(args.ref), args.entry, args.tohost)
+        ours, ours_done = normalize(read_trace(args.ours), args.entry, args.tohost)
+        ref, ref_done = normalize(read_trace(args.ref), args.entry, args.tohost)
     except TraceError as err:
         print("無法比對：%s" % err, file=sys.stderr)
         return 2
-    rc, msg = compare(ours, ref, args.ours_name, args.ref_name)
+    rc, msg = compare(ours, ref, args.ours_name, args.ref_name,
+                      both_unfinished=not ours_done and not ref_done)
     print(msg)
     return rc
 

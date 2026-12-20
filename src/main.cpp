@@ -69,7 +69,9 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path) {
         }
     }
     const bitexact::RunResult r = sys.run(max_insns, trace);
-    if (trace && std::fclose(trace) != 0) {
+    // fprintf 失敗會留下錯誤旗標；fclose 只回報最後一次寫出。兩個都要看，不然截斷的紀錄看起來像分歧。
+    const bool trace_failed = trace && std::ferror(trace);
+    if (trace && (std::fclose(trace) != 0 || trace_failed)) {
         std::fprintf(stderr, "寫入紀錄檔 %s 失敗\n", trace_path);
         return 2;
     }

@@ -441,3 +441,16 @@ DIFF     rv32ui-p-sra
 
 - 離線比對：兩邊各跑完再比，紀錄檔放暫存目錄（`--keep` 可以留下）。邊跑邊比的 co-simulation 留到需要時（例如 Step 18 有中斷時）。
 - 第 6 章圖 6.1 的「506 步」改成實際的 508 步（第 6 章定稿前補 CSR 讓 `rv32ui-p-add` 少了兩次 trap，圖裡的數字沒跟著改）。
+
+### Step 7 自審之後（同一個 PR）
+
+- `diff_trace.py`：
+  - 計數器的 `csrw`／`csrwi` 寫進去的值改回照樣比（原本連寫入一起不比，和說明不符）；只有讀到的值、以及由舊值算出的 `csrs`／`csrc` 不比。改了之後 59 個仍然全部相同。
+  - 兩邊都沒寫 tohost（都跑到步數上限）時只比到較短的一邊：Spike 的上限包含開機 ROM，本模型的包含發生例外的步數，行數本來就差幾條。
+  - 新增 3 個測試（共 22 個）：`test_counter_writes_from_a_register_are_compared`、`test_both_hit_the_step_limit` 在修正前失敗；`test_both_hit_the_limit_but_differ_before_it` 是防護。
+- `bitexact run --trace`：寫紀錄失敗時（`fprintf` 留下的錯誤旗標或 `fclose` 失敗）回 2；`tests/test_diff_spike.sh` 加「`--trace /dev/full` → 2」。這個情境在修正前就會過（緩衝區在 `fclose` 才寫出），屬於防護。
+- `diff_spike.sh`：同名的 ELF（不同目錄）紀錄檔加編號，不會互相蓋掉；新情境在修正前失敗（共 12 個情境）。
+- `run_riscv_tests.sh` 建置前先清空 `tests.list`：建置失敗時 `spike-diff` 讀到空清單回 2，不會拿舊的 ELF 去比。
+- `format_commit` 改成一段一段接到 `std::string`，不再用固定 160 位元組的緩衝區（現在的行都放得下，但沒有防護）。
+- `CsrFile.McountinhibitStopsTheCounters` 加上「寫 mcountinhibit 的那條指令自己照舊值計數」的檢查。
+- 沒有採納：寫 mcountinhibit 的那條指令改用新值計數。Spike 的 `execute.cc` 在執行指令之前讀 mcountinhibit（第 229 行），和本模型一樣；加上測試把這個行為固定下來。

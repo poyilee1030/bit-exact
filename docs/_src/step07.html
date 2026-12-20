@@ -212,15 +212,16 @@
   <text class="s-bad" x="20" y="387">③ 丟掉：寫 tohost 那一行之後的全部</text>
   <text class="s-sm" x="20" y="428">正規化之後兩邊行數一樣，才一行一行比：pc、指令字、暫存器與值、CSR 與值、記憶體位址與寫入的值。</text>
 </svg>
-<figcaption>圖 7.4　正規化的三條規則（還有一條：x0 的寫入不比，Spike 本來就不印）。圖中 mcycle 的值是示意；寫計數器時寫進去的值照樣比，只有讀到的值不比。</figcaption>
+<figcaption>圖 7.4　正規化的三條規則（還有一條：x0 的寫入不比，Spike 本來就不印）。圖中 mcycle 的值是示意。<code>csrw</code> 寫進計數器的值照樣比（來自暫存器）；只有讀到的值、和由舊值算出來的 <code>csrs</code>／<code>csrc</code> 不比。</figcaption>
 </figure>
 <p>規則 ② 要謹慎：「不比」等於承認兩邊可以不同，放太寬會把真的 bug 也放過去。所以只放兩種、各有一個說得出口的理由（D19）：</p>
 <ul>
   <li><strong>計數器</strong>（cycle、instret、mcycle、minstret 和高半部）：Spike 先跑了開機 ROM 的 5 條，所以它的 minstret 比我們多 5。計數器「每退休一條就加 1」這件事，第 5 章已經有單元測試。</li>
   <li><strong>實作的身分</strong>（mvendorid、marchid、mimpid）：Spike 的 marchid 是 5，那是登記給 Spike 的編號；我們的模型不是 Spike，不能冒用，讀成 0（「沒有提供」）。mhartid 照樣比：兩邊都是 0 號 hart。</li>
 </ul>
-<!--@@excerpt {"src": "scripts/diff_trace.py", "from": "def normalize(entries, entry, tohost):", "to": "    return out", "hl": ["        if reads_uncompared_csr(e.insn):", "        if e.mem and e.mem[0] == tohost and e.mem[1] is not None:"], "cap": "正規化是純函式：輸入一串紀錄，輸出一串整理過的紀錄，有自己的測試", "lang": "python"}@@-->
-<p>正規化之後的比對就很單純：一行一行比 <code>(pc, insn, regs, csrs, mem)</code> 這五樣，遇到第一個不同就印出兩邊的原始那一行、停下來。全部一樣但行數不同，就說是哪一邊提早沒了、另一邊的下一條是什麼。</p>
+<!--@@excerpt {"src": "scripts/diff_trace.py", "from": "def normalize(entries, entry, tohost):", "to": "    return out, reached", "hl": ["        if reads_uncompared_csr(e.insn):", "        if e.mem and e.mem[0] == tohost and e.mem[1] is not None:"], "cap": "正規化是純函式：輸入一串紀錄，輸出一串整理過的紀錄，有自己的測試", "lang": "python"}@@-->
+<p>正規化之後的比對就很單純：一行一行比 <code>(pc, insn, regs, csrs, mem)</code> 這五樣，遇到第一個不同就印出兩邊的原始那一行、停下來。全部一樣但行數不同，就說是哪一邊提早沒了、另一邊的下一條是什麼。
+例外是兩邊都沒有寫 tohost（都跑到步數上限）：兩邊的上限算法不同（Spike 的包含開機 ROM，我們的包含發生例外的步數），行數本來就會差幾條，所以只比到較短的一邊。</p>
 
 <!-- ============================================================ -->
 <h2 id="sec-mutate">6　突變實驗：故意改壞一條指令，看它指不指得出來</h2>
@@ -333,7 +334,7 @@
   <text class="s-key" x="20" y="256">「失敗的測試也相同」是重點：兩邊在同一個地方失敗，代表失敗的原因不在模型和 Spike 之間。</text>
   <text class="s-sm" x="20" y="284">回歸多三項：diff-trace-tests、diff-spike-tests、spike-diff（59 個官方測試逐指令比）。</text>
 </svg>
-<figcaption>圖 7.7　這一步的測試。單元測試共 125 項（新增 19 項，改 1 項）；比對工具 19 項；腳本 10 個情境；回歸 14 項。</figcaption>
+<figcaption>圖 7.7　這一步的測試。單元測試共 125 項（新增 19 項，改 1 項）；比對工具 22 項；腳本 12 個情境；回歸 14 項。</figcaption>
 </figure>
 <!--@@run {"file": "step07/tests_step7.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='Trace*:Commit*:CsrFile.Trigger*:CsrFile.Mstatush*:CsrFile.Mcount*:System.Trace*' \\\n    --gtest_brief=1 &&\npython3 tests/test_diff_trace.py 2>&1 | tail -n 3", "marks": {"PASSED": 1, "OK": 2}}@@-->
 <!--@@excerpt {"src": "test/test_trace.cpp", "from": "TEST(TraceFormat, StoresShowTheValueInItsOwnWidth) {", "to": "re:^}$", "cap": "期望的字串是從 Spike 實際印的行抄過來的，不是照我們的輸出寫的", "lang": "c++"}@@-->
@@ -360,7 +361,7 @@
   <dt>正解</dt><dd>兩邊都切在第一次寫 tohost 的那一行</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>讀 cycle、instret 的行永遠不同</dd>
   <dt>後果</dt><dd>Spike 多跑了開機 ROM，計數器差 5</dd>
-  <dt>正解</dt><dd>讀計數器的值不比；寫進去的值照樣比；計數規則由單元測試負責</dd></dl></div>
+  <dt>正解</dt><dd>讀計數器的值不比；<code>csrw</code> 寫進去的值照樣比；計數規則由單元測試負責</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>官方測試全過，比對卻在開機程式就分岔</dd>
   <dt>後果</dt><dd>開機程式在 mtvec 保護下碰的 CSR，一邊有一邊沒有：都能過，路不一樣</dd>
   <dt>正解</dt><dd>查清楚是哪邊的設定：該補的 CSR 補上（mcountinhibit、mstatush），該換的設定換（--triggers=0）</dd></dl></div>
@@ -399,7 +400,7 @@
 <details><summary>2. 一個測試在兩邊都「失敗」（tohost = 7），比對結果可能是相同嗎？</summary>
 <p>可以：兩邊在同一個地方、同樣地失敗，代表模型和 Spike 做的事一樣，失敗的原因在測試程式本身，或是兩邊共同的選擇（像上一章的 ma_data）。第 8 節的腳本測試就故意用了一個在第 3 項失敗的測試，期待「相同」。</p></details>
 <details><summary>3. 為什麼讀 mcycle 的值不比，寫 mcycle 的值卻要比？</summary>
-<p>讀到的值取決於「之前跑了幾條」，Spike 多跑了開機 ROM 的 5 條，兩邊一定不同；這和指令做得對不對無關。寫進去的值來自暫存器，是程式算出來的，兩邊應該一樣；不一樣就代表前面某處已經算錯了。</p></details>
+<p>讀到的值取決於「之前跑了幾條」，Spike 多跑了開機 ROM 的 5 條，兩邊一定不同；這和指令做得對不對無關。<code>csrw</code> 寫進去的值來自暫存器，是程式算出來的，兩邊應該一樣；不一樣就代表前面某處已經算錯了。（<code>csrs</code>／<code>csrc</code> 寫進去的是「舊值做位元運算」，和讀值一樣不比。）</p></details>
 <details><summary>4. SRA 改壞之後，為什麼第 2 項（移 0 位）沒有造成分歧？</summary>
 <p>移 0 位時算術右移和邏輯右移的結果一樣（都是原來的值），看不出差別。差分測試找到的是「第一個看得見的差異」，不一定是 bug 第一次被執行的地方；拿到分歧點之後要往前想「這條指令在什麼輸入下會算錯」。</p></details>
 <details><summary>5. 如果把 marchid 也拿去比，然後把模型的 marchid 改成 5，會怎樣？</summary>

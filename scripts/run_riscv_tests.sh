@@ -60,6 +60,8 @@ else
     done
     [[ ${#names[@]} -gt 0 ]] || die2 "Makefrag 裡讀不到測試清單"
     mkdir -p "$OUT"
+    # 先清空上一次的清單：建置失敗時 diff_spike.sh 讀到空清單會回 2，不會拿舊的 ELF 去比。
+    : > "$OUT/tests.list"
     # riscv-tests 的 Makefile 在目前目錄產生檔案：用 -C 在 build/ 底下建，子模組保持乾淨。
     if ! make -s -j"$(nproc)" -C "$OUT" -f "$SRC/Makefile" src_dir="$SRC" XLEN=32 \
         RISCV_PREFIX=riscv64-unknown-elf- "${names[@]}" >"$OUT/build.log" 2>&1; then
