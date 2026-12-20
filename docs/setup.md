@@ -48,8 +48,15 @@ spike --help 2>&1 | head -n 1      # Spike RISC-V ISA Simulator 1.1.1-dev
 
 ## 4. riscv-tests
 
-Step 6 以 git submodule 加入 `third_party/riscv-tests`（釘 commit），clone 時加 `--recursive`
-或事後 `git submodule update --init --recursive`。Step 1 還不需要。
+`third_party/riscv-tests` 是 git submodule，釘在 `d11abcf438`（裡面還有一層子模組 `env`）。
+clone 時加 `--recursive`，或事後：
+
+```bash
+git submodule update --init --recursive
+scripts/run_riscv_tests.sh --bitexact build/dev/bitexact   # 建出 rv32ui-p、rv32mi-p 並逐個跑
+```
+
+測試建在 `build/riscv-tests/`，子模組本身保持乾淨。
 
 ## 5. 驗證
 

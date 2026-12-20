@@ -20,7 +20,9 @@ fresh_copy() {
     local dst="$WORK/$1"
     git clone -q --shared "$ROOT" "$dst"
     # 用 tar 搬（cp --parents 遇到 clone 已有的 dotfile 會報 File exists）。
-    (cd "$ROOT" && git ls-files -co --exclude-standard -z | tar --null -T - -cf -) | tar -xf - -C "$dst"
+    # 子模組（third_party/riscv-tests）不搬：副本裡它保持未初始化，裡面的檔案不是這個 repo 的。
+    (cd "$ROOT" && git ls-files -co --exclude-standard -z |
+        grep -zv '^third_party/' | tar --null -T - -cf -) | tar -xf - -C "$dst"
     git -C "$dst" add -A
     echo "$dst"
 }
@@ -71,6 +73,10 @@ expect "沒有任何測試 → 結束碼 1" 1 "$d" "^FAIL +unit-gcc"
 # 5. 量不到（找不到 cmake）→ 2
 d="$(fresh_copy no_cmake)"
 expect "找不到 cmake → 結束碼 2" 2 "$d" "cmake" REGRESS_CMAKE=/nonexistent/cmake
+
+# 6. 子模組沒有初始化（副本裡本來就是空的）→ 2，提示 git submodule update
+d="$(fresh_copy no_submodule)"
+expect "子模組沒有初始化 → 結束碼 2" 2 "$d" "git submodule update" REGRESS_INNER=0
 
 echo
 echo "通過 $PASSED、失敗 $FAILED"

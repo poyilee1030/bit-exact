@@ -147,3 +147,19 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 |---|---|---|---|
 | D12 | mtvec 只支援 direct 模式（寫入時低 2 位元清成 0） | 這一步只有例外，例外一律跳 BASE；riscv-tests 寫的 mtvec 都是對齊的位址 | Step 18 做中斷時若需要 vectored，再讓 MODE = 1 存得住 |
 | D13 | tohost 只接受對齊的 32 位元讀寫，其他大小回報存取錯誤 | riscv-tests 只用 `sw`；不猜部分寫入的意思，出錯時馬上看得到 | 遇到用 `sd` 或 `sb` 寫 tohost 的程式再擴充 |
+
+## 2026-12-20 查證（Step 6）
+
+工具版本與前幾步相同。這一步新用到 `make`（4.0 以上）、`riscv64-unknown-elf-nm`、`riscv64-unknown-elf-strip`，環境檢查與回歸腳本都加上它們。
+
+- riscv-tests 加成 submodule，釘在 `d11abcf`（env 子模組 `6de71edb14`）。`isa/Makefile` 用 `XLEN=32`、`RISCV_PREFIX=riscv64-unknown-elf-` 就能建 RV32；在 `build/riscv-tests` 用 `make -f <子模組>/isa/Makefile src_dir=…` 建，子模組目錄保持乾淨。
+- 讀了 `isa/rv32ui/ma_data.S`：它檢查非對齊讀寫的**值**，只有硬體直接支援時會過。Spike 預設同樣失敗（tohost = 668），加 `zicclsm` 才過。所以 D11 不改，這一項在腳本裡列為略過。
+- 讀了 `isa/rv64mi/zicntr.S`、`pmpaddr.S`、`breakpoint.S`（rv32mi 直接引用 rv64mi 的原始碼）：前兩個要求 CSR 存在，第三個會讀 tdata1 的 type 決定要不要跳過。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D14 | cycle、instret（含高半部）做成 mcycle、minstret 的唯讀別名；time 先不做 | `zicntr` 只讀這兩組；time 需要計時器，等 Step 18 的 CLINT | Step 18 加 mtime 時把 time／timeh 接上 |
+| D15 | PMP 的 CSR（pmpcfg0–3、pmpaddr0–15）只儲存、不檢查權限；鎖定位元 L 固定 0；R = 0 時清掉 W | 只有 M-mode 而且沒有鎖定的項目時，PMP 不限制任何存取，存住值就符合規格；保留的 R=0／W=1 組合不能存 | 之後若加 U-mode 或要模擬鎖定，再做權限檢查 |
+| D16 | debug trigger（Sdtrig）只做最小形式：tselect 只能是 0、tdata1／tdata2 讀 0、寫入忽略 | tdata1 的 type = 0 表示「沒有 trigger」，`breakpoint` 測試看到就跳過；不需要真正的斷點 | 需要硬體斷點時再實作 mcontrol |

@@ -10,6 +10,18 @@ constexpr uint32_t kMstatusWritable = mstatus::kMie | mstatus::kMpie;
 // mie：沒有 S-mode，只有 M-mode 的軟體、計時器、外部中斷致能（bit 3、7、11）。
 constexpr uint32_t kMieWritable = (1u << 3) | (1u << 7) | (1u << 11);
 
+// pmpcfg 的一個位元組：R(0)、W(1)、X(2)、A(4:3) 存得住；bit 6:5 保留、L(7) 固定 0（D15：沒有鎖定的項目，
+// 所以只有 M-mode 的這個模型永遠不受 PMP 限制）。R = 0、W = 1 是保留組合，W 丟掉（和 Spike 一樣）。
+uint32_t legal_pmpcfg(uint32_t v) {
+    uint32_t out = 0;
+    for (unsigned k = 0; k < 4; ++k) {
+        uint32_t b = (v >> (8 * k)) & 0x1F;
+        if ((b & 1) == 0) b &= ~2u;
+        out |= b << (8 * k);
+    }
+    return out;
+}
+
 uint32_t lo(uint64_t v) {
     return static_cast<uint32_t>(v);
 }
@@ -38,13 +50,31 @@ bool CsrFile::read(uint16_t addr, uint32_t& value) const {
         case csr::kMinstret: value = lo(minstret_); return true;
         case csr::kMcycleh: value = hi(mcycle_); return true;
         case csr::kMinstreth: value = hi(minstret_); return true;
+        // Zicntr：使用者層的唯讀別名（time 要等 Step 18 的計時器）。
+        case csr::kCycle: value = lo(mcycle_); return true;
+        case csr::kInstret: value = lo(minstret_); return true;
+        case csr::kCycleh: value = hi(mcycle_); return true;
+        case csr::kInstreth: value = hi(minstret_); return true;
+        // 沒有 trigger：tselect 只能是 0，tdata1 的 type = 0 表示「這裡沒有 trigger」。
+        case csr::kTselect:
+        case csr::kTdata1:
+        case csr::kTdata2: value = 0; return true;
         // 這四個是規格要求一定要有的唯讀 ID；0 表示「沒有提供」。
         case csr::kMvendorid:
         case csr::kMarchid:
         case csr::kMimpid:
         case csr::kMhartid: value = 0; return true;
-        default: return false;  // 不存在：讓 Hart 報非法指令，不能默默讀成 0
+        default: break;
     }
+    if (addr >= csr::kPmpcfg0 && addr < csr::kPmpcfg0 + 4) {
+        value = pmpcfg_[addr - csr::kPmpcfg0];
+        return true;
+    }
+    if (addr >= csr::kPmpaddr0 && addr < csr::kPmpaddr0 + 16) {
+        value = pmpaddr_[addr - csr::kPmpaddr0];
+        return true;
+    }
+    return false;  // 不存在：讓 Hart 報非法指令，不能默默讀成 0
 }
 
 bool CsrFile::write(uint16_t addr, uint32_t value) {
@@ -75,8 +105,20 @@ bool CsrFile::write(uint16_t addr, uint32_t value) {
             minstret_ = with_hi(minstret_, value);
             wrote_minstret_ = true;
             return true;
-        default: return false;
+        case csr::kTselect:
+        case csr::kTdata1:
+        case csr::kTdata2: return true;  // 沒有 trigger：寫入合法，但什麼都存不住
+        default: break;
     }
+    if (addr >= csr::kPmpcfg0 && addr < csr::kPmpcfg0 + 4) {
+        pmpcfg_[addr - csr::kPmpcfg0] = legal_pmpcfg(value);
+        return true;
+    }
+    if (addr >= csr::kPmpaddr0 && addr < csr::kPmpaddr0 + 16) {
+        pmpaddr_[addr - csr::kPmpaddr0] = value;  // 粒度 4 位元組（G = 0）：每個位元都存得住
+        return true;
+    }
+    return false;
 }
 
 void CsrFile::set_mstatus(uint32_t v) {

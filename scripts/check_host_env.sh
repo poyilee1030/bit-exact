@@ -96,6 +96,7 @@ check_version "clang++" clang++ "$MIN_CLANG" "sudo apt install clang"
 check_version "cmake"   cmake   "$MIN_CMAKE" "sudo apt install cmake"
 check_version "ninja"   ninja   "$MIN_NINJA" "sudo apt install ninja-build"
 check_version "git"     git     "2.0"        "sudo apt install git"
+check_version "make"    make    "4.0"        "sudo apt install make"   # 建 riscv-tests（Step 6）
 
 # --- sanitizer：Debug 建置開 ASan + UBSan，兩個編譯器都要連得起來 -------------
 # clang 的 sanitizer runtime 在另一個套件（libclang-rt-*-dev），沒裝時編譯會過、連結才失敗。
@@ -162,8 +163,9 @@ EOF
         fi
     fi
 fi
-# objdump 產生解碼向量（Step 3）；objcopy 把組譯好的測試程式轉成純二進位（Step 4）。
-for bin in objdump objcopy; do
+# objdump 產生解碼向量（Step 3）；objcopy 把組譯好的測試程式轉成純二進位（Step 4）；
+# nm、strip 產生 ELF 載入器測試的標準答案（Step 6）。
+for bin in objdump objcopy nm strip; do
     tool="riscv64-unknown-elf-$bin"
     if have "$tool"; then
         b_ver="$(version_of "$tool" --version)"

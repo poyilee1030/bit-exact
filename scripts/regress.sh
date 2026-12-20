@@ -23,8 +23,9 @@ if [[ $# -ne 0 ]]; then
 fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
-NEED=("$CMAKE" ninja ctest git python3 riscv64-unknown-elf-as riscv64-unknown-elf-gcc
-      riscv64-unknown-elf-objdump riscv64-unknown-elf-objcopy)
+NEED=("$CMAKE" ninja ctest git make python3 riscv64-unknown-elf-as riscv64-unknown-elf-gcc
+      riscv64-unknown-elf-objdump riscv64-unknown-elf-objcopy riscv64-unknown-elf-nm
+      riscv64-unknown-elf-strip)
 for cc in $COMPILERS; do
     case "$cc" in gcc) NEED+=(g++) ;; clang) NEED+=(clang++) ;; esac
 done
@@ -34,6 +35,16 @@ for t in "${NEED[@]}"; do
         exit 2
     fi
 done
+# 官方測試在子模組裡；clone 時沒加 --recursive 就是空目錄，那是「量不到」，不是模型壞了。
+if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
+    for f in isa/Makefile env/p/riscv_test.h; do
+        if [[ ! -f "$ROOT/third_party/riscv-tests/$f" ]]; then
+            echo "無法量測：子模組沒有初始化（缺 third_party/riscv-tests/$f）；" \
+                 "先跑 git submodule update --init --recursive" >&2
+            exit 2
+        fi
+    done
+fi
 
 mkdir -p "$LOGS"
 N_PASS=0
@@ -116,7 +127,21 @@ for cc in $COMPILERS; do
         item "unit-$cc" unit "$cc"
     fi
 done
+# 官方的 riscv-tests（rv32ui-p、rv32mi-p）與跑它的腳本本身的測試，用 GCC 建的 bitexact。
+# tests/test_regress.sh 在副本裡跑本腳本時（REGRESS_INNER=1）略過：副本裡沒有子模組的內容。
 if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
+    first_cc="${COMPILERS%% *}"
+    BX="$ROOT/build/regress-$first_cc/bitexact"
+    if [[ " ${FAILED_ITEMS[*]} " == *" build-$first_cc "* ]]; then
+        for name in runner-tests riscv-tests; do
+            printf 'FAIL  %-24s 建置失敗，沒有 bitexact 可跑\n' "$name"
+            N_FAIL=$((N_FAIL + 1))
+            FAILED_ITEMS+=("$name")
+        done
+    else
+        item runner-tests bash "$ROOT/tests/test_run_riscv_tests.sh" "$BX"
+        item riscv-tests bash "$ROOT/scripts/run_riscv_tests.sh" --bitexact "$BX"
+    fi
     item regress-self-test bash "$ROOT/tests/test_regress.sh"
 fi
 

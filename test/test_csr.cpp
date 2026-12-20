@@ -77,13 +77,56 @@ TEST(CsrFile, ReadOnlyCsrsRejectWrites) {
 TEST(CsrFile, UnknownCsrsDoNotExist) {
     CsrFile f;
     uint32_t v = 0x55;
-    // satp（S-mode）、medeleg／mideleg（沒有較低特權）、pmpcfg0／pmpaddr0（沒有 PMP）、
-    // mstatush、mip、一般使用者的 cycle、自訂區的 0x7C0。
-    for (int a : {0x180, 0x302, 0x303, 0x3A0, 0x3B0, 0x310, 0x344, 0xC00, 0x7C0}) {
+    // satp（S-mode）、medeleg／mideleg（沒有較低特權）、pmpaddr16（只有 16 個 PMP 項目）、
+    // mstatush、mip、time（Step 18 才有計時器）、tdata3、自訂區的 0x7C0。
+    for (int a : {0x180, 0x302, 0x303, 0x3C0, 0x310, 0x344, 0xC01, 0x7A3, 0x7C0}) {
         EXPECT_FALSE(f.read(static_cast<uint16_t>(a), v)) << std::hex << a;
         EXPECT_FALSE(f.write(static_cast<uint16_t>(a), 1)) << std::hex << a;
     }
     EXPECT_EQ(v, 0x55u);  // 讀失敗時不改輸出
+}
+
+TEST(CsrFile, UserCountersShadowTheMachineCounters) {
+    // Zicntr：cycle、instret（和高半部）是 mcycle、minstret 的唯讀別名（位址 0xC..：唯讀）。
+    CsrFile f;
+    ASSERT_TRUE(f.write(csr::kMcycle, 0xFFFFFFFE));
+    ASSERT_TRUE(f.write(csr::kMinstreth, 7));
+    f.retire();
+    f.retire();
+    EXPECT_EQ(rd(f, csr::kCycle), rd(f, csr::kMcycle));
+    EXPECT_EQ(rd(f, csr::kCycleh), rd(f, csr::kMcycleh));
+    EXPECT_EQ(rd(f, csr::kInstret), rd(f, csr::kMinstret));
+    EXPECT_EQ(rd(f, csr::kInstreth), 7u);
+    for (uint16_t a : {csr::kCycle, csr::kCycleh, csr::kInstret, csr::kInstreth})
+        EXPECT_FALSE(f.write(a, 0)) << std::hex << a;
+}
+
+TEST(CsrFile, PmpCsrsAreWarlStorageWithoutLock) {
+    // 16 個 PMP 項目：pmpcfg0–3（每個管 4 項，一項一個位元組）、pmpaddr0–15。
+    CsrFile f;
+    ASSERT_TRUE(f.write(0x3B0, 0xFFFFFFFF));  // pmpaddr0：粒度 4 位元組，32 位元都存得住
+    EXPECT_EQ(rd(f, 0x3B0), 0xFFFFFFFFu);
+    ASSERT_TRUE(f.write(0x3BF, 0x12345678));  // pmpaddr15
+    EXPECT_EQ(rd(f, 0x3BF), 0x12345678u);
+    // 每個位元組只留 R、W、X、A；L（bit 7，鎖定）固定 0，bit 6:5 保留。
+    ASSERT_TRUE(f.write(0x3A0, 0xFFFFFFFF));
+    EXPECT_EQ(rd(f, 0x3A0), 0x1F1F1F1Fu);
+    // R = 0、W = 1 是保留的組合：W 被丟掉（和 Spike 一樣）。
+    ASSERT_TRUE(f.write(0x3A3, 0x0A020302));
+    EXPECT_EQ(rd(f, 0x3A3), 0x08000300u);
+}
+
+TEST(CsrFile, TriggerCsrsReportThatThereAreNoTriggers) {
+    // Sdtrig 的最小形式：tselect 只能是 0，tdata1 讀回 0（type = 0：「這裡沒有 trigger」）。
+    CsrFile f;
+    ASSERT_TRUE(f.write(0x7A0, 0));
+    EXPECT_EQ(rd(f, 0x7A0), 0u);
+    ASSERT_TRUE(f.write(0x7A0, 3));
+    EXPECT_EQ(rd(f, 0x7A0), 0u);
+    ASSERT_TRUE(f.write(0x7A1, 0x20000044));  // mcontrol：M-mode、execute
+    EXPECT_EQ(rd(f, 0x7A1), 0u);
+    ASSERT_TRUE(f.write(0x7A2, 0x80000000));
+    EXPECT_EQ(rd(f, 0x7A2), 0u);
 }
 
 TEST(CsrFile, CountersCountRetiredInstructions) {

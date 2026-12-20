@@ -1,0 +1,61 @@
+// 一台最小的機器：RAM、tohost、一個 Hart，接在同一條匯流排上；載入 ELF、跑到 tohost 有結果。
+//
+// 記憶體配置照 riscv-tests 的 link.ld：RAM 從 0x80000000 開始。tohost 在 RAM 的中間
+// （ELF 的 .tohost 段），所以 RAM 被切成 tohost 前後兩個視窗，中間的 8 個位元組交給 ToHost 裝置。
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+
+#include "bitexact/bus.h"
+#include "bitexact/elf.h"
+#include "bitexact/hart.h"
+#include "bitexact/ram.h"
+#include "bitexact/tohost.h"
+
+namespace bitexact {
+
+struct RunResult {
+    enum class Outcome : uint8_t { Passed, Failed, Unsupported, Timeout };
+    Outcome outcome = Outcome::Timeout;
+    uint32_t test_number = 0;   // Failed 時：tohost 回報的項目編號
+    uint32_t tohost_value = 0;  // tohost 收到的值
+    uint64_t steps = 0;         // 跑了幾步（含發生例外的那幾步）
+    // 第一次 trap：程式在設定 mtvec 之前出事時，之後的 trap 會蓋掉 mcause，所以另外記下第一次的。
+    std::optional<StepResult> first_trap;
+    uint32_t first_trap_pc = 0;
+    // 最後一次 trap：程式自己的 mtvec 設好之後才出的事（例如 riscv-tests 開機時的 CSR 試探之後）。
+    std::optional<StepResult> last_trap;
+    uint32_t last_trap_pc = 0;
+};
+
+class System {
+  public:
+    static constexpr uint32_t kRamBase = 0x80000000u;
+    explicit System(uint32_t ram_size = 16u << 20);
+    ~System();
+    System(const System&) = delete;
+    System& operator=(const System&) = delete;
+
+    // 把段放進 RAM、把 PC 設成入口、把 ToHost 接在 tohost 的位址。
+    // 段超出 RAM、沒有 tohost 符號、tohost 不在 RAM 裡時丟 ElfError。只能呼叫一次。
+    void load(const ElfImage& image);
+
+    // 一直跑到 tohost 有結果，或跑滿 max_steps 步。
+    RunResult run(uint64_t max_steps);
+
+    Hart& hart() { return hart_; }
+    SystemBus& bus() { return bus_; }
+
+  private:
+    class RamView;  // RAM 的一段視窗（定義在 system.cpp）
+    Ram ram_;
+    ToHost tohost_;
+    std::unique_ptr<RamView> low_, high_;
+    SystemBus bus_;
+    Hart hart_;
+    bool loaded_ = false;
+};
+
+}  // namespace bitexact

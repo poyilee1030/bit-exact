@@ -1,0 +1,95 @@
+#include "bitexact/system.h"
+
+#include <cstdio>
+#include <string>
+
+namespace bitexact {
+
+namespace {
+std::string hex(uint32_t v) {
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "0x%08x", v);
+    return buf;
+}
+}  // namespace
+
+// RAM 的一段視窗：把 [offset, offset + size) 這一段當成一個獨立的裝置掛上匯流排。
+// tohost 在 RAM 中間，用兩個視窗把它前後的 RAM 接上去，中間留給 ToHost。
+class System::RamView : public Device {
+  public:
+    RamView(Ram& ram, uint32_t offset, uint32_t size) : ram_(ram), offset_(offset), size_(size) {}
+    uint32_t size() const override { return size_; }
+    MemResult read(uint32_t off, unsigned size, uint32_t& value) override {
+        return ram_.read(offset_ + off, size, value);
+    }
+    MemResult write(uint32_t off, unsigned size, uint32_t value) override {
+        return ram_.write(offset_ + off, size, value);
+    }
+
+  private:
+    Ram& ram_;
+    uint32_t offset_, size_;
+};
+
+System::System(uint32_t ram_size) : ram_(ram_size), hart_(bus_) {}
+System::~System() = default;
+
+void System::load(const ElfImage& image) {
+    if (loaded_) throw ElfError("System::load 只能呼叫一次");
+    const uint64_t ram_end = uint64_t{kRamBase} + ram_.size();
+    // 先全部檢查完才寫 RAM：載入失敗時 RAM 保持原樣，不會留下半個程式。
+    for (const ElfSegment& seg : image.segments)
+        if (seg.addr < kRamBase || uint64_t{seg.addr} + seg.memsz > ram_end)
+            throw ElfError("段 " + hex(seg.addr) + "（" + std::to_string(seg.memsz) +
+                           " 位元組）不在 RAM [" + hex(kRamBase) + ", " +
+                           hex(static_cast<uint32_t>(ram_end - 1)) + "] 裡");
+    if (!image.tohost) throw ElfError("找不到 tohost 符號：程式沒辦法回報結果");
+    const uint32_t t = *image.tohost;
+    if (t < kRamBase || uint64_t{t} + tohost_.size() > ram_end || t % 8 != 0)
+        throw ElfError("tohost 不在 RAM 裡，或沒有對齊 8 位元組");
+    // 直接寫進 RAM 本體：tohost 那 8 個位元組也寫（是 0），但之後被 ToHost 裝置蓋住，看不到。
+    for (const ElfSegment& seg : image.segments)
+        ram_.load(seg.addr - kRamBase, seg.bytes);  // .bss：Ram 一開始就是 0，不用另外補
+
+    const uint32_t lo = t - kRamBase;
+    const uint32_t hi = lo + tohost_.size();
+    if (lo > 0) {
+        low_ = std::make_unique<RamView>(ram_, 0, lo);
+        bus_.map(kRamBase, *low_);
+    }
+    bus_.map(t, tohost_);
+    if (hi < ram_.size()) {
+        high_ = std::make_unique<RamView>(ram_, hi, ram_.size() - hi);
+        bus_.map(t + tohost_.size(), *high_);
+    }
+    hart_.set_pc(image.entry);
+    loaded_ = true;
+}
+
+RunResult System::run(uint64_t max_steps) {
+    RunResult r;
+    while (!tohost_.done() && r.steps < max_steps) {
+        const uint32_t pc = hart_.pc();
+        const StepResult s = hart_.step();
+        ++r.steps;
+        if (s.trapped) {
+            if (!r.first_trap) {
+                r.first_trap = s;
+                r.first_trap_pc = pc;
+            }
+            r.last_trap = s;
+            r.last_trap_pc = pc;
+        }
+    }
+    r.tohost_value = tohost_.value();
+    r.test_number = tohost_.test_number();
+    switch (tohost_.state()) {
+        case ToHost::State::Passed: r.outcome = RunResult::Outcome::Passed; break;
+        case ToHost::State::Failed: r.outcome = RunResult::Outcome::Failed; break;
+        case ToHost::State::Unsupported: r.outcome = RunResult::Outcome::Unsupported; break;
+        case ToHost::State::Running: r.outcome = RunResult::Outcome::Timeout; break;
+    }
+    return r;
+}
+
+}  // namespace bitexact

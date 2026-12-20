@@ -6,8 +6,10 @@ add_executable(bitexact_tests
     test_bus.cpp
     test_csr.cpp
     test_decode.cpp
+    test_elf.cpp
     test_hart.cpp
     test_smoke.cpp
+    test_system.cpp
     test_tohost.cpp
     test_trap.cpp)
 # 測試讀的資料檔（scripts/ 產生的向量表）放在 test/vectors/。
@@ -34,6 +36,26 @@ foreach(name sum_1_to_10 trap_mcause)
         VERBATIM)
     list(APPEND ASM_BINS ${ASM_OUT}/${name}.bin)
 endforeach()
+# ELF 載入器的測試檔：用照 riscv-tests 寫的連結腳本連結（.text、.tohost、.data、.bss），
+# 另外用三個獨立的工具產生標準答案：objcopy（記憶體內容）、nm（符號位址）、strip（沒有符號表的版本）。
+find_program(RV_NM riscv64-unknown-elf-nm)
+find_program(RV_STRIP riscv64-unknown-elf-strip)
+if(NOT RV_NM OR NOT RV_STRIP)
+    message(FATAL_ERROR "找不到 riscv64-unknown-elf-nm / -strip；跑 scripts/check_host_env.sh 看怎麼安裝")
+endif()
+add_custom_command(
+    OUTPUT ${ASM_OUT}/elf_sample.elf ${ASM_OUT}/elf_sample.bin ${ASM_OUT}/elf_sample.nm
+           ${ASM_OUT}/elf_sample.stripped
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}
+    COMMAND ${RV_GCC} -march=rv32i_zicsr -mabi=ilp32 -nostdlib
+            -T ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
+            -o ${ASM_OUT}/elf_sample.elf ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.S
+    COMMAND ${RV_OBJCOPY} -O binary ${ASM_OUT}/elf_sample.elf ${ASM_OUT}/elf_sample.bin
+    COMMAND ${RV_NM} ${ASM_OUT}/elf_sample.elf > ${ASM_OUT}/elf_sample.nm
+    COMMAND ${RV_STRIP} -o ${ASM_OUT}/elf_sample.stripped ${ASM_OUT}/elf_sample.elf
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.S ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
+    COMMENT "組譯 test/asm/elf_sample.S（ELF 載入器的測試檔）")
+list(APPEND ASM_BINS ${ASM_OUT}/elf_sample.elf)
 add_custom_target(bitexact_asm DEPENDS ${ASM_BINS})
 add_dependencies(bitexact_tests bitexact_asm)
 target_compile_definitions(bitexact_tests PRIVATE BITEXACT_ASM_DIR="${ASM_OUT}")

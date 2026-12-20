@@ -4,6 +4,7 @@
 // 只做 M-mode：沒有 S／U-mode、沒有虛擬記憶體、沒有 PMP。中斷相關的欄位存得住，但 Step 18 才有作用。
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace bitexact {
@@ -22,6 +23,15 @@ constexpr uint16_t kMcycle = 0xB00;
 constexpr uint16_t kMinstret = 0xB02;
 constexpr uint16_t kMcycleh = 0xB80;
 constexpr uint16_t kMinstreth = 0xB82;
+constexpr uint16_t kCycle = 0xC00;  // Zicntr：使用者層的唯讀別名
+constexpr uint16_t kInstret = 0xC02;
+constexpr uint16_t kCycleh = 0xC80;
+constexpr uint16_t kInstreth = 0xC82;
+constexpr uint16_t kTselect = 0x7A0;  // Sdtrig（debug trigger）：只做「沒有 trigger」的最小形式
+constexpr uint16_t kTdata1 = 0x7A1;
+constexpr uint16_t kTdata2 = 0x7A2;
+constexpr uint16_t kPmpcfg0 = 0x3A0;  // PMP：pmpcfg0–3、pmpaddr0–15（16 個項目）
+constexpr uint16_t kPmpaddr0 = 0x3B0;
 constexpr uint16_t kMvendorid = 0xF11;
 constexpr uint16_t kMarchid = 0xF12;
 constexpr uint16_t kMimpid = 0xF13;
@@ -70,6 +80,8 @@ class CsrFile {
     uint32_t mtval_ = 0;
     uint64_t mcycle_ = 0;
     uint64_t minstret_ = 0;
+    std::array<uint32_t, 4> pmpcfg_{};
+    std::array<uint32_t, 16> pmpaddr_{};
     bool wrote_mcycle_ = false;
     bool wrote_minstret_ = false;
 };
