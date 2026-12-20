@@ -42,6 +42,7 @@ add_library(bitexact_core STATIC
     src/npu/layers.cpp
     src/npu/mac_array.cpp
     src/npu/dma.cpp
+    src/npu/explain.cpp
     src/npu/tiling.cpp
     src/npu/model.cpp
     src/npu/quant.cpp

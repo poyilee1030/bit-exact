@@ -27,12 +27,17 @@ fresh_copy() {
     echo "$dst"
 }
 
-# expect <name> <want_rc> <dir> <pattern> [env...]
+# expect <name> <want_rc> <dir> <pattern> [KEY=VALUE...] [regress.sh 的參數...]
 expect() {
     local name="$1" want="$2" dir="$3" pat="$4"
     shift 4
     local out rc=0
-    out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc "$@" bash "$dir/scripts/regress.sh" 2>&1)" || rc=$?
+    # 其餘的參數：KEY=VALUE 是環境變數，-- 開頭的交給 regress.sh。
+    local envs=() args=() a
+    for a in "$@"; do
+        if [[ "$a" == --* || ${#args[@]} -gt 0 ]]; then args+=("$a"); else envs+=("$a"); fi
+    done
+    out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc ${envs[@]+"${envs[@]}"} bash "$dir/scripts/regress.sh" ${args[@]+"${args[@]}"} 2>&1)" || rc=$?
     if [[ "$rc" == "$want" ]] && grep -qE -- "$pat" <<<"$out"; then
         echo "PASS  $name"
         PASSED=$((PASSED + 1))
@@ -77,6 +82,23 @@ expect "找不到 cmake → 結束碼 2" 2 "$d" "cmake" REGRESS_CMAKE=/nonexiste
 # 6. 子模組沒有初始化（副本裡本來就是空的）→ 2，提示 git submodule update
 d="$(fresh_copy no_submodule)"
 expect "子模組沒有初始化 → 結束碼 2" 2 "$d" "git submodule update" REGRESS_INNER=0
+
+# 7. --only（Step 19）：只跑指定的項目，最後印總表
+d="$(fresh_copy only)"
+expect "--only 只跑指定的項目、印總表" 0 "$d" "^總表" --only line-endings,book
+out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc bash "$d/scripts/regress.sh" --only line-endings 2>&1 || true)"
+if grep -qE '^PASS +line-endings' <<<"$out" && ! grep -qE 'build-gcc|env-check-tests' <<<"$out"; then
+    echo "PASS  --only 之外的項目不跑也不列"; PASSED=$((PASSED + 1))
+else
+    echo "FAIL  --only 之外的項目不跑也不列"; sed 's/^/    | /' <<<"$out" | tail -n 20; FAILED=$((FAILED + 1))
+fi
+
+# 8. --only 不認得的項目、不認得的參數 → 2
+expect "--only 不認得的項目 → 結束碼 2" 2 "$d" "不認得的項目.*no-such-item" --only line-endings,no-such-item
+expect "不認得的參數 → 結束碼 2" 2 "$d" "用法" --bogus
+
+# 9. --quick：慢的項目在總表裡標成略過
+expect "--quick 把慢的項目標成略過" 0 "$d" "regress-self-test +略過（--quick）" --quick --only line-endings,regress-self-test
 
 echo
 echo "通過 $PASSED、失敗 $FAILED"

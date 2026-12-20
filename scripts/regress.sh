@@ -1,25 +1,57 @@
 #!/usr/bin/env bash
 # scripts/regress.sh — 一鍵回歸。本機與 CI（.github/workflows/ci.yml）跑的是同一支。
 #
-# 每一項印一行：PASS／FAIL、項目名、細節；最後一行是總結。
-# 每項的完整輸出在 build/regress-logs/<項目>.log，失敗時也印出最後幾行。
+# 用法：scripts/regress.sh [--quick] [--only 項目,項目,…]
+#   --quick  開 PR 時用的快速版：只用 GCC 建一次，略過兩項很慢的「回歸腳本本身的測試」
+#            （regress-self-test、regress-locate-tests）。CI 每晚與手動觸發時跑完整版。
+#   --only   只跑列出的項目（名字就是每一行的項目名；要自己列出它依賴的，例如 build-gcc）。
 #
-# 結束碼：0 = 全過、1 = 有項目沒過、2 = 無法量測（工具不在）。
+# 每一項印一行：PASS／FAIL、項目名、細節。失敗時印出 log 的最後幾行，再呼叫 scripts/locate_failure.py
+# 指出最小的出錯位置（「定位：」那一行）。最後一張總表：每一項的結果、秒數、定位。
+# 每項的完整輸出在 build/regress-logs/<項目>.log。
+#
+# 結束碼：0 = 全過、1 = 有項目沒過、2 = 無法量測（工具不在）或用法錯誤。
 #
 # 環境變數（給 tests/test_regress.sh 用，平常不必設）：
 #   REGRESS_COMPILERS  要建置的編譯器，預設 "gcc clang"
-#   REGRESS_INNER=1    不跑 tests/test_regress.sh（它會在副本裡呼叫本腳本，避免無限遞迴）
+#   REGRESS_INNER=1    副本裡跑（tests/test_regress.sh、test_regress_locate.sh）：不跑那兩支測試本身（避免無限遞迴），
+#                      建置與單元測試之後的項目只有 --only 列出時才跑（副本裡沒有子模組的內容）
 #   REGRESS_CMAKE      cmake 的路徑，預設 cmake
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COMPILERS="${REGRESS_COMPILERS:-gcc clang}"
 CMAKE="${REGRESS_CMAKE:-cmake}"
 LOGS="$ROOT/build/regress-logs"
+INNER="${REGRESS_INNER:-0}"
 
-if [[ $# -ne 0 ]]; then
-    echo "用法：scripts/regress.sh（不接受參數）" >&2
-    exit 2
+usage() { echo "用法：scripts/regress.sh [--quick] [--only 項目,項目,…]" >&2; exit 2; }
+QUICK=0
+ONLY=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --quick) QUICK=1; shift ;;
+        --only) [[ $# -ge 2 && -n "$2" ]] || usage; ONLY=",$2,"; shift 2 ;;
+        *) usage ;;
+    esac
+done
+if [[ "$QUICK" == 1 ]]; then DEFAULT_CC="gcc"; else DEFAULT_CC="gcc clang"; fi
+COMPILERS="${REGRESS_COMPILERS:-$DEFAULT_CC}"
+FIRST_CC="${COMPILERS%% *}"
+BX="$ROOT/build/regress-$FIRST_CC/bitexact"
+FW="$ROOT/build/regress-$FIRST_CC/fw"
+
+# 全部的項目，照執行的順序（--only 拿它檢查名字；加新項目時兩邊都要加）。
+ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
+golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests"
+for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
+AFTER_BUILD="runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests
+npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw"
+SLOW="regress-self-test regress-locate-tests"  # --quick 略過
+ALL_ITEMS+=" $AFTER_BUILD $SLOW"
+if [[ -n "$ONLY" ]]; then
+    for name in ${ONLY//,/ }; do
+        [[ " $(echo $ALL_ITEMS) " == *" $name "* ]] || { echo "不認得的項目：$name（可用的：$(echo $ALL_ITEMS)）" >&2; exit 2; }
+    done
 fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
@@ -36,7 +68,7 @@ for t in "${NEED[@]}"; do
     fi
 done
 # 官方測試在子模組裡；clone 時沒加 --recursive 就是空目錄，那是「量不到」，不是模型壞了。
-if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
+if [[ "$INNER" != 1 ]]; then
     for f in isa/Makefile env/p/riscv_test.h; do
         if [[ ! -f "$ROOT/third_party/riscv-tests/$f" ]]; then
             echo "無法量測：子模組沒有初始化（缺 third_party/riscv-tests/$f）；" \
@@ -50,12 +82,53 @@ mkdir -p "$LOGS"
 N_PASS=0
 N_FAIL=0
 FAILED_ITEMS=()
+SUMMARY=()  # 總表的每一列：「名稱|結果|秒數|定位」
+
+# want <名稱>：這一項要不要跑。--only 時只看清單；副本裡（REGRESS_INNER=1）建置之後的項目只在 --only 列出時跑；
+# 回歸腳本本身的兩支測試在副本裡與 --quick 時略過（--quick 的略過記進總表）。
+want() {
+    local name="$1"
+    if [[ -n "$ONLY" ]]; then
+        [[ "$ONLY" == *",$name,"* ]] || return 1
+    elif [[ "$INNER" == 1 && " $(echo $AFTER_BUILD $SLOW) " == *" $name "* ]]; then
+        return 1
+    fi
+    if [[ " $SLOW " == *" $name "* ]]; then
+        [[ "$INNER" == 1 && -z "$ONLY" ]] && return 1
+        if [[ "$QUICK" == 1 ]]; then
+            printf 'SKIP  %-24s 略過（--quick）\n' "$name"
+            SUMMARY+=("$name|略過（--quick）||")
+            return 1
+        fi
+    fi
+    return 0
+}
+
+# locate <名稱> <log>：失敗之後找出最小的出錯位置（scripts/locate_failure.py），印出來並記進 LOC。
+LOC=""
+locate() {
+    local out
+    out="$(python3 "$ROOT/scripts/locate_failure.py" "$1" --root "$ROOT" --bitexact "$BX" --fw-dir "$FW" \
+        --log "$2" 2>&1)" || true
+    sed 's/^/        /' <<<"$out"
+    # 總表只放第一行的前 60 個字（照字數切，不切在中文字的中間）
+    LOC="$(head -n 1 <<<"$out" | python3 -c 'import sys; s = sys.stdin.read().strip().removeprefix("定位："); print(s[:60] + ("…" if len(s) > 60 else ""))')"
+}
+
+# fail_without_run <名稱> <原因>：沒辦法跑（例如建置失敗）也要明確記成 FAIL，總數裡看得到它沒過。
+fail_without_run() {
+    printf 'FAIL  %-24s %s\n' "$1" "$2"
+    N_FAIL=$((N_FAIL + 1))
+    FAILED_ITEMS+=("$1")
+    SUMMARY+=("$1|FAIL||$2")
+}
 
 # item <名稱> <指令...>：跑一項，輸出寫到 log，印一行結果。
-# 失敗時 detail 取 log 裡最後一個看起來像錯誤的行，並印出 log 的最後 15 行。
+# 失敗時 detail 取 log 裡最後一個看起來像錯誤的行，印出 log 的最後 15 行，再自動定位。
 item() {
     local name="$1"
     shift
+    want "$name" || return 0
     local log="$LOGS/$name.log" start end rc=0
     start=$(date +%s)
     # || rc=$?：一項失敗不能讓 set -e 結束整支腳本，要記下結束碼、繼續跑下一項，最後一起報告。
@@ -64,13 +137,16 @@ item() {
     if [[ "$rc" -eq 0 ]]; then
         printf 'PASS  %-24s %ss\n' "$name" "$((end - start))"
         N_PASS=$((N_PASS + 1))
+        SUMMARY+=("$name|PASS|$((end - start))|")
     else
         local detail
         detail="$(grep -E '(error|Error|FAIL|Failed|含 CR)' "$log" | tail -n 1 | cut -c 1-120 || true)"
         printf 'FAIL  %-24s 結束碼 %s；%s\n' "$name" "$rc" "${detail:-見 $log}"
         tail -n 15 "$log" | sed 's/^/        | /'
+        locate "$name" "$log"
         N_FAIL=$((N_FAIL + 1))
         FAILED_ITEMS+=("$name")
+        SUMMARY+=("$name|FAIL|$((end - start))|$LOC")
     fi
 }
 
@@ -129,6 +205,8 @@ item golden-layers python3 "$ROOT/tests/test_golden_layers.py"
 item golden-model python3 "$ROOT/tests/test_golden_model.py"
 item export-model-tests python3 "$ROOT/tests/test_export_model.py"
 item report-npu-tests python3 "$ROOT/tests/test_report_npu.py"
+# 自動定位的工具本身（Step 19）：用假的 log 與傾印檢查每一種定位的輸出。
+item locate-tests python3 "$ROOT/tests/test_locate_failure.py"
 item model-reproducible python3 "$ROOT/scripts/export_model.py" --check
 # NPU 的暫存器表（Step 14）：產生器本身的測試，含「入庫的標頭和描述檔一致」與 C／C++／RV32 都能編。
 item gen-regs-tests python3 "$ROOT/tests/test_gen_regs.py"
@@ -136,67 +214,73 @@ for cc in $COMPILERS; do
     item "build-$cc" build "$cc"
     # 建置失敗時單元測試不跑，但要明確記成 FAIL（不是略過）：總數裡看得到它沒過。
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$cc "* ]]; then
-        printf 'FAIL  %-24s 建置失敗，沒有測試可跑\n' "unit-$cc"
-        N_FAIL=$((N_FAIL + 1))
-        FAILED_ITEMS+=("unit-$cc")
+        want "unit-$cc" && fail_without_run "unit-$cc" "建置失敗，沒有測試可跑"
     else
         item "unit-$cc" unit "$cc"
     fi
 done
-# 官方的 riscv-tests（rv32ui-p、rv32um-p、rv32mi-p）與跑它的腳本本身的測試，用 GCC 建的 bitexact。
-# tests/test_regress.sh 在副本裡跑本腳本時（REGRESS_INNER=1）略過：副本裡沒有子模組的內容。
-if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
-    first_cc="${COMPILERS%% *}"
-    BX="$ROOT/build/regress-$first_cc/bitexact"
-    if [[ " ${FAILED_ITEMS[*]} " == *" build-$first_cc "* ]]; then
-        for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests \
-            npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw; do
-            printf 'FAIL  %-24s 建置失敗，沒有 bitexact 可跑\n' "$name"
-            N_FAIL=$((N_FAIL + 1))
-            FAILED_ITEMS+=("$name")
-        done
-    else
-        item runner-tests bash "$ROOT/tests/test_run_riscv_tests.sh" "$BX"
-        item riscv-tests bash "$ROOT/scripts/run_riscv_tests.sh" --bitexact "$BX"
-        # 逐指令和 Spike 比對：比對工具本身的測試、腳本的測試、整套官方測試（清單由上一項寫出）。
-        item diff-trace-tests python3 "$ROOT/tests/test_diff_trace.py"
-        item diff-spike-tests bash "$ROOT/tests/test_diff_spike.sh" "$BX"
-        # 再加上 M 擴充的掃描程式（Step 8）：2592 個乘除法結果逐一和 Spike 比；
-        # console 的每一個暫存器（Step 9，console_regs）；以及韌體的三支 C 程式
-        # （Step 9，-O0／-O2 各一份，最長約 38 萬條指令，所以上限放寬到一百萬）；
-        # 自己改寫自己的程式（Step 10，selfmod：解碼快取要看到新的指令）。
-        # 量速度的 bench-O2.elf（約 4800 萬條）不放進來：Spike 逐指令紀錄太久。
-        FW="$ROOT/build/regress-$first_cc/fw"
-        # 韌體清單和 run_fw_apps.sh 一樣從 *-O0.elf 來：之後新增的程式自動包含，bench 只有 -O2 所以不在內。
-        FW_ELFS=()
-        for e in "$FW"/*-O0.elf; do if [[ -f "$e" ]]; then FW_ELFS+=("$e" "${e%-O0.elf}-O2.elf"); fi; done
-        item spike-diff bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" --max-insns 1000000 \
-            --from-list "$ROOT/build/riscv-tests/tests.list" \
-            "$ROOT/build/regress-$first_cc/test/asm/muldiv_sweep.elf" \
-            "$ROOT/build/regress-$first_cc/test/asm/console_regs.elf" \
-            "$ROOT/build/regress-$first_cc/test/asm/selfmod.elf" \
-            ${FW_ELFS[@]+"${FW_ELFS[@]}"}
-        # 韌體的 C 程式：模擬器的輸出 == x86 版 == Spike（Step 9），與跑它的腳本本身的測試。
-        item fw-apps-tests bash "$ROOT/tests/test_fw_apps.sh" "$BX" "$FW"
-        item fw-apps bash "$ROOT/scripts/run_fw_apps.sh" --bitexact "$BX" --fw-dir "$FW"
-        # 量速度的工具（Step 10）：--stats 與 scripts/bench.sh 本身的測試。只測工具，不量速度：
-        # 這裡是 Debug（sanitizer）建置，CI 的機器也不固定，速度沒有比較的意義。
-        item bench-tests bash "$ROOT/tests/test_bench.sh" "$BX" "$FW"
-        # 量化模型（Step 13）：npu-run 與逐層比對工具本身的測試；入庫的小 CNN 跑完測試集，每一層和 NumPy 相同。
-        item npu-run-tests bash "$ROOT/tests/test_npu_run.sh" "$BX"
-        item e2e-cnn bash "$ROOT/tests/test_e2e_cnn.sh" "$BX"
-        # NPU 的架構模型（Step 15）：卷積向量與小 CNN 300 張，和 NumPy 逐位元相同、週期數照規格。
-        item cycle-vs-functional bash "$ROOT/tests/test_cycle_vs_functional.sh" \
-            "$ROOT/build/regress-$first_cc/test/bitexact_tests" "$BX"
-        # 切塊（Step 16）：緩衝區變小時照樣和 NumPy 逐位元相同；週期與流量 == 規格的公式（scripts/report_npu.py）。
-        item e2e-cycle bash "$ROOT/tests/test_e2e_cycle.sh" "$BX"
-        # 韌體驅動與中斷（Step 18）：韌體經 MMIO 與中斷跑完 100 張，每層檢查碼與預測 == 功能模型；
-        # 輪詢版與中斷版相同；錯的參數讓韌體以非 0 結束；拿掉 NPU 的純 CPU 部分和 Spike 逐指令相同。
-        item npu-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW"
-    fi
-    item regress-self-test bash "$ROOT/tests/test_regress.sh"
+# 建置之後的項目都用第一個編譯器（預設 GCC）建的 bitexact：官方的 riscv-tests（rv32ui-p、rv32um-p、rv32mi-p）、
+# Spike 差分、C 程式、NPU、韌體。副本裡（REGRESS_INNER=1）只有 --only 列出的才跑（want）。
+if [[ " ${FAILED_ITEMS[*]} " == *" build-$FIRST_CC "* ]]; then
+    for name in $AFTER_BUILD; do
+        want "$name" && fail_without_run "$name" "建置失敗，沒有 bitexact 可跑"
+    done
+else
+    item runner-tests bash "$ROOT/tests/test_run_riscv_tests.sh" "$BX"
+    item riscv-tests bash "$ROOT/scripts/run_riscv_tests.sh" --bitexact "$BX"
+    # 逐指令和 Spike 比對：比對工具本身的測試、腳本的測試、整套官方測試（清單由上一項寫出）。
+    item diff-trace-tests python3 "$ROOT/tests/test_diff_trace.py"
+    item diff-spike-tests bash "$ROOT/tests/test_diff_spike.sh" "$BX"
+    # 再加上 M 擴充的掃描程式（Step 8）：2592 個乘除法結果逐一和 Spike 比；
+    # console 的每一個暫存器（Step 9，console_regs）；以及韌體的三支 C 程式
+    # （Step 9，-O0／-O2 各一份，最長約 38 萬條指令，所以上限放寬到一百萬）；
+    # 自己改寫自己的程式（Step 10，selfmod：解碼快取要看到新的指令）。
+    # 量速度的 bench-O2.elf（約 4800 萬條）不放進來：Spike 逐指令紀錄太久。
+    # 韌體清單和 run_fw_apps.sh 一樣從 *-O0.elf 來：之後新增的程式自動包含，bench 只有 -O2 所以不在內。
+    FW_ELFS=()
+    for e in "$FW"/*-O0.elf; do if [[ -f "$e" ]]; then FW_ELFS+=("$e" "${e%-O0.elf}-O2.elf"); fi; done
+    item spike-diff bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" --max-insns 1000000 \
+        --from-list "$ROOT/build/riscv-tests/tests.list" \
+        "$ROOT/build/regress-$FIRST_CC/test/asm/muldiv_sweep.elf" \
+        "$ROOT/build/regress-$FIRST_CC/test/asm/console_regs.elf" \
+        "$ROOT/build/regress-$FIRST_CC/test/asm/selfmod.elf" \
+        ${FW_ELFS[@]+"${FW_ELFS[@]}"}
+    # 韌體的 C 程式：模擬器的輸出 == x86 版 == Spike（Step 9），與跑它的腳本本身的測試。
+    item fw-apps-tests bash "$ROOT/tests/test_fw_apps.sh" "$BX" "$FW"
+    item fw-apps bash "$ROOT/scripts/run_fw_apps.sh" --bitexact "$BX" --fw-dir "$FW"
+    # 量速度的工具（Step 10）：--stats 與 scripts/bench.sh 本身的測試。只測工具，不量速度：
+    # 這裡是 Debug（sanitizer）建置，CI 的機器也不固定，速度沒有比較的意義。
+    item bench-tests bash "$ROOT/tests/test_bench.sh" "$BX" "$FW"
+    # 量化模型（Step 13）：npu-run 與逐層比對工具本身的測試；入庫的小 CNN 跑完測試集，每一層和 NumPy 相同。
+    item npu-run-tests bash "$ROOT/tests/test_npu_run.sh" "$BX"
+    item e2e-cnn bash "$ROOT/tests/test_e2e_cnn.sh" "$BX"
+    # NPU 的架構模型（Step 15）：卷積向量與小 CNN 300 張，和 NumPy 逐位元相同、週期數照規格。
+    item cycle-vs-functional bash "$ROOT/tests/test_cycle_vs_functional.sh" \
+        "$ROOT/build/regress-$FIRST_CC/test/bitexact_tests" "$BX"
+    # 切塊（Step 16）：緩衝區變小時照樣和 NumPy 逐位元相同；週期與流量 == 規格的公式（scripts/report_npu.py）。
+    item e2e-cycle bash "$ROOT/tests/test_e2e_cycle.sh" "$BX"
+    # 韌體驅動與中斷（Step 18）：韌體經 MMIO 與中斷跑完 100 張，每層檢查碼與預測 == 功能模型；
+    # 輪詢版與中斷版相同；錯的參數讓韌體以非 0 結束；拿掉 NPU 的純 CPU 部分和 Spike 逐指令相同。
+    item npu-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW"
 fi
+# 回歸腳本本身：結束碼的契約（tests/test_regress.sh），與四種突變的自動定位（tests/test_regress_locate.sh）。
+# 兩項都在副本裡重跑本腳本，很慢：--quick 略過。
+item regress-self-test bash "$ROOT/tests/test_regress.sh"
+item regress-locate-tests bash "$ROOT/tests/test_regress_locate.sh"
 
+
+# 總表：每一項一列（略過的也列出來），失敗的附上定位。
+echo
+echo "總表"
+# 中文字佔兩格：用 Python 照顯示寬度對齊（printf 的寬度算的是位元組）。
+printf '%s\n' "項目|結果|秒|定位" ${SUMMARY[@]+"${SUMMARY[@]}"} | python3 -c '
+import sys, unicodedata
+def w(s): return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in s)
+def pad(s, n): return s + " " * max(0, n - w(s))
+for line in sys.stdin.read().splitlines():
+    name, result, secs, loc = (line.split("|") + ["", "", "", ""])[:4]
+    print(("  " + pad(name, 24) + pad(result, 16) + secs.rjust(4) + "  " + loc).rstrip())
+'
 echo
 echo "通過 $N_PASS、失敗 $N_FAIL${FAILED_ITEMS[*]:+（${FAILED_ITEMS[*]}）}"
 [[ "$N_FAIL" -eq 0 ]] || exit 1

@@ -26,6 +26,37 @@ def first_diff(a, b):
     return tuple(int(v) for v in idx[0]) if len(idx) else None
 
 
+def compare(m, labels, images, dump, n):
+    """逐張、逐層比對傾印與 NumPy（scripts/locate_failure.py 也用）。
+    回傳 (first, differ, right_cpp, right_ref)：first 是第一個不同的 (影像, 層, 種類, 座標, C++ 輸出, C++ 累加器,
+    NumPy 輸出, NumPy 累加器)，全部相同時是 None；differ 是每一層有幾張不同。NumPy 跑不了時丟 ValueError。"""
+    nl = len(m["layers"])
+    differ = [0] * nl  # 每一層有幾張不同
+    first = None
+    right_cpp = right_ref = 0
+    for i in range(n):
+        try:
+            ref = golden.run_model(m, images[i:i + 1])
+        except (ValueError, OverflowError) as e:
+            raise ValueError(f"NumPy 跑影像 {i} 失敗：{e}") from e
+        for k, ((c_out, c_acc), (r_out, r_acc)) in enumerate(zip(dump[i], ref)):
+            if c_out.shape != r_out.shape or (c_acc is None) != (r_acc is None):
+                where, kind = None, "形狀或有沒有累加器"
+            else:
+                where = first_diff(c_out, r_out)
+                kind = "輸出"
+                if where is None and c_acc is not None:
+                    where, kind = first_diff(c_acc, r_acc), "累加器"
+                if where is None:
+                    continue
+            differ[k] += 1
+            if first is None:
+                first = (i, k, kind, where, c_out, c_acc, r_out, r_acc)
+        right_cpp += int(np.argmax(dump[i][-1][0].reshape(-1)) == labels[i])
+        right_ref += int(np.argmax(ref[-1][0].reshape(-1)) == labels[i])
+    return first, differ, right_cpp, right_ref
+
+
 def main():
     ap = argparse.ArgumentParser(description="C++ 逐層傾印 vs NumPy 參考實作")
     ap.add_argument("model")
@@ -52,30 +83,11 @@ def main():
         print(f"e2e_compare：傾印的層數和模型的 {nl} 層不同", file=sys.stderr)
         return 2
 
-    differ = [0] * nl  # 每一層有幾張不同
-    first = None
-    right_cpp = right_ref = 0
-    for i in range(n):
-        try:
-            ref = golden.run_model(m, images[i:i + 1])
-        except (ValueError, OverflowError) as e:
-            print(f"e2e_compare：NumPy 跑影像 {i} 失敗：{e}", file=sys.stderr)
-            return 2
-        for k, ((c_out, c_acc), (r_out, r_acc)) in enumerate(zip(dump[i], ref)):
-            if c_out.shape != r_out.shape or (c_acc is None) != (r_acc is None):
-                where, kind = None, "形狀或有沒有累加器"
-            else:
-                where = first_diff(c_out, r_out)
-                kind = "輸出"
-                if where is None and c_acc is not None:
-                    where, kind = first_diff(c_acc, r_acc), "累加器"
-                if where is None:
-                    continue
-            differ[k] += 1
-            if first is None:
-                first = (i, k, kind, where, c_out, c_acc, r_out, r_acc)
-        right_cpp += int(np.argmax(dump[i][-1][0].reshape(-1)) == labels[i])
-        right_ref += int(np.argmax(ref[-1][0].reshape(-1)) == labels[i])
+    try:
+        first, differ, right_cpp, right_ref = compare(m, labels, images, dump, n)
+    except (ValueError, OverflowError) as e:
+        print(f"e2e_compare：{e}", file=sys.stderr)
+        return 2
 
     if first is None:
         print(f"e2e_compare：{n} 張 × {nl} 層全部相同（輸出與累加器）")

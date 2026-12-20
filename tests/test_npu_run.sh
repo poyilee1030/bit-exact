@@ -118,5 +118,42 @@ check "比對指出第一個不同的影像、層、座標" 1 "第一個不同|�
 check "傾印的張數和影像檔不同是讀取錯誤" 2 "張數" \
     python3 "$COMPARE" "$WORK/tiny.bin" "$WORK/in.bin" "$WORK/dump.bin" --count 2
 
+# --explain（Step 19）：一個輸出元素怎麼算出來。用入庫的小 CNN；期待的累加器與輸出從功能模型的傾印取。
+CNN="$ROOT/models/tiny_cnn.bin"
+CNN_IN="$ROOT/models/test_inputs.bin"
+"$BITEXACT" npu-run "$CNN" "$CNN_IN" --count 1 --dump "$WORK/cnn.bin" > /dev/null
+pick() {  # pick <層> <y> <x> <c>：印「累加器 輸出」（沒有累加器的層印 - 輸出）
+    python3 -c "
+import sys; sys.path.insert(0, '$ROOT/scripts/golden'); import model
+d = model.parse_dump(open('$WORK/cnn.bin', 'rb').read())[0][$1]
+o, a = d
+print('-' if a is None else int(a[0, $2, $3, $4]), int(o[0, $2, $3, $4]))"
+}
+read -r acc out <<<"$(pick 0 3 4 5)"
+check "--explain 卷積：每一項乘積與累加、bias、再量化，累加器與輸出等於傾印" 0 \
+    "第 0 層 conv2d，輸出座標 \(3, 4, 5\)|^ +9 +\(|\+ bias|累加器 = $acc（模型算的：$acc）|夾在 \[-128, 127\] → $out（模型算的：$out）" \
+    "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,0,3,4,5
+read -r acc out <<<"$(pick 2 1 2 3)"
+check "--explain depthwise：一個輸入通道，9 項" 0 \
+    "第 2 層 depthwise_conv2d|^ +9 +\(|累加器 = $acc（模型算的：$acc）|→ $out（模型算的：$out）" \
+    "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,2,1,2,3
+read -r acc out <<<"$(pick 6 0 0 7)"
+check "--explain 全連接：K = 64 項" 0 "第 6 層 fully_connected|^ +64 +\(|累加器 = $acc（模型算的：$acc）|→ $out（模型算的：$out）" \
+    "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,6,0,0,7
+read -r acc out <<<"$(pick 3 0 1 2)"
+check "--explain ReLU：夾在輸入的 zero point" 0 "第 3 層 relu|zero point -35|→ $out（模型算的：$out）" \
+    "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,3,0,1,2
+read -r acc out <<<"$(pick 1 2 3 4)"
+check "--explain 最大池化：列出窗內的值" 0 "第 1 層 max_pool|窗內 4 個值|→ $out（模型算的：$out）" \
+    "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,1,2,3,4
+read -r acc out <<<"$(pick 4 1 1 9)"
+check "--explain 配架構模型：模型算的值照樣相同" 0 "累加器 = $acc（模型算的：$acc）" \
+    "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,4,1,1,9 --npu-model=cycle
+check "--explain 座標超出輸出是用法錯誤" 2 "超出|8x8x8" "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,0,8,0,0
+check "--explain 的層號超出" 2 "第 7 層" "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,7,0,0,0
+check "--explain 的影像超出" 2 "影像 300" "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 300,0,0,0,0
+check "--explain 不是 5 個數字是用法錯誤" 2 "用法" "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,0,0,0
+check "--explain 不能配 --dump" 2 "用法" "$BITEXACT" npu-run "$CNN" "$CNN_IN" --explain 0,0,0,0,0 --dump "$WORK/x.bin"
+
 echo "test_npu_run: $PASSED passed, $FAILED failed"
 [[ "$FAILED" == 0 ]]

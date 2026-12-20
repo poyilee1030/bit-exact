@@ -1,10 +1,15 @@
 # CI：和本機同一個 Ubuntu 版本（24.04）、跑同一支 scripts/regress.sh。
+# 快與慢兩組（Step 19）：push 與 PR 跑 --quick（GCC 一次、略過回歸腳本本身的兩支慢測試）；
+# 每晚（台北時間 02:00）與手動觸發跑完整版（GCC 與 clang、四種突變的自動定位）。
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
 
 jobs:
   regress:
@@ -43,7 +48,12 @@ jobs:
       - name: Check host environment
         run: scripts/check_host_env.sh
 
-      - name: Regression
+      - name: Regression (quick)
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        run: scripts/regress.sh --quick
+
+      - name: Regression (full)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: scripts/regress.sh
 
       - name: Upload regression logs

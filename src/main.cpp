@@ -5,6 +5,8 @@
 //                                                       載入 ELF、跑到 tohost 有結果
 //   bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]
 //                    [--npu-buffers=I,W,O] [--csv FILE]
+//   bitexact npu-run <model> <images> --explain I,L,Y,X,C [--npu-model=…] [--npu-buffers=…]
+//                                                       第 I 張、第 L 層、輸出座標 (Y, X, C) 怎麼算出來（Step 19）
 //                                                       用 C-Model 跑量化模型（docs/model-format.md）
 //
 // --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
@@ -23,6 +25,7 @@
 //
 // run 的結束碼：0 = 通過；1 = 失敗、逾時或不支援的 tohost 值；2 = 用法錯誤或載入失敗。
 // 程式寫到 console（0x10000000）的字印到 stdout；結果（PASS／FAIL…）印到 stderr。
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -35,6 +38,7 @@
 
 #include "bitexact/elf.h"
 #include "bitexact/npu/device.h"
+#include "bitexact/npu/explain.h"
 #include "bitexact/npu/mac_array.h"
 #include "bitexact/npu/model.h"
 #include "bitexact/stats.h"
@@ -51,7 +55,8 @@ int usage() {
                  "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n"
                  "                   [--npu-model=cycle|functional]\n"
                  "      bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]\n"
-                 "                       [--npu-buffers=I,W,O] [--csv FILE]\n");
+                 "                       [--npu-buffers=I,W,O] [--csv FILE]\n"
+                 "      bitexact npu-run <model> <images> --explain I,L,Y,X,C [--npu-model=…] [--npu-buffers=…]\n");
     return 2;
 }
 
@@ -169,6 +174,53 @@ std::optional<bitexact::npu::NpuConfig> parse_buffers(std::string_view v) {
         if (k < 2) v = v.substr(comma + 1);
     }
     return cfg;
+}
+
+// "0,2,1,2,3" → 影像、層、y、x、c（--explain）。每個都是 0 以上的十進位整數。
+std::optional<std::array<int, 5>> parse_explain(std::string_view v) {
+    std::array<int, 5> out{};
+    for (int k = 0; k < 5; ++k) {
+        const size_t comma = v.find(',');
+        if ((k < 4) != (comma != std::string_view::npos)) return std::nullopt;  // 剛好 5 個
+        const std::string one(v.substr(0, comma));
+        if (one.empty() || one.size() > 7 || one.find_first_not_of("0123456789") != std::string::npos)
+            return std::nullopt;
+        out[static_cast<size_t>(k)] = std::stoi(one);
+        if (k < 4) v = v.substr(comma + 1);
+    }
+    return out;
+}
+
+// npu-run --explain：跑一張影像，印出一個輸出元素怎麼算出來（src/npu/explain.cpp）。
+int npu_explain(const char* model_path, const char* images_path, const std::array<int, 5>& e, bool cycle,
+                const bitexact::npu::NpuConfig& cfg) {
+    using namespace bitexact::npu;
+    try {
+        const Model model = Model::load(model_path);
+        const TestImages t = load_test_images(images_path);
+        const auto [img, layer, y, x, c] = e;
+        if (static_cast<size_t>(img) >= t.images.size()) {
+            std::fprintf(stderr, "npu-run：沒有影像 %d（影像檔有 %zu 張）\n", img, t.images.size());
+            return 2;
+        }
+        if (static_cast<size_t>(layer) >= model.layers().size()) {
+            std::fprintf(stderr, "npu-run：沒有第 %d 層（模型有 %zu 層）\n", layer, model.layers().size());
+            return 2;
+        }
+        const Tensor<int8_t>& image = t.images[static_cast<size_t>(img)];
+        const std::vector<LayerOutput> outs = cycle ? run_model_cycle(model, image, cfg, nullptr) : model.run(image);
+        const auto li = static_cast<size_t>(layer);
+        const Tensor<int8_t>& input = layer == 0 ? image : outs[li - 1].out;
+        std::printf("影像 %d（答案 %d），%s模型\n", img, t.labels[static_cast<size_t>(img)], cycle ? "架構" : "功能");
+        std::fputs(explain_element(model.layers()[li], layer, input, outs[li], y, x, c).c_str(), stdout);
+        return 0;
+    } catch (const std::out_of_range& ex) {
+        std::fprintf(stderr, "npu-run：%s\n", ex.what());
+        return 2;
+    } catch (const std::exception& ex) {
+        std::fprintf(stderr, "npu-run：%s\n", ex.what());
+        return 2;
+    }
 }
 
 int npu_run(const char* model_path, const char* images_path, std::optional<uint64_t> count,
@@ -353,6 +405,7 @@ int main(int argc, char** argv) {
         std::optional<bool> cycle;
         std::optional<bitexact::npu::NpuConfig> buffers;
         const char* csv_path = nullptr;
+        std::optional<std::array<int, 5>> explain;
         for (int i = 4; i < argc; i += 2) {
             const std::string_view opt = argv[i];
             // --npu-model=…、--npu-buffers=…：一個參數。
@@ -377,12 +430,20 @@ int main(int argc, char** argv) {
                 dump_path = argv[i + 1];
             } else if (opt == "--csv" && !csv_path && *argv[i + 1] != '\0') {
                 csv_path = argv[i + 1];
+            } else if (opt == "--explain" && !explain) {
+                explain = parse_explain(argv[i + 1]);
+                if (!explain) return usage();
             } else {
                 return usage();
             }
         }
+        // --explain 只看一張、一個元素：配 --count、--dump、--csv 沒有意義，是用法錯誤。
+        if (explain && (count || dump_path || csv_path)) return usage();
         // 緩衝區大小與 CSV 只有架構模型用得到：配功能模型是用法錯誤，不要默默忽略。
         if ((buffers || csv_path) && !cycle.value_or(false)) return usage();
+        if (explain)
+            return npu_explain(argv[2], argv[3], *explain, cycle.value_or(false),
+                               buffers.value_or(bitexact::npu::NpuConfig{}));
         return npu_run(argv[2], argv[3], count, dump_path, cycle.value_or(false),
                        buffers.value_or(bitexact::npu::NpuConfig{}), csv_path);
     }

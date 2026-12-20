@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 19 — 一鍵回歸與問題定位：失敗的時候，直接指到出錯的那一步 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step18.html">← Step 18：韌體驅動與中斷</a><span class="off">這是最後一章</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 19</span>
+  <h1>一鍵回歸與問題定位：失敗的時候，直接指到出錯的那一步</h1>
+  <p class="lede">前 18 章每一章都加了幾個檢查，現在一共 33 項：官方測試、和 Spike 逐指令比、NPU 和 NumPy 逐位元比、架構模型和功能模型比、韌體和功能模型比。這一章把它們收成<strong class="key">一個指令</strong>，並且補上最省時間的那一塊：
+  <strong class="key">失敗的時候自動指出最小的出錯位置</strong>。不是「e2e-cnn 沒過」，而是「影像 1、第 0 層、座標 (2, 5, 4)：累加器相同、輸出差 1，錯在再量化；照規格算是 9，模型算成 10」。
+  驗收：四種預先準備好的突變（指令、再量化、MAC 陣列的時序、韌體的暫存器位址）都讓回歸變紅，而且定位指對地方。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-locate">3</a></td><td class="new">scripts/locate_failure.py</td><td>每一種失敗的定位方法：Spike 差分、NumPy 對照、架構對功能、韌體的錯誤碼</td></tr>
+  <tr><td><a href="#sec-explain">4</a></td><td class="new">src/npu/explain.cpp、include/bitexact/npu/explain.h、src/main.cpp</td><td><code>bitexact npu-run --explain</code>：一個輸出元素怎麼算出來</td></tr>
+  <tr><td><a href="#sec-regress">5</a></td><td>scripts/regress.sh、.github/workflows/ci.yml</td><td><code>--quick</code>、<code>--only</code>、失敗時自動定位、總表；CI 分快、慢兩組</td></tr>
+  <tr><td><a href="#sec-test">6</a></td><td class="new">tests/test_regress_locate.sh、tests/test_locate_failure.py</td><td>四種突變都要被抓到、指對；定位工具本身的測試</td></tr>
+  <tr><td><a href="#sec-regress">5</a></td><td>README.md</td><td>怎麼跑、每一項在驗什麼、目前的通過數</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4><code>scripts/regress.sh</code> 跑完 33 項；任何一項紅了，下面就多一行「定位：」，指到指令、影像、層、座標、甚至是哪一個計算步驟。</div>
+  <div><h4>這一章的互動雙方</h4>回歸腳本 ⇄ 每一項測試的 log；定位工具 ⇄ Spike、NumPy 參考實作、模型的逐層傾印與 <code>--explain</code>。</div>
+  <div><h4>這一步不做</h4>不做覆蓋率報告與網頁儀表板；不自動猜修法（定位只說「錯在哪裡」，不說「怎麼改」）。</div>
+</div>
+
+<div class="legend"><span class="host">指令、韌體</span><span class="npu">NPU</span><span class="guest">資料、張量</span><span class="tool">工具、測試（這一章寫的）</span><span class="ref">參考實作、對照</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：改壞一行，看回歸怎麼指出來</h2>
+<p>這支範例在 <code>/tmp</code> 複製一份 repo，把再量化的捨入改壞一個字（<code>&gt;</code> 改成 <code>&gt;=</code>：剛好一半時一律進位），然後只跑建置與 e2e-cnn 兩項：</p>
+<!--@@run {"file": "step19/requant.txt", "cmd": "bash docs/examples/step19/requant.sh", "marks": {"FAIL  e2e-cnn                  結束碼 1；FAIL  每一層都和 NumPy 相同、分類結果相同（結束碼 1，期待 0）": 1, "        |     |   第 0 層 conv2d            168/300": 2, "        定位：影像 1 第 0 層 conv2d 座標 (0, 2, 5, 4)：C++ 輸出 -118、累加器 6780；NumPy 輸出 -119、累加器 6780": 3, "          累加器相同、輸出不同：錯在再量化（累加器變成 int8 的那一步）": 4, "            × m（1540406429）、移 s（-9）位（multiply_by_quantized_multiplier）→ 10": 5, "總表": 6}}@@-->
+<ol class="marks">
+  <li data-m="①">原本的回歸到這裡就停了：哪一項紅、log 的最後 15 行。</li>
+  <li data-m="②">log 裡看得到「錯得很廣」：第 0 層就有 168 張不同，後面每一層都錯。只看這些數字，很難知道該打開哪一個檔案。</li>
+  <li data-m="③">這一章加的「定位」：第一個不同的地方縮到一張影像、一層、一個座標，兩邊的輸出與累加器並列。</li>
+  <li data-m="④">累加器相同（都是 6780）、輸出差 1：錯不在乘加，在再量化。搜尋範圍從整個 NPU 縮到 <code>quant.cpp</code> 的幾個函式。</li>
+  <li data-m="⑤">再往下一步：NumPy 的再量化（上一行）算出 9，C++ 算出 10。乘法器、移位量都相同，差在「移位時的捨入」：這就是被改壞的那一個字。</li>
+  <li data-m="⑥">最後的總表：每一項一列，失敗的那一列帶著定位的第一行。紅了好幾項時，一眼看完全部。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　回歸的價值在失敗的時候</h2>
+<figure class="fig" id="fig-19-1">
+<svg viewBox="0 0 1040 340" role="img" aria-label="定位把搜尋範圍一層一層縮小。從回歸的一項 e2e-cnn 失敗開始：300 張影像乘 7 層，約 70 萬個輸出值都可能是嫌疑。第一個不同的影像：1 張。第一個不同的層：第 0 層 conv2d。第一個不同的座標：(2, 5, 4)。比較累加器：相同，所以錯在再量化，不在乘加。逐步計算：× m、移 s 那一步，規格算 9、模型算 10。右邊對照沒有定位時要自己做的事：打開 log、自己寫傾印、跑比對、猜是哪一層、加 printf、重新建置，一輪又一輪。回歸的價值不在全過的時候，而在失敗時省下的這些時間">
+  <rect class="s-box tool" x="20" y="20" width="620" height="44" rx="4"/>
+  <text class="s-lbl" x="36" y="47">e2e-cnn 沒過：300 張 × 7 層，約 70 萬個值都是嫌疑</text>
+  <rect class="s-box guest" x="70" y="76" width="520" height="40" rx="4"/>
+  <text class="s-sm" x="86" y="101">第一個不同的影像：1 張（影像 1）</text>
+  <rect class="s-box npu" x="120" y="128" width="420" height="40" rx="4"/>
+  <text class="s-sm" x="136" y="153">第一個不同的層：第 0 層 conv2d</text>
+  <rect class="s-box npu" x="170" y="180" width="320" height="40" rx="4"/>
+  <text class="s-sm" x="186" y="205">第一個不同的座標：(2, 5, 4)</text>
+  <rect class="s-box ref" x="210" y="232" width="240" height="40" rx="4"/>
+  <text class="s-sm" x="222" y="257">累加器相同 → 錯在再量化</text>
+  <rect class="s-box ref" x="240" y="284" width="180" height="40" rx="4"/>
+  <text class="s-key" x="252" y="309">× m、移 s：9 對 10</text>
+  <rect class="s-box tool" x="680" y="20" width="340" height="304" rx="6"/>
+  <text class="s-lbl" x="696" y="46">沒有定位時，自己要做的事</text>
+  <text class="s-sm" x="696" y="76">1. 打開 log，看到「168/300 不同」</text>
+  <text class="s-sm" x="696" y="100">2. 自己跑傾印、跑比對工具</text>
+  <text class="s-sm" x="696" y="124">3. 猜是哪一層、哪個函式</text>
+  <text class="s-sm" x="696" y="148">4. 加 printf、重新建置、再跑</text>
+  <text class="s-sm" x="696" y="172">5. 回到 3</text>
+  <text class="s-sm" x="696" y="214">每一輪幾分鐘，常常要好幾輪；</text>
+  <text class="s-sm" x="696" y="238">而且是在你最不想被打斷的時候。</text>
+  <text class="s-ok" x="696" y="280">有定位：一次回歸，直接看第五行</text>
+</svg>
+<figcaption>圖 19.1　定位是一個漏斗：每一層都把嫌疑縮小幾個數量級。回歸全過的時候它什麼都不做，它的價值全在失敗的那一天。</figcaption>
+</figure>
+<p>在晶片公司做驗證，這件事每天都在發生：回歸跑一晚，早上看到幾項紅的。真正花時間的不是「知道紅了」，而是「從紅了走到出錯的那一行」。所以 phase05 對這一步的要求是：<strong class="key">每一種失敗都要有一個預先準備好的突變實驗，確認定位訊息真的指到原因</strong>。定位寫錯了，會把人帶到錯的地方，比沒有還糟。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-locate">3　每一種失敗，各有一種定位方法</h2>
+<figure class="fig" id="fig-19-2">
+<svg viewBox="0 0 1040 380" role="img" aria-label="四類失敗各自的定位方法。指令類（riscv-tests、spike-diff）：從 log 找出哪一個官方測試沒過，拿同一個 ELF 給本模型和 Spike 各跑一次、逐指令比，指出第一條分歧的指令：第幾條、pc、指令字、哪一個暫存器的值不同。NPU 功能模型（e2e-cnn）：跑逐層傾印，和 NumPy 參考實作逐張逐層比，找出第一個不同的影像、層、座標；用累加器分類；再跑 --explain 印出逐步計算，並附上 NumPy 的再量化。NPU 架構模型（cycle-vs-functional、e2e-cycle）：架構模型的傾印對功能模型的傾印，依序試預設緩衝區與兩種縮小的緩衝區，找出第一個不同的地方，再用架構模型跑 --explain，照規格算的值和模型算的值並列。韌體（npu-fw）：跑輪詢版，看韌體印出的 NPU 錯誤碼與第幾張第幾層，附上該查的暫存器；沒有錯誤碼就比每層的檢查碼，找出第一個不同的層；再看中斷版是否逾時。建置與單元測試：第一個編譯錯誤的檔案與行；失敗的 gtest 名稱與第一個失敗的檢查">
+  <rect class="s-box host" x="20" y="20" width="490" height="160" rx="6"/>
+  <text class="s-lbl" x="36" y="46">指令（riscv-tests、spike-diff）</text>
+  <text class="s-sm" x="36" y="74">1. log 裡哪一個官方測試沒過</text>
+  <text class="s-sm" x="36" y="98">2. 同一個 ELF 給本模型與 Spike 逐指令比</text>
+  <text class="s-sm" x="36" y="122">3. 第一條分歧：第幾條、pc、指令字、</text>
+  <text class="s-sm" x="36" y="146">　 哪個暫存器的值不同（第 7 章的工具）</text>
+  <rect class="s-box npu" x="530" y="20" width="490" height="160" rx="6"/>
+  <text class="s-lbl" x="546" y="46">NPU 功能模型（e2e-cnn）</text>
+  <text class="s-sm" x="546" y="74">1. 逐層傾印對 NumPy（第 13 章的比對）</text>
+  <text class="s-sm" x="546" y="98">2. 第一個不同的影像、層、座標</text>
+  <text class="s-sm" x="546" y="122">3. 累加器分類：乘加還是再量化</text>
+  <text class="s-sm" x="546" y="146">4. --explain 逐步計算 ＋ NumPy 的再量化</text>
+  <rect class="s-box npu" x="20" y="196" width="490" height="160" rx="6"/>
+  <text class="s-lbl" x="36" y="222">NPU 架構模型（cycle-vs-functional、e2e-cycle）</text>
+  <text class="s-sm" x="36" y="250">1. 架構模型的傾印對功能模型的傾印</text>
+  <text class="s-sm" x="36" y="274">2. 依序試：預設、緩衝區 256、128（會切塊）</text>
+  <text class="s-sm" x="36" y="298">3. 第一個不同的地方 ＋ 累加器分類</text>
+  <text class="s-sm" x="36" y="322">4. 用架構模型跑 --explain：規格值 vs 模型值</text>
+  <rect class="s-box host" x="530" y="196" width="490" height="160" rx="6"/>
+  <text class="s-lbl" x="546" y="222">韌體（npu-fw）</text>
+  <text class="s-sm" x="546" y="250">1. 韌體印的 NPU 錯誤碼、第幾張第幾層</text>
+  <text class="s-sm" x="546" y="274">　 ＋ 這個錯誤碼該先查的暫存器</text>
+  <text class="s-sm" x="546" y="298">2. 沒有錯誤碼：每層檢查碼第一個不同的層</text>
+  <text class="s-sm" x="546" y="322">3. 中斷版逾時：查中斷線與三道門</text>
+</svg>
+<figcaption>圖 19.2　四類失敗、四種方法。每一種都只是把前面章節做過的比對工具「接起來、自動跑」：第 7 章的 Spike 差分、第 13 章的逐層比對、第 15 章的架構對功能、第 18 章的檢查碼。另外兩類（建置、單元測試）只是從 log 撿出第一個錯誤的檔案與行。</figcaption>
+</figure>
+
+<h3>用累加器把錯誤切成兩半</h3>
+<figure class="fig" id="fig-19-3">
+<svg viewBox="0 0 1040 250" role="img" aria-label="卷積一個輸出元素的計算分兩段。左段：輸入減 zero point、乘權重、一項一項加起來、加 bias，得到 int32 的累加器。右段：再量化，乘 m、移 s 位、加輸出的 zero point、夾在 act 的範圍，得到 int8 的輸出。累加器是兩段的分界。同一個座標，兩邊的累加器不同：錯在左段，也就是乘加或資料搬運，例如 MAC 陣列的時序、切塊的 halo、讀錯輸入。累加器相同、輸出不同：錯在右段，也就是再量化，例如捨入、移位、zero point、夾住的範圍。池化與 ReLU 沒有累加器：錯在那一層本身，或它的輸入已經不同">
+  <defs><marker id="a193" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="40" width="150" height="56" rx="4"/>
+  <text class="s-sm" x="32" y="64">輸入 x、權重 w</text>
+  <text class="s-mono" x="32" y="86">int8</text>
+  <rect class="s-box npu" x="200" y="40" width="250" height="56" rx="4"/>
+  <text class="s-sm" x="212" y="64">Σ w·(x − zp) ＋ bias</text>
+  <text class="s-sm" x="212" y="86">乘加（MAC 陣列）</text>
+  <rect class="s-box ref" x="480" y="34" width="120" height="68" rx="4"/>
+  <text class="s-key" x="494" y="62">累加器</text>
+  <text class="s-mono" x="494" y="86">int32</text>
+  <rect class="s-box npu" x="630" y="40" width="250" height="56" rx="4"/>
+  <text class="s-sm" x="642" y="64">× m、移 s、＋ zp、夾住</text>
+  <text class="s-sm" x="642" y="86">再量化</text>
+  <rect class="s-box guest" x="910" y="40" width="110" height="56" rx="4"/>
+  <text class="s-sm" x="922" y="64">輸出</text>
+  <text class="s-mono" x="922" y="86">int8</text>
+  <line class="s-arrow" x1="170" y1="68" x2="198" y2="68" marker-end="url(#a193)"/>
+  <line class="s-arrow" x1="450" y1="68" x2="478" y2="68" marker-end="url(#a193)"/>
+  <line class="s-arrow" x1="600" y1="68" x2="628" y2="68" marker-end="url(#a193)"/>
+  <line class="s-arrow" x1="880" y1="68" x2="908" y2="68" marker-end="url(#a193)"/>
+  <rect class="s-box tool" x="20" y="126" width="470" height="100" rx="6"/>
+  <text class="s-bad" x="36" y="152">累加器就不同 → 錯在左段</text>
+  <text class="s-sm" x="36" y="178">乘加或資料搬運：MAC 陣列的時序、切塊的 halo、</text>
+  <text class="s-sm" x="36" y="200">讀錯輸入通道、zero point 減錯</text>
+  <rect class="s-box tool" x="550" y="126" width="470" height="100" rx="6"/>
+  <text class="s-bad" x="566" y="152">累加器相同、輸出不同 → 錯在右段</text>
+  <text class="s-sm" x="566" y="178">再量化：捨入、移位、乘法器、</text>
+  <text class="s-sm" x="566" y="200">輸出的 zero point、夾住的範圍</text>
+</svg>
+<figcaption>圖 19.3　傾印裡同時有輸出與累加器（第 13 章就這樣設計），所以只要比一個數字，就能把錯誤切到兩段的其中一段。池化與 ReLU 沒有累加器：錯在那一層本身，或它的輸入已經不同。</figcaption>
+</figure>
+<!--@@excerpt {"src": "scripts/locate_failure.py", "from": "def classify(c_acc, r_acc, where, layer_type):", "to": "    return \"  累加器就不同：錯在乘加或資料搬運（再量化之前）\"", "hl": ["    if int(c_acc[where]) == int(r_acc[where]):"], "cap": "分類只有三行：沒有累加器、累加器相同、累加器不同", "lang": "python"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-explain">4　<code>--explain</code>：一個數字是怎麼來的</h2>
+<p>定位到座標之後，下一個問題一定是「這個數字怎麼算出來的」。模擬器多了一個除錯輸出：照規格從這一層的輸入<strong class="key">重新算一次</strong>那一個元素，每一步印一行，旁邊附上模型實際算出的值。</p>
+<figure class="fig" id="fig-19-4">
+<svg viewBox="0 0 1040 300" role="img" aria-label="--explain 1,0,2,5,4 算的是影像 1、第 0 層 conv2d、輸出座標 (2, 5, 4)。第 0 層是 3 乘 3 的卷積，stride 1、SAME padding，輸入 8 乘 8 乘 1。輸出 (2, 5) 對應輸入的第 1 到 3 列、第 4 到 6 欄這個 3 乘 3 的窗，全部在影像裡，所以有 9 項。輸入的 zero point 是 −128：值等於 −128 的位置（背景）減掉 zero point 是 0，乘什麼都是 0；只有 3 個位置是筆畫（0、31、−16），貢獻 −9600、2862、14224。加起來 7486，加 bias −706 得到累加器 6780。再量化：乘 m、移 −9 位得到 9，加輸出 zero point −128 得到 −119，夾在 [−128, 127] 還是 −119">
+  <text class="s-lbl" x="20" y="26">影像 1 的輸入（8 × 8，背景 = −128）</text>
+  <rect class="s-box guest" x="20" y="40" width="240" height="240" rx="2"/>
+  <rect class="s-box ref" x="140" y="70" width="90" height="90" rx="2"/>
+  <text class="s-mono" x="146" y="92">0</text><text class="s-mono" x="174" y="92">·</text><text class="s-mono" x="204" y="92">·</text>
+  <text class="s-mono" x="146" y="122">31</text><text class="s-mono" x="174" y="122">·</text><text class="s-mono" x="204" y="122">·</text>
+  <text class="s-mono" x="146" y="152">-16</text><text class="s-mono" x="174" y="152">·</text><text class="s-mono" x="204" y="152">·</text>
+  <text class="s-sm" x="28" y="198">框：第 1–3 列、第 4–6 欄</text>
+  <text class="s-sm" x="28" y="220">「·」= −128（背景）</text>
+  <text class="s-sm" x="28" y="242">x − zp = 0，不貢獻</text>
+  <rect class="s-box npu" x="300" y="40" width="330" height="240" rx="6"/>
+  <text class="s-lbl" x="316" y="66">9 項中只有 3 項不是 0</text>
+  <text class="s-mono" x="316" y="96">(1,4)  128 × −75  = −9600</text>
+  <text class="s-mono" x="316" y="120">(2,4)  159 ×  18  =  2862</text>
+  <text class="s-mono" x="316" y="144">(3,4)  112 × 127  = 14224</text>
+  <text class="s-mono" x="316" y="176">Σ = 7486；＋ bias −706</text>
+  <text class="s-key" x="316" y="206">累加器 = 6780</text>
+  <text class="s-sm" x="316" y="236">（模型算的也是 6780：</text>
+  <text class="s-sm" x="316" y="258">　乘加這一段沒有錯）</text>
+  <rect class="s-box ref" x="660" y="40" width="360" height="240" rx="6"/>
+  <text class="s-lbl" x="676" y="66">再量化</text>
+  <text class="s-mono" x="676" y="96">× m（1540406429）、移 −9 位 → 9</text>
+  <text class="s-mono" x="676" y="120">＋ 輸出 zero point −128 → −119</text>
+  <text class="s-mono" x="676" y="144">夾在 [−128, 127] → −119</text>
+  <text class="s-sm" x="676" y="184">捨入被改壞的版本：</text>
+  <text class="s-bad" x="676" y="208">移位那一步得到 10 → −118</text>
+  <text class="s-sm" x="676" y="244">差 1 的源頭就在這一行：移位時</text>
+  <text class="s-sm" x="676" y="266">「剛好一半」要不要進位</text>
+</svg>
+<figcaption>圖 19.4　手寫數字的背景都是 −128，剛好等於輸入的 zero point：x − zp = 0 的項不管權重是多少都不貢獻。第 11 章的量化在這裡變成看得見的東西。</figcaption>
+</figure>
+<!--@@run {"file": "step19/explain.txt", "cmd": "cmake --build build/dev > /dev/null &&\n./build/dev/bitexact npu-run models/tiny_cnn.bin models/test_inputs.bin --explain 1,0,2,5,4", "marks": {"    1  (1, 4, 0)      0    128    -75     -9600       -9600": 1, "  累加器 = 6780（模型算的：6780）": 2, "  × m（1540406429）、移 s（-9）位（multiply_by_quantized_multiplier）→ 9": 3, "  夾在 [-128, 127] → -119（模型算的：-119）": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">每一項一行：輸入的座標與值、x − zp、權重、乘積、到這一項為止的累加。這是第 12 章那三層迴圈的最內層，展開成表。</li>
+  <li data-m="②">照規格重算的累加器，和模型實際算出的值並列。兩者不同，就是模型在乘加這一段（或更早）錯了：架構模型的突變就是這樣被看出來的（第 6 節）。</li>
+  <li data-m="③">再量化拆成三步：乘 m 移 s、加 zero point、夾住。這裡是正確的版本，得到 9。</li>
+  <li data-m="④">最後的輸出，同樣附上模型算的值。</li>
+</ol>
+<p><code>--explain</code> 也能配 <code>--npu-model=cycle</code>：重算永遠照規格，「模型算的」換成架構模型的值，兩者一比就知道架構模型在哪一步之前偏掉了。卷積、depthwise、全連接列出每一項乘積；池化列出窗內的值；ReLU 印出夾住的 zero point。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-regress">5　一個指令、三種用法</h2>
+<figure class="fig" id="fig-19-5">
+<svg viewBox="0 0 1040 300" role="img" aria-label="regress.sh 的三種用法。完整版（不加參數）：33 項，GCC 與 clang 各建一次，包括兩支在副本裡重跑回歸的慢測試（結束碼的契約、四種突變的定位），本機約 8.5 分鐘；CI 每晚台北時間 02:00 與手動觸發時跑。快速版 --quick：只用 GCC 建一次、略過兩支慢測試，29 項，約 2 分鐘（已經建過時）；CI 的 push 與 PR 跑這個。--only 項目,項目：只跑列出的項目，例如 build-gcc,e2e-cnn，用來重跑失敗的那一項，或給突變測試用；依賴要自己列。三種的輸出格式一樣：每一項一行，失敗時 log 的最後 15 行加上定位，最後一張總表。結束碼 0 全過、1 有項目沒過、2 無法量測或用法錯誤">
+  <rect class="s-box tool" x="20" y="20" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="36" y="46">完整版　scripts/regress.sh</text>
+  <text class="s-sm" x="36" y="76">33 項：GCC 與 clang 各建一次</text>
+  <text class="s-sm" x="36" y="100">＋ 回歸腳本本身的兩支慢測試</text>
+  <text class="s-sm" x="36" y="124">（結束碼的契約、四種突變）</text>
+  <text class="s-sm" x="36" y="158">本機約 8.5 分鐘</text>
+  <text class="s-ok" x="36" y="194">CI：每晚 02:00、手動觸發</text>
+  <rect class="s-box tool" x="360" y="20" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="376" y="46">快速版　--quick</text>
+  <text class="s-sm" x="376" y="76">29 項：只用 GCC 建一次</text>
+  <text class="s-sm" x="376" y="100">兩支慢測試在總表標成「略過」</text>
+  <text class="s-sm" x="376" y="124">韌體、NPU、Spike 差分照跑</text>
+  <text class="s-sm" x="376" y="158">約 2 分鐘（已經建過時）</text>
+  <text class="s-ok" x="376" y="194">CI：每次 push 與 PR</text>
+  <rect class="s-box tool" x="700" y="20" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="716" y="46">只跑幾項　--only a,b</text>
+  <text class="s-sm" x="716" y="76">例：--only build-gcc,e2e-cnn</text>
+  <text class="s-sm" x="716" y="100">重跑失敗的那一項；突變測試也用它</text>
+  <text class="s-sm" x="716" y="124">依賴（build-gcc）要自己列</text>
+  <text class="s-sm" x="716" y="158">名字打錯：結束碼 2，</text>
+  <text class="s-sm" x="716" y="180">並列出可用的項目</text>
+  <rect class="s-box ref" x="20" y="236" width="1000" height="50" rx="6"/>
+  <text class="s-sm" x="36" y="266">三種的輸出格式一樣：每一項一行 → 失敗時 log 的最後 15 行 ＋ 定位 → 總表。結束碼 0 全過、1 有項目沒過、2 量不到或用法錯誤。</text>
+</svg>
+<figcaption>圖 19.5　CI 的時間預算：每次 PR 都等 8 分鐘太久，所以分快、慢兩組。慢的那兩支只在改回歸腳本本身時才可能變紅，每晚跑一次就夠；clang 的建置也放在每晚。</figcaption>
+</figure>
+<p>失敗的時候，<code>item()</code> 多做一件事：把這一項的名字與 log 交給定位工具，印出它的結果，第一行記進總表。</p>
+<!--@@excerpt {"src": "scripts/regress.sh", "from": "        local detail", "to": "        SUMMARY+=(\"$name|FAIL|$((end - start))|$LOC\")", "hl": ["        locate \"$name\" \"$log\""], "cap": "每一項失敗時：細節、log 的最後 15 行、定位、記進總表", "lang": "bash"}@@-->
+<!--@@run {"file": "step19/quick.txt", "cmd": "mkdir -p build/step19 &&\nscripts/regress.sh --quick > build/step19/quick.log &&\nsed -n '/^總表/,$p' build/step19/quick.log", "marks": {"  npu-fw                  PASS              53": 1, "  regress-self-test       略過（--quick）": 2, "通過 29、失敗 0": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">最慢的一般項目是韌體（第 18 章）：100 張跑四種組合，約 50 秒。秒數會隨機器不同。</li>
+  <li data-m="②">快速版略過的兩項明確列在總表裡，不會讓人以為它們通過了。</li>
+  <li data-m="③">29 項全過。完整版是 33 項（多了 clang 的建置與單元測試、兩支慢測試）。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">6　驗證：四種突變，每一種都要指對</h2>
+<figure class="fig" id="fig-19-6">
+<svg viewBox="0 0 1040 330" role="img" aria-label="四種突變與它們的定位。第一種，指令：SLTU 改成有號比較。riscv-tests 的 rv32ui-p-sltu 沒過；和 Spike 逐指令比，第 95 條 pc 0x800001f8 的 sltu 寫的 x14，本模型 0、Spike 1。第二種，再量化：移位的捨入剛好一半時一律進位。e2e-cnn 沒過；影像 1 第 0 層 conv2d 座標 (2,5,4)，累加器相同 6780，輸出 −118 對 −119，錯在再量化。第三種，MAC 陣列的時序：skew 少一個週期。cycle-vs-functional 沒過；影像 0 第 0 層座標 (0,0,0)，架構模型累加器 3900、功能模型 5580，錯在乘加；--explain 照規格算 5580、模型算 3900。第四種，韌體的暫存器位址：IN_C 寫到 IN_W。npu-fw 沒過；韌體收到 NPU 的錯誤碼 4 SHAPE，第 0 張第 0 層，提示先查驅動寫的暫存器與位址。四種共用一份副本，依序改壞、跑、改回來，整支測試約 1 分鐘">
+  <rect class="s-box host" x="20" y="20" width="240" height="290" rx="6"/>
+  <text class="s-lbl" x="34" y="46">1 指令</text>
+  <text class="s-sm" x="34" y="72">SLTU 改成有號比較</text>
+  <text class="s-sm" x="34" y="110">紅：riscv-tests</text>
+  <text class="s-sm" x="34" y="136">定位：rv32ui-p-sltu</text>
+  <text class="s-sm" x="34" y="160">Spike 比：第 95 條</text>
+  <text class="s-mono" x="34" y="184">pc=0x800001f8</text>
+  <text class="s-sm" x="34" y="208">x14：本模型 0、Spike 1</text>
+  <rect class="s-box npu" x="275" y="20" width="240" height="290" rx="6"/>
+  <text class="s-lbl" x="289" y="46">2 再量化</text>
+  <text class="s-sm" x="289" y="72">捨入：剛好一半一律進位</text>
+  <text class="s-sm" x="289" y="110">紅：e2e-cnn</text>
+  <text class="s-sm" x="289" y="136">定位：影像 1 第 0 層</text>
+  <text class="s-sm" x="289" y="160">座標 (2, 5, 4)</text>
+  <text class="s-sm" x="289" y="184">累加器都是 6780</text>
+  <text class="s-sm" x="289" y="208">輸出 −118 對 −119</text>
+  <text class="s-key" x="289" y="240">→ 錯在再量化</text>
+  <rect class="s-box npu" x="530" y="20" width="240" height="290" rx="6"/>
+  <text class="s-lbl" x="544" y="46">3 MAC 時序</text>
+  <text class="s-sm" x="544" y="72">skew 少一個週期</text>
+  <text class="s-sm" x="544" y="110">紅：cycle-vs-functional</text>
+  <text class="s-sm" x="544" y="136">定位：影像 0 第 0 層</text>
+  <text class="s-sm" x="544" y="160">座標 (0, 0, 0)</text>
+  <text class="s-sm" x="544" y="184">累加器 3900 對 5580</text>
+  <text class="s-sm" x="544" y="208">--explain：規格 5580</text>
+  <text class="s-key" x="544" y="240">→ 錯在乘加</text>
+  <rect class="s-box host" x="785" y="20" width="235" height="290" rx="6"/>
+  <text class="s-lbl" x="799" y="46">4 韌體</text>
+  <text class="s-sm" x="799" y="72">IN_C 寫到 IN_W 的位址</text>
+  <text class="s-sm" x="799" y="110">紅：npu-fw</text>
+  <text class="s-sm" x="799" y="136">定位：NPU 錯誤碼 4</text>
+  <text class="s-sm" x="799" y="160">（SHAPE）</text>
+  <text class="s-sm" x="799" y="184">第 0 張第 0 層</text>
+  <text class="s-sm" x="799" y="208">提示：查驅動寫的</text>
+  <text class="s-sm" x="799" y="232">暫存器與位址</text>
+</svg>
+<figcaption>圖 19.6　四種突變對應四類失敗。每一種都檢查三件事：回歸的結束碼是 1、紅的是對的那一項、定位行符合預期的樣式（指令號、座標、分類、錯誤碼）。</figcaption>
+</figure>
+<!--@@run {"file": "step19/locate_tests.txt", "cmd": "bash tests/test_regress_locate.sh", "marks": {"    | 定位：rv32ui-p-sltu 沒過（第 6 項（tohost = 13，116 步））；和 Spike 逐指令比：第 95 條 pc=0x800001f8（指令 0x00c5b733）": 1, "    |   累加器相同、輸出不同：錯在再量化（累加器變成 int8 的那一步）": 2, "    |     累加器 = 5580（模型算的：3900）": 3, "    | 定位：韌體收到 NPU 的錯誤碼 4（SHAPE）：第 0 張第 0 層": 4, "通過 4、失敗 0": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">官方測試只說「第 6 項沒過」（tohost = 13）。Spike 差分把它縮到一條指令：第 95 條的 <code>sltu</code>，x14 本模型寫 0、Spike 寫 1。</li>
+  <li data-m="②">再量化的突變：累加器相同，分類直接指到再量化。</li>
+  <li data-m="③">架構模型的突變：照規格重算的累加器是 5580，架構模型算成 3900。乘加這一段就偏了，和第 15 章 skew 突變的結論一樣，但這次是回歸自己找到的。</li>
+  <li data-m="④">韌體的突變：IN_C 沒有被寫（還是 0），NPU 在啟動時檢查到形狀不合，回報錯誤碼 4。定位把錯誤碼翻成「先查驅動寫的暫存器與位址」。</li>
+  <li data-m="⑤">四種都過。這支測試寫在定位工具之前：一開始 <code>regress.sh</code> 根本不接受 <code>--only</code>，四種都紅。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-review">7　回頭看：19 章織成的驗證網</h2>
+<figure class="fig" id="fig-19-7">
+<svg viewBox="0 0 1040 370" role="img" aria-label="全書的驗證網，由下往上四層，每一層都有一份獨立的參考。第一層指令集模擬器：官方 riscv-tests 67 個，和參考模擬器 Spike 逐指令比（官方測試、乘除法掃描、C 程式），C 程式的輸出和 x86 版相同。第二層 NPU 功能模型：量化規格定案，和自己讀檔的 NumPy 參考實作逐位元比：10 萬組再量化、各 1000 組卷積、小 CNN 300 張乘 7 層含累加器。第三層 NPU 架構模型：和功能模型逐位元相同，週期與流量和照規格另外寫的 Python 公式相同，含切塊。第四層系統：NPU 經匯流排與暫存器啟動，韌體經驅動與中斷跑完 100 張，每層檢查碼和功能模型相同，純 CPU 部分和 Spike 相同。最上面是這一章：一個指令跑完 33 項，失敗時自動定位。每一層的參考都是另一個人、另一種語言或另一條路寫的：Spike、NumPy、Python 公式、功能模型">
+  <rect class="s-box tool" x="20" y="20" width="1000" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="44">第 19 章：一個指令跑完 33 項，失敗時自動定位</text>
+  <text class="s-sm" x="36" y="66">scripts/regress.sh ＋ locate_failure.py ＋ --explain；CI 快、慢兩組</text>
+  <rect class="s-box host" x="20" y="90" width="1000" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="114">系統（第 17、18 章）：韌體經驅動與中斷跑完 100 張</text>
+  <text class="s-sm" x="36" y="136">參考：功能模型的逐層傾印（每層檢查碼）；Spike（純 CPU 部分）</text>
+  <rect class="s-box npu" x="20" y="160" width="1000" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="184">NPU 架構模型（第 14–16 章）：一個週期一個週期地算，含切塊</text>
+  <text class="s-sm" x="36" y="206">參考：功能模型（數值逐位元）；照規格另外寫的 Python 公式（週期與流量）</text>
+  <rect class="s-box npu" x="20" y="230" width="1000" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="254">NPU 功能模型（第 11–13 章）：量化、卷積、各層、小 CNN</text>
+  <text class="s-sm" x="36" y="276">參考：自己讀檔的 NumPy 實作（10 萬組再量化、各 1000 組卷積、300 張 × 7 層含累加器）</text>
+  <rect class="s-box host" x="20" y="300" width="1000" height="56" rx="6"/>
+  <text class="s-lbl" x="36" y="324">指令集模擬器（第 3–10 章）：RV32IM、M-mode trap、ELF</text>
+  <text class="s-sm" x="36" y="346">參考：官方 riscv-tests 67 個；Spike 逐指令；C 程式在 x86 上的輸出</text>
+</svg>
+<figcaption>圖 19.7　每一層都有一份「別人寫的、另一種語言寫的、或走另一條路」的參考。bit-exact 的意思就是：每一層都拿得出一個逐位元相同的證據，而且壞掉的時候，證據會自己指出是哪一層、哪一步。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過，子模組已初始化；要有 Spike：<code>export PATH=$HOME/.local/spike/bin:$PATH</code></td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄</td></tr>
+</table>
+<!--@@cmd {"cmd": "bash docs/_src/runs/step19/record.sh"}@@-->
+<p>除了每一項的秒數，輸出應該逐字相同。想自己做第五種突變：在 <code>/tmp</code> 複製一份 repo（照 <code>docs/examples/step19/requant.sh</code> 的寫法），改壞你想試的地方，跑 <code>regress.sh --only</code> 相關的項目，看定位有沒有指對；指不對，就是 <code>locate_failure.py</code> 還缺一種定位方法。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>回歸紅了，但只說「某一項沒過」</dd>
+  <dt>後果</dt><dd>每次都要自己重跑、自己比對，一輪幾分鐘</dd>
+  <dt>正解</dt><dd>每一種失敗都準備好定位方法，第一行固定格式，進總表</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>定位指到 B，真正錯在 A</dd>
+  <dt>後果</dt><dd>定位規則沒被驗證過，把人帶到錯的地方，比沒有還糟</dd>
+  <dt>正解</dt><dd>每一種定位都配一個突變實驗，確認真的指對</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>只看最後一層的錯誤，追了半天</dd>
+  <dt>後果</dt><dd>錯誤會往後傳：第 0 層錯，後面每一層都錯</dd>
+  <dt>正解</dt><dd>找「第一個」不同的影像、層、座標，從最早的地方追</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>輸出差 1，不知道是乘加還是再量化</dd>
+  <dt>後果</dt><dd>傾印只存了輸出，沒存累加器</dd>
+  <dt>正解</dt><dd>傾印同時存累加器：累加器相同 → 再量化；不同 → 乘加</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>CI 每次 PR 都要等十分鐘，大家開始跳過它</dd>
+  <dt>後果</dt><dd>回歸太慢，沒有分快慢</dd>
+  <dt>正解</dt><dd>PR 跑快速版，慢的與很少變的放每晚；快速版明列略過了什麼</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>定位工具自己當掉，原本的失敗訊息也不見了</dd>
+  <dt>後果</dt><dd>定位的錯誤蓋掉了真正的失敗</dd>
+  <dt>正解</dt><dd>定位只是附加的：工具出錯就說「定位工具出錯」，原本的 FAIL 照樣記</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼設計一套回歸，讓它在失敗時有用？</p>
+  <p>結論：<strong>一個指令、每項一行、失敗時自動縮到最小的出錯位置，而且每一種定位都用突變實驗驗證過</strong>。理由：回歸的價值不在全過的時候，而在失敗時省下的時間；定位寫錯會把人帶到錯的地方。我的做法：33 項的回歸，失敗時依項目種類自動定位：指令層拿同一個 ELF 和 Spike 逐指令比，指出第一條分歧的指令與暫存器；NPU 層逐層比對找第一個不同的影像、層、座標，再用累加器判斷錯在乘加還是再量化，並印出那個元素的逐步計算；韌體層翻譯 NPU 回報的錯誤碼。四種突變（改壞一條指令、再量化的捨入、MAC 陣列的時序、韌體的暫存器位址）都要讓回歸紅而且指對地方，這也是回歸本身的測試。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：C-Model 和 RTL（或參考模型）結果不一樣，你怎麼找原因？</p>
+  <p>結論：<strong>先找「第一個」不同的地方，再用中間值把計算切成段</strong>。理由：錯誤會往後傳，最後的結果不同只說明「有錯」；第一個不同的影像、層、座標才是源頭。接著看那個元素的中間值：卷積的累加器是乘加與再量化的分界，累加器相同、輸出不同，就一定是再量化的捨入、移位或 zero point；累加器就不同，就往乘加、時序、資料搬運找。我在 C-Model 裡做了一個除錯輸出，照規格重算一個元素並印出每一步，旁邊附上模型的值，哪一步開始偏掉一眼就看到。例如 MAC 陣列的 skew 少一個週期時，照規格的累加器是 5580、模型算成 3900，直接指到乘加這一段。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與之後</h2>
+<ul>
+  <li><code>scripts/regress.sh</code> 收齊 33 項；<code>--quick</code> 給 PR（29 項，約 2 分鐘），完整版給每晚（約 8.5 分鐘）；<code>--only</code> 重跑指定的項目。</li>
+  <li>失敗時 <code>scripts/locate_failure.py</code> 依項目種類自動定位：Spike 差分、NumPy 對照、架構對功能、韌體的錯誤碼；第一行進總表。</li>
+  <li>NPU 的定位用累加器把錯誤切成兩段：乘加或再量化。<code>npu-run --explain</code> 照規格重算一個元素，每一步和模型的值並列。</li>
+  <li><strong class="ok">結果：完整回歸 33 項本機與 CI 全過；四種突變都讓回歸變紅，定位分別指到第 95 條指令、影像 1 第 0 層座標 (2, 5, 4) 的再量化、影像 0 第 0 層座標 (0, 0, 0) 的乘加、NPU 錯誤碼 4</strong>。</li>
+</ul>
+<p><strong>之後</strong>：ROADMAP 的 19 步到這裡全部完成。想繼續往下做，幾個方向都接得上現在的程式：讓 <code>wfi</code> 真的停住、加計時器（CLINT）與第二個中斷來源；NPU 做雙緩衝，讓搬運與計算重疊（第 16 章的「等待」會變小）；把架構模型的 <code>--explain</code> 做到每個週期的部分和；或者用 SystemC／Verilator 寫一顆真的 NPU，拿這一整套回歸當它的驗收。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 回歸紅了 5 項，總表裡應該先看哪一項？</summary>
+<p>先看最底層、最早跑的那一項：建置或單元測試紅了，後面的項目多半是被它連帶弄紅的；指令層（riscv-tests）紅了，韌體也跑不對。從最底層的定位開始追，修好之後再跑一次，往往後面幾項一起變綠。</p></details>
+<details><summary>2. 某一層的輸出不同、累加器相同，可能錯在哪些地方？哪些地方一定沒錯？</summary>
+<p>錯在再量化：乘法器 m、移位量 s、移位時的捨入、輸出的 zero point、夾住的範圍。一定沒錯的是乘加這一段：輸入、權重、zero point 的減法、bias、累加的順序與寬度（同一個座標的累加器已經相同）。</p></details>
+<details><summary>3. 為什麼定位要找「第一個」不同的影像、層、座標，而不是「不同最多」的那一層？</summary>
+<p>錯誤會往後傳：第 0 層錯了，第 4 層因為輸入不同而錯得更多（本章的例子第 4 層有 281 張不同），但它本身沒錯。第一個不同的地方才是源頭；它之前的一切都已經確認相同。</p></details>
+<details><summary>4. 定位工具自己也可能寫錯，怎麼知道它指得對？</summary>
+<p>用突變實驗：故意在已知的地方改壞，跑回歸，檢查定位行有沒有指到那裡（tests/test_regress_locate.sh 的四種）。定位規則每加一種，就配一個突變；沒有突變驗證的定位不可信。</p></details>
+<details><summary>5. 快速版略過了什麼？為什麼可以略過？</summary>
+<p>略過 clang 的建置與單元測試，以及兩支在副本裡重跑回歸的慢測試（結束碼的契約、四種突變的定位）。兩支慢測試只在改回歸腳本本身時才可能變紅，clang 和 GCC 的差異也很少一天之內出現：每晚的完整版抓得到，又不讓每個 PR 多等 6 分鐘。總表明列「略過」，不會被當成通過。</p></details>
+<details><summary>6. 韌體的突變把 IN_C 寫到 IN_W 的位址，為什麼 NPU 回報的是 SHAPE，不是 ADDR？</summary>
+<p>位址都還是對的（LAYER_ADDR、IN_ADDR、OUT_ADDR 都有寫），錯的是形狀：IN_C 沒有被寫，還是重置值 0，IN_W 又被寫成 1。規格 7.2 的第 4 步檢查 IN_H、IN_W、IN_C 都在 1–1024、而且和層紀錄相符，所以是 ERR_SHAPE。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step18.html">← Step 18：韌體驅動與中斷</a><span class="off">這是最後一章</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>
