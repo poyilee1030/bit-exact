@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 
 #include "bitexact/npu/quant.h"
 
@@ -116,6 +117,29 @@ TEST(QuantizeMultiplier, RoundingAndLimits) {
     EXPECT_EQ(quantize_multiplier(std::ldexp(1.0, -40)), (npu::QuantizedMultiplier{0, 0}));        // 太小：當成 0
 }
 
+TEST(QuantizeMultiplier, LargeScalesSaturateTheShift) {
+    // 規格第 4 節：位移超過 30 時夾成 (2^31 − 1, 30)，MBQM 的位移才一定在 [−31, 30]
+    EXPECT_EQ(quantize_multiplier(std::ldexp(1.0, 30)), (npu::QuantizedMultiplier{kMax, 30}));
+    EXPECT_EQ(quantize_multiplier(std::ldexp(1.0, 40)), (npu::QuantizedMultiplier{kMax, 30}));
+    EXPECT_EQ(quantize_multiplier(std::ldexp(0.75, 30)), (npu::QuantizedMultiplier{1610612736, 30}));  // 剛好 30
+}
+
+TEST(QuantizeMultiplier, RejectsNegativeAndNonFinite) {
+    EXPECT_THROW(quantize_multiplier(-0.5), std::invalid_argument);
+    EXPECT_THROW(quantize_multiplier(std::numeric_limits<double>::infinity()), std::invalid_argument);
+    EXPECT_THROW(quantize_multiplier(std::nan("")), std::invalid_argument);
+}
+
+TEST(Requantize, RejectsArgumentsOutsideTheSpec) {
+    EXPECT_THROW(rounding_divide_by_pot(5, 32), std::invalid_argument);
+    EXPECT_THROW(rounding_divide_by_pot(5, -1), std::invalid_argument);
+    EXPECT_THROW(multiply_by_quantized_multiplier(5, kHalf, -32), std::invalid_argument);
+    EXPECT_THROW(multiply_by_quantized_multiplier(5, kHalf, 31), std::invalid_argument);
+    EXPECT_THROW(requantize(5, kHalf, 0, 0, -128, 255), std::invalid_argument);  // 上限超出 int8
+    EXPECT_THROW(requantize(5, kHalf, 0, 0, -129, 127), std::invalid_argument);
+    EXPECT_THROW(requantize(5, kHalf, 0, 0, 10, 5), std::invalid_argument);      // 下限大於上限
+}
+
 TEST(QuantParams, Activation) {
     EXPECT_TRUE(npu::is_valid_activation({{0.1f}, {-128}, -1}));
     EXPECT_TRUE(npu::is_valid_activation({{0.1f}, {127}, -1}));
@@ -134,6 +158,7 @@ TEST(QuantParams, Weight) {
     EXPECT_FALSE(npu::is_valid_weight({{0.1f, 0.2f, 0.3f}, {0, 1, 0}, 0}, 3));  // 權重是對稱的
     EXPECT_FALSE(npu::is_valid_weight({{0.1f, 0.2f}, {0, 0}, 0}, 3));          // 每個通道一個
     EXPECT_FALSE(npu::is_valid_weight({{0.1f, 0.0f, 0.3f}, {0, 0, 0}, 0}, 3));
+    EXPECT_FALSE(npu::is_valid_weight({{}, {}, 0}, 0));  // 沒有通道
 }
 
 }  // namespace

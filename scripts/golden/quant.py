@@ -33,8 +33,10 @@ def srdhm(a, b):
 
 
 def rdbpot(x, e):
-    """規格 3.2：x ÷ 2^e 四捨五入（.5 遠離 0）。e ∈ [0, 31]。"""
+    """規格 3.2：x ÷ 2^e 四捨五入（.5 遠離 0）。e ∈ [0, 31]，超出丟 ValueError。"""
     x, e = _i64(x), _i64(e)
+    if np.any((e < 0) | (e > 31)):
+        raise ValueError("RDBPOT：e 要在 [0, 31]")
     mask = (np.int64(1) << e) - 1
     remainder = x & mask  # int64 的二補數，低 e 位和 int32 相同
     threshold = (mask >> 1) + (x < 0)
@@ -42,8 +44,10 @@ def rdbpot(x, e):
 
 
 def mbqm(x, m, s):
-    """規格 3：左移（超出 int32 夾住，3.3）→ SRDHM → RDBPOT。s ∈ [-31, 30]。"""
+    """規格 3：左移（超出 int32 夾住，3.3）→ SRDHM → RDBPOT。s ∈ [-31, 30]，超出丟 ValueError。"""
     x, m, s = _i64(x), _i64(m), _i64(s)
+    if np.any((s < -31) | (s > 30)):
+        raise ValueError("MBQM：s 要在 [-31, 30]")
     left = np.maximum(s, 0)
     right = np.maximum(-s, 0)
     shifted = np.clip(x << left, INT32_MIN, INT32_MAX)  # |x| < 2^31、left ≤ 30：< 2^61，不會溢位
@@ -51,12 +55,16 @@ def mbqm(x, m, s):
 
 
 def requantize(acc, m, s, zp, act_min=-128, act_max=127):
-    """規格 3.4：MBQM + output_zero_point，夾到 [act_min, act_max]。"""
+    """規格 3.4：MBQM + output_zero_point，夾到 [act_min, act_max]（-128 ≤ act_min ≤ act_max ≤ 127）。"""
+    if not -128 <= act_min <= act_max <= 127:
+        raise ValueError("requantize：要 -128 ≤ act_min ≤ act_max ≤ 127")
     return np.clip(mbqm(acc, m, s) + _i64(zp), act_min, act_max)
 
 
 def quantize_multiplier(real):
-    """規格 4：浮點比例 → (m, s)。real ≥ 0。回傳 Python 的 int。"""
+    """規格 4：浮點比例 → (m, s)。real 要是有限的非負數，否則丟 ValueError。回傳 Python 的 int。"""
+    if not math.isfinite(real) or real < 0.0:
+        raise ValueError("quantize_multiplier：比例要是有限的非負數")
     if real == 0.0:
         return (0, 0)
     q, s = math.frexp(real)  # real = q × 2^s，q ∈ [0.5, 1)
@@ -68,4 +76,6 @@ def quantize_multiplier(real):
         s += 1
     if s < -31:
         return (0, 0)
+    if s > 30:  # 太大：夾住，MBQM 的位移才在 [-31, 30]
+        return (INT32_MAX, 30)
     return (q_fixed, s)

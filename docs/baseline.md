@@ -679,3 +679,16 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 
 - 只做 int8；權重一律對稱；沒有浮點推論。量化（實數 → int8）的函式留到 Step 13 端到端時再做。
 - `Tensor` 只存資料與排列；卷積怎麼走記憶體在 Step 12。
+
+### Step 11 自審之後（同一個 PR）
+
+`/code-review` 找到 4 個問題，都是「規格範圍之外的輸入沒有被拒絕」，全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| `quantize_multiplier` 對 M ≥ 2^30 回傳位移 ≥ 31，超出 MBQM 的範圍；位移 ≥ 33 時 C++ 的 int64 溢位（UB），NumPy 則繞回，兩邊不同 | 位移 > 30 時夾成 (2^31 − 1, 30)（TFLite 單次捨入版本的同一行），寫進規格第 4 節；qmult 向量多了這一類（226 組） | 新測試先紅（C++、NumPy 各一個） |
+| RDBPOT 的 exponent、MBQM 的 shift、requantize 的活化範圍沒有檢查：exponent 32 是 `int >> 32`（UB），`act_max` 255 被 `static_cast<int8_t>` 繞回 | 超出範圍丟 `std::invalid_argument`（NumPy 丟 `ValueError`） | 新測試先紅：UBSan 在 `shift exponent 32 is too large` 停下 |
+| `quantize_multiplier` 收負數、無限大、NaN：C++ 是 UB 的轉型，NumPy 對負數的捨入和 C++ 不同 | 兩邊都拒絕 | 新測試先紅 |
+| `is_valid_weight({}, 0)` 回傳 true | 要至少一個通道、至少一個 scale | 新斷言先紅 |
+
+單元測試 175 個（Step 11 新增 22 個）；`tests/test_golden_quant.py` 18 個；`qmult.bin` 重新產生（大小不變，`requant.bin` 不變）。

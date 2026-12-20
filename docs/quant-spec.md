@@ -70,7 +70,7 @@ RDBPOT(x, e):                                             e ∈ [0, 31]
 TFLite 的 `x × (1 << left)` 在結果超出 int32 時是 C++ 的未定義行為（TFLite 假設不會發生）。
 **本 repo 的定義**：先用 64 位元算 `x × 2^left`，超出 int32 時夾到 [−2^31, 2^31 − 1]，再交給 SRDHM。
 沒有溢位時和 TFLite 相同；溢位時 TFLite 沒有定義，兩邊（C++ 與 NumPy）都照這條。
-`s` 的範圍是 [−31, 30]。
+`s` 的範圍是 [−31, 30]；超出範圍、`act_min` > `act_max`、或範圍超出 [−128, 127] 都是錯誤（C++ 丟 `std::invalid_argument`，NumPy 丟 `ValueError`）。
 
 ### 3.4 加零點與飽和
 
@@ -80,14 +80,18 @@ TFLite 的 `x × (1 << left)` 在結果超出 int32 時是 C++ 的未定義行�
 ## 4. 浮點比例 → 定點乘數（QuantizeMultiplier）
 
 ```text
-QuantizeMultiplier(M)：                                   M 是 double，M ≥ 0
+QuantizeMultiplier(M)：                                   M 是有限的 double，M ≥ 0（否則是錯誤）
   若 M == 0：m = 0，s = 0
   (q, s) = frexp(M)                                       M = q × 2^s，q ∈ [0.5, 1)
   q_fixed = round(q × 2^31)                               round：.5 遠離 0（C 的 std::round）
   若 q_fixed == 2^31：q_fixed = 2^30，s = s + 1
   若 s < −31：m = 0，s = 0                                 太小：當成 0
+  若 s > 30：m = 2^31 − 1，s = 30                          太大：夾住（M ≥ 2^30）
   m = q_fixed
 ```
+
+「太大」那一行是本 repo 補的：TFLite 的雙次捨入版本沒有它（單次捨入版本有同樣的一行），M ≥ 2^30 時位移會超過 MBQM 能處理的 30。
+實際的模型裡 M 遠小於 1，碰不到。
 
 注意：Python 內建的 `round()` 是**銀行家捨入**（.5 往偶數），和 `std::round` 不同；NumPy 參考實作要自己寫 .5 遠離 0。
 `q × 2^31` 只是調整指數，沒有誤差，所以「剛好 .5」的判斷是精確的。

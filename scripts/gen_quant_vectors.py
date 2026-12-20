@@ -92,8 +92,8 @@ def qmult_inputs(rng):
             reals.append(math.ldexp((2 * k + 1) / 2.0**32, rng.range(-33, 3)))
         elif kind < 8:  # 會進位到 2^31 的 q
             reals.append(math.ldexp(1.0 - math.ldexp(rng.unit(), -33), rng.range(-30, 3)))
-        else:  # 很小、很大的
-            reals.append(math.ldexp(0.5 + 0.5 * rng.unit(), rng.range(-45, 10)))
+        else:  # 很小、很大的（含位移超過 30、要夾住的）
+            reals.append(math.ldexp(0.5 + 0.5 * rng.unit(), rng.range(-45, 40)))
     return reals
 
 

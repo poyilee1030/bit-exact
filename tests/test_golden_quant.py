@@ -81,6 +81,20 @@ class Requantize(unittest.TestCase):
                                           act_min=-5, act_max=127).tolist(), [-5, 45])
 
 
+class Preconditions(unittest.TestCase):
+    def test_rejects_arguments_outside_the_spec(self):
+        with self.assertRaises(ValueError):
+            quant.rdbpot(arr(5), arr(32))
+        with self.assertRaises(ValueError):
+            quant.mbqm(arr(5), arr(HALF), arr(-32))
+        with self.assertRaises(ValueError):
+            quant.mbqm(arr(5), arr(HALF), arr(31))
+        with self.assertRaises(ValueError):
+            quant.requantize(arr(5), arr(HALF), arr(0), arr(0), act_min=-128, act_max=255)
+        with self.assertRaises(ValueError):
+            quant.requantize(arr(5), arr(HALF), arr(0), arr(0), act_min=10, act_max=5)
+
+
 class QuantizeMultiplier(unittest.TestCase):
     def test_powers_of_two_and_ordinary_values(self):
         cases = {0.0: (0, 0), 0.5: (HALF, 0), 0.25: (HALF, -1), 1.0: (HALF, 1), 0.75: (1610612736, 0)}
@@ -92,6 +106,16 @@ class QuantizeMultiplier(unittest.TestCase):
         self.assertEqual(quant.quantize_multiplier(1.0 - math.ldexp(1.0, -40)), (HALF, 1))
         self.assertEqual(quant.quantize_multiplier(math.ldexp(1.0, -32)), (HALF, -31))
         self.assertEqual(quant.quantize_multiplier(math.ldexp(1.0, -40)), (0, 0))
+
+    def test_large_scales_saturate_the_shift(self):
+        self.assertEqual(quant.quantize_multiplier(math.ldexp(1.0, 30)), (MAX, 30))
+        self.assertEqual(quant.quantize_multiplier(math.ldexp(1.0, 40)), (MAX, 30))
+        self.assertEqual(quant.quantize_multiplier(math.ldexp(0.75, 30)), (1610612736, 30))
+
+    def test_rejects_negative_and_non_finite(self):
+        for bad in (-0.5, math.inf, math.nan):
+            with self.assertRaises(ValueError):
+                quant.quantize_multiplier(bad)
 
     def test_python_round_would_be_wrong_here(self):
         # 提醒自己：內建 round 是銀行家捨入，同一個例子會給 2^30（偶數）
