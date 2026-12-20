@@ -1,7 +1,9 @@
 // bitexact 命令列。
 //
 //   bitexact --version
-//   bitexact run <elf> [--max-insns N]    載入 ELF、跑到 tohost 有結果
+//   bitexact run <elf> [--max-insns N] [--trace FILE]    載入 ELF、跑到 tohost 有結果
+//
+// --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
 //
 // run 的結束碼：0 = 通過；1 = 失敗、逾時或不支援的 tohost 值；2 = 用法錯誤或載入失敗。
 #include <cerrno>
@@ -22,7 +24,7 @@ constexpr uint64_t kDefaultMaxInsns = 1'000'000;
 int usage() {
     std::fprintf(stderr,
                  "用法：bitexact --version\n"
-                 "      bitexact run <elf> [--max-insns N]\n");
+                 "      bitexact run <elf> [--max-insns N] [--trace FILE]\n");
     return 2;
 }
 
@@ -49,7 +51,7 @@ std::optional<uint64_t> parse_count(const char* s) {
     return v;
 }
 
-int run(const std::string& path, uint64_t max_insns) {
+int run(const std::string& path, uint64_t max_insns, const char* trace_path) {
     using Outcome = bitexact::RunResult::Outcome;
     bitexact::System sys;
     try {
@@ -58,7 +60,21 @@ int run(const std::string& path, uint64_t max_insns) {
         std::fprintf(stderr, "無法載入 %s：%s\n", path.c_str(), e.what());
         return 2;
     }
-    const bitexact::RunResult r = sys.run(max_insns);
+    std::FILE* trace = nullptr;
+    if (trace_path) {
+        trace = std::fopen(trace_path, "w");
+        if (!trace) {
+            std::fprintf(stderr, "無法寫入紀錄檔 %s\n", trace_path);
+            return 2;
+        }
+    }
+    const bitexact::RunResult r = sys.run(max_insns, trace);
+    // fprintf 失敗會留下錯誤旗標；fclose 只回報最後一次寫出。兩個都要看，不然截斷的紀錄看起來像分歧。
+    const bool trace_failed = trace && std::ferror(trace);
+    if (trace && (std::fclose(trace) != 0 || trace_failed)) {
+        std::fprintf(stderr, "寫入紀錄檔 %s 失敗\n", trace_path);
+        return 2;
+    }
     const auto steps = static_cast<unsigned long long>(r.steps);
     switch (r.outcome) {
         case Outcome::Passed:
@@ -93,14 +109,24 @@ int main(int argc, char** argv) {
     }
     if (argc >= 3 && std::string_view(argv[1]) == "run") {
         uint64_t max_insns = kDefaultMaxInsns;
-        if (argc == 5 && std::string_view(argv[3]) == "--max-insns") {
-            const std::optional<uint64_t> n = parse_count(argv[4]);
-            if (!n) return usage();
-            max_insns = *n;
-        } else if (argc != 3) {
-            return usage();
+        const char* trace_path = nullptr;
+        // 選項都是「名字 值」兩個一組，順序不拘；同一個選項給兩次算用法錯誤。
+        bool seen_max = false;
+        for (int i = 3; i < argc; i += 2) {
+            if (i + 1 >= argc) return usage();
+            const std::string_view opt = argv[i];
+            if (opt == "--max-insns" && !seen_max) {
+                const std::optional<uint64_t> n = parse_count(argv[i + 1]);
+                if (!n) return usage();
+                max_insns = *n;
+                seen_max = true;
+            } else if (opt == "--trace" && !trace_path && *argv[i + 1] != '\0') {
+                trace_path = argv[i + 1];
+            } else {
+                return usage();
+            }
         }
-        return run(argv[2], max_insns);
+        return run(argv[2], max_insns, trace_path);
     }
     return usage();
 }

@@ -378,3 +378,79 @@ PASS  regress-self-test        26s
 - 沒有採納：
   - 用 e_flags 拒收有 RVC 位元的 ELF。試做之後官方的 `rv32mi-p-ma_fetch` 被拒收：它的 e_flags 就有 RVC，程式先讀 misa 確認沒有 C 擴充再決定怎麼測。所以不看這個位元，遇到壓縮指令時照樣是非法指令例外。
   - 「超出檔案」的訊息一律寫 ELF 標頭：每張表在讀之前都先用 `need()` 整段檢查、訊息寫出是哪張表，所以讀單一整數時只有標頭可能超出。在 `Reader` 的註解寫明。
+
+## Step 7 — 與 Spike 逐指令比對（2026-12-20）
+
+### 驗收
+
+- 官方 riscv-tests 59 個（rv32ui-p 43、rv32mi-p 16，含上一步略過的 `ma_data`）**全部和 Spike 逐指令相同**：從 ELF 入口到第一次寫 tohost，每一條退休指令的 PC、指令字、寫入的暫存器與值、CSR 寫入、記憶體位址與寫入值都一樣。最短 `rv32ui-p-simple` 80 條，最長 `rv32ui-p-and` 524 條。
+- Spike 的設定（D17）：`--isa=rv32i_zicsr_zicntr --priv=m --triggers=0`。
+- 單元測試 125 個全過（新增 19 個：`TraceFormat` 6、`CommitTest` 8、`System` 2、`CsrFile` 3；`CsrFile.UnknownCsrsDoNotExist` 拿掉 mstatush）。
+- `tests/test_diff_trace.py` 19 個、`tests/test_diff_spike.sh` 10 個情境全過。
+- 回歸 14 項全過（新增 `diff-trace-tests`、`diff-spike-tests`、`spike-diff`）。
+
+### 先紅的證據
+
+- **第一次比對**（模型只加了紀錄，還沒補任何 CSR；Spike 用 `--isa=rv32i_zicsr_zicntr --priv=m`，沒有 `--triggers=0`；比對工具暫時把 mstatush、tcontrol 當成「只有 Spike 有」不比）：**56 個相同、3 個不同**。
+  - `rv32mi-p-breakpoint` 第 76 條：Spike 在 0x800001b0 寫 tcontrol，我們 trap 跳過（Spike 預設有 4 個 debug trigger）。
+  - `rv32mi-p-instret_overflow` 第 74 條：Spike 在 0x800001a8 寫 mcountinhibit，我們 trap 跳過。
+  - `rv32mi-p-mcsr` 第 81 條：讀 marchid，我們 0、Spike 5。
+- 空殼實作（`format_commit` 回傳空字串、`csr_name` 一律 unknown、Hart 不填紀錄）：新增的 14 個格式與 Commit 測試 13 個失敗。剩下的一個 `CommitTest.WriteToX0IsNotRecorded` 用突變（寫 x0 也記）證明**紅不了**：`rd = 0` 本身就是「沒有寫」的表示法，記不記都一樣。這個測試沒有意義，刪掉；x0 不印由表示法保證，寫在 `Commit` 的註解。
+- `System.TraceHasOneLinePerRetiredInstruction` 在空殼（不寫紀錄）下失敗；`System.TraceSkipsInstructionsThatTrap` 用突變（trap 的那一步也印）證明會紅。
+- 新增的 3 個 CSR 測試與 2 個 Commit 測試（mret 印 mstatush、常數 CSR 不印）在實作前失敗。
+- `tests/test_diff_trace.py` 在空殼（什麼都不做、結束碼 0）下 17 個中 15 個失敗（當時 17 個，之後改寫成 19 個）；在空殼下會過的兩個用突變證明會紅：解析器把所有行都當成指令 → `test_other_lines_are_not_commits` 失敗；計數器、ID 的讀值照樣比 → 3 個測試失敗。
+- `tests/test_diff_spike.sh` 對空殼腳本（一律結束碼 0）6 個情境失敗；其餘 4 個是 `bitexact run --trace` 的命令列情境，實作前 `--trace` 是不認得的參數（用法錯誤）。另外這支測試抓到 `diff_spike.sh` 自己的 bug：不是 ELF 時 `readelf` 失敗，在 `pipefail` 下結束碼變成 1 而不是 2。
+
+### 突變實驗（不入庫，`docs/examples/step07/mutate_sra.sh` 可重現）
+
+把 `SRA` 改成邏輯右移，跑 `rv32ui-p-sra` 的差分比對：
+
+```text
+DIFF     rv32ui-p-sra
+    不同：第 77 條（上一條 pc=0x800001ac）
+      pc=0x800001b0（0x40c5d733）
+      x14：本模型 0x40000000，Spike 0xc0000000
+```
+
+第 77 條是第 3 項的 `sra a4, a1, a2`（0x80000000 右移 1 位）。第 2 項的 `sra`（第 71 條）移 0 位，改壞的指令碰巧算對，所以沒有分歧。`bitexact run` 只說得出「第 3 項失敗（tohost = 7）」。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| include/bitexact/trace.h、src/trace.cpp | 25 + 49 = 74 |
+| hart（填紀錄）、csr（mstatush、mcountinhibit、常數 CSR） | 約 +45 |
+| system、main（`--trace`） | 約 +30 |
+| 合計（產品程式碼） | 約 150（預估約 120） |
+| scripts/diff_trace.py、diff_spike.sh（不計入預估） | 約 150 + 58 |
+
+超出預估的原因：命令列改成順序不拘的選項解析、第一次比對逼出來的兩個 CSR。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 官方測試全過，比對應該也會全過 | 開機程式在 mtvec 保護下碰的 CSR（tcontrol、mcountinhibit），一邊有一邊沒有時兩邊都「通過」，但走的路不同 | 補上 mcountinhibit、mstatush；Spike 加 `--triggers=0`（D17、D18） |
+| Spike 的 debug trigger 和我們的 D16 一樣 | Spike 預設 4 個 trigger：tdata1 存得住、有 tcontrol；`--triggers=0` 時 tdata1、tdata2 才是常數 0（讀 Spike 的 `csr_init.cc`） | 比對時用 `--triggers=0`；對常數 CSR 的寫入不印（Spike 也不印） |
+| marchid 讀 0 是對的，比對會一樣 | Spike 的 marchid 是 5（登記給 Spike 的編號） | 模型不改；比對時 mvendorid、marchid、mimpid 的讀值不比（D19） |
+| 計數器可以逐指令比 | Spike 先跑開機 ROM 的 5 條，minstret 永遠多 5 | 讀計數器的值不比，寫進去的值照樣比；計數規則由單元測試負責（D19） |
+| `spike … 2>&1 >/dev/null \| head` 可以錄輸出 | head 讀夠就關掉管線，Spike 收到 SIGPIPE，結束碼 141 | 先寫到檔案再 head |
+| 環境檢查的測試加一個假 readelf 就好 | 同一個 readelf 也被用來確認交叉編譯器編出 ELF32；新的假工具蓋掉舊的，「全部工具都在」的情境失敗 | 同一個假 readelf 兩種用法都支援（`--version` 印版本，其他印 ELF 標頭） |
+
+### 範圍說明
+
+- 離線比對：兩邊各跑完再比，紀錄檔放暫存目錄（`--keep` 可以留下）。邊跑邊比的 co-simulation 留到需要時（例如 Step 18 有中斷時）。
+- 第 6 章圖 6.1 的「506 步」改成實際的 508 步（第 6 章定稿前補 CSR 讓 `rv32ui-p-add` 少了兩次 trap，圖裡的數字沒跟著改）。
+
+### Step 7 自審之後（同一個 PR）
+
+- `diff_trace.py`：
+  - 計數器的 `csrw`／`csrwi` 寫進去的值改回照樣比（原本連寫入一起不比，和說明不符）；只有讀到的值、以及由舊值算出的 `csrs`／`csrc` 不比。改了之後 59 個仍然全部相同。
+  - 兩邊都沒寫 tohost（都跑到步數上限）時只比到較短的一邊：Spike 的上限包含開機 ROM，本模型的包含發生例外的步數，行數本來就差幾條。
+  - 新增 3 個測試（共 22 個）：`test_counter_writes_from_a_register_are_compared`、`test_both_hit_the_step_limit` 在修正前失敗；`test_both_hit_the_limit_but_differ_before_it` 是防護。
+- `bitexact run --trace`：寫紀錄失敗時（`fprintf` 留下的錯誤旗標或 `fclose` 失敗）回 2；`tests/test_diff_spike.sh` 加「`--trace /dev/full` → 2」。這個情境在修正前就會過（緩衝區在 `fclose` 才寫出），屬於防護。
+- `diff_spike.sh`：同名的 ELF（不同目錄）紀錄檔加編號，不會互相蓋掉；新情境在修正前失敗（共 12 個情境）。
+- `run_riscv_tests.sh` 建置前先清空 `tests.list`：建置失敗時 `spike-diff` 讀到空清單回 2，不會拿舊的 ELF 去比。
+- `format_commit` 改成一段一段接到 `std::string`，不再用固定 160 位元組的緩衝區（現在的行都放得下，但沒有防護）。
+- `CsrFile.McountinhibitStopsTheCounters` 加上「寫 mcountinhibit 的那條指令自己照舊值計數」的檢查。
+- 沒有採納：寫 mcountinhibit 的那條指令改用新值計數。Spike 的 `execute.cc` 在執行指令之前讀 mcountinhibit（第 229 行），和本模型一樣；加上測試把這個行為固定下來。

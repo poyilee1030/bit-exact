@@ -25,7 +25,7 @@ fi
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
 NEED=("$CMAKE" ninja ctest git make python3 riscv64-unknown-elf-as riscv64-unknown-elf-gcc
       riscv64-unknown-elf-objdump riscv64-unknown-elf-objcopy riscv64-unknown-elf-nm
-      riscv64-unknown-elf-strip)
+      riscv64-unknown-elf-strip riscv64-unknown-elf-readelf spike timeout)
 for cc in $COMPILERS; do
     case "$cc" in gcc) NEED+=(g++) ;; clang) NEED+=(clang++) ;; esac
 done
@@ -133,7 +133,7 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
     first_cc="${COMPILERS%% *}"
     BX="$ROOT/build/regress-$first_cc/bitexact"
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$first_cc "* ]]; then
-        for name in runner-tests riscv-tests; do
+        for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff; do
             printf 'FAIL  %-24s 建置失敗，沒有 bitexact 可跑\n' "$name"
             N_FAIL=$((N_FAIL + 1))
             FAILED_ITEMS+=("$name")
@@ -141,6 +141,11 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
     else
         item runner-tests bash "$ROOT/tests/test_run_riscv_tests.sh" "$BX"
         item riscv-tests bash "$ROOT/scripts/run_riscv_tests.sh" --bitexact "$BX"
+        # 逐指令和 Spike 比對：比對工具本身的測試、腳本的測試、整套官方測試（清單由上一項寫出）。
+        item diff-trace-tests python3 "$ROOT/tests/test_diff_trace.py"
+        item diff-spike-tests bash "$ROOT/tests/test_diff_spike.sh" "$BX"
+        item spike-diff bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" \
+            --from-list "$ROOT/build/riscv-tests/tests.list"
     fi
     item regress-self-test bash "$ROOT/tests/test_regress.sh"
 fi

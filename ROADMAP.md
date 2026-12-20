@@ -46,7 +46,7 @@ Step 編號跨 Phase 連續。
 - [x] Step 4 — 執行核心、匯流排與記憶體（[docs/step04.html](docs/step04.html)）
 - [x] Step 5 — CSR、M-mode trap 與 tohost（[docs/step05.html](docs/step05.html)）
 - [x] Step 6 — ELF 載入與官方一致性測試（[docs/step06.html](docs/step06.html)）
-- [ ] Step 7 — 與 Spike 逐指令比對
+- [x] Step 7 — 與 Spike 逐指令比對（[docs/step07.html](docs/step07.html)）
 - [ ] Step 8 — RV32M（乘除法）
 - [ ] Step 9 — 跑真正的 C 程式
 - [ ] Step 10 — 效能基線與優化

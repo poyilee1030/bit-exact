@@ -1,7 +1,9 @@
 // System：載入 ELF、tohost 接在 RAM 中間、跑到有結果或跑滿步數。
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 #include "bitexact/csr.h"
@@ -75,6 +77,42 @@ TEST(System, RecordsTheFirstTrap) {
     ASSERT_TRUE(r.last_trap.has_value());
     EXPECT_EQ(r.last_trap->cause, bitexact::cause::kInstrAccessFault);
     EXPECT_EQ(r.last_trap_pc, 0u);
+}
+
+// 讀回 tmpfile 的全部內容。
+std::string slurp(std::FILE* f) {
+    std::rewind(f);
+    std::string s;
+    for (int ch = std::fgetc(f); ch != EOF; ch = std::fgetc(f)) s.push_back(static_cast<char>(ch));
+    return s;
+}
+
+TEST(System, TraceHasOneLinePerRetiredInstruction) {
+    System sys;
+    sys.load(sample());
+    std::FILE* f = std::tmpfile();
+    ASSERT_NE(f, nullptr);
+    const RunResult r = sys.run(100, f);
+    const std::string t = slurp(f);
+    std::fclose(f);
+    ASSERT_EQ(r.outcome, RunResult::Outcome::Passed);
+    ASSERT_FALSE(r.first_trap.has_value());
+    EXPECT_EQ(static_cast<uint64_t>(std::count(t.begin(), t.end(), '\n')), r.steps);
+    EXPECT_EQ(t.rfind("core   0: 3 0x80000000 (", 0), 0u);  // 第一行是入口
+    // 最後一行是寫 tohost 的那條 sw：值 1、寬度 4。
+    EXPECT_NE(t.find(" 0x00000001\n", t.size() - 13), std::string::npos) << t;
+}
+
+TEST(System, TraceSkipsInstructionsThatTrap) {
+    ElfImage img = sample();
+    img.entry = System::kRamBase + (16u << 20);  // 每一步都取指令錯誤
+    System sys;
+    sys.load(img);
+    std::FILE* f = std::tmpfile();
+    ASSERT_NE(f, nullptr);
+    sys.run(5, f);
+    EXPECT_EQ(slurp(f), "");
+    std::fclose(f);
 }
 
 TEST(System, FailedLoadLeavesRamUntouched) {

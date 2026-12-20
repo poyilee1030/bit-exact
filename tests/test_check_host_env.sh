@@ -53,6 +53,7 @@ for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
 [ -n "$out" ] && echo fake > "$out"
 exit 0'
     make_tool "$dir" riscv64-unknown-elf-readelf '
+if [ "$1" = "--version" ]; then echo "GNU readelf (GNU Binutils) 2.42"; exit 0; fi
 echo "ELF Header:"
 echo "  Class:                             ELF32"
 echo "  Machine:                           RISC-V"'

@@ -168,7 +168,7 @@ details summary { cursor: pointer; color: var(--head); }
 <body>
 <div class="wrap">
 
-<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step05.html">← Step 5：CSR 與 trap</a><span class="off">Step 7：和 Spike 逐指令比對（尚未寫成）→</span></nav>
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step05.html">← Step 5：CSR 與 trap</a><a href="step07.html">Step 7：和 Spike 逐指令比對 →</a></nav>
 
 <header class="chapter-head" id="top">
   <span class="badge">STEP 6</span>
@@ -232,7 +232,7 @@ details summary { cursor: pointer; color: var(--head); }
   <line class="s-arrow" x1="810" y1="85" x2="848" y2="85" marker-end="url(#a61)"/>
   <rect class="s-box model" x="620" y="190" width="400" height="80" rx="6"/>
   <text class="s-lbl" x="636" y="216">bitexact run（命令列）</text>
-  <text class="s-mono" x="636" y="242">PASS rv32ui-p-add（506 步）→ 結束碼 0</text>
+  <text class="s-mono" x="636" y="242">PASS rv32ui-p-add（508 步）→ 結束碼 0</text>
   <text class="s-sm" x="636" y="262">失敗 1、逾時 1、載入失敗 2</text>
   <line class="s-arrow" x1="935" y1="140" x2="935" y2="188" marker-end="url(#a61)"/>
   <rect class="s-box tool" x="20" y="190" width="540" height="80" rx="6"/>
@@ -636,7 +636,7 @@ bash docs/_src/runs/step06/record.sh</code></pre></div>
 <details><summary>4. 為什麼 ma_data 用 Spike 對照之後才決定略過？</summary>
 <p>略過一個測試很容易變成掩蓋 bug 的藉口。Spike 預設也失敗、加上 zicclsm 才通過，證明失敗來自「非對齊存取怎麼做」這個規格允許的選擇，而不是模型的錯。</p></details>
 
-<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step05.html">← Step 5：CSR 與 trap</a><span class="off">Step 7：和 Spike 逐指令比對（尚未寫成）→</span></nav>
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step05.html">← Step 5：CSR 與 trap</a><a href="step07.html">Step 7：和 Spike 逐指令比對 →</a></nav>
 </div>
 <script>
 // bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。

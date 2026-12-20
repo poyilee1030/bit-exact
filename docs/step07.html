@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 7 — 和 Spike 逐指令比對：差異出現的第一條，就是 bug 的位置 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step06.html">← Step 6：ELF 與官方測試</a><span class="off">Step 8：RV32M（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 7</span>
+  <h1>和 Spike 逐指令比對：差異出現的第一條，就是 bug 的位置</h1>
+  <p class="lede">上一章的官方測試只看終點：程式最後往 tohost 寫 1 還是寫 7。寫 7 的時候，我們只知道「第 3 項錯了」，不知道是哪一條指令先算錯。
+  這一章讓模擬器每做完一條指令就印一行紀錄，格式和參考模擬器 <strong class="key">Spike</strong> 一模一樣；兩份紀錄一行一行比，<strong class="key">第一個不同的那一行</strong>就是 bug 的位置。
+  這種做法叫<strong class="key">差分測試</strong>（difftest），是 C-Model 和晶片驗證每天在用的方法。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-format">3</a></td><td class="new">include/bitexact/trace.h、src/trace.cpp</td><td>一條退休的指令改了什麼（<code>Commit</code>），照 Spike 的格式排成一行</td></tr>
+  <tr><td><a href="#sec-fill">4</a></td><td>src/hart.cpp、src/system.cpp、src/main.cpp</td><td>Hart 執行時填好 <code>Commit</code>；<code>bitexact run --trace FILE</code> 每條退休的指令寫一行</td></tr>
+  <tr><td><a href="#sec-normalize">5</a></td><td class="new">scripts/diff_trace.py、scripts/diff_spike.sh</td><td>兩份紀錄正規化、比對、指出第一個分歧；一個命令讓兩邊各跑一次再比</td></tr>
+  <tr><td><a href="#sec-found">7</a></td><td>src/csr.cpp、include/bitexact/csr.h</td><td>第一次比對抓到的缺口：mstatush、mcountinhibit</td></tr>
+  <tr><td><a href="#sec-test">8</a></td><td class="new">test/test_trace.cpp、tests/test_diff_trace.py、tests/test_diff_spike.sh</td><td>格式照抄 Spike 實際印的行；比對工具用手寫的兩份紀錄；腳本用改壞紀錄的假模擬器</td></tr>
+  <tr><td><a href="#sec-test">8</a></td><td>scripts/regress.sh、check_host_env.sh</td><td>回歸多三項：diff-trace-tests、diff-spike-tests、spike-diff</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4><code>scripts/diff_spike.sh</code> → 官方測試 59 個，每一個都和 Spike 逐指令相同；故意把 SRA 改壞，它指出第 77 條、x14 的值不同。</div>
+  <div><h4>這一章的互動雙方</h4>我們的模型 ⇄ Spike（RISC-V 官方的參考模擬器）。兩邊跑同一個 ELF，各自印紀錄；比對工具站在中間當裁判。</div>
+  <div><h4>這一步不做</h4>不做 RV32M（Step 8）；不和 QEMU 逐指令比（QEMU 沒有同等的逐指令紀錄）；不做邊跑邊比的 co-simulation（第 2 節最後說差別）。</div>
+</div>
+
+<div class="legend"><span class="model">我們寫的模型（C++）</span><span class="guest">在模型上跑的 RISC-V 程式</span><span class="tool">工具鏈／比對工具</span><span class="ref">參考：Spike、riscv-tests、規格</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：59 個測試，逐指令和 Spike 比</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null &amp;&amp;
+cmake --build build/dev &gt; /dev/null &amp;&amp;
+scripts/run_riscv_tests.sh --bitexact build/dev/bitexact &gt; /dev/null &amp;&amp;
+scripts/diff_spike.sh --bitexact build/dev/bitexact --from-list build/riscv-tests/tests.list</code></pre></div>
+<div class="out" data-run="step07/diff_all.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">SAME     rv32ui-p-simple：80 條逐指令一致<span class="mark">①</span></span><span class="ol">SAME     rv32ui-p-add：504 條逐指令一致</span><span class="ol">SAME     rv32ui-p-addi：281 條逐指令一致</span><span class="ol">SAME     rv32ui-p-and：524 條逐指令一致</span><span class="ol">SAME     rv32ui-p-andi：237 條逐指令一致</span><span class="ol">SAME     rv32ui-p-auipc：97 條逐指令一致</span><span class="ol">SAME     rv32ui-p-beq：330 條逐指令一致</span><span class="ol">SAME     rv32ui-p-bge：348 條逐指令一致</span><span class="ol">SAME     rv32ui-p-bgeu：373 條逐指令一致</span><span class="ol">SAME     rv32ui-p-blt：330 條逐指令一致</span><span class="ol">SAME     rv32ui-p-bltu：355 條逐指令一致</span><span class="ol">SAME     rv32ui-p-bne：330 條逐指令一致</span><span class="ol">SAME     rv32ui-p-fence：140 條逐指令一致</span><span class="ol">SAME     rv32ui-p-fence_i：340 條逐指令一致</span><span class="ol">SAME     rv32ui-p-jal：94 條逐指令一致</span><span class="ol">SAME     rv32ui-p-jalr：154 條逐指令一致</span><span class="ol">SAME     rv32ui-p-lb：292 條逐指令一致</span><span class="ol">SAME     rv32ui-p-lbu：292 條逐指令一致</span><span class="ol">SAME     rv32ui-p-lh：308 條逐指令一致</span><span class="ol">SAME     rv32ui-p-lhu：317 條逐指令一致</span><span class="ol">SAME     rv32ui-p-lw：322 條逐指令一致</span><span class="ol">SAME     rv32ui-p-ld_st：1002 條逐指令一致</span><span class="ol">SAME     rv32ui-p-lui：104 條逐指令一致</span><span class="ol">SAME     rv32ui-p-ma_data：85 條逐指令一致<span class="mark">②</span></span><span class="ol">SAME     rv32ui-p-or：527 條逐指令一致</span><span class="ol">SAME     rv32ui-p-ori：244 條逐指令一致</span><span class="ol">SAME     rv32ui-p-sb：493 條逐指令一致</span><span class="ol">SAME     rv32ui-p-sh：546 條逐指令一致</span><span class="ol">SAME     rv32ui-p-sw：553 條逐指令一致</span><span class="ol">SAME     rv32ui-p-st_ld：522 條逐指令一致</span><span class="ol">SAME     rv32ui-p-sll：532 條逐指令一致</span><span class="ol">SAME     rv32ui-p-slli：280 條逐指令一致</span><span class="ol">SAME     rv32ui-p-slt：498 條逐指令一致</span><span class="ol">SAME     rv32ui-p-slti：276 條逐指令一致</span><span class="ol">SAME     rv32ui-p-sltiu：276 條逐指令一致</span><span class="ol">SAME     rv32ui-p-sltu：498 條逐指令一致</span><span class="ol">SAME     rv32ui-p-sra：551 條逐指令一致</span><span class="ol">SAME     rv32ui-p-srai：295 條逐指令一致</span><span class="ol">SAME     rv32ui-p-srl：545 條逐指令一致</span><span class="ol">SAME     rv32ui-p-srli：289 條逐指令一致</span><span class="ol">SAME     rv32ui-p-sub：496 條逐指令一致</span><span class="ol">SAME     rv32ui-p-xor：526 條逐指令一致</span><span class="ol">SAME     rv32ui-p-xori：246 條逐指令一致</span><span class="ol">SAME     rv32mi-p-breakpoint：114 條逐指令一致</span><span class="ol">SAME     rv32mi-p-csr：166 條逐指令一致</span><span class="ol">SAME     rv32mi-p-mcsr：99 條逐指令一致</span><span class="ol">SAME     rv32mi-p-illegal：117 條逐指令一致</span><span class="ol">SAME     rv32mi-p-ma_fetch：231 條逐指令一致</span><span class="ol">SAME     rv32mi-p-ma_addr：306 條逐指令一致</span><span class="ol">SAME     rv32mi-p-scall：96 條逐指令一致</span><span class="ol">SAME     rv32mi-p-sbreak：106 條逐指令一致</span><span class="ol">SAME     rv32mi-p-shamt：106 條逐指令一致</span><span class="ol">SAME     rv32mi-p-lw-misaligned：174 條逐指令一致</span><span class="ol">SAME     rv32mi-p-lh-misaligned：116 條逐指令一致</span><span class="ol">SAME     rv32mi-p-sh-misaligned：124 條逐指令一致</span><span class="ol">SAME     rv32mi-p-sw-misaligned：178 條逐指令一致</span><span class="ol">SAME     rv32mi-p-zicntr：148 條逐指令一致</span><span class="ol">SAME     rv32mi-p-instret_overflow：106 條逐指令一致</span><span class="ol">SAME     rv32mi-p-pmpaddr：93 條逐指令一致</span><span class="ol"></span><span class="ol">相同 59、不同 0（共 59）<span class="mark">③</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">「80 條逐指令一致」：從 ELF 的入口到寫 tohost 為止，兩邊退休的 80 條指令，PC、指令字、寫的暫存器與值、CSR、記憶體全都一樣。</li>
+  <li data-m="②">上一章略過的 <code>ma_data</code> 這裡也比：兩邊都在同一條非對齊的 <code>lw</code> 進 trap，後面也一模一樣。差分比的是「做的事一樣」，不是「通過」。</li>
+  <li data-m="③">59 個全部相同。第一次比的時候不是這樣：3 個不同（第 7 節）。</li>
+</ol>
+<p><code>run_riscv_tests.sh</code> 那一行是為了建出官方測試，順便寫出清單 <code>build/riscv-tests/tests.list</code>，給 <code>diff_spike.sh --from-list</code> 讀。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　為什麼要逐指令比對</h2>
+<figure class="fig" id="fig-7-1">
+<svg viewBox="0 0 1040 400" role="img" aria-label="差分測試的流程：同一個 ELF 分別給 bitexact run --trace 和 spike --log-commits 執行，各自產生一份逐指令紀錄；diff_trace.py 先正規化兩份紀錄，再一行一行比較，全部相同就回報相同 N 條，否則指出第一個不同的那一行。下方對照：Step 6 只看終點的 tohost，Step 7 看每一步">
+  <defs><marker id="a71" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="110" width="150" height="70" rx="6"/>
+  <text class="s-lbl" x="36" y="138">同一個 ELF</text>
+  <text class="s-mono" x="36" y="162">rv32ui-p-sra</text>
+  <rect class="s-box model" x="230" y="30" width="250" height="80" rx="6"/>
+  <text class="s-lbl" x="246" y="56">bitexact run</text>
+  <text class="s-mono" x="246" y="82">--trace ours.log</text>
+  <rect class="s-box ref" x="230" y="180" width="250" height="80" rx="6"/>
+  <text class="s-lbl" x="246" y="206">spike</text>
+  <text class="s-mono" x="246" y="232">--log-commits 2&gt;spike.log</text>
+  <line class="s-arrow" x1="170" y1="135" x2="228" y2="72" marker-end="url(#a71)"/>
+  <line class="s-arrow" x1="170" y1="155" x2="228" y2="218" marker-end="url(#a71)"/>
+  <rect class="s-box tool" x="540" y="90" width="230" height="110" rx="6"/>
+  <text class="s-lbl" x="556" y="116">diff_trace.py</text>
+  <text class="s-sm" x="556" y="142">① 正規化兩份紀錄</text>
+  <text class="s-sm" x="556" y="164">② 一行一行比</text>
+  <text class="s-sm" x="556" y="186">③ 停在第一個不同</text>
+  <line class="s-arrow" x1="480" y1="70" x2="538" y2="120" marker-end="url(#a71)"/>
+  <line class="s-arrow" x1="480" y1="220" x2="538" y2="170" marker-end="url(#a71)"/>
+  <text class="s-ok" x="830" y="110">相同：N 條逐指令一致</text>
+  <text class="s-mono" x="830" y="134">結束碼 0</text>
+  <text class="s-bad" x="830" y="174">不同：第 77 條 x14</text>
+  <text class="s-mono" x="830" y="198">結束碼 1</text>
+  <line class="s-arrow" x1="770" y1="125" x2="826" y2="106" marker-end="url(#a71)"/>
+  <line class="s-arrow" x1="770" y1="165" x2="826" y2="170" marker-end="url(#a71)"/>
+  <rect class="s-box" x="20" y="290" width="490" height="76" rx="6"/>
+  <text class="s-lbl" x="36" y="316">Step 6：只看終點</text>
+  <text class="s-sm" x="36" y="342">tohost = 7 → 「第 3 項錯了」。哪一條？不知道。</text>
+  <rect class="s-box" x="530" y="290" width="490" height="76" rx="6"/>
+  <text class="s-lbl" x="546" y="316">Step 7：看每一步</text>
+  <text class="s-sm" x="546" y="342">第 77 條、pc 0x800001b0、x14：我們 0x4…，Spike 0xc…</text>
+  <text class="s-key" x="20" y="392">兩個獨立寫成的實作做同一件事，任何一步不同，至少有一邊錯了；第一個不同的地方離 bug 最近。</text>
+</svg>
+<figcaption>圖 7.1　差分測試。Spike 是 RISC-V 國際組織維護的參考模擬器，當作「標準答案」；但它也可能和規格不同，所以第 7 節的每個差異都回頭查了規格與 Spike 的原始碼。</figcaption>
+</figure>
+<p>官方測試是「出題」：每題算一個值、和答案比，錯了就報第幾題。差分測試是「抄對方的每一步」：不需要預先知道答案，只要兩邊做的事一樣。
+所以它能測任何程式，包括之後 Step 9 的 C 程式、Step 13 的 CNN，那些程式沒有人準備好「每一步的正確答案」。</p>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：這裡是先把兩邊的紀錄存下來再比；業界常說的 co-simulation 是什麼，差在哪？</p>
+  <p>結論：<strong>這裡是離線比對，co-simulation 是兩邊一起跑、每一步當場比</strong>。理由：離線比對簡單，兩邊不用互相知道，但紀錄檔會很大，而且遇到「一邊能決定、另一邊只能照抄」的東西（中斷什麼時候來、讀某個外部裝置得到什麼值）就對不起來。co-simulation（例如 RTL 跑在模擬器裡，每退休一條指令就透過 DPI 叫參考模型也走一步）可以把這些值從一邊「同步」給另一邊，也能在第一個不同點立刻停下來、保留現場。這個專案到目前只有確定性的程式，離線比對就夠用；Step 18 有中斷時要再考慮。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-format">3　紀錄的格式：照抄 Spike</h2>
+<p>先看 Spike 自己印的紀錄長什麼樣（<code>--log-commits</code> 印到 stderr）：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>mkdir -p /tmp/step07 &amp;&amp;
+spike --isa=rv32i_zicsr_zicntr --priv=m --triggers=0 --log-commits \
+    build/riscv-tests/rv32ui-p-sw 2&gt; /tmp/step07/sw.spike.log &amp;&amp;
+head -n 8 /tmp/step07/sw.spike.log</code></pre></div>
+<div class="out" data-run="step07/spike_head.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">core   0: 3 0x00001000 (0x00000297) x5  0x00001000<span class="mark">①</span></span><span class="ol">core   0: 3 0x00001004 (0x02028593) x11 0x00001020</span><span class="ol">core   0: 3 0x00001008 (0xf1402573) x10 0x00000000</span><span class="ol">core   0: 3 0x0000100c (0x0182a283) x5  0x80000000 mem 0x00001018</span><span class="ol">core   0: 3 0x00001010 (0x00028067)</span><span class="ol">core   0: 3 0x80000000 (0x0500006f)<span class="mark">②</span></span><span class="ol">core   0: 3 0x80000050 (0x00000093) x1  0x00000000</span><span class="ol">core   0: 3 0x80000054 (0x00000113) x2  0x00000000</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">前 5 行在 <code>0x1000</code>：Spike 自己的開機 ROM，設好 a0、a1 再跳到 ELF 的入口。我們的模型沒有這一段（第 1 章就記下了這件事）。</li>
+  <li data-m="②">第 6 行起才是 ELF 的程式：入口 <code>0x80000000</code> 的 <code>j</code>。</li>
+</ol>
+<figure class="fig" id="fig-7-2">
+<svg viewBox="0 0 1040 360" role="img" aria-label="一行逐指令紀錄的拆解：core 0 是第幾個 hart，3 是特權等級 M，接著是 PC、括號裡的指令字、寫入的暫存器與值、記憶體存取的位址。下方是另外兩種行：store 印位址和寫入的值，值的位數照寬度；CSR 寫入印 c 加十進位位址、名字和寫完的值">
+  <text class="s-mono" x="20" y="60" xml:space="preserve">core   0: 3 0x800001ac (0x00012703) x14 0x00aa00aa mem 0x80002000</text>
+  <line class="s-dash" x1="20" y1="70" x2="87" y2="70"/>
+  <line class="s-dash" x1="94" y1="70" x2="101" y2="70"/>
+  <line class="s-dash" x1="109" y1="70" x2="183" y2="70"/>
+  <line class="s-dash" x1="191" y1="70" x2="279" y2="70"/>
+  <line class="s-dash" x1="287" y1="70" x2="390" y2="70"/>
+  <line class="s-dash" x1="398" y1="70" x2="501" y2="70"/>
+  <text class="s-sm" x="20" y="96">第 0 個 hart</text>
+  <text class="s-sm" x="20" y="116">（只有一個）</text>
+  <text class="s-sm" x="94" y="146">3 = M-mode</text>
+  <text class="s-sm" x="109" y="96">PC</text>
+  <text class="s-sm" x="191" y="96">指令字</text>
+  <text class="s-sm" x="191" y="116">lw x14, 0(x2)</text>
+  <text class="s-sm" x="287" y="96">寫了哪個暫存器、值</text>
+  <text class="s-sm" x="287" y="116">（寫 x0 不印）</text>
+  <text class="s-sm" x="398" y="146">讀記憶體：只印位址</text>
+  <text class="s-sm" x="398" y="166">（讀到的值已經在 x14）</text>
+  <rect class="s-box ref" x="20" y="184" width="1000" height="60" rx="6"/>
+  <text class="s-mono" x="36" y="208" xml:space="preserve">core   0: 3 0x800001a4 (0x00110023) mem 0x80002000 0xaa</text>
+  <text class="s-sm" x="36" y="232">store：位址和寫進去的值；sb 印 2 位數、sh 印 4 位數、sw 印 8 位數：只有真的寫進去的位元組</text>
+  <rect class="s-box ref" x="20" y="256" width="1000" height="60" rx="6"/>
+  <text class="s-mono" x="36" y="282" xml:space="preserve">core   0: 3 0x800002ac (0x34052573) x10 0x0bad0000 c832_mscratch 0x0badbeef</text>
+  <text class="s-sm" x="36" y="304">CSR 寫入：c＋十進位位址（832 = 0x340）＋名字，值是寫完之後讀回來的（WARL 合法化之後）</text>
+  <text class="s-key" x="20" y="350">發生例外的指令沒有退休，不印。一行的意思是「這條指令做完了，它改了這些東西」。</text>
+</svg>
+<figcaption>圖 7.2　一行紀錄的拆解。上面三行都是從 Spike 實際印出的紀錄抄下來的；我們的 <code>format_commit</code> 一個字元都不差地照著排。</figcaption>
+</figure>
+<p>為什麼要照抄別人的格式？因為比對工具最好笨一點：兩邊格式一樣，它就不用懂兩種格式，也不會因為「翻譯」出錯。剩下真正需要處理的差異（開機 ROM、程式結束之後 Spike 還跑了幾條）留給第 5 節的正規化。</p>
+<figure class="code" data-src="include/bitexact/trace.h" data-start="24" data-end="36" data-rev="WORKTREE"><figcaption><span class="src">include/bitexact/trace.h:24–36</span> — 一條退休的指令改了什麼：暫存器、記憶體、最多兩個 CSR<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="24">struct Commit {</span><span class="ln" data-n="25">    uint32_t pc = 0;</span><span class="ln" data-n="26">    uint32_t insn = 0;</span><span class="ln" data-n="27">    uint8_t rd = 0;  // 0 = 沒有寫暫存器（寫 x0 也算沒有）</span><span class="ln" data-n="28">    uint32_t rd_value = 0;</span><span class="ln" data-n="29">    enum class Mem : uint8_t { None, Load, Store };</span><span class="ln" data-n="30">    Mem mem = Mem::None;</span><span class="ln" data-n="31">    uint32_t mem_addr = 0;</span><span class="ln" data-n="32">    uint32_t mem_value = 0;  // Store 才有意義</span><span class="ln" data-n="33">    uint8_t mem_size = 0;    // 1、2、4</span><span class="ln" data-n="34">    uint8_t csr_count = 0;</span><span class="ln" data-n="35">    std::array&lt;CsrWrite, 2&gt; csr{};</span><span class="ln" data-n="36">};</span></code></pre></figure>
+<figure class="code" data-src="src/trace.cpp" data-start="42" data-end="61" data-rev="WORKTREE"><figcaption><span class="src">src/trace.cpp:42–61</span> — 照 Spike 的格式排成一行<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="42">std::string format_commit(const Commit&amp; c) {</span><span class="ln" data-n="43">    std::string line;</span><span class="ln" data-n="44">    // 每一段都很短（最長的是一個 CSR：約 40 字元），先印進小緩衝區再接到 line 後面；</span><span class="ln" data-n="45">    // snprintf 會截斷而不會寫出界，萬一被截斷也只是那一段少字。</span><span class="ln" data-n="46">    auto add = [&amp;line](const char* fmt, auto... args) {</span><span class="ln" data-n="47">        char part[64];</span><span class="ln" data-n="48">        const int n = std::snprintf(part, sizeof part, fmt, args...);</span><span class="ln" data-n="49">        if (n &gt; 0) line.append(part, std::min(static_cast&lt;size_t&gt;(n), sizeof part - 1));</span><span class="ln" data-n="50">    };</span><span class="ln" data-n="51">    add(&quot;core   0: 3 0x%08x (0x%08x)&quot;, c.pc, c.insn);</span><span class="ln" data-n="52">    // 順序照 Spike：暫存器、CSR、記憶體。x 後面的編號佔 2 格（&quot;x5  0x…&quot;、&quot;x10 0x…&quot;）。</span><span class="ln hl" data-n="53">    if (c.rd != 0) add(&quot; x%-2u 0x%08x&quot;, unsigned{c.rd}, c.rd_value);</span><span class="ln" data-n="54">    for (unsigned i = 0; i &lt; c.csr_count; ++i)</span><span class="ln" data-n="55">        add(&quot; c%u_%s 0x%08x&quot;, unsigned{c.csr[i].addr}, csr_name(c.csr[i].addr), c.csr[i].value);</span><span class="ln" data-n="56">    if (c.mem == Commit::Mem::Load) add(&quot; mem 0x%08x&quot;, c.mem_addr);</span><span class="ln" data-n="57">    // 寫入的值照寬度印：1 位元組 2 位數、2 位元組 4 位數、4 位元組 8 位數。</span><span class="ln" data-n="58">    if (c.mem == Commit::Mem::Store)</span><span class="ln hl" data-n="59">        add(&quot; mem 0x%08x 0x%0*x&quot;, c.mem_addr, int{c.mem_size} * 2, c.mem_value);</span><span class="ln" data-n="60">    return line;</span><span class="ln" data-n="61">}</span></code></pre></figure>
+
+<div class="box" id="what-printf">
+  <h4>從經典 C++ 接過來：<code>%-2u</code>、<code>%0*x</code> 和「接任意參數的 lambda」</h4>
+  <p><code>%-2u</code> 是「至少佔 2 格、靠左」：x5 印成 <code>x5␣</code>、x14 印成 <code>x14</code>，後面再接一個空格，所以 Spike 的 x5 和值之間有兩個空格。<code>%0*x</code> 的 <code>*</code> 表示寬度從參數拿：store 的值要印幾位數，執行時才知道（1 位元組 2 位、4 位元組 8 位）。</p>
+  <p><code>auto add = [&amp;](const char* fmt, auto... args) { … }</code> 是 C++14 的泛型 lambda：<code>auto...</code> 讓它像一個函式模板，接幾個、什麼型別的參數都可以，再原封不動轉給 <code>snprintf</code>。經典 C++ 要寫成一個有 <code>va_list</code> 的小函式，還要自己記著目前寫到第幾個字元。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-fill">4　Hart 一邊執行，一邊填紀錄</h2>
+<figure class="fig" id="fig-7-3">
+<svg viewBox="0 0 1040 400" role="img" aria-label="Hart::step 的每個階段填 Commit 的哪個欄位：開始時清空並記下 PC；取到指令後記指令字；寫回暫存器時記 rd 和值，x0 不記；load 和 store 記位址、大小、寫入的值；CSR 指令寫完後讀回 CSR 的值記下；mret 記 mstatus 和 mstatush。發生例外時 raise 回傳 trapped，System 就不印這一行；沒有例外時 System 把 Commit 排成一行寫進紀錄檔">
+  <defs><marker id="a73" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">Hart::step() 的階段</text>
+  <text class="s-lbl" x="420" y="28">填進 Commit 的欄位</text>
+  <rect class="s-box model" x="20" y="44" width="330" height="38" rx="6"/><text class="s-mono" x="36" y="68">開始：commit_ = Commit{}</text>
+  <rect class="s-box model" x="20" y="96" width="330" height="38" rx="6"/><text class="s-mono" x="36" y="120">取指令、解碼</text>
+  <rect class="s-box model" x="20" y="148" width="330" height="38" rx="6"/><text class="s-mono" x="36" y="172">write_rd(rd, v)</text>
+  <rect class="s-box model" x="20" y="200" width="330" height="38" rx="6"/><text class="s-mono" x="36" y="224">LB…LW／SB…SW</text>
+  <rect class="s-box model" x="20" y="252" width="330" height="38" rx="6"/><text class="s-mono" x="36" y="276">exec_csr()／MRET</text>
+  <rect class="s-box ref" x="400" y="44" width="620" height="38" rx="6"/><text class="s-sm" x="416" y="68">pc（上一條的內容全部清掉）</text>
+  <rect class="s-box ref" x="400" y="96" width="620" height="38" rx="6"/><text class="s-sm" x="416" y="120">insn</text>
+  <rect class="s-box ref" x="400" y="148" width="620" height="38" rx="6"/><text class="s-sm" x="416" y="172">rd、rd_value（rd = 0 直接 return：x0 不寫，也不記）</text>
+  <rect class="s-box ref" x="400" y="200" width="620" height="38" rx="6"/><text class="s-sm" x="416" y="224">mem = Load／Store、位址、大小；store 只留寫進去的位元組</text>
+  <rect class="s-box ref" x="400" y="252" width="620" height="38" rx="6"/><text class="s-sm" x="416" y="276">csr[]：寫完再讀回來的值；常數 CSR（tdata1、tdata2）不記；mret 記 mstatus、mstatush</text>
+  <line class="s-arrow" x1="350" y1="63" x2="398" y2="63" marker-end="url(#a73)"/>
+  <line class="s-arrow" x1="350" y1="115" x2="398" y2="115" marker-end="url(#a73)"/>
+  <line class="s-arrow" x1="350" y1="167" x2="398" y2="167" marker-end="url(#a73)"/>
+  <line class="s-arrow" x1="350" y1="219" x2="398" y2="219" marker-end="url(#a73)"/>
+  <line class="s-arrow" x1="350" y1="271" x2="398" y2="271" marker-end="url(#a73)"/>
+  <rect class="s-box tool" x="20" y="316" width="480" height="50" rx="6"/>
+  <text class="s-sm" x="36" y="338">有例外：raise() → trapped = true</text>
+  <text class="s-sm" x="36" y="358">System::run 不印（Spike 也不印沒有退休的指令）</text>
+  <rect class="s-box tool" x="540" y="316" width="480" height="50" rx="6"/>
+  <text class="s-sm" x="556" y="338">沒有例外：System::run 把 last_commit()</text>
+  <text class="s-sm" x="556" y="358">交給 format_commit，寫一行到 --trace 的檔案</text>
+  <text class="s-key" x="20" y="392">紀錄只在「改東西的那一行程式」旁邊填，不另外推算：這樣才不會出現「做的是一回事，記的是另一回事」。</text>
+</svg>
+<figcaption>圖 7.3　Commit 在哪裡被填。每一步開始先整個清空，所以上一條的內容不會混進這一條。</figcaption>
+</figure>
+<figure class="code" data-src="src/hart.cpp" data-start="44" data-end="55" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:44–55</span> — 寫回暫存器時順手記下；CSR 記的是寫完讀回來的值<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="44">void Hart::write_rd(uint8_t rd, uint32_t value) {</span><span class="ln hl" data-n="45">    if (rd == 0) return;  // x0 永遠是 0：寫進來的值在這裡丟掉（紀錄裡也不印，和 Spike 一樣）</span><span class="ln" data-n="46">    x_[rd] = value;</span><span class="ln" data-n="47">    commit_.rd = rd;</span><span class="ln" data-n="48">    commit_.rd_value = value;</span><span class="ln" data-n="49">}</span><span class="ln" data-n="50"></span><span class="ln" data-n="51">void Hart::record_csr(uint16_t addr) {</span><span class="ln" data-n="52">    CsrWrite&amp; w = commit_.csr.at(commit_.csr_count++);</span><span class="ln" data-n="53">    w.addr = addr;</span><span class="ln hl" data-n="54">    csrs_.read(addr, w.value);  // 寫完之後讀回來的值：紀錄的是 CSR 現在的狀態</span><span class="ln" data-n="55">}</span></code></pre></figure>
+<p>為什麼 CSR 記的是「讀回來的值」而不是「要寫的值」？因為 CSR 會合法化（WARL）：往 mtvec 寫 <code>0x80000007</code>，存進去的是 <code>0x80000004</code>（低 2 位元清掉，D12）。紀錄要說的是 CSR 現在是什麼，Spike 也是這樣印。</p>
+<figure class="code" data-src="src/system.cpp" data-start="73" data-end="87" data-rev="WORKTREE"><figcaption><span class="src">src/system.cpp:73–87</span> — System::run：有例外的那一步記成 trap，其他的寫一行紀錄<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="73">    while (!tohost_.done() &amp;&amp; r.steps &lt; max_steps) {</span><span class="ln" data-n="74">        const uint32_t pc = hart_.pc();</span><span class="ln" data-n="75">        const StepResult s = hart_.step();</span><span class="ln" data-n="76">        ++r.steps;</span><span class="ln" data-n="77">        if (s.trapped) {</span><span class="ln" data-n="78">            if (!r.first_trap) {</span><span class="ln" data-n="79">                r.first_trap = s;</span><span class="ln" data-n="80">                r.first_trap_pc = pc;</span><span class="ln" data-n="81">            }</span><span class="ln" data-n="82">            r.last_trap = s;</span><span class="ln" data-n="83">            r.last_trap_pc = pc;</span><span class="ln hl" data-n="84">        } else if (trace) {</span><span class="ln" data-n="85">            std::fprintf(trace, &quot;%s\n&quot;, format_commit(hart_.last_commit()).c_str());</span><span class="ln" data-n="86">        }</span><span class="ln" data-n="87">    }</span></code></pre></figure>
+<p>命令列多一個選項 <code>--trace FILE</code>，和 <code>--max-insns</code> 一樣是「名字 值」一組、順序不拘。我們的模型跑同一個測試，印出來的行和 Spike 的第 6 行以後一樣：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>mkdir -p /tmp/step07 &amp;&amp;
+build/dev/bitexact run build/riscv-tests/rv32ui-p-sw --trace /tmp/step07/sw.log &amp;&amp;
+head -n 2 /tmp/step07/sw.log &amp;&amp;
+grep -m 3 &#x27; mem &#x27; /tmp/step07/sw.log</code></pre></div>
+<div class="out" data-run="step07/ours_sw.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS     build/riscv-tests/rv32ui-p-sw（557 步）</span><span class="ol">core   0: 3 0x80000000 (0x0500006f)<span class="mark">①</span></span><span class="ol">core   0: 3 0x80000050 (0x00000093) x1  0x00000000</span><span class="ol">core   0: 3 0x800001a8 (0x00112023) mem 0x80002000 0x00aa00aa<span class="mark">②</span></span><span class="ol">core   0: 3 0x800001ac (0x00012703) x14 0x00aa00aa mem 0x80002000</span><span class="ol">core   0: 3 0x800001e0 (0x00112223) mem 0x80002004 0xaa00aa00</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">第一行就是入口：沒有開機 ROM。</li>
+  <li data-m="②">store 印位址和值；下一行的 load 只印位址，讀到的值在 x14。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-normalize">5　正規化：兩份紀錄要先「對齊」才能比</h2>
+<figure class="fig" id="fig-7-4">
+<svg viewBox="0 0 1040 440" role="img" aria-label="兩份紀錄並排：Spike 的前五行是開機 ROM，正規化時丟掉；兩邊從入口 0x80000000 開始一行對一行；讀 mcycle 的那一行兩邊的值不同，但標成不比；寫 tohost 的那一行之後 Spike 還繞了幾圈，也丟掉。正規化之後兩份紀錄行數相同，才一行一行比 pc、指令、暫存器、CSR、記憶體">
+  <text class="s-lbl" x="20" y="26">本模型的紀錄</text>
+  <text class="s-lbl" x="540" y="26">Spike 的紀錄</text>
+  <rect class="s-box" x="540" y="40" width="480" height="96" rx="6" style="stroke-dasharray:4 3"/>
+  <text class="s-mono" x="556" y="62">0x00001000 … 0x00001010</text>
+  <text class="s-sm" x="556" y="86">開機 ROM 的 5 條</text>
+  <text class="s-bad" x="556" y="114">① 丟掉：從第一次到入口的那一行開始</text>
+  <rect class="s-box model" x="20" y="150" width="480" height="36" rx="6"/><text class="s-mono" x="36" y="173">0x80000000 (0x0500006f)</text>
+  <rect class="s-box ref" x="540" y="150" width="480" height="36" rx="6"/><text class="s-mono" x="556" y="173">0x80000000 (0x0500006f)</text>
+  <rect class="s-box model" x="20" y="196" width="480" height="36" rx="6"/><text xml:space="preserve" class="s-mono" x="36" y="219">0x80000050 … x1  0x00000000</text>
+  <rect class="s-box ref" x="540" y="196" width="480" height="36" rx="6"/><text xml:space="preserve" class="s-mono" x="556" y="219">0x80000050 … x1  0x00000000</text>
+  <rect class="s-box model" x="20" y="242" width="480" height="36" rx="6"/><text class="s-mono" x="36" y="265">csrr a0, mcycle … x10 0x00000007</text>
+  <rect class="s-box ref" x="540" y="242" width="480" height="36" rx="6"/><text class="s-mono" x="556" y="265">csrr a0, mcycle … x10 0x0000000c</text>
+  <text class="s-key" x="20" y="300">② 讀計數器和 ID 的值不比：Spike 多跑了開機 ROM 的 5 條；marchid 是各自的編號</text>
+  <rect class="s-box model" x="20" y="316" width="480" height="36" rx="6"/><text class="s-mono" x="36" y="339">sw … mem 0x80001000 0x00000001</text>
+  <rect class="s-box ref" x="540" y="316" width="480" height="36" rx="6"/><text class="s-mono" x="556" y="339">sw … mem 0x80001000 0x00000001</text>
+  <rect class="s-box" x="540" y="362" width="480" height="40" rx="6" style="stroke-dasharray:4 3"/>
+  <text class="s-sm" x="556" y="387">Spike 還繞 write_tohost 的迴圈幾圈才停</text>
+  <text class="s-bad" x="20" y="387">③ 丟掉：寫 tohost 那一行之後的全部</text>
+  <text class="s-sm" x="20" y="428">正規化之後兩邊行數一樣，才一行一行比：pc、指令字、暫存器與值、CSR 與值、記憶體位址與寫入的值。</text>
+</svg>
+<figcaption>圖 7.4　正規化的三條規則（還有一條：x0 的寫入不比，Spike 本來就不印）。圖中 mcycle 的值是示意。<code>csrw</code> 寫進計數器的值照樣比（來自暫存器）；只有讀到的值、和由舊值算出來的 <code>csrs</code>／<code>csrc</code> 不比。</figcaption>
+</figure>
+<p>規則 ② 要謹慎：「不比」等於承認兩邊可以不同，放太寬會把真的 bug 也放過去。所以只放兩種、各有一個說得出口的理由（D19）：</p>
+<ul>
+  <li><strong>計數器</strong>（cycle、instret、mcycle、minstret 和高半部）：Spike 先跑了開機 ROM 的 5 條，所以它的 minstret 比我們多 5。計數器「每退休一條就加 1」這件事，第 5 章已經有單元測試。</li>
+  <li><strong>實作的身分</strong>（mvendorid、marchid、mimpid）：Spike 的 marchid 是 5，那是登記給 Spike 的編號；我們的模型不是 Spike，不能冒用，讀成 0（「沒有提供」）。mhartid 照樣比：兩邊都是 0 號 hart。</li>
+</ul>
+<figure class="code" data-src="scripts/diff_trace.py" data-start="96" data-end="118" data-rev="WORKTREE"><figcaption><span class="src">scripts/diff_trace.py:96–118</span> — 正規化是純函式：輸入一串紀錄，輸出一串整理過的紀錄，有自己的測試<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="96">def normalize(entries, entry, tohost):</span><span class="ln" data-n="97">    &quot;&quot;&quot;照模組開頭的四條規則整理一份紀錄。entries 是 parse_line 的結果（已去掉 None）。</span><span class="ln" data-n="98"></span><span class="ln" data-n="99">    計數器被寫的時候（csrw minstret），寫進去的值照樣比；只有讀到的值、以及由舊值算出的寫入</span><span class="ln" data-n="100">    （csrs／csrc）不比。回傳 (整理過的紀錄, 有沒有寫到 tohost)。</span><span class="ln" data-n="101">    &quot;&quot;&quot;</span><span class="ln" data-n="102">    start = next((i for i, e in enumerate(entries) if e.pc == entry), None)</span><span class="ln" data-n="103">    if start is None:</span><span class="ln" data-n="104">        raise TraceError(&quot;紀錄裡沒有執行到入口 0x%08x 的指令&quot; % entry)</span><span class="ln" data-n="105">    out = []</span><span class="ln" data-n="106">    reached = False</span><span class="ln" data-n="107">    for e in entries[start:]:</span><span class="ln" data-n="108">        regs = {r: v for r, v in e.regs.items() if r != 0}</span><span class="ln" data-n="109">        csrs = dict(e.csrs)</span><span class="ln hl" data-n="110">        if reads_uncompared_csr(e.insn):</span><span class="ln" data-n="111">            regs = {r: IGNORED for r in regs}</span><span class="ln" data-n="112">            if write_depends_on_old_value(e.insn):</span><span class="ln" data-n="113">                csrs = {c: (IGNORED if c in COUNTER_CSRS else v) for c, v in csrs.items()}</span><span class="ln" data-n="114">        out.append(Entry(e.pc, e.insn, regs, csrs, e.mem, e.line))</span><span class="ln hl" data-n="115">        if e.mem and e.mem[0] == tohost and e.mem[1] is not None:</span><span class="ln" data-n="116">            reached = True</span><span class="ln" data-n="117">            break  # 寫 tohost：程式的結果出來了</span><span class="ln" data-n="118">    return out, reached</span></code></pre></figure>
+<p>正規化之後的比對就很單純：一行一行比 <code>(pc, insn, regs, csrs, mem)</code> 這五樣，遇到第一個不同就印出兩邊的原始那一行、停下來。全部一樣但行數不同，就說是哪一邊提早沒了、另一邊的下一條是什麼。
+例外是兩邊都沒有寫 tohost（都跑到步數上限）：兩邊的上限算法不同（Spike 的包含開機 ROM，我們的包含發生例外的步數），行數本來就會差幾條，所以只比到較短的一邊。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-mutate">6　突變實驗：故意改壞一條指令，看它指不指得出來</h2>
+<p>一個比對工具說「全部相同」，有可能是因為模型真的對，也可能是因為工具什麼都沒比。要證明它有用，得故意放一個 bug 進去，看它能不能找到。下面這支腳本在 <code>/tmp</code> 複製一份原始碼，把 <code>SRA</code>（算術右移）改成邏輯右移，建出來再比：</p>
+<figure class="code" data-src="docs/examples/step07/mutate_sra.sh" data-start="5" data-end="13" data-rev="WORKTREE"><figcaption><span class="src">docs/examples/step07/mutate_sra.sh:5–13</span> — 複製一份再改，repo 本身不動<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="5">rm -rf /tmp/step07/mut</span><span class="ln" data-n="6">mkdir -p /tmp/step07/mut</span><span class="ln" data-n="7">cp -r CMakeLists.txt include src test /tmp/step07/mut/</span><span class="ln" data-n="8"># 只有 SRA 那一行是「as_signed(a) &gt;&gt; (b &amp; 31)」；SRAI 移的是立即數，不受影響。</span><span class="ln hl" data-n="9">sed -i &#x27;s|static_cast&lt;uint32_t&gt;(as_signed(a) &gt;&gt; (b \&amp; 31))|a &gt;&gt; (b \&amp; 31)|&#x27; /tmp/step07/mut/src/hart.cpp</span><span class="ln" data-n="10">grep -q &#x27;case Op::SRA: write_rd(d.rd, a &gt;&gt; (b &amp; 31));&#x27; /tmp/step07/mut/src/hart.cpp</span><span class="ln" data-n="11">cmake -S /tmp/step07/mut -B /tmp/step07/mut/build -G Ninja &gt; /dev/null</span><span class="ln" data-n="12">cmake --build /tmp/step07/mut/build --target bitexact &gt; /dev/null</span><span class="ln" data-n="13">scripts/diff_spike.sh --bitexact /tmp/step07/mut/build/bitexact build/riscv-tests/rv32ui-p-sra</span></code></pre></figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step07/mutate_sra.sh</code></pre></div>
+<div class="out" data-run="step07/mutate_sra.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">DIFF     rv32ui-p-sra</span><span class="ol">    不同：第 77 條（上一條 pc=0x800001ac）<span class="mark">①</span></span><span class="ol">      pc=0x800001b0（0x40c5d733）</span><span class="ol">      x14：本模型 0x40000000，Spike 0xc0000000<span class="mark">②</span></span><span class="ol">      本模型：core   0: 3 0x800001b0 (0x40c5d733) x14 0x40000000</span><span class="ol">      Spike：core   0: 3 0x800001b0 (0x40c5d733) x14 0xc0000000</span><span class="ol"></span><span class="ol">相同 0、不同 1（共 1）</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">第 77 條、pc <code>0x800001b0</code>，指令字 <code>0x40c5d733</code> 就是 <code>sra a4, a1, a2</code>（a4 = x14）。</li>
+  <li data-m="②">我們算出 <code>0x40000000</code>，Spike 算出 <code>0xc0000000</code>：差在最高位元補什麼（圖 7.5）。結束碼 1。</li>
+</ol>
+<figure class="fig" id="fig-7-5">
+<svg viewBox="0 0 1040 330" role="img" aria-label="0x80000000 右移 1 位：算術右移在左邊補符號位元 1，得到 0xc0000000；邏輯右移補 0，得到 0x40000000。rv32ui-p-sra 的第 2 項移 0 位，兩種右移結果一樣，所以不會分歧；第 3 項移 1 位，結果不同，紀錄在第 77 條分歧">
+  <text class="s-lbl" x="20" y="30">a1 = 0x80000000，右移 a2 = 1 位</text>
+  <text class="s-sm" x="20" y="62">a1</text>
+  <text class="s-sm" x="20" y="96">算術右移</text>
+  <text class="s-sm" x="20" y="126">邏輯右移</text>
+  <text class="s-mono" x="100" y="62">1000 0000 0000 0000 0000 0000 0000 0000</text>
+  <text class="s-mono" x="100" y="96">1100 0000 0000 0000 0000 0000 0000 0000 = 0xc0000000</text>
+  <text class="s-mono" x="100" y="126">0100 0000 0000 0000 0000 0000 0000 0000 = 0x40000000</text>
+  <text class="s-ok" x="560" y="96">← 補符號位元（SRA，Spike）</text>
+  <text class="s-bad" x="560" y="126">← 補 0（改壞的我們）</text>
+  <rect class="s-box ref" x="20" y="160" width="320" height="100" rx="6"/>
+  <text class="s-lbl" x="36" y="186">第 2 項：移 0 位</text>
+  <text class="s-sm" x="36" y="210">0x80000000 &gt;&gt; 0：兩種右移一樣</text>
+  <text class="s-ok" x="36" y="236">紀錄第 71 條相同</text>
+  <rect class="s-box" x="360" y="160" width="320" height="100" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-lbl" x="376" y="186">第 3 項：移 1 位</text>
+  <text class="s-sm" x="376" y="210">補 1 還是補 0，第一次看得出來</text>
+  <text class="s-bad" x="376" y="236">紀錄第 77 條不同</text>
+  <rect class="s-box tool" x="700" y="160" width="320" height="100" rx="6"/>
+  <text class="s-lbl" x="716" y="186">Step 6 的看法</text>
+  <text class="s-sm" x="716" y="210">tohost = 7：第 3 項錯了</text>
+  <text class="s-sm" x="716" y="236">（同一件事，少了位置和值）</text>
+  <text class="s-key" x="20" y="300">「第一個不同」不一定是第一次執行到 bug 的地方，而是 bug 第一次造成看得見的差異的地方。</text>
+</svg>
+<figcaption>圖 7.5　為什麼停在第 77 條。第 76 條是設定 a2 = 1 的 <code>li</code>；第 2 項的 <code>sra</code> 在第 71 條，移 0 位時改壞的指令碰巧算對。</figcaption>
+</figure>
+<p>最後一句很重要：差分測試告訴你「第一個看得見的差異」，不保證是 bug 第一次執行的地方。第 2 項已經執行了改壞的 <code>sra</code>，只是移 0 位時看不出來。所以拿到分歧點之後，往前看幾行、想想「這條指令在什麼情況下會算錯」，通常就找到了。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-found">7　第一次比對：56 個相同、3 個不同</h2>
+<p>官方測試已經全過的模型，第一次和 Spike 逐指令比，還是有 3 個測試不同。這 3 個測試在兩邊都「通過」，差在走的路不一樣：</p>
+<figure class="fig" id="fig-7-6">
+<svg viewBox="0 0 1040 450" role="img" aria-label="第一次比對的三個差異與處理：breakpoint 在第 76 條，Spike 寫了 tcontrol 而我們 trap，原因是 Spike 預設有 4 個 debug trigger，改用 --triggers=0 讓 Spike 和我們的最小形式一致；instret_overflow 在第 74 條，Spike 有 mcountinhibit 而我們沒有，補上；mcsr 在第 81 條，讀 marchid 時 Spike 是 5 我們是 0，那是實作的身分，正規化時不比。另外每次 mret Spike 都印 mstatush，補上這個 RV32 一定有的 CSR">
+  <rect class="s-box ref" x="20" y="20" width="250" height="90" rx="6"/>
+  <text class="s-mono" x="36" y="46">rv32mi-p-breakpoint</text>
+  <text class="s-bad" x="36" y="72">第 76 條：pc 不同</text>
+  <text class="s-sm" x="36" y="96">Spike 寫 tcontrol，我們 trap</text>
+  <rect class="s-box tool" x="300" y="20" width="720" height="90" rx="6"/>
+  <text class="s-sm" x="316" y="44">原因：Spike 預設有 4 個 debug trigger（tdata1 能存、還有 tcontrol）；我們只做「沒有 trigger」（D16）。</text>
+  <text class="s-sm" x="316" y="68">讀 Spike 原始碼（csr_init.cc）：--triggers=0 時 tdata1、tdata2 是常數 0、沒有 tcontrol，正是 D16。</text>
+  <text class="s-sm" x="316" y="92">處理：比對時 Spike 加 --triggers=0（D17）；對常數 CSR 的寫入不印，和 Spike 一樣。</text>
+  <rect class="s-box ref" x="20" y="126" width="250" height="90" rx="6"/>
+  <text class="s-mono" x="36" y="152">rv32mi-p-instret_overflow</text>
+  <text class="s-bad" x="36" y="178">第 74 條：pc 不同</text>
+  <text class="s-sm" x="36" y="202">Spike 有 mcountinhibit</text>
+  <rect class="s-box model" x="300" y="126" width="720" height="90" rx="6"/>
+  <text class="s-sm" x="316" y="150">原因：mcountinhibit（0x320）讓軟體暫停計數器；開機程式在 mtvec 保護下寫它，我們 trap 了就跳過。</text>
+  <text class="s-sm" x="316" y="174">處理：補上（D18）：只有 CY（停 mcycle）、IR（停 minstret）兩個位元；</text>
+  <text class="s-sm" x="316" y="198">一條指令開始時取樣，寫它的那條指令自己照舊計數。</text>
+  <rect class="s-box ref" x="20" y="232" width="250" height="90" rx="6"/>
+  <text class="s-mono" x="36" y="258">rv32mi-p-mcsr</text>
+  <text class="s-bad" x="36" y="284">第 81 條：x10 不同</text>
+  <text class="s-sm" x="36" y="308">讀 marchid：0 和 5</text>
+  <rect class="s-box tool" x="300" y="232" width="720" height="90" rx="6"/>
+  <text class="s-sm" x="316" y="256">原因：marchid 是「這是誰做的處理器」的編號，5 是登記給 Spike 的。</text>
+  <text class="s-sm" x="316" y="280">處理：模型不改（不能冒用別人的編號）；正規化時這三個 ID CSR 讀到的值不比（D19）。</text>
+  <text class="s-sm" x="316" y="304">mhartid 照樣比。</text>
+  <rect class="s-box ref" x="20" y="338" width="250" height="70" rx="6"/>
+  <text class="s-mono" x="36" y="364">每一個 mret</text>
+  <text class="s-sm" x="36" y="390">Spike 都多印 mstatush</text>
+  <rect class="s-box model" x="300" y="338" width="720" height="70" rx="6"/>
+  <text class="s-sm" x="316" y="362">原因：RV32 的 mstatus 有 64 位元，高半部放在 mstatush（0x310）；規格要求存在，我們漏了。</text>
+  <text class="s-sm" x="316" y="386">處理：補上（D18）：只有小端序、沒有 H 擴充，欄位全部固定 0；mret 時和 mstatus 一起印。</text>
+  <text class="s-key" x="20" y="436">黃框改的是模型，灰框改的是比對的設定。每一個「不比」或「換設定」都要說得出理由，不然就是在掩蓋 bug。</text>
+</svg>
+<figcaption>圖 7.6　第一次比對找到的差異。前兩個在官方測試裡「通過」，是因為開機程式先把 mtvec 指到下一行，CSR 不存在就 trap 跳過；結果一樣、路不一樣，只有逐指令比才看得到。</figcaption>
+</figure>
+<figure class="code" data-src="src/csr.cpp" data-start="43" data-end="97" data-rev="WORKTREE"><figcaption><span class="src">src/csr.cpp:43–97</span> — mcountinhibit：只存 CY、IR 兩個位元<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="43">        case csr::kMcountinhibit: value = mcountinhibit_; return true;</span><span class="ln" data-n="44">        case csr::kMisa: value = kMisaValue; return true;</span><span class="ln" data-n="45">        case csr::kMie: value = mie_; return true;</span><span class="ln" data-n="46">        case csr::kMtvec: value = mtvec_; return true;</span><span class="ln" data-n="47">        case csr::kMscratch: value = mscratch_; return true;</span><span class="ln" data-n="48">        case csr::kMepc: value = mepc_; return true;</span><span class="ln" data-n="49">        case csr::kMcause: value = mcause_; return true;</span><span class="ln" data-n="50">        case csr::kMtval: value = mtval_; return true;</span><span class="ln" data-n="51">        case csr::kMcycle: value = lo(mcycle_); return true;</span><span class="ln" data-n="52">        case csr::kMinstret: value = lo(minstret_); return true;</span><span class="ln" data-n="53">        case csr::kMcycleh: value = hi(mcycle_); return true;</span><span class="ln" data-n="54">        case csr::kMinstreth: value = hi(minstret_); return true;</span><span class="ln" data-n="55">        // Zicntr：使用者層的唯讀別名（time 要等 Step 18 的計時器）。</span><span class="ln" data-n="56">        case csr::kCycle: value = lo(mcycle_); return true;</span><span class="ln" data-n="57">        case csr::kInstret: value = lo(minstret_); return true;</span><span class="ln" data-n="58">        case csr::kCycleh: value = hi(mcycle_); return true;</span><span class="ln" data-n="59">        case csr::kInstreth: value = hi(minstret_); return true;</span><span class="ln" data-n="60">        // 沒有 trigger：tselect 只能是 0，tdata1 的 type = 0 表示「這裡沒有 trigger」。</span><span class="ln" data-n="61">        case csr::kTselect:</span><span class="ln" data-n="62">        case csr::kTdata1:</span><span class="ln" data-n="63">        case csr::kTdata2: value = 0; return true;</span><span class="ln" data-n="64">        // 這四個是規格要求一定要有的唯讀 ID；0 表示「沒有提供」。</span><span class="ln" data-n="65">        case csr::kMvendorid:</span><span class="ln" data-n="66">        case csr::kMarchid:</span><span class="ln" data-n="67">        case csr::kMimpid:</span><span class="ln" data-n="68">        case csr::kMhartid: value = 0; return true;</span><span class="ln" data-n="69">        default: break;</span><span class="ln" data-n="70">    }</span><span class="ln" data-n="71">    if (addr &gt;= csr::kPmpcfg0 &amp;&amp; addr &lt; csr::kPmpcfg0 + 4) {</span><span class="ln" data-n="72">        value = pmpcfg_[addr - csr::kPmpcfg0];</span><span class="ln" data-n="73">        return true;</span><span class="ln" data-n="74">    }</span><span class="ln" data-n="75">    if (addr &gt;= csr::kPmpaddr0 &amp;&amp; addr &lt; csr::kPmpaddr0 + 16) {</span><span class="ln" data-n="76">        value = pmpaddr_[addr - csr::kPmpaddr0];</span><span class="ln" data-n="77">        return true;</span><span class="ln" data-n="78">    }</span><span class="ln" data-n="79">    return false;  // 不存在：讓 Hart 報非法指令，不能默默讀成 0</span><span class="ln" data-n="80">}</span><span class="ln" data-n="81"></span><span class="ln" data-n="82">bool CsrFile::write(uint16_t addr, uint32_t value) {</span><span class="ln" data-n="83">    // 位址的 [11:10] 是 11：唯讀（特權規格的 CSR 位址慣例）。</span><span class="ln" data-n="84">    if ((addr &gt;&gt; 10) == 3) return false;</span><span class="ln" data-n="85">    switch (addr) {</span><span class="ln" data-n="86">        case csr::kMstatus: set_mstatus(value); return true;</span><span class="ln" data-n="87">        case csr::kMisa: return true;  // 可寫但不可改（WARL 的合法值只有一個）</span><span class="ln" data-n="88">        case csr::kMie: mie_ = value &amp; kMieWritable; return true;</span><span class="ln" data-n="89">        case csr::kMtvec: mtvec_ = value &amp; ~3u; return true;  // 只支援 direct 模式（D12）</span><span class="ln" data-n="90">        case csr::kMscratch: mscratch_ = value; return true;</span><span class="ln" data-n="91">        case csr::kMepc: set_mepc(value); return true;</span><span class="ln" data-n="92">        case csr::kMcause: mcause_ = value; return true;</span><span class="ln" data-n="93">        case csr::kMtval: mtval_ = value; return true;</span><span class="ln" data-n="94">        case csr::kMcycle:</span><span class="ln" data-n="95">            mcycle_ = with_lo(mcycle_, value);</span><span class="ln" data-n="96">            wrote_mcycle_ = true;</span><span class="ln" data-n="97">            return true;</span></code></pre></figure>
+<figure class="code" data-src="src/csr.cpp" data-start="139" data-end="143" data-rev="WORKTREE"><figcaption><span class="src">src/csr.cpp:139–143</span> — 退休時看的是這條指令開始時的 mcountinhibit<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="139">void CsrFile::retire() {</span><span class="ln" data-n="140">    if (!wrote_mcycle_ &amp;&amp; !(inhibit_now_ &amp; mcountinhibit::kCy)) ++mcycle_;</span><span class="ln hl" data-n="141">    if (!wrote_minstret_ &amp;&amp; !(inhibit_now_ &amp; mcountinhibit::kIr)) ++minstret_;</span><span class="ln" data-n="142">    wrote_mcycle_ = wrote_minstret_ = false;</span><span class="ln" data-n="143">}</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">8　測試</h2>
+<figure class="fig" id="fig-7-7">
+<svg viewBox="0 0 1040 300" role="img" aria-label="這一步的測試分三層：C++ 單元測試檢查格式和 Hart 填的內容，期望的字串從 Spike 實際印的行抄來；Python 測試用手寫的兩份紀錄檢查正規化和比對，不需要 Spike；腳本測試用 riscv-tests 的環境寫兩個小測試，並用一個把紀錄改壞的假 bitexact 確認分歧會被抓到。回歸多三項">
+  <rect class="s-box model" x="20" y="20" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="36" y="46">C++：test_trace 等</text>
+  <text class="s-sm" x="36" y="72">格式：期望字串抄自 Spike 的輸出</text>
+  <text class="s-sm" x="36" y="96">Commit：ALU、load、store 的寬度、</text>
+  <text class="s-sm" x="36" y="120">CSR 讀回值、常數 CSR、mret</text>
+  <text class="s-sm" x="36" y="144">System：一條退休一行、trap 不印</text>
+  <text class="s-sm" x="36" y="168">CSR：mstatush、mcountinhibit、</text>
+  <text class="s-sm" x="36" y="192">tdata1／2 是常數</text>
+  <rect class="s-box tool" x="360" y="20" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="376" y="46">Python：test_diff_trace</text>
+  <text class="s-sm" x="376" y="72">手寫兩份紀錄，不需要 Spike</text>
+  <text class="s-sm" x="376" y="96">完全相同 → 0；第 57 條 x5 不同 → 1</text>
+  <text class="s-sm" x="376" y="120">pc、記憶體不同；一邊提早結束</text>
+  <text class="s-sm" x="376" y="144">讀 mcycle、marchid 的差異不算</text>
+  <text class="s-sm" x="376" y="168">開機 ROM、tohost 之後的行</text>
+  <text class="s-sm" x="376" y="192">讀不到檔案、找不到入口 → 2</text>
+  <rect class="s-box tool" x="700" y="20" width="320" height="200" rx="6"/>
+  <text class="s-lbl" x="716" y="46">腳本：test_diff_spike</text>
+  <text class="s-sm" x="716" y="72">自己寫的「通過」「第 3 項失敗」</text>
+  <text class="s-sm" x="716" y="96">→ 兩個都和 Spike 相同</text>
+  <text class="s-sm" x="716" y="120">假 bitexact 把第 30 個暫存器</text>
+  <text class="s-sm" x="716" y="144">寫入改成 0xdeadbeef → 1</text>
+  <text class="s-sm" x="716" y="168">不是 ELF、少參數 → 2</text>
+  <text class="s-sm" x="716" y="192">--trace 寫不進去、給兩次 → 2</text>
+  <text class="s-key" x="20" y="256">「失敗的測試也相同」是重點：兩邊在同一個地方失敗，代表失敗的原因不在模型和 Spike 之間。</text>
+  <text class="s-sm" x="20" y="284">回歸多三項：diff-trace-tests、diff-spike-tests、spike-diff（59 個官方測試逐指令比）。</text>
+</svg>
+<figcaption>圖 7.7　這一步的測試。單元測試共 125 項（新增 19 項，改 1 項）；比對工具 22 項；腳本 12 個情境；回歸 14 項。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>./build/dev/test/bitexact_tests --gtest_filter=&#x27;Trace*:Commit*:CsrFile.Trigger*:CsrFile.Mstatush*:CsrFile.Mcount*:System.Trace*&#x27; \
+    --gtest_brief=1 &amp;&amp;
+python3 tests/test_diff_trace.py 2&gt;&amp;1 | tail -n 3</code></pre></div>
+<div class="out" data-run="step07/tests_step7.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 20 tests from 4 test suites ran. (22 ms total)</span><span class="ol">[  PASSED  ] 20 tests.<span class="mark">①</span></span><span class="ol">Ran 22 tests in 0.421s</span><span class="ol"></span><span class="ol">OK<span class="mark">②</span></span></code></pre></div>
+<figure class="code" data-src="test/test_trace.cpp" data-start="41" data-end="56" data-rev="WORKTREE"><figcaption><span class="src">test/test_trace.cpp:41–56</span> — 期望的字串是從 Spike 實際印的行抄過來的，不是照我們的輸出寫的<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="41">TEST(TraceFormat, StoresShowTheValueInItsOwnWidth) {</span><span class="ln" data-n="42">    Commit c;</span><span class="ln" data-n="43">    c.pc = 0x800001a8;</span><span class="ln" data-n="44">    c.insn = 0x00112023;</span><span class="ln" data-n="45">    c.mem = Commit::Mem::Store;</span><span class="ln" data-n="46">    c.mem_addr = 0x80002000;</span><span class="ln" data-n="47">    c.mem_value = 0x00aa00aa;</span><span class="ln" data-n="48">    c.mem_size = 4;</span><span class="ln" data-n="49">    EXPECT_EQ(format_commit(c), &quot;core   0: 3 0x800001a8 (0x00112023) mem 0x80002000 0x00aa00aa&quot;);</span><span class="ln" data-n="50">    c.mem_size = 2;</span><span class="ln" data-n="51">    c.mem_value = 0x00aa;</span><span class="ln" data-n="52">    EXPECT_EQ(format_commit(c), &quot;core   0: 3 0x800001a8 (0x00112023) mem 0x80002000 0x00aa&quot;);</span><span class="ln" data-n="53">    c.mem_size = 1;</span><span class="ln" data-n="54">    c.mem_value = 0xaa;</span><span class="ln" data-n="55">    EXPECT_EQ(format_commit(c), &quot;core   0: 3 0x800001a8 (0x00112023) mem 0x80002000 0xaa&quot;);</span><span class="ln" data-n="56">}</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-verify">9　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過（含 Spike）；子模組已初始化</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄；暫存檔放 <code>/tmp/step07/</code>，突變實驗的副本在 <code>/tmp/step07/mut/</code></td></tr>
+</table>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>git submodule update --init --recursive
+bash docs/_src/runs/step07/record.sh</code></pre></div>
+<p>紀錄的行數和內容不依賴機器；gtest、Python 的毫秒數除外，輸出應該逐字相同。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>每個測試都在第 1 條就不同</dd>
+  <dt>後果</dt><dd>Spike 的紀錄先有開機 ROM 的 5 條，直接從第一行開始比</dd>
+  <dt>正解</dt><dd>從第一次執行到 ELF 入口的那一行開始比（入口用 readelf 讀）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>全部相同，但最後說「本模型在第 N 條之後就沒有了」</dd>
+  <dt>後果</dt><dd>我們寫 tohost 就停，Spike 還繞了幾圈 write_tohost</dd>
+  <dt>正解</dt><dd>兩邊都切在第一次寫 tohost 的那一行</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>讀 cycle、instret 的行永遠不同</dd>
+  <dt>後果</dt><dd>Spike 多跑了開機 ROM，計數器差 5</dd>
+  <dt>正解</dt><dd>讀計數器的值不比；<code>csrw</code> 寫進去的值照樣比；計數規則由單元測試負責</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>官方測試全過，比對卻在開機程式就分岔</dd>
+  <dt>後果</dt><dd>開機程式在 mtvec 保護下碰的 CSR，一邊有一邊沒有：都能過，路不一樣</dd>
+  <dt>正解</dt><dd>查清楚是哪邊的設定：該補的 CSR 補上（mcountinhibit、mstatush），該換的設定換（--triggers=0）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>spike … 2&gt;&amp;1 | head</code> 錄輸出時結束碼是 141</dd>
+  <dt>後果</dt><dd>head 讀夠就關掉管線，Spike 收到 SIGPIPE；在 pipefail 下整段算失敗</dd>
+  <dt>正解</dt><dd>先寫到檔案，再對檔案 head（本章錄輸出時實際踩到）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>比對工具一律回報相同</dd>
+  <dt>後果</dt><dd>正規化放太寬，或解析失敗的行被默默丟掉</dd>
+  <dt>正解</dt><dd>看不懂的 <code>core</code> 行直接報錯（結束碼 2）；用突變實驗和改壞紀錄的假模擬器證明它抓得到</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你的模型和參考模型比對時有差異，怎麼判斷是你錯還是參考模型錯？</p>
+  <p>結論：<strong>回到規格，再讀參考模型的原始碼，兩邊都要說得出根據</strong>。理由：參考模型也是人寫的，而且常常實作了規格允許的某一種選擇（例如 Spike 預設有 4 個 debug trigger、marchid 是 5）。這一章的三個差異：mstatush 和 mcountinhibit 是規格要求或允許、Spike 有而我們漏的，改模型；trigger 是雙方選擇不同，換參考模型的設定讓選擇一致；marchid 是實作的身分，本來就該不同，只在比對時不比。每一個決定都寫成決策記錄，之後有人問「為什麼這裡不比」才答得出來。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼知道你的比對工具本身是對的？</p>
+  <p>結論：<strong>它有自己的測試，而且用突變證明它抓得到 bug</strong>。理由：比對工具是裁判，裁判壞了，所有比賽結果都不可信。所以正規化寫成純函式、用手寫的紀錄測（第 57 條不同就要說第 57 條）；整條流程再用一個「把紀錄改壞」的假模擬器測；最後在模型裡故意放一個 bug（SRA 改成邏輯右移），確認它指出的位置和值都對。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結與下一步</h2>
+<ul>
+  <li><code>bitexact run --trace</code> 每條退休的指令印一行，格式照抄 Spike 的 <code>--log-commits</code>；發生例外的指令不印，寫 x0 不印。</li>
+  <li><code>diff_trace.py</code> 先正規化（從入口開始、到寫 tohost 為止、計數器與 ID 讀值不比），再一行一行比，停在第一個不同。</li>
+  <li>第一次比對 56／59 相同；補上 mstatush、mcountinhibit，Spike 用 <code>--triggers=0</code>，marchid 等 ID 讀值不比之後，59 個全部逐指令相同。</li>
+  <li><strong class="ok">比對工具的測試通過；所有一致性測試與 Spike 逐指令相同；SRA 突變被正確定位在第 77 條</strong>（本機與 CI）。</li>
+</ul>
+<p><strong>目前的限制</strong>：模型還不會乘除法。Step 8 加上 RV32M：MUL、DIV、REM 那些「除以 0」「溢位」的邊界情況，正好用這一章的工具和 Spike 逐指令比。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼發生例外的指令不印進紀錄？</summary>
+<p>它沒有退休：沒有改任何暫存器和記憶體，PC 直接跳到 mtvec。Spike 的 <code>--log-commits</code> 也只印退休的指令；格式一致，比對工具才不用特別處理。例外有沒有發生，從下一行的 PC（處理程式的位址）就看得出來。</p></details>
+<details><summary>2. 一個測試在兩邊都「失敗」（tohost = 7），比對結果可能是相同嗎？</summary>
+<p>可以：兩邊在同一個地方、同樣地失敗，代表模型和 Spike 做的事一樣，失敗的原因在測試程式本身，或是兩邊共同的選擇（像上一章的 ma_data）。第 8 節的腳本測試就故意用了一個在第 3 項失敗的測試，期待「相同」。</p></details>
+<details><summary>3. 為什麼讀 mcycle 的值不比，寫 mcycle 的值卻要比？</summary>
+<p>讀到的值取決於「之前跑了幾條」，Spike 多跑了開機 ROM 的 5 條，兩邊一定不同；這和指令做得對不對無關。<code>csrw</code> 寫進去的值來自暫存器，是程式算出來的，兩邊應該一樣；不一樣就代表前面某處已經算錯了。（<code>csrs</code>／<code>csrc</code> 寫進去的是「舊值做位元運算」，和讀值一樣不比。）</p></details>
+<details><summary>4. SRA 改壞之後，為什麼第 2 項（移 0 位）沒有造成分歧？</summary>
+<p>移 0 位時算術右移和邏輯右移的結果一樣（都是原來的值），看不出差別。差分測試找到的是「第一個看得見的差異」，不一定是 bug 第一次被執行的地方；拿到分歧點之後要往前想「這條指令在什麼輸入下會算錯」。</p></details>
+<details><summary>5. 如果把 marchid 也拿去比，然後把模型的 marchid 改成 5，會怎樣？</summary>
+<p>比對會全部相同，但模型在冒用 Spike 的編號：之後任何軟體讀 marchid 都會以為自己跑在 Spike 上。為了讓比對過而改模型，是把問題藏起來；這種差異應該在比對端寫清楚「不比」和理由（D19）。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step06.html">← Step 6：ELF 與官方測試</a><span class="off">Step 8：RV32M（尚未寫成）→</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

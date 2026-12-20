@@ -42,11 +42,22 @@ void Hart::set_reg(unsigned i, uint32_t value) {
 }
 
 void Hart::write_rd(uint8_t rd, uint32_t value) {
-    if (rd != 0) x_[rd] = value;  // x0 永遠是 0：寫進來的值在這裡丟掉
+    if (rd == 0) return;  // x0 永遠是 0：寫進來的值在這裡丟掉（紀錄裡也不印，和 Spike 一樣）
+    x_[rd] = value;
+    commit_.rd = rd;
+    commit_.rd_value = value;
+}
+
+void Hart::record_csr(uint16_t addr) {
+    CsrWrite& w = commit_.csr.at(commit_.csr_count++);
+    w.addr = addr;
+    csrs_.read(addr, w.value);  // 寫完之後讀回來的值：紀錄的是 CSR 現在的狀態
 }
 
 StepResult Hart::step() {
     csrs_.begin_instruction();
+    commit_ = Commit{};
+    commit_.pc = pc_;
 
     // 1. 取指令。沒有 C 擴充，指令一定 4 位元組對齊。
     if (pc_ % 4 != 0) return raise(cause::kInstrAddrMisaligned, pc_);
@@ -55,6 +66,7 @@ StepResult Hart::step() {
 
     // 2. 解碼，讀出來源暫存器。之後的運算都用 uint32_t：加減在無號數上定義好了（繞回），
     // 移位只要移位量在 0..31 也定義好了。
+    commit_.insn = insn;
     const Decoded d = decode(insn);
     const uint32_t a = x_[d.rs1];
     const uint32_t b = x_[d.rs2];
@@ -120,6 +132,9 @@ StepResult Hart::step() {
             // 匯流排只給「零延伸」的位元組；要不要補符號位是指令的事，所以在 Hart 做。
             if (d.op == Op::LB) v = sext8(v);
             if (d.op == Op::LH) v = sext16(v);
+            commit_.mem = Commit::Mem::Load;
+            commit_.mem_addr = addr;
+            commit_.mem_size = static_cast<uint8_t>(size);
             write_rd(d.rd, v);
             break;
         }
@@ -132,6 +147,10 @@ StepResult Hart::step() {
             if (addr % size != 0) return raise(cause::kStoreAddrMisaligned, addr);
             if (bus_.write(addr, size, b) != MemResult::Ok)
                 return raise(cause::kStoreAccessFault, addr);
+            commit_.mem = Commit::Mem::Store;
+            commit_.mem_addr = addr;
+            commit_.mem_size = static_cast<uint8_t>(size);
+            commit_.mem_value = size == 4 ? b : b & ((1u << (8 * size)) - 1);  // 只有寫進去的位元組
             break;
         }
 
@@ -161,7 +180,11 @@ StepResult Hart::step() {
 
         case Op::ECALL: return raise(cause::kEcallFromM, 0);
         case Op::EBREAK: return raise(cause::kBreakpoint, pc_);
-        case Op::MRET: next = leave_trap(csrs_); break;
+        case Op::MRET:
+            next = leave_trap(csrs_);
+            record_csr(csr::kMstatus);
+            record_csr(csr::kMstatush);  // Spike 在 mret 時也印 mstatush（RV32 的 mstatus 高半部）
+            break;
 
         case Op::CSRRW:
         case Op::CSRRS:
@@ -203,6 +226,7 @@ bool Hart::exec_csr(const Decoded& d, uint32_t rs1_value) {
         if (set) now = old | src;                    // CSRRS：把 src 為 1 的位元設成 1
         if (swap) now = src;                         // CSRRW：整個換掉
         if (!csrs_.write(d.csr, now)) return false;  // 唯讀
+        if (!csrs_.is_constant(d.csr)) record_csr(d.csr);
     }
     write_rd(d.rd, old);  // 先寫 CSR 再寫 rd：失敗時 rd 不動
     return true;

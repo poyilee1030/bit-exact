@@ -13,13 +13,13 @@
 | 部分 | 狀態 |
 |---|---|
 | 開發環境檢查（`scripts/check_host_env.sh`） | 完成，本機全過（Step 1） |
-| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸全過（目前 11 項） |
-| RV32I 模擬器 | 完成（Step 3–6）：解碼器、執行核心與記憶體、CSR／M-mode trap／tohost、ELF 載入。官方 riscv-tests 的 rv32ui-p 與 rv32mi-p 共 59 個：58 個通過，`rv32ui-p-ma_data` 照規格略過（它要求硬體直接做非對齊存取，本模型和 Spike 預設一樣回報例外，見 baseline）。還沒和 Spike 逐指令比對（Step 7） |
-| Spike 差分、RV32M、C 程式 | 尚未開始（Phase 2） |
+| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸全過（目前 14 項） |
+| RV32I 模擬器 | 完成（Step 3–6）：解碼器、執行核心與記憶體、CSR／M-mode trap／tohost、ELF 載入。官方 riscv-tests 的 rv32ui-p 與 rv32mi-p 共 59 個：58 個通過，`rv32ui-p-ma_data` 照規格略過（它要求硬體直接做非對齊存取，本模型和 Spike 預設一樣回報例外，見 baseline）。和 Spike 逐指令比對（Step 7）：59 個官方測試從入口到寫 tohost，每一條指令的 PC、暫存器、CSR、記憶體都和 Spike 相同 |
+| Spike 差分、RV32M、C 程式 | 進行中：Spike 逐指令比對完成（Step 7）；RV32M、C 程式尚未開始 |
 | NPU 功能模型、架構模型 | 尚未開始（Phase 3、4） |
 | 系統整合 | 尚未開始（Phase 5） |
 
-`bitexact run <elf> [--max-insns N]` 載入 ELF、跑到程式寫 `tohost` 為止：結束碼 0 = 通過，1 = 失敗或逾時（印出第幾項，以及第一次與最後一次 trap），2 = 載不進來或用法錯誤。`scripts/run_riscv_tests.sh --bitexact build/dev/bitexact` 建出並跑完整套官方測試。
+`bitexact run <elf> [--max-insns N]` 載入 ELF、跑到程式寫 `tohost` 為止：結束碼 0 = 通過，1 = 失敗或逾時（印出第幾項，以及第一次與最後一次 trap），2 = 載不進來或用法錯誤。`scripts/run_riscv_tests.sh --bitexact build/dev/bitexact` 建出並跑完整套官方測試。加上 `--trace FILE` 會每條退休的指令寫一行紀錄（格式和 Spike 的 `--log-commits` 相同）；`scripts/diff_spike.sh --bitexact build/dev/bitexact <elf>...` 讓兩邊各跑一次、逐指令比對，指出第一個不同的地方。
 
 ## 建置與測試
 
@@ -27,7 +27,7 @@
 
 ```bash
 scripts/check_host_env.sh        # 環境檢查：每一項 PASS / FAIL / WARN
-scripts/regress.sh               # 一鍵回歸：環境檢查的測試、換行、教學書、GCC 與 clang 各建一次（Debug + ASan/UBSan）跑單元測試，再跑官方 riscv-tests
+scripts/regress.sh               # 一鍵回歸：環境檢查的測試、換行、教學書、GCC 與 clang 各建一次（Debug + ASan/UBSan）跑單元測試，再跑官方 riscv-tests 並和 Spike 逐指令比對
 ```
 
 `regress.sh` 的結束碼：0 = 全過、1 = 有項目沒過、2 = 無法量測（工具不在）。

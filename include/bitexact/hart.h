@@ -10,6 +10,7 @@
 #include "bitexact/bus.h"
 #include "bitexact/csr.h"
 #include "bitexact/decode.h"
+#include "bitexact/trace.h"
 #include "bitexact/trap.h"
 
 namespace bitexact {
@@ -36,9 +37,13 @@ class Hart {
     CsrFile& csrs() { return csrs_; }
     const CsrFile& csrs() const { return csrs_; }
     void set_pc(uint32_t pc) { pc_ = pc; }
+    // 上一次 step() 退休的指令改了什麼（逐指令紀錄用）。上一步發生例外時內容沒有意義。
+    const Commit& last_commit() const { return commit_; }
 
   private:
     void write_rd(uint8_t rd, uint32_t value);  // 全模擬器唯一丟掉 x0 寫入的地方
+    // 把 CSR addr 寫完之後的值記進這條指令的紀錄。
+    void record_csr(uint16_t addr);
     // 進入 trap，回傳給 step() 的結果。
     StepResult raise(uint32_t cause, uint32_t tval);
     // 執行 Zicsr 的 6 條指令；CSR 不存在或唯讀時回傳 false（呼叫端報非法指令）。
@@ -48,6 +53,7 @@ class Hart {
     CsrFile csrs_;
     std::array<uint32_t, 32> x_{};  // {} 讓 32 個暫存器都從 0 開始
     uint32_t pc_;
+    Commit commit_;
 };
 
 }  // namespace bitexact
