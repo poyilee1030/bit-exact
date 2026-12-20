@@ -1,0 +1,8 @@
+SAME     crc32-O0.elf：223636 條逐指令一致
+SAME     crc32-O2.elf：88677 條逐指令一致
+SAME     matmul-O0.elf：264566 條逐指令一致
+SAME     matmul-O2.elf：76439 條逐指令一致
+SAME     sort-O0.elf：376708 條逐指令一致
+SAME     sort-O2.elf：138992 條逐指令一致
+
+相同 6、不同 0（共 6）

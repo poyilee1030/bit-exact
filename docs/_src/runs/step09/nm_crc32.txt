@@ -1,0 +1,9 @@
+80000000 T _start
+800003c4 T main
+80001000 D tohost
+80001010 B __bss_start
+80001010 b table
+80001810 D __global_pointer$
+80002410 B __bss_end
+80002410 B _end
+81000000 B __stack_top

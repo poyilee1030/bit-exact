@@ -17,10 +17,9 @@ SECTIONS
     *(.text .text.*)
   } > RAM
   .rodata : { *(.rodata .rodata.* .srodata .srodata.*) } > RAM
-  . = ALIGN(0x1000);
-  .tohost : { *(.tohost) } > RAM
-  . = ALIGN(16);
-  .data : {
+  /* 對齊寫在段的位址上：用了 MEMORY 區域時，段外面的「. = ALIGN(…)」不一定會生效。 */
+  .tohost ALIGN(0x1000) : { *(.tohost) } > RAM
+  .data ALIGN(16) : {
     *(.data .data.*)
     /* gp 指在小資料區的中間往後 0x800：12 位元有號位移可以從 gp 往前後各搆到 2 KiB。 */
     __global_pointer$ = . + 0x800;
