@@ -88,10 +88,13 @@ struct NpuError : std::runtime_error {
 // 一筆層紀錄的位元組數（8 + B，docs/model-format.md）。
 uint64_t layer_record_bytes(const Layer& layer);
 
-// 一層放得進緩衝區嗎（規格第 8 節，還沒有切塊）？放不進丟 NpuError（NPU_ERR_TOO_LARGE）。
-void check_fits(const Layer& layer, const Shape& input, const NpuConfig& cfg);
+// 規格 7.2 的第 4、5 步：先用真正的輸入檢查形狀與參數（不合丟 std::invalid_argument，和功能模型同一句話），
+// 再看放不放得進緩衝區（規格第 8 節，還沒有切塊）；放不進丟 NpuError（NPU_ERR_TOO_LARGE）。
+void check_fits(const Layer& layer, const Tensor<int8_t>& input, const NpuConfig& cfg);
 
 // 用架構模型跑整個模型：每一層先 check_fits，再算；stats 不是 nullptr 時每層一筆（含 DMA 與總週期）。
+// 一次一張影像：NPU 的暫存器只有 IN_H／W／C，沒有批次（規格第 6 節），所以 N ≠ 1 丟 std::invalid_argument；
+// 功能模型的 Model::run 可以一次跑一批，要比對時一張一張呼叫。
 std::vector<LayerOutput> run_model_cycle(const Model& model, const Tensor<int8_t>& input, const NpuConfig& cfg,
                                          std::vector<LayerStats>* stats = nullptr);
 

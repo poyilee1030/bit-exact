@@ -199,7 +199,7 @@ details summary { cursor: pointer; color: var(--head); }
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null &amp;&amp;
 cmake --build build/dev &gt; /dev/null &amp;&amp;
 ./build/dev/bitexact npu-run models/tiny_cnn.bin models/test_inputs.bin --npu-model=cycle</code></pre></div>
-<div class="out" data-run="step15/run_cycle.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">npu-run：300 張，答對 287 張（95.7%）<span class="mark">①</span></span><span class="ol">架構模型（N = 8）：每張 2453 週期（計算 1562），外部記憶體 4190 位元組<span class="mark">②</span></span><span class="ol">  層  種類              計算  總週期  流量（位元組）  整層利用率</span><span class="ol">   0  conv2d             236     388             796       18.6%</span><span class="ol">   1  max_pool            64     201             676         —</span><span class="ol">   2  depthwise_conv2d   736     848             476        2.1%<span class="mark">③</span></span><span class="ol">   3  relu                16     101             264         —</span><span class="ol">   4  conv2d             108     255             756       12.5%</span><span class="ol">   5  avg_pool            32     129             356         —</span><span class="ol">   6  fully_connected    370     531             866        1.9%<span class="mark">④</span></span></code></pre></div>
+<div class="out" data-run="step15/run_cycle.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">npu-run：300 張，答對 287 張（95.7%）<span class="mark">①</span></span><span class="ol">架構模型（N = 8）：每張 2453 週期（計算 1562），外部記憶體 4190 位元組<span class="mark">②</span></span><span class="ol">  層  種類              計算  總週期  流量（位元組）  整層利用率</span><span class="ol">   0  conv2d             236     388             796       18.6%</span><span class="ol">   1  max_pool            64     201             676           —</span><span class="ol">   2  depthwise_conv2d   736     848             476        2.1%<span class="mark">③</span></span><span class="ol">   3  relu                16     101             264           —</span><span class="ol">   4  conv2d             108     255             756       12.5%</span><span class="ol">   5  avg_pool            32     129             356           —</span><span class="ol">   6  fully_connected    370     531             866        1.9%<span class="mark">④</span></span></code></pre></div>
 <ol class="marks">
   <li data-m="①">答對的張數和功能模型一樣：每一層的每一個數字都一樣（第 4 節驗證），分類當然一樣。</li>
   <li data-m="②">2453 不是套公式算的，是模擬器一個週期一個週期數出來的，剛好等於上一章規格 9.1 手算的表。</li>
@@ -323,7 +323,7 @@ cmake --build build/dev &gt; /dev/null &amp;&amp;
   <line class="s-arrow" x1="440" y1="80" x2="478" y2="80" marker-end="url(#a154)"/>
   <line class="s-arrow" x1="680" y1="80" x2="718" y2="80" marker-end="url(#a154)"/>
   <rect class="s-box tool" x="20" y="150" width="1000" height="70" rx="6"/>
-  <text class="s-lbl" x="36" y="176">整層（run_model_cycle）：先檢查放不放得進緩衝區（規格第 8 節），再加上時間與流量</text>
+  <text class="s-lbl" x="36" y="176">整層（run_model_cycle）：先查形狀，再查放不放得進緩衝區（規格 7.2），再加上時間與流量</text>
   <text class="s-mono" x="36" y="204">總週期 = 4 + dma(層紀錄) + dma(輸入) + 計算 + dma(輸出)　　dma(n) = 16 + ceil(n / 8)</text>
   <text class="s-lbl" x="20" y="256">各種層</text>
   <text class="s-sm" x="20" y="282">conv2d：一次 gemm（P = OH × OW、K = FH × FW × C_in、M = C_out）　depthwise：每個輸入通道一次（K = FH × FW、M = 倍數）</text>
@@ -374,10 +374,10 @@ cmake --build build/dev &gt; /dev/null &amp;&amp;
 
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>./build/dev/test/bitexact_tests --gtest_filter=&#x27;MacArray*:CycleLayers*:CycleModel*:CycleVectors*&#x27; --gtest_brief=1 &amp;&amp;
 bash tests/test_npu_run.sh build/dev/bitexact | tail -1</code></pre></div>
-<div class="out" data-run="step15/tests_step15.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 9 tests from 4 test suites ran. (922 ms total)<span class="mark">①</span></span><span class="ol">[  PASSED  ] 9 tests.</span><span class="ol">test_npu_run: 17 passed, 0 failed<span class="mark">②</span></span></code></pre></div>
+<div class="out" data-run="step15/tests_step15.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 10 tests from 4 test suites ran. (938 ms total)<span class="mark">①</span></span><span class="ol">[  PASSED  ] 10 tests.</span><span class="ol">test_npu_run: 20 passed, 0 failed<span class="mark">②</span></span></code></pre></div>
 <ol class="marks">
-  <li data-m="①">C++ 9 項：例子 A、例子 B、公式、各層、錯誤、小 CNN 的表、放不進緩衝區、兩組向量。對著空殼（陣列回傳 0 週期、各層回傳 1×1×1×1）全部先紅。</li>
-  <li data-m="②">命令列多了 4 個情境（<code>--npu-model</code> 的用法錯誤、cycle 模式的輸出、cycle 的傾印和 NumPy 相同），先紅過。</li>
+  <li data-m="①">C++ 10 項：例子 A、例子 B、公式、各層、錯誤、小 CNN 的表、放不進緩衝區、形狀錯誤先於放不進、兩組向量。每一項都先紅過（前 9 項對著空殼：陣列回傳 0 週期、各層回傳 1×1×1×1）。</li>
+  <li data-m="②">命令列多了 7 個情境（<code>--npu-model</code> 的用法錯誤、cycle 模式的輸出與對齊、cycle 的傾印和 NumPy 相同、放不進 NPU 時說出影像與錯誤碼），都先紅過。</li>
 </ol>
 
 <!-- ============================================================ -->

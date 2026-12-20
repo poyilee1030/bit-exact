@@ -48,6 +48,12 @@ fc = {'type': 'fully_connected', 'weights': np.full((1, 4), 127), 'bias': [2**31
 m = {'input_shape': (2, 2, 1), 'input_scale': 1.0, 'input_zp': 0, 'layers': [fc]}
 open('$WORK/overflow.bin', 'wb').write(model.pack_model(m))
 open('$WORK/in_overflow.bin', 'wb').write(model.pack_images(np.array([0, 0, 0, 0, 1, 1, 1, 1]).reshape(2, 2, 2, 1), [0, 0]))
+# 功能模型跑得動、NPU 放不下：輸入 96 × 96 = 9216 位元組 > IBUF 8 KiB。
+big = {'type': 'fully_connected', 'weights': np.ones((1, 96 * 96), dtype=int), 'bias': [0], 'm': [1 << 30],
+       's': [1], 'act': (-128, 127), 'out_zp': 0, 'out_scale': 1.0}
+m = {'input_shape': (96, 96, 1), 'input_scale': 1.0, 'input_zp': 0, 'layers': [big]}
+open('$WORK/big.bin', 'wb').write(model.pack_model(m))
+open('$WORK/in_big.bin', 'wb').write(model.pack_images(np.zeros((1, 96, 96, 1), dtype=int), [0]))
 "
 printf 'XXXX' >"$WORK/junk.bin"
 
@@ -64,6 +70,11 @@ check "（上一項）傾印檔不在" 0 "" test ! -e "$WORK/partial.bin"
 check "--npu-model 只收 functional 或 cycle" 2 "用法" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --npu-model=fast
 check "--npu-model=cycle：同樣的答對張數，多印週期" 0 "3 張|答對 2 張|架構模型（N = 8）|每張 [0-9]+ 週期" \
     "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --npu-model=cycle
+check "--npu-model=cycle：池化那一列的「—」和利用率的 % 對齊" 0 "max_pool .*[0-9] {11}—\$" \
+    "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --npu-model=cycle
+check "功能模型跑得動的大模型" 0 "1 張" "$BITEXACT" npu-run "$WORK/big.bin" "$WORK/in_big.bin"
+check "--npu-model=cycle：放不進 NPU 時說出影像、層與錯誤碼" 2 "影像 0|第 0 層|放不進|NPU 錯誤碼 7" \
+    "$BITEXACT" npu-run "$WORK/big.bin" "$WORK/in_big.bin" --npu-model=cycle
 check "--npu-model=cycle 的傾印也和 NumPy 每一層相同" 0 "" \
     "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --npu-model=cycle --dump "$WORK/dump_cycle.bin"
 check "（上一項）比對" 0 "3 張 × 3 層全部相同" python3 "$COMPARE" "$WORK/tiny.bin" "$WORK/in.bin" "$WORK/dump_cycle.bin"

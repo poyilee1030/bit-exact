@@ -73,8 +73,14 @@ TEST(MacArray, ExampleBPadsRowsAndColumnsWithZeros) {
     const std::vector<int8_t> W = {1, 2, 3, -4, 5, -6, 7, 8, -9};
     std::vector<int64_t> acc = {10, 20, 30, 40, 50, 60};  // bias 當初值
     const auto want = naive(2, 3, 3, X, W, acc);
-    EXPECT_EQ(MacArray(2).gemm(2, 3, 3, X, W, acc), 28u);
+    int outputs = 0;
+    EXPECT_EQ(MacArray(2).gemm(2, 3, 3, X, W, acc,
+                               [&](const ArrayEvent& e) { outputs += e.kind == ArrayEvent::Output; }),
+              28u);
     EXPECT_EQ(acc, want);
+    // 第二塊的第 1 行是補的（m = 3 ≥ M）：照樣花週期，但沒有結果離開陣列。
+    // 每一塊 K 都交出一次部分和：P × M × T_k = 2 × 3 × 2 = 12 個（補的行也算就會是 16）。
+    EXPECT_EQ(outputs, 12);
 }
 
 TEST(MacArray, CyclesEqualTheFormulaAndValuesEqualAMatrixProduct) {
@@ -251,6 +257,17 @@ TEST(CycleModel, LayersThatDoNotFitAreRejected) {
     npu::NpuConfig rows;
     rows.acc_rows = 32;  // 第 0 層 P = 64 > 32
     EXPECT_THROW(npu::run_model_cycle(model, images.images[0], rows), npu::NpuError);
+}
+
+// 規格 7.2：形狀與參數（ERR_SHAPE，第 4 步）先於放不放得進（ERR_TOO_LARGE，第 5 步）。
+TEST(CycleModel, ShapeErrorsComeBeforeTooLarge) {
+    const auto model = npu::Model::load(std::string(BITEXACT_MODEL_DIR) + "/tiny_cnn.bin");
+    npu::NpuConfig small;
+    small.obuf = 256;                       // 第 0 層的輸出放不下……
+    const Tensor<int8_t> wrong(Shape{1, 8, 8, 3});  // ……輸入通道也和權重接不上
+    EXPECT_THROW(npu::check_fits(model.layers()[0], wrong, small), std::invalid_argument);
+    const Tensor<int8_t> right(Shape{1, 8, 8, 1});
+    EXPECT_THROW(npu::check_fits(model.layers()[0], right, small), npu::NpuError);
 }
 
 }  // namespace

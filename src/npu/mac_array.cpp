@@ -83,7 +83,8 @@ uint64_t MacArray::gemm(int P, int K, int M, const std::vector<int32_t>& X, cons
                     const size_t i = (N - 1) * N + static_cast<size_t>(c);
                     if (tag_new[i] < 0) continue;
                     const int m = mt * n + c;
-                    if (m < M) acc[static_cast<size_t>(tag_new[i]) * M_ + static_cast<size_t>(m)] += s_new[i];
+                    if (m >= M) continue;
+                    acc[static_cast<size_t>(tag_new[i]) * M_ + static_cast<size_t>(m)] += s_new[i];
                     emit({ArrayEvent::Output, t, -1, c, tag_new[i]});
                 }
                 x_reg.swap(x_new);
@@ -317,7 +318,36 @@ uint64_t layer_record_bytes(const Layer& L) {
     return 8;
 }
 
-void check_fits(const Layer& L, const Shape& in, const NpuConfig& cfg) {
+namespace {
+
+// 規格 7.2 第 4 步：用真正的輸入檢查形狀與參數（和功能模型同一組檢查），算出這一層的輸出形狀。
+Shape checked_output_shape(const Layer& L, const Tensor<int8_t>& input) {
+    const Shape& is = input.shape();
+    switch (L.type) {
+        case LayerType::Conv2d:
+        case LayerType::Depthwise: {
+            const ConvGeometry g =
+                check_conv_args(input, L.weights, L.bias, L.conv, L.type == LayerType::Depthwise);
+            return Shape{is.n, g.oh, g.ow, g.cout};
+        }
+        case LayerType::MaxPool:
+        case LayerType::AvgPool: {
+            const PoolGeometry g = check_pool_args(layer_name(L.type), input, L.pool);
+            return Shape{is.n, g.oh, g.ow, is.c};
+        }
+        case LayerType::Relu: check_relu_args(L.relu_zero_point); return is;
+        case LayerType::FullyConnected:
+            check_fully_connected_args(input, L.weights, L.bias, L.conv);
+            return Shape{is.n, 1, 1, L.weights.shape().n};
+    }
+    return is;
+}
+
+}  // namespace
+
+void check_fits(const Layer& L, const Tensor<int8_t>& input, const NpuConfig& cfg) {
+    const Shape& in = input.shape();
+    const Shape out = checked_output_shape(L, input);  // 不合丟 std::invalid_argument（先於第 5 步）
     auto fail = [&](const std::string& why) {
         throw NpuError(NPU_ERR_TOO_LARGE, std::string(layer_name(L.type)) + "：放不進緩衝區（規格第 8 節）：" + why);
     };
@@ -327,12 +357,12 @@ void check_fits(const Layer& L, const Shape& in, const NpuConfig& cfg) {
     if (mac) {
         const uint64_t wbytes = L.weights.shape().elements() + 12 * L.conv.output_multiplier.size();
         if (wbytes > cfg.wbuf) fail("權重與參數 " + std::to_string(wbytes) + " 位元組 > WBUF " + std::to_string(cfg.wbuf));
-        const uint64_t P = static_cast<uint64_t>(L.output_shape.h) * static_cast<uint64_t>(L.output_shape.w);
+        const uint64_t P = static_cast<uint64_t>(out.h) * static_cast<uint64_t>(out.w);
         if (P > static_cast<uint64_t>(cfg.acc_rows))
             fail("輸出位置 P = " + std::to_string(P) + " > 累加器 " + std::to_string(cfg.acc_rows) + " 列");
     }
-    if (L.output_shape.elements() > cfg.obuf)
-        fail("輸出 " + std::to_string(L.output_shape.elements()) + " 位元組 > OBUF " + std::to_string(cfg.obuf));
+    if (out.elements() > cfg.obuf)
+        fail("輸出 " + std::to_string(out.elements()) + " 位元組 > OBUF " + std::to_string(cfg.obuf));
 }
 
 std::vector<LayerOutput> run_model_cycle(const Model& model, const Tensor<int8_t>& input, const NpuConfig& cfg,
@@ -347,7 +377,7 @@ std::vector<LayerOutput> run_model_cycle(const Model& model, const Tensor<int8_t
     size_t i = 0;
     for (const Layer& L : model.layers()) {
         try {
-            check_fits(L, cur->shape(), cfg);
+            check_fits(L, *cur, cfg);
         } catch (const NpuError& e) {
             throw NpuError(e.code, "第 " + std::to_string(i) + " 層 " + e.what());
         }

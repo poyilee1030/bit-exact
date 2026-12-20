@@ -14,7 +14,8 @@
 // --dump：每張、每一層的輸出（和累加器）寫到 FILE，給 scripts/e2e_compare.py 和 NumPy 逐層比對。
 // --npu-model=cycle：改用 NPU 的架構模型（mac_array.h，docs/npu-spec.md）一個週期一個週期地算，
 //   結果要和預設的功能模型逐位元相同；另外印出每張的週期數與每一層的週期、流量、利用率。
-// npu-run 的結束碼：0 = 跑完；2 = 用法錯誤、檔案讀不了或格式不對。
+// npu-run 的結束碼：0 = 跑完；2 = 用法錯誤、檔案讀不了、格式不對、累加器超出 int32，
+//   或（--npu-model=cycle）某一層放不進 NPU 的緩衝區（NPU_ERR_TOO_LARGE，訊息附錯誤碼）。
 //
 // run 的結束碼：0 = 通過；1 = 失敗、逾時或不支援的 tohost 值；2 = 用法錯誤或載入失敗。
 // 程式寫到 console（0x10000000）的字印到 stdout；結果（PASS／FAIL…）印到 stderr。
@@ -183,7 +184,8 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
                 else
                     outs = model.run(t.images[i]);
             } catch (const NpuError& e) {
-                throw std::runtime_error(std::string(e.what()) + "（NPU 錯誤碼 " + std::to_string(e.code) + "）");
+                throw std::runtime_error("影像 " + std::to_string(i) + "：" + e.what() + "（NPU 錯誤碼 " +
+                                         std::to_string(e.code) + "）");
             } catch (const std::exception& e) {
                 // 讀檔時用全 0 的輸入檢查過，真的影像仍可能讓累加器超出 int32（規格 7.4）。
                 throw std::runtime_error("影像 " + std::to_string(i) + "：" + e.what());
@@ -232,7 +234,7 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
                     std::printf("%9.1f%%\n", 100.0 * static_cast<double>(st.useful_macs) /
                                                      (pes * static_cast<double>(st.total_cycles)));
                 else
-                    std::printf("%10s\n", "—");
+                    std::printf("%9s—\n", "");  // 「—」佔 3 個位元組、1 格寬：手動補 9 格，和上面的 % 對齊
             }
         }
         return 0;

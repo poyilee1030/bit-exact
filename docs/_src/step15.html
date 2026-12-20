@@ -164,7 +164,7 @@
   <line class="s-arrow" x1="440" y1="80" x2="478" y2="80" marker-end="url(#a154)"/>
   <line class="s-arrow" x1="680" y1="80" x2="718" y2="80" marker-end="url(#a154)"/>
   <rect class="s-box tool" x="20" y="150" width="1000" height="70" rx="6"/>
-  <text class="s-lbl" x="36" y="176">整層（run_model_cycle）：先檢查放不放得進緩衝區（規格第 8 節），再加上時間與流量</text>
+  <text class="s-lbl" x="36" y="176">整層（run_model_cycle）：先查形狀，再查放不放得進緩衝區（規格 7.2），再加上時間與流量</text>
   <text class="s-mono" x="36" y="204">總週期 = 4 + dma(層紀錄) + dma(輸入) + 計算 + dma(輸出)　　dma(n) = 16 + ceil(n / 8)</text>
   <text class="s-lbl" x="20" y="256">各種層</text>
   <text class="s-sm" x="20" y="282">conv2d：一次 gemm（P = OH × OW、K = FH × FW × C_in、M = C_out）　depthwise：每個輸入通道一次（K = FH × FW、M = 倍數）</text>
@@ -211,10 +211,10 @@
   <li data-m="④">977 組不同；剩下的 23 組 K ≤ 1（只用到陣列的第 0 列），skew 不影響它們。</li>
 </ol>
 
-<!--@@run {"file": "step15/tests_step15.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='MacArray*:CycleLayers*:CycleModel*:CycleVectors*' --gtest_brief=1 &&\nbash tests/test_npu_run.sh build/dev/bitexact | tail -1", "marks": {"9 tests from 4 test suites": 1, "test_npu_run: 17 passed": 2}}@@-->
+<!--@@run {"file": "step15/tests_step15.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='MacArray*:CycleLayers*:CycleModel*:CycleVectors*' --gtest_brief=1 &&\nbash tests/test_npu_run.sh build/dev/bitexact | tail -1", "marks": {"10 tests from 4 test suites": 1, "test_npu_run: 20 passed": 2}}@@-->
 <ol class="marks">
-  <li data-m="①">C++ 9 項：例子 A、例子 B、公式、各層、錯誤、小 CNN 的表、放不進緩衝區、兩組向量。對著空殼（陣列回傳 0 週期、各層回傳 1×1×1×1）全部先紅。</li>
-  <li data-m="②">命令列多了 4 個情境（<code>--npu-model</code> 的用法錯誤、cycle 模式的輸出、cycle 的傾印和 NumPy 相同），先紅過。</li>
+  <li data-m="①">C++ 10 項：例子 A、例子 B、公式、各層、錯誤、小 CNN 的表、放不進緩衝區、形狀錯誤先於放不進、兩組向量。每一項都先紅過（前 9 項對著空殼：陣列回傳 0 週期、各層回傳 1×1×1×1）。</li>
+  <li data-m="②">命令列多了 7 個情境（<code>--npu-model</code> 的用法錯誤、cycle 模式的輸出與對齊、cycle 的傾印和 NumPy 相同、放不進 NPU 時說出影像與錯誤碼），都先紅過。</li>
 </ol>
 
 <!-- ============================================================ -->
