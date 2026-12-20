@@ -20,7 +20,9 @@ fresh_copy() {
     local dst="$WORK/$1"
     git clone -q --shared "$ROOT" "$dst"
     # 用 tar 搬（cp --parents 遇到 clone 已有的 dotfile 會報 File exists）。
-    (cd "$ROOT" && git ls-files -co --exclude-standard -z | tar --null -T - -cf -) | tar -xf - -C "$dst"
+    # 子模組（third_party/riscv-tests）不搬：副本裡它保持未初始化，裡面的檔案不是這個 repo 的。
+    (cd "$ROOT" && git ls-files -co --exclude-standard -z |
+        grep -zv '^third_party/' | tar --null -T - -cf -) | tar -xf - -C "$dst"
     git -C "$dst" add -A
     echo "$dst"
 }

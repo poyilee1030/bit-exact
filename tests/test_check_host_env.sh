@@ -58,6 +58,9 @@ echo "  Class:                             ELF32"
 echo "  Machine:                           RISC-V"'
     make_tool "$dir" riscv64-unknown-elf-objdump 'echo "GNU objdump (GNU Binutils) 2.42"'
     make_tool "$dir" riscv64-unknown-elf-objcopy 'echo "GNU objcopy (GNU Binutils) 2.42"'
+    make_tool "$dir" riscv64-unknown-elf-nm 'echo "GNU nm (GNU Binutils) 2.42"'
+    make_tool "$dir" riscv64-unknown-elf-strip 'echo "GNU strip (GNU Binutils) 2.42"'
+    make_tool "$dir" make 'echo "GNU Make 4.3"'
     make_tool "$dir" spike       'echo "Spike RISC-V ISA Simulator 1.1.1-dev" >&2; exit 1'
     make_tool "$dir" qemu-system-riscv32 'echo "QEMU emulator version 8.2.2"'
     echo "$dir"
@@ -185,6 +188,11 @@ run_case "objdump 讀不出版本 → FAIL" 1 "$bin" "FAIL +riscv64-unknown-elf-
 bin="$(new_fake_bin)"
 rm "$bin/riscv64-unknown-elf-objcopy"
 run_case "objcopy 不在 → FAIL" 1 "$bin" "FAIL +riscv64-unknown-elf-objcopy"
+
+# 9h. make 太舊 → FAIL（Step 6 用它建 riscv-tests）
+bin="$(new_fake_bin)"
+make_tool "$bin" make 'echo "GNU Make 3.81"'
+run_case "make 太舊 → FAIL" 1 "$bin" "FAIL +make"
 
 # 10. 用法錯誤 → 2
 out_rc=0

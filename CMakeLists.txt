@@ -30,8 +30,10 @@ add_library(bitexact_core STATIC
     src/bus.cpp
     src/csr.cpp
     src/decode.cpp
+    src/elf.cpp
     src/hart.cpp
     src/ram.cpp
+    src/system.cpp
     src/tohost.cpp
     src/trap.cpp
     src/version.cpp)

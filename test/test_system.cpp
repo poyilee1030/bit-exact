@@ -1,0 +1,92 @@
+// System：載入 ELF、tohost 接在 RAM 中間、跑到有結果或跑滿步數。
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <string>
+
+#include "bitexact/csr.h"
+#include "bitexact/elf.h"
+#include "bitexact/system.h"
+
+using bitexact::ElfError;
+using bitexact::ElfImage;
+using bitexact::MemResult;
+using bitexact::RunResult;
+using bitexact::System;
+
+namespace {
+
+ElfImage sample() { return bitexact::load_elf_file(std::string(BITEXACT_ASM_DIR) + "/elf_sample.elf"); }
+
+TEST(System, RunsTheSampleToPass) {
+    System sys;
+    sys.load(sample());
+    const RunResult r = sys.run(1000);
+    EXPECT_EQ(r.outcome, RunResult::Outcome::Passed);
+    EXPECT_EQ(r.tohost_value, 1u);
+    EXPECT_EQ(sys.hart().reg(10), 0x12345678u);  // .data 有載入
+    EXPECT_EQ(sys.hart().reg(11), 0u);           // .bss 補 0
+    EXPECT_FALSE(r.first_trap.has_value());
+    EXPECT_EQ(r.steps, 11u);  // la(2) + lw + la(2) + lw + sw + li + la(2) + sw：寫完 tohost 就停
+}
+
+TEST(System, RamAroundTohostStillWorks) {
+    System sys;
+    const ElfImage img = sample();
+    sys.load(img);
+    const uint32_t t = *img.tohost;
+    uint32_t v = 0;
+    // tohost 前後的 RAM 照常讀寫；tohost 本身是裝置。
+    ASSERT_EQ(sys.bus().write(t - 4, 4, 0xAABBCCDD), MemResult::Ok);
+    ASSERT_EQ(sys.bus().read(t - 4, 4, v), MemResult::Ok);
+    EXPECT_EQ(v, 0xAABBCCDDu);
+    ASSERT_EQ(sys.bus().write(t + 8, 4, 0x11223344), MemResult::Ok);
+    ASSERT_EQ(sys.bus().read(t + 8, 4, v), MemResult::Ok);
+    EXPECT_EQ(v, 0x11223344u);
+    EXPECT_EQ(sys.bus().write(t, 1, 1), MemResult::AccessFault);  // ToHost 只收 32 位元
+    // RAM 的頭和尾。
+    EXPECT_EQ(sys.bus().read(System::kRamBase, 4, v), MemResult::Ok);
+    EXPECT_EQ(sys.bus().read(System::kRamBase + (16u << 20) - 4, 4, v), MemResult::Ok);
+    EXPECT_EQ(sys.bus().read(System::kRamBase + (16u << 20), 4, v), MemResult::AccessFault);
+}
+
+TEST(System, TimeoutWhenTohostIsNeverWritten) {
+    System sys;
+    sys.load(sample());
+    const RunResult r = sys.run(3);
+    EXPECT_EQ(r.outcome, RunResult::Outcome::Timeout);
+    EXPECT_EQ(r.steps, 3u);
+}
+
+TEST(System, RecordsTheFirstTrap) {
+    // 入口改成一個沒有東西的位址：第一步就取指令錯誤；mtvec 還是 0，之後每一步都在 0 錯。
+    ElfImage img = sample();
+    img.entry = System::kRamBase + (16u << 20);
+    System sys;
+    sys.load(img);
+    const RunResult r = sys.run(5);
+    EXPECT_EQ(r.outcome, RunResult::Outcome::Timeout);
+    ASSERT_TRUE(r.first_trap.has_value());
+    EXPECT_EQ(r.first_trap->cause, bitexact::cause::kInstrAccessFault);
+    EXPECT_EQ(r.first_trap_pc, System::kRamBase + (16u << 20));
+}
+
+TEST(System, RejectsImagesItCannotPlace) {
+    ElfImage no_tohost = sample();
+    no_tohost.tohost.reset();
+    EXPECT_THROW(System().load(no_tohost), ElfError);
+
+    ElfImage low = sample();
+    low.segments[0].addr = 0x7FFFF000u;  // 在 RAM 前面
+    EXPECT_THROW(System().load(low), ElfError);
+
+    ElfImage big = sample();
+    big.segments[1].memsz = 32u << 20;  // 超出 16 MiB
+    EXPECT_THROW(System().load(big), ElfError);
+
+    ElfImage outside = sample();
+    outside.tohost = 0x10000000u;  // tohost 不在 RAM 裡
+    EXPECT_THROW(System().load(outside), ElfError);
+}
+
+}  // namespace
