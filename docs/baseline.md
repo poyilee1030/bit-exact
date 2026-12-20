@@ -471,7 +471,7 @@ DIFF     rv32ui-p-sra
 - 解碼器只加了 enum 與名稱、Hart 把 8 條指令當非法（空殼）：`DecodeVectors.EveryVectorDecodesLikeTheAssembler` 失敗；新增的 10 個 `MulDiv*` 測試 9 個失敗；`misa` 相關的 4 個測試（CsrFile 2、CsrInsn 1、Commit 1）失敗。
 - 在空殼下會過的 `MulDivTest.WritesToX0AreDiscarded` 用突變證明會紅（MUL 直接寫 `x_[rd]`、不經過 `write_rd`）。
 - **官方測試**：用 Step 7 的 bitexact（沒有 M）跑新加的 rv32um，8 個全部失敗：`tohost = 1339`（= 2 | 1337，第 2 項遇到無法處理的例外，也就是非法指令），`bitexact run` 把它當成 (n << 1) | 1 解讀而印出「第 669 項」。
-- **未定義行為的突變**（`docs/examples/step08/mutate_overflow.sh`，不入庫）：拿掉 DIV 的溢位判斷，Debug 建置跑掃描程式，UBSan 停在 `src/hart.cpp:220:67: runtime error: division of -2147483648 by -1 cannot be represented in type 'int'`，結束碼 1。
+- **未定義行為的突變**（`docs/examples/step08/mutate_overflow.sh` 只改 `/tmp` 裡的副本，repo 的程式碼不動）：拿掉 DIV 的溢位判斷，Debug 建置跑掃描程式，UBSan 停在 `src/hart.cpp:220:67: runtime error: division of -2147483648 by -1 cannot be represented in type 'int'`，結束碼 1。
 
 ### 行數
 
@@ -496,3 +496,9 @@ DIFF     rv32ui-p-sra
 
 - 沒有模擬乘除法的週期數：指令集模擬器一條指令一步（mcycle 跟 minstret 一樣加 1）。
 - 不做 A、F／D、C 擴充。
+
+### Step 8 自審之後（同一個 PR）
+
+- `docs/examples/step08/mutate_overflow.sh` 確認突變有發生的那一行原本寫成 `! grep -q …`：bash 在 `set -e` 下不理會以 `!` 開頭的命令，sed 沒刪到時腳本照樣跑未改的程式、結束碼 0（把 sed 的樣式故意改成對不上，實際跑過：結束碼 0）。改成 `if grep -q …; then … exit 2; fi`，同樣情況現在印出「突變沒發生」、結束碼 2。
+- 上面「未定義行為的突變」那一條的說明改成「只改 /tmp 裡的副本」（原本寫「不入庫」，但腳本本身有入庫）。
+- 產品程式碼（解碼、乘除法、misa）自審沒有發現問題。
