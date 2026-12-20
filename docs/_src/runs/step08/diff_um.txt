@@ -1,0 +1,11 @@
+SAME     rv32um-p-div：135 條逐指令一致
+SAME     rv32um-p-divu：136 條逐指令一致
+SAME     rv32um-p-mul：498 條逐指令一致
+SAME     rv32um-p-mulh：498 條逐指令一致
+SAME     rv32um-p-mulhsu：498 條逐指令一致
+SAME     rv32um-p-mulhu：498 條逐指令一致
+SAME     rv32um-p-rem：135 條逐指令一致
+SAME     rv32um-p-remu：135 條逐指令一致
+SAME     muldiv_sweep.elf：3896 條逐指令一致
+
+相同 9、不同 0（共 9）

@@ -15,7 +15,7 @@
 | 開發環境檢查（`scripts/check_host_env.sh`） | 完成，本機全過（Step 1） |
 | 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸全過（目前 14 項） |
 | RV32I 模擬器 | 完成（Step 3–6）：解碼器、執行核心與記憶體、CSR／M-mode trap／tohost、ELF 載入。官方 riscv-tests 的 rv32ui-p 與 rv32mi-p 共 59 個：58 個通過，`rv32ui-p-ma_data` 照規格略過（它要求硬體直接做非對齊存取，本模型和 Spike 預設一樣回報例外，見 baseline）。和 Spike 逐指令比對（Step 7）：59 個官方測試從入口到寫 tohost，每一條指令的 PC、暫存器、CSR、記憶體都和 Spike 相同 |
-| Spike 差分、RV32M、C 程式 | 進行中：Spike 逐指令比對完成（Step 7）；RV32M、C 程式尚未開始 |
+| Spike 差分、RV32M、C 程式 | 進行中：Spike 逐指令比對（Step 7）、RV32M 乘除法（Step 8）完成：rv32um-p 8 個全過，官方測試共 67 個與 Spike 逐指令相同；C 程式尚未開始 |
 | NPU 功能模型、架構模型 | 尚未開始（Phase 3、4） |
 | 系統整合 | 尚未開始（Phase 5） |
 

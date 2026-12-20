@@ -165,7 +165,7 @@ TEST_F(CommitTest, CsrWriteRecordsTheLegalizedValue) {
 TEST_F(CommitTest, CsrReadOnlyRecordsNoCsrWrite) {
     const Commit& c = exec(enc::csrrs(t2, bitexact::csr::kMisa, 0));
     EXPECT_EQ(c.csr_count, 0u);
-    EXPECT_EQ(c.rd_value, 0x40000100u);
+    EXPECT_EQ(c.rd_value, 0x40001100u);
 }
 
 TEST_F(CommitTest, MretRecordsMstatusAndMstatush) {

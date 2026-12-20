@@ -69,6 +69,15 @@ enum class Op : uint8_t {
     CSRRWI,
     CSRRSI,
     CSRRCI,
+    // M 擴充（乘除法，Step 8）：R 格式，opcode OP、funct7 = 0000001，funct3 選哪一條
+    MUL,
+    MULH,
+    MULHSU,
+    MULHU,
+    DIV,
+    DIVU,
+    REM,
+    REMU,
 };
 
 // 解碼結果。沒有用到的欄位是 0。

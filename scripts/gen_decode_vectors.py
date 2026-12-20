@@ -2,7 +2,7 @@
 """scripts/gen_decode_vectors.py — 產生解碼器的標準答案：test/vectors/decode.txt。
 
 標準答案從組譯器來，不從我們自己的解碼器來（ROADMAP 測試規則）：
-  1. 這支腳本寫出一份涵蓋 RV32I + Zicsr + Zifencei 每一條指令的組語（多組運算元、立即數的邊界）。
+  1. 這支腳本寫出一份涵蓋 RV32IM + Zicsr + Zifencei 每一條指令的組語（多組運算元、立即數的邊界）。
   2. 交給 riscv64-unknown-elf-as 組譯，再用 riscv64-unknown-elf-objdump 反組譯。
   3. 把 objdump 印出的「指令字 → 助憶符、暫存器、立即數」轉成一行一筆的表。
 
@@ -27,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 AS = "riscv64-unknown-elf-as"
 OBJDUMP = "riscv64-unknown-elf-objdump"
-MARCH = "rv32i_zicsr_zifencei"
+MARCH = "rv32im_zicsr_zifencei"
 
 # objdump 對認得的 CSR 印名稱、不認得的印數字。名稱 → 位址照 RISC-V 特權規格的 CSR 表。
 CSR_NUM = {
@@ -38,7 +38,8 @@ CSR_NUM = {
 }
 
 REGS = ["x0", "x1", "x2", "x15", "x31"]
-R_OPS = ["add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and"]
+R_OPS = ["add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and",
+         "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]  # 第二行是 M 擴充（Step 8）
 I_OPS = ["addi", "slti", "sltiu", "xori", "ori", "andi"]
 SHIFT_OPS = ["slli", "srli", "srai"]
 LOADS = ["lb", "lh", "lw", "lbu", "lhu"]

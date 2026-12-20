@@ -1,0 +1,9 @@
+PASS     rv32um-p-div（139 步）
+PASS     rv32um-p-divu（140 步）
+PASS     rv32um-p-mul（502 步）
+PASS     rv32um-p-mulh（502 步）
+PASS     rv32um-p-mulhsu（502 步）
+PASS     rv32um-p-mulhu（502 步）
+PASS     rv32um-p-rem（139 步）
+PASS     rv32um-p-remu（139 步）
+通過 66、失敗 0、略過 1（共 67）

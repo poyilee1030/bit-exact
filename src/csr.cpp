@@ -3,8 +3,8 @@
 namespace bitexact {
 
 namespace {
-// misa：MXL = 1（XLEN 32）放在 [31:30]；擴充字母 A..Z 對到 bit 0..25。這一步只有 I（M 在 Step 8）。
-constexpr uint32_t kMisaValue = (1u << 30) | (1u << ('I' - 'A'));
+// misa：MXL = 1（XLEN 32）放在 [31:30]；擴充字母 A..Z 對到 bit 0..25：I 與 M（Step 8）。
+constexpr uint32_t kMisaValue = (1u << 30) | (1u << ('I' - 'A')) | (1u << ('M' - 'A'));
 // mstatus 寫得進去的位元：MIE、MPIE。MPP 只有 M-mode，固定 11。
 constexpr uint32_t kMstatusWritable = mstatus::kMie | mstatus::kMpie;
 // mie：沒有 S-mode，只有 M-mode 的軟體、計時器、外部中斷致能（bit 3、7、11）。

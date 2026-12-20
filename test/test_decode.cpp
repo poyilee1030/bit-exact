@@ -103,7 +103,7 @@ TEST(DecodeVectors, EveryVectorDecodesLikeTheAssembler) {
 TEST(DecodeVectors, EveryOpIsCovered) {
     std::set<std::string> seen;
     for (const auto& v : load_vectors()) seen.insert(v.mnemonic);
-    for (int i = static_cast<int>(Op::LUI); i <= static_cast<int>(Op::CSRRCI); ++i) {
+    for (int i = static_cast<int>(Op::LUI); i <= static_cast<int>(Op::REMU); ++i) {
         auto op = static_cast<Op>(i);
         EXPECT_TRUE(seen.count(std::string(op_name(op)))) << op_name(op) << " 沒有任何向量";
     }
@@ -233,7 +233,7 @@ TEST(DecodeIllegal, ReservedEncodings) {
         {0x00000000, "全 0：規格定義為非法"},
         {0xFFFFFFFF, "全 1：opcode 1111111 保留"},
         {0x00000001, "低 2 位元不是 11：壓縮指令（不支援 C）"},
-        {0x02000033, "OP 的 funct7 = 0000001：M 擴充的 MUL（Step 8 才支援）"},
+        {0x04000033, "OP 的 funct7 = 0000010：保留（0000001 是 M 擴充）"},
         {0x40004033, "OP 的 funct3 = XOR 配 funct7 = 0100000：保留"},
         {0x40001013, "SLLI 的 funct7 = 0100000：保留"},
         {0x02005013, "SRLI 的 imm[11:5] = 0000001：RV32 的 shamt[5] 必須是 0"},

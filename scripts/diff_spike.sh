@@ -7,14 +7,14 @@
 #   --keep       把兩邊的紀錄留在這個目錄（<elf 名字>.ours.log／.spike.log），方便自己看
 #   --from-list  從檔案讀 ELF 的路徑（一行一個），例如 scripts/run_riscv_tests.sh 寫的 tests.list
 #
-# Spike 的設定（D17）：--isa=rv32i_zicsr_zicntr --priv=m --triggers=0，和本模型實作的範圍一致：
-#   只有 M-mode；有 cycle／instret；沒有 debug trigger（tdata1、tdata2 是常數 0，沒有 tcontrol）。
+# Spike 的設定（D17）：--isa=rv32im_zicsr_zicntr --priv=m --triggers=0，和本模型實作的範圍一致：
+#   RV32IM（M 擴充在 Step 8 加入）；只有 M-mode；有 cycle／instret；沒有 debug trigger（tdata1、tdata2 是常數 0，沒有 tcontrol）。
 #
 # 結束碼：0 = 每個都相同、1 = 有分歧、2 = 無法比對（工具不在、用法錯誤、紀錄讀不到）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ISA="rv32i_zicsr_zicntr"
+ISA="rv32im_zicsr_zicntr"
 BITEXACT=""
 MAX=100000
 KEEP=""

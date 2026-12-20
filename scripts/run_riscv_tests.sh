@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/run_riscv_tests.sh — 建出 riscv-tests 的 rv32ui-p 與 rv32mi-p，逐個用 bitexact run 跑，列出結果。
+# scripts/run_riscv_tests.sh — 建出 riscv-tests 的 rv32ui-p、rv32um-p（Step 8）與 rv32mi-p，逐個用 bitexact run 跑，列出結果。
 #
 # 用法：scripts/run_riscv_tests.sh --bitexact <路徑> [--elf-dir <目錄>] [--max-insns N]
 #   --bitexact   要測的 bitexact 執行檔
@@ -55,7 +55,7 @@ else
         command -v "$t" >/dev/null 2>&1 || die2 "找不到 $t"
     done
     names=()
-    for s in rv32ui rv32mi; do
+    for s in rv32ui rv32um rv32mi; do
         while read -r n; do names+=("$s-p-$n"); done < <(suite_list "$s")
     done
     [[ ${#names[@]} -gt 0 ]] || die2 "Makefrag 裡讀不到測試清單"

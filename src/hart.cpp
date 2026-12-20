@@ -19,6 +19,15 @@ int32_t as_signed(uint32_t v) {
     return static_cast<int32_t>(v);
 }
 
+// M 擴充用：有號延伸成 64 位元、取 64 位元結果的高 32 位元（算術右移在 C++20 定義好了）。
+int64_t sext64(uint32_t v) {
+    return int64_t{as_signed(v)};
+}
+uint32_t hi32(int64_t v) {
+    return static_cast<uint32_t>(v >> 32);
+}
+constexpr uint32_t kInt32Min = 0x80000000u;  // -2^31
+
 // 載入／儲存一次搬幾個位元組：B（byte）1、H（halfword）2、W（word）4。
 unsigned access_size(Op op) {
     switch (op) {
@@ -194,6 +203,34 @@ StepResult Hart::step() {
         case Op::CSRRCI:
             if (!exec_csr(d, a)) return raise(cause::kIllegalInstr, insn);
             break;
+
+        // M 擴充。乘法：低 32 位元不分有號無號；高 32 位元要 64 位元的乘積，三種差在運算元怎麼延伸。
+        case Op::MUL: write_rd(d.rd, a * b); break;
+        case Op::MULH: write_rd(d.rd, hi32(sext64(a) * sext64(b))); break;
+        case Op::MULHSU: write_rd(d.rd, hi32(sext64(a) * static_cast<int64_t>(b))); break;
+        case Op::MULHU:
+            write_rd(d.rd, hi32(static_cast<int64_t>(uint64_t{a} * uint64_t{b})));
+            break;
+        // 除法：規格的表，除以 0 與有號溢位都不例外。特殊情形要在除之前擋下：
+        // C++ 的除以 0 與 INT32_MIN / -1 都是未定義行為（x86 上會觸發硬體例外）。
+        case Op::DIV:
+            if (b == 0)
+                write_rd(d.rd, 0xFFFFFFFFu);
+            else if (a == kInt32Min && b == 0xFFFFFFFFu)
+                write_rd(d.rd, kInt32Min);
+            else
+                write_rd(d.rd, static_cast<uint32_t>(as_signed(a) / as_signed(b)));
+            break;
+        case Op::DIVU: write_rd(d.rd, b == 0 ? 0xFFFFFFFFu : a / b); break;
+        case Op::REM:
+            if (b == 0)
+                write_rd(d.rd, a);
+            else if (a == kInt32Min && b == 0xFFFFFFFFu)
+                write_rd(d.rd, 0);
+            else
+                write_rd(d.rd, static_cast<uint32_t>(as_signed(a) % as_signed(b)));
+            break;
+        case Op::REMU: write_rd(d.rd, b == 0 ? a : a % b); break;
 
         case Op::ILLEGAL: return raise(cause::kIllegalInstr, insn);
     }
