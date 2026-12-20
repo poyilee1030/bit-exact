@@ -66,6 +66,8 @@ void Hart::record_csr(uint16_t addr) {
 void Hart::set_decode_cache(bool on) {
     dcache_on_ = on;
     for (DecodeCacheEntry& e : dcache_) e.valid = false;
+    dcache_hits_ = 0;  // 之後的計數只屬於之後的執行
+    dcache_misses_ = 0;
 }
 
 // 解碼結果只由指令字決定，所以快取的鍵是「指令字」本身，不是 PC：

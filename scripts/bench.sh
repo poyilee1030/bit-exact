@@ -16,6 +16,7 @@ usage() {
     exit 2
 }
 
+# EXTRA 常常是空的：展開寫成 ${EXTRA[@]+"${EXTRA[@]}"}，bash 4.4 以前在 set -u 下展開空陣列會報錯。
 BITEXACT=""; FW=""; RUNS=5; EXTRA=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -37,7 +38,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 mips=()
 for ((i = 1; i <= RUNS; i++)); do
-    rc=0; "$BITEXACT" run "$ELF" --max-insns 1000000000 --stats "${EXTRA[@]}" > "$WORK/out" 2> "$WORK/err" || rc=$?
+    rc=0; "$BITEXACT" run "$ELF" --max-insns 1000000000 --stats ${EXTRA[@]+"${EXTRA[@]}"} > "$WORK/out" 2> "$WORK/err" || rc=$?
     if [[ "$rc" != 0 ]]; then
         echo "第 $i 次沒有通過（結束碼 $rc）：$(grep -m1 . "$WORK/err" || echo 'stderr 是空的')"
         exit 1

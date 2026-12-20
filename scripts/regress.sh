@@ -152,12 +152,15 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
         # 自己改寫自己的程式（Step 10，selfmod：解碼快取要看到新的指令）。
         # 量速度的 bench-O2.elf（約 4800 萬條）不放進來：Spike 逐指令紀錄太久。
         FW="$ROOT/build/regress-$first_cc/fw"
+        # 韌體清單和 run_fw_apps.sh 一樣從 *-O0.elf 來：之後新增的程式自動包含，bench 只有 -O2 所以不在內。
+        FW_ELFS=()
+        for e in "$FW"/*-O0.elf; do if [[ -f "$e" ]]; then FW_ELFS+=("$e" "${e%-O0.elf}-O2.elf"); fi; done
         item spike-diff bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" --max-insns 1000000 \
             --from-list "$ROOT/build/riscv-tests/tests.list" \
             "$ROOT/build/regress-$first_cc/test/asm/muldiv_sweep.elf" \
             "$ROOT/build/regress-$first_cc/test/asm/console_regs.elf" \
             "$ROOT/build/regress-$first_cc/test/asm/selfmod.elf" \
-            "$FW"/{crc32,sort,matmul}-O{0,2}.elf
+            ${FW_ELFS[@]+"${FW_ELFS[@]}"}
         # 韌體的 C 程式：模擬器的輸出 == x86 版 == Spike（Step 9），與跑它的腳本本身的測試。
         item fw-apps-tests bash "$ROOT/tests/test_fw_apps.sh" "$BX" "$FW"
         item fw-apps bash "$ROOT/scripts/run_fw_apps.sh" --bitexact "$BX" --fw-dir "$FW"

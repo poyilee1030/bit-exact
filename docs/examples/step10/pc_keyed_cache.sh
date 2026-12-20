@@ -9,7 +9,8 @@ cp -r CMakeLists.txt include src test fw /tmp/step10/mut/
 sed -i -e 's/if (e.valid \&\& e.key == insn) {/if (e.valid \&\& e.key == pc_) {/' \
        -e 's/e = {insn, true, decode(insn)};/e = {pc_, true, decode(insn)};/' /tmp/step10/mut/src/hart.cpp
 # 確認兩處都改到了（寫成 if：set -e 不管以 ! 開頭的命令）。
-if [[ "$(grep -c 'pc_' /tmp/step10/mut/src/hart.cpp)" == "$(grep -c 'pc_' src/hart.cpp)" ]]; then
+if ! grep -q 'e.valid && e.key == pc_' /tmp/step10/mut/src/hart.cpp ||
+   ! grep -q 'e = {pc_, true, decode(insn)};' /tmp/step10/mut/src/hart.cpp; then
     echo "突變沒發生：src/hart.cpp 的寫法變了，sed 的樣式要跟著改" >&2
     exit 2
 fi

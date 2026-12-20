@@ -1,11 +1,12 @@
 Running main() from ./googletest/src/gtest_main.cc
-[==========] 7 tests from 2 test suites ran. (137 ms total)
-[  PASSED  ] 7 tests.
+[==========] 8 tests from 2 test suites ran. (145 ms total)
+[  PASSED  ] 8 tests.
 PASS  --stats 印出指令數、秒數、MIPS 與解碼快取
 PASS  --stats 可以放在其他選項前後
 PASS  --stats 給兩次 → 2
 PASS  --no-decode-cache：結果一樣、快取沒有命中
 PASS  --no-decode-cache 給兩次 → 2
+PASS  --stats 和 --trace 一起用：提醒時間包含寫紀錄
 PASS  沒有 --stats 就不印
 PASS  5 次取中位數，印出最快與最慢差幾 %
 PASS  --runs 3：取排序後中間那一個
@@ -17,4 +18,4 @@ PASS  沒有 --fw-dir → 2
 PASS  --runs 不是正整數 → 2
 PASS  真的 bitexact 跑一次 → 0
 
-通過 15、失敗 0
+通過 16、失敗 0

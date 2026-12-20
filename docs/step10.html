@@ -280,7 +280,7 @@ build/rel/bitexact run build/rel/fw/bench-O2.elf --max-insns 1000000000 --stats<
 <figcaption>圖 10.2　先量再改。第 1 步和第 5 步用同一把尺、同一台機器、同一種建置。</figcaption>
 </figure>
 <p>尺有三個部分。<strong>量什麼</strong>：<code>bitexact run --stats</code> 用 <code>std::chrono::steady_clock</code>（不會因為校時跳動的時鐘）只計 <code>System::run</code>。<strong>跑什麼</strong>：<code>fw/bench/bench.c</code>，把查表 CRC、插入排序、矩陣乘法各做 300 輪，約 4800 萬條指令；夠長，程式啟動的幾毫秒可以忽略。<strong>跑幾次</strong>：5 次取中位數。</p>
-<figure class="code" data-src="scripts/bench.sh" data-start="58" data-end="64" data-rev="WORKTREE"><figcaption><span class="src">scripts/bench.sh:58–64</span> — bench.sh 的最後：中位數與差距<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="58"># 中位數：排序後取中間那一個（偶數次取中間兩個的平均）；差距 = (最快 − 最慢) ÷ 中位數。</span><span class="ln" data-n="59">printf &#x27;%s\n&#x27; &quot;${mips[@]}&quot; | sort -g | awk &#x27;</span><span class="ln" data-n="60">    { v[NR] = $1 }</span><span class="ln" data-n="61">    END {</span><span class="ln hl" data-n="62">        med = (NR % 2) ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2</span><span class="ln" data-n="63">        printf &quot;中位數 %.2f MIPS；最快與最慢差 %.1f %%（%d 次）\n&quot;, med, (v[NR] - v[1]) / med * 100, NR</span><span class="ln" data-n="64">    }&#x27;</span></code></pre></figure>
+<figure class="code" data-src="scripts/bench.sh" data-start="59" data-end="65" data-rev="WORKTREE"><figcaption><span class="src">scripts/bench.sh:59–65</span> — bench.sh 的最後：中位數與差距<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="59"># 中位數：排序後取中間那一個（偶數次取中間兩個的平均）；差距 = (最快 − 最慢) ÷ 中位數。</span><span class="ln" data-n="60">printf &#x27;%s\n&#x27; &quot;${mips[@]}&quot; | sort -g | awk &#x27;</span><span class="ln" data-n="61">    { v[NR] = $1 }</span><span class="ln" data-n="62">    END {</span><span class="ln hl" data-n="63">        med = (NR % 2) ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2</span><span class="ln" data-n="64">        printf &quot;中位數 %.2f MIPS；最快與最慢差 %.1f %%（%d 次）\n&quot;, med, (v[NR] - v[1]) / med * 100, NR</span><span class="ln" data-n="65">    }&#x27;</span></code></pre></figure>
 <p>用中位數不用平均：電腦偶爾被別的程式打斷，一次特別慢的量測會把平均拉下來，中位數不受影響。每一次 <code>bench.sh</code> 都把模擬器的輸出和 <code>host_bench</code>（x86 版）比：輸出不同就結束碼 1，「變快但算錯」不會被當成成績。</p>
 <div class="box" id="what-release">
   <h4>從經典 C++ 接過來：為什麼一定要量 Release</h4>
@@ -360,8 +360,8 @@ build/rel/bitexact run build/rel/fw/bench-O2.elf --max-insns 1000000000 --stats<
 </svg>
 <figcaption>圖 10.4　解碼快取。每一步照樣取指令；省下的是解碼。</figcaption>
 </figure>
-<figure class="code" data-src="src/hart.cpp" data-start="71" data-end="84" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:71–84</span> — Hart::cached_decode：命中的條件是指令字相同<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="71">// 解碼結果只由指令字決定，所以快取的鍵是「指令字」本身，不是 PC：</span><span class="ln" data-n="72">// 用 PC 找格子（迴圈裡的指令會落在不同格子），但只有格子裡存的指令字和這次取到的相同才算命中。</span><span class="ln" data-n="73">// 程式改寫了自己（或之後 DMA 寫進新程式），取到的字變了就不會命中：不需要另外作廢，</span><span class="ln" data-n="74">// 也不依賴程式有沒有執行 fence.i。代價是每一步照樣取指令；省下的是解碼。</span><span class="ln" data-n="75">const Decoded&amp; Hart::cached_decode(uint32_t insn) {</span><span class="ln" data-n="76">    DecodeCacheEntry&amp; e = dcache_[(pc_ &gt;&gt; 2) &amp; (kDecodeCacheEntries - 1)];</span><span class="ln hl" data-n="77">    if (e.valid &amp;&amp; e.key == insn) {</span><span class="ln" data-n="78">        ++dcache_hits_;</span><span class="ln" data-n="79">        return e.d;</span><span class="ln" data-n="80">    }</span><span class="ln" data-n="81">    ++dcache_misses_;</span><span class="ln" data-n="82">    e = {insn, true, decode(insn)};</span><span class="ln" data-n="83">    return e.d;</span><span class="ln" data-n="84">}</span></code></pre></figure>
-<figure class="code" data-src="src/hart.cpp" data-start="98" data-end="99" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:98–99</span> — step 裡只改了一行<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="98">    commit_.insn = insn;</span><span class="ln hl" data-n="99">    const Decoded d = dcache_on_ ? cached_decode(insn) : decode(insn);</span></code></pre></figure>
+<figure class="code" data-src="src/hart.cpp" data-start="73" data-end="86" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:73–86</span> — Hart::cached_decode：命中的條件是指令字相同<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="73">// 解碼結果只由指令字決定，所以快取的鍵是「指令字」本身，不是 PC：</span><span class="ln" data-n="74">// 用 PC 找格子（迴圈裡的指令會落在不同格子），但只有格子裡存的指令字和這次取到的相同才算命中。</span><span class="ln" data-n="75">// 程式改寫了自己（或之後 DMA 寫進新程式），取到的字變了就不會命中：不需要另外作廢，</span><span class="ln" data-n="76">// 也不依賴程式有沒有執行 fence.i。代價是每一步照樣取指令；省下的是解碼。</span><span class="ln" data-n="77">const Decoded&amp; Hart::cached_decode(uint32_t insn) {</span><span class="ln" data-n="78">    DecodeCacheEntry&amp; e = dcache_[(pc_ &gt;&gt; 2) &amp; (kDecodeCacheEntries - 1)];</span><span class="ln hl" data-n="79">    if (e.valid &amp;&amp; e.key == insn) {</span><span class="ln" data-n="80">        ++dcache_hits_;</span><span class="ln" data-n="81">        return e.d;</span><span class="ln" data-n="82">    }</span><span class="ln" data-n="83">    ++dcache_misses_;</span><span class="ln" data-n="84">    e = {insn, true, decode(insn)};</span><span class="ln" data-n="85">    return e.d;</span><span class="ln" data-n="86">}</span></code></pre></figure>
+<figure class="code" data-src="src/hart.cpp" data-start="100" data-end="101" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:100–101</span> — step 裡只改了一行<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="100">    commit_.insn = insn;</span><span class="ln hl" data-n="101">    const Decoded d = dcache_on_ ? cached_decode(insn) : decode(insn);</span></code></pre></figure>
 <p>這一行的 <code>d</code> 是複本，不是參考：條件運算子兩邊一個是參考、一個是新的值，結果是新的值。<code>Decoded</code> 只有 12 個位元組，複製一份很便宜，而且之後的程式不必擔心格子被改寫。</p>
 
 <p>改完再量一次熱點：解碼從 28 % 降到 4 %（查格子、比對指令字的成本），最大的一塊回到 step 本身與讀記憶體。</p>
@@ -424,30 +424,30 @@ build/rel/bitexact run build/rel/fw/bench-O2.elf --max-insns 1000000000 --stats<
 <!-- ============================================================ -->
 <h2 id="sec-test">6　測試：快取開與關，紀錄要完全相同</h2>
 <figure class="fig" id="fig-10-6">
-<svg viewBox="0 0 1040 320" role="img" aria-label="這一步的測試：DecodeCache 測試三項（改寫自己的程式執行新指令、快取開與關三支程式的逐指令紀錄完全相同、迴圈第二次會命中）；Stats 測試四項（格式、四捨五入、時間為 0 不除、快取命中率）；test_bench.sh 15 個情境（--stats、--no-decode-cache、中位數、輸出不同算失敗、程式沒通過、參數錯誤）；回歸多 bench-tests，spike-diff 加上 selfmod">
+<svg viewBox="0 0 1040 320" role="img" aria-label="這一步的測試：DecodeCache 測試四項（改寫自己的程式執行新指令、快取開與關三支程式的逐指令紀錄完全相同、迴圈第二次會命中、開關時計數歸零）；Stats 測試四項（格式、四捨五入、時間為 0 不除、快取命中率）；test_bench.sh 16 個情境（--stats、--no-decode-cache、中位數、輸出不同算失敗、程式沒通過、參數錯誤）；回歸多 bench-tests，spike-diff 加上 selfmod">
   <rect class="s-box model" x="20" y="20" width="490" height="130" rx="6"/>
-  <text class="s-lbl" x="36" y="46">C++：DecodeCache（3 項）</text>
+  <text class="s-lbl" x="36" y="46">C++：DecodeCache（4 項）</text>
   <text class="s-sm" x="36" y="74">selfmod：改寫之後執行新指令（a0 = 101）</text>
   <text class="s-sm" x="36" y="98">selfmod、muldiv_sweep、console_regs：快取開與關的紀錄逐位元組相同</text>
-  <text class="s-sm" x="36" y="122">命中 + 沒命中 = 步數；迴圈第二次會命中</text>
+  <text class="s-sm" x="36" y="122">命中 + 沒命中 = 步數；迴圈第二次會命中；開關時計數歸零</text>
   <rect class="s-box model" x="530" y="20" width="490" height="130" rx="6"/>
   <text class="s-lbl" x="546" y="46">C++：Stats（4 項）</text>
   <text class="s-sm" x="546" y="74">STATS 那一行的格式（bench.sh 靠它解析）</text>
   <text class="s-sm" x="546" y="98">四捨五入到顯示的位數；量到 0 秒不能除</text>
   <text class="s-sm" x="546" y="122">命中率；快取關著時說「快取關著」</text>
   <rect class="s-box tool" x="20" y="170" width="1000" height="80" rx="6"/>
-  <text class="s-lbl" x="36" y="196">腳本：tests/test_bench.sh（15 個情境）</text>
-  <text class="s-sm" x="36" y="222">--stats、--no-decode-cache 的輸出與重複時回 2；假的 bitexact 給定 MIPS → 中位數與差距算對；輸出和 x86 不同 → 1；</text>
+  <text class="s-lbl" x="36" y="196">腳本：tests/test_bench.sh（16 個情境）</text>
+  <text class="s-sm" x="36" y="222">--stats、--no-decode-cache 的輸出與重複時回 2；和 --trace 一起用要提醒；假的 bitexact 給定 MIPS → 中位數與差距算對；輸出和 x86 不同 → 1；</text>
   <text class="s-sm" x="36" y="242">程式沒通過 → 1；bench.sh 把 --no-decode-cache 交給 bitexact；參數錯誤 → 2；真的 bitexact 跑一次 → 0</text>
   <text class="s-key" x="20" y="286">回歸多 bench-tests 一項（共 17 項）；spike-diff 加上 selfmod。回歸只測工具、不量速度：Debug 建置、CI 的機器也不固定。</text>
 </svg>
-<figcaption>圖 10.6　這一步的測試。單元測試共 152 項（新增 7 項）。</figcaption>
+<figcaption>圖 10.6　這一步的測試。單元測試共 153 項（新增 8 項）。</figcaption>
 </figure>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>./build/dev/test/bitexact_tests --gtest_filter=&#x27;DecodeCache*:Stats*&#x27; --gtest_brief=1 &amp;&amp;
 tests/test_bench.sh build/dev/bitexact build/dev/fw</code></pre></div>
-<div class="out" data-run="step10/tests_step10.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 7 tests from 2 test suites ran. (137 ms total)</span><span class="ol">[  PASSED  ] 7 tests.<span class="mark">①</span></span><span class="ol">PASS  --stats 印出指令數、秒數、MIPS 與解碼快取</span><span class="ol">PASS  --stats 可以放在其他選項前後</span><span class="ol">PASS  --stats 給兩次 → 2</span><span class="ol">PASS  --no-decode-cache：結果一樣、快取沒有命中</span><span class="ol">PASS  --no-decode-cache 給兩次 → 2</span><span class="ol">PASS  沒有 --stats 就不印</span><span class="ol">PASS  5 次取中位數，印出最快與最慢差幾 %</span><span class="ol">PASS  --runs 3：取排序後中間那一個</span><span class="ol">PASS  輸出和 x86 版不同 → 1（變快但算錯不算數）</span><span class="ol">PASS  程式沒有通過 → 1</span><span class="ol">PASS  bench.sh --no-decode-cache 交給 bitexact run</span><span class="ol">PASS  （上一個情境）bitexact 收到 --no-decode-cache</span><span class="ol">PASS  沒有 --fw-dir → 2</span><span class="ol">PASS  --runs 不是正整數 → 2</span><span class="ol">PASS  真的 bitexact 跑一次 → 0</span><span class="ol"></span><span class="ol">通過 15、失敗 0<span class="mark">②</span></span></code></pre></div>
+<div class="out" data-run="step10/tests_step10.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 8 tests from 2 test suites ran. (145 ms total)</span><span class="ol">[  PASSED  ] 8 tests.<span class="mark">①</span></span><span class="ol">PASS  --stats 印出指令數、秒數、MIPS 與解碼快取</span><span class="ol">PASS  --stats 可以放在其他選項前後</span><span class="ol">PASS  --stats 給兩次 → 2</span><span class="ol">PASS  --no-decode-cache：結果一樣、快取沒有命中</span><span class="ol">PASS  --no-decode-cache 給兩次 → 2</span><span class="ol">PASS  --stats 和 --trace 一起用：提醒時間包含寫紀錄</span><span class="ol">PASS  沒有 --stats 就不印</span><span class="ol">PASS  5 次取中位數，印出最快與最慢差幾 %</span><span class="ol">PASS  --runs 3：取排序後中間那一個</span><span class="ol">PASS  輸出和 x86 版不同 → 1（變快但算錯不算數）</span><span class="ol">PASS  程式沒有通過 → 1</span><span class="ol">PASS  bench.sh --no-decode-cache 交給 bitexact run</span><span class="ol">PASS  （上一個情境）bitexact 收到 --no-decode-cache</span><span class="ol">PASS  沒有 --fw-dir → 2</span><span class="ol">PASS  --runs 不是正整數 → 2</span><span class="ol">PASS  真的 bitexact 跑一次 → 0</span><span class="ol"></span><span class="ol">通過 16、失敗 0<span class="mark">②</span></span></code></pre></div>
 <ol class="marks">
-  <li data-m="①">DecodeCache 3 項與 Stats 4 項。</li>
+  <li data-m="①">DecodeCache 4 項與 Stats 4 項。</li>
   <li data-m="②">量測工具本身也要測：一把算錯中位數的尺，量出來的「改善」沒有意義。</li>
 </ol>
 
@@ -480,6 +480,9 @@ tests/test_bench.sh build/dev/bitexact build/dev/fw</code></pre></div>
   <div><dl><dt>症狀</dt><dd>模擬器變快，但量測程式印的總和變了</dd>
   <dt>後果</dt><dd>優化改壞了行為；只看 MIPS 的話看不出來</dd>
   <dt>正解</dt><dd>bench.sh 每一次都和 x86 版比輸出；回歸再和 Spike 逐指令比</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>加了 --trace 量出來只有幾 MIPS</dd>
+  <dt>後果</dt><dd>寫逐指令紀錄（每條指令一行文字）比模擬本身慢得多，時間被寫檔吃掉</dd>
+  <dt>正解</dt><dd>量速度不要同時寫紀錄；同時給兩個選項時 --stats 會多印一行提醒</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>計時把載入 ELF、配置 16 MiB RAM 也算進去</dd>
   <dt>後果</dt><dd>短程式的 MIPS 被啟動時間拉低，長短程式沒辦法比</dd>
   <dt>正解</dt><dd>只計 System::run；量測程式也要夠長</dd></dl></div>

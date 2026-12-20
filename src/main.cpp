@@ -116,6 +116,8 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
     if (rc != 0) print_traps(r);
     if (stats) {
         std::fprintf(stderr, "%s\n", bitexact::format_stats({r.steps, elapsed.count()}).c_str());
+        // 寫逐指令紀錄比模擬本身慢得多：這時的 MIPS 不是模擬速度。
+        if (trace_path) std::fprintf(stderr, "STATS    （同時寫了 --trace：時間包含寫逐指令紀錄，不代表模擬速度）\n");
         const bitexact::Hart& h = sys.hart();
         std::fprintf(stderr, "%s\n",
                      bitexact::format_cache_stats(h.decode_cache_hits(), h.decode_cache_misses()).c_str());

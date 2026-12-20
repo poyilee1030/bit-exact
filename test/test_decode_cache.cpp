@@ -67,4 +67,15 @@ TEST(DecodeCache, SecondPassThroughALoopHits) {
     EXPECT_EQ(off.misses, 0u);
 }
 
+TEST(DecodeCache, TurningItOffOrOnResetsTheCounters) {
+    // set_decode_cache 之後的計數只屬於之後的執行：關掉之後不能還留著開著時的命中次數。
+    bitexact::System sys;
+    sys.load(bitexact::load_elf_file(asm_elf("selfmod.elf")));
+    sys.run(100000);
+    ASSERT_GT(sys.hart().decode_cache_hits(), 0u);
+    sys.hart().set_decode_cache(false);
+    EXPECT_EQ(sys.hart().decode_cache_hits(), 0u);
+    EXPECT_EQ(sys.hart().decode_cache_misses(), 0u);
+}
+
 }  // namespace

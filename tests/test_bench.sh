@@ -36,8 +36,9 @@ check() {
     fi
 }
 
-ELF="$ROOT/build/dev/test/asm/console_hello.elf"
-[[ -f "$ELF" ]] || ELF="$(dirname "$FW")/test/asm/console_hello.elf"
+# 用受測的那一份建置裡的 ELF（回歸跑的是 build/regress-<cc>，不是 build/dev）。
+ELF="$(dirname "$FW")/test/asm/console_hello.elf"
+[[ -f "$ELF" ]] || { echo "無法量測：找不到 $ELF（先建置）" >&2; exit 2; }
 
 # --stats：狀態行之後多一行 STATS，指令數和 PASS 那一行的步數相同；選項順序不拘、不能給兩次。
 check "--stats 印出指令數、秒數、MIPS 與解碼快取" 0 "^PASS .*（12 步）|^STATS +12 條指令、[0-9]+\.[0-9]{3} 秒、|^STATS +解碼快取命中 [0-9]+ 次、沒命中 [0-9]+ 次" \
@@ -48,6 +49,8 @@ check "--stats 給兩次 → 2" 2 "用法" "$BITEXACT" run "$ELF" --stats --stat
 check "--no-decode-cache：結果一樣、快取沒有命中" 0 "^PASS .*（12 步）|快取命中 0 次、沒命中 0 次（快取關著" \
     "$BITEXACT" run "$ELF" --no-decode-cache --stats
 check "--no-decode-cache 給兩次 → 2" 2 "用法" "$BITEXACT" run "$ELF" --no-decode-cache --no-decode-cache
+check "--stats 和 --trace 一起用：提醒時間包含寫紀錄" 0 "^STATS +12 條指令|時間包含寫逐指令紀錄" \
+    "$BITEXACT" run "$ELF" --trace "$WORK/t.log" --stats
 check "沒有 --stats 就不印" 0 "^PASS" bash -c "! '$BITEXACT' run '$ELF' 2>&1 | grep -q STATS && '$BITEXACT' run '$ELF'"
 
 # 假的 bitexact：照常印出 bench 的輸出，STATS 的 MIPS 依序取自 mips.txt 的每一行。

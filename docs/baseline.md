@@ -621,3 +621,19 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 
 - 只做了一項優化。下一個熱點是取指令與讀寫資料（`Ram::read` + `SystemBus::read` 約 26 %）：每一步經過虛擬函式與位址比對。
 - 速度數字只代表這台機器；CI 不量速度（D23）。
+
+### Step 10 自審之後（同一個 PR）
+
+`/code-review` 找到 7 個問題，全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| 回歸的 spike-diff 把韌體寫死成三支程式的名字，之後新增的程式會被漏掉 | 清單和 `run_fw_apps.sh` 一樣從 `*-O0.elf` 來（bench 只有 -O2，不在內） | 回歸照樣比 6 個韌體 ELF |
+| `set_decode_cache` 沒有把命中、沒命中次數歸零 | 開或關時歸零 | 新測試 `DecodeCache.TurningItOffOrOnResetsTheCounters` 先紅 |
+| `--stats` 和 `--trace` 一起用時，時間包含寫紀錄 | 多印一行提醒「不代表模擬速度」 | 新情境先紅；第 10 章常見錯誤多一格 |
+| `bench.sh` 在 `set -u` 下展開空陣列，bash 4.4 以前會報錯 | 改寫成 `${EXTRA[@]+"${EXTRA[@]}"}`；regress.sh 的新清單也一樣 | — |
+| `pc_keyed_cache.sh` 用行數判斷「兩處都改到」，只改到一處也會過 | 兩行各自 grep | 腳本照樣在第 12 條和 Spike 分歧 |
+| `record.sh` 的 perf 段落以 `head` 的結束碼為準，perf 失敗也算錄好；後面幾段用 build/dev 卻沒有建置 | 開頭先確認 perf 在、建好 build/dev；perf 的輸出要剛好 6 行 | — |
+| `test_bench.sh` 優先用 build/dev 的 ELF，回歸跑 build/regress-<cc> 時可能用到舊的 | 改用受測建置裡的 ELF | — |
+
+單元測試 153 個（Step 10 新增 8 個），`tests/test_bench.sh` 16 個情境。

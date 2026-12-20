@@ -6,6 +6,12 @@
 set -uo pipefail
 OUT=docs/_src/runs/step10
 
+# 先確認工具都在：perf（docs/setup.md 第 7 節），以及後面幾段要用的 build/dev。
+PERF_BIN="$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1)"
+[[ -x "$PERF_BIN" ]] || { echo "找不到 perf（docs/setup.md 第 7 節）" >&2; exit 2; }
+cmake -S . -B build/dev -G Ninja > /dev/null && cmake --build build/dev > /dev/null ||
+    { echo "build/dev 建置失敗" >&2; exit 2; }
+
 save() {
     local name="$1" want="$2" got="$3"
     if [[ "$got" != "$want" ]]; then
@@ -38,7 +44,9 @@ PERF="$(ls /usr/lib/linux-tools/*/perf | head -1)"
     build/rel/bitexact run build/rel/fw/bench-O2.elf --max-insns 1000000000 --no-decode-cache > /dev/null 2>&1
 "$PERF" report -i /tmp/before.data --stdio --fields overhead,sym 2>/dev/null | grep -E '^ +[0-9]' | head -6
 } > $OUT/perf_before.txt.tmp 2>&1
-save perf_before.txt 0 $?
+# 管線的結束碼是最後的 head 的：另外確認真的有 6 行（perf 失敗時是空的）。
+rc=$?; [[ "$(wc -l < $OUT/perf_before.txt.tmp)" == 6 ]] || rc=1
+save perf_before.txt 0 $rc
 
 {
 PERF="$(ls /usr/lib/linux-tools/*/perf | head -1)"
@@ -46,7 +54,9 @@ PERF="$(ls /usr/lib/linux-tools/*/perf | head -1)"
     build/rel/bitexact run build/rel/fw/bench-O2.elf --max-insns 1000000000 > /dev/null 2>&1
 "$PERF" report -i /tmp/after.data --stdio --fields overhead,sym 2>/dev/null | grep -E '^ +[0-9]' | head -6
 } > $OUT/perf_after.txt.tmp 2>&1
-save perf_after.txt 0 $?
+# 管線的結束碼是最後的 head 的：另外確認真的有 6 行（perf 失敗時是空的）。
+rc=$?; [[ "$(wc -l < $OUT/perf_after.txt.tmp)" == 6 ]] || rc=1
+save perf_after.txt 0 $rc
 
 {
 bash docs/examples/step10/pc_keyed_cache.sh

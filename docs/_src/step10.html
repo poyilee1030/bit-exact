@@ -253,28 +253,28 @@
 <!-- ============================================================ -->
 <h2 id="sec-test">6　測試：快取開與關，紀錄要完全相同</h2>
 <figure class="fig" id="fig-10-6">
-<svg viewBox="0 0 1040 320" role="img" aria-label="這一步的測試：DecodeCache 測試三項（改寫自己的程式執行新指令、快取開與關三支程式的逐指令紀錄完全相同、迴圈第二次會命中）；Stats 測試四項（格式、四捨五入、時間為 0 不除、快取命中率）；test_bench.sh 15 個情境（--stats、--no-decode-cache、中位數、輸出不同算失敗、程式沒通過、參數錯誤）；回歸多 bench-tests，spike-diff 加上 selfmod">
+<svg viewBox="0 0 1040 320" role="img" aria-label="這一步的測試：DecodeCache 測試四項（改寫自己的程式執行新指令、快取開與關三支程式的逐指令紀錄完全相同、迴圈第二次會命中、開關時計數歸零）；Stats 測試四項（格式、四捨五入、時間為 0 不除、快取命中率）；test_bench.sh 16 個情境（--stats、--no-decode-cache、中位數、輸出不同算失敗、程式沒通過、參數錯誤）；回歸多 bench-tests，spike-diff 加上 selfmod">
   <rect class="s-box model" x="20" y="20" width="490" height="130" rx="6"/>
-  <text class="s-lbl" x="36" y="46">C++：DecodeCache（3 項）</text>
+  <text class="s-lbl" x="36" y="46">C++：DecodeCache（4 項）</text>
   <text class="s-sm" x="36" y="74">selfmod：改寫之後執行新指令（a0 = 101）</text>
   <text class="s-sm" x="36" y="98">selfmod、muldiv_sweep、console_regs：快取開與關的紀錄逐位元組相同</text>
-  <text class="s-sm" x="36" y="122">命中 + 沒命中 = 步數；迴圈第二次會命中</text>
+  <text class="s-sm" x="36" y="122">命中 + 沒命中 = 步數；迴圈第二次會命中；開關時計數歸零</text>
   <rect class="s-box model" x="530" y="20" width="490" height="130" rx="6"/>
   <text class="s-lbl" x="546" y="46">C++：Stats（4 項）</text>
   <text class="s-sm" x="546" y="74">STATS 那一行的格式（bench.sh 靠它解析）</text>
   <text class="s-sm" x="546" y="98">四捨五入到顯示的位數；量到 0 秒不能除</text>
   <text class="s-sm" x="546" y="122">命中率；快取關著時說「快取關著」</text>
   <rect class="s-box tool" x="20" y="170" width="1000" height="80" rx="6"/>
-  <text class="s-lbl" x="36" y="196">腳本：tests/test_bench.sh（15 個情境）</text>
-  <text class="s-sm" x="36" y="222">--stats、--no-decode-cache 的輸出與重複時回 2；假的 bitexact 給定 MIPS → 中位數與差距算對；輸出和 x86 不同 → 1；</text>
+  <text class="s-lbl" x="36" y="196">腳本：tests/test_bench.sh（16 個情境）</text>
+  <text class="s-sm" x="36" y="222">--stats、--no-decode-cache 的輸出與重複時回 2；和 --trace 一起用要提醒；假的 bitexact 給定 MIPS → 中位數與差距算對；輸出和 x86 不同 → 1；</text>
   <text class="s-sm" x="36" y="242">程式沒通過 → 1；bench.sh 把 --no-decode-cache 交給 bitexact；參數錯誤 → 2；真的 bitexact 跑一次 → 0</text>
   <text class="s-key" x="20" y="286">回歸多 bench-tests 一項（共 17 項）；spike-diff 加上 selfmod。回歸只測工具、不量速度：Debug 建置、CI 的機器也不固定。</text>
 </svg>
-<figcaption>圖 10.6　這一步的測試。單元測試共 152 項（新增 7 項）。</figcaption>
+<figcaption>圖 10.6　這一步的測試。單元測試共 153 項（新增 8 項）。</figcaption>
 </figure>
-<!--@@run {"file": "step10/tests_step10.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='DecodeCache*:Stats*' --gtest_brief=1 &&\ntests/test_bench.sh build/dev/bitexact build/dev/fw", "marks": {"PASSED": 1, "通過 15": 2}}@@-->
+<!--@@run {"file": "step10/tests_step10.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='DecodeCache*:Stats*' --gtest_brief=1 &&\ntests/test_bench.sh build/dev/bitexact build/dev/fw", "marks": {"PASSED": 1, "通過 16": 2}}@@-->
 <ol class="marks">
-  <li data-m="①">DecodeCache 3 項與 Stats 4 項。</li>
+  <li data-m="①">DecodeCache 4 項與 Stats 4 項。</li>
   <li data-m="②">量測工具本身也要測：一把算錯中位數的尺，量出來的「改善」沒有意義。</li>
 </ol>
 
@@ -307,6 +307,9 @@
   <div><dl><dt>症狀</dt><dd>模擬器變快，但量測程式印的總和變了</dd>
   <dt>後果</dt><dd>優化改壞了行為；只看 MIPS 的話看不出來</dd>
   <dt>正解</dt><dd>bench.sh 每一次都和 x86 版比輸出；回歸再和 Spike 逐指令比</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>加了 --trace 量出來只有幾 MIPS</dd>
+  <dt>後果</dt><dd>寫逐指令紀錄（每條指令一行文字）比模擬本身慢得多，時間被寫檔吃掉</dd>
+  <dt>正解</dt><dd>量速度不要同時寫紀錄；同時給兩個選項時 --stats 會多印一行提醒</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>計時把載入 ELF、配置 16 MiB RAM 也算進去</dd>
   <dt>後果</dt><dd>短程式的 MIPS 被啟動時間拉低，長短程式沒辦法比</dd>
   <dt>正解</dt><dd>只計 System::run；量測程式也要夠長</dd></dl></div>
