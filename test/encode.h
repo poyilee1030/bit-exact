@@ -158,6 +158,36 @@ constexpr uint32_t fence() {
 constexpr uint32_t mret() {
     return 0x30200073;
 }
+// M 擴充（Step 8）：R 格式，funct7 = 0000001，funct3 = 0..7 依序是
+// MUL、MULH、MULHSU、MULHU、DIV、DIVU、REM、REMU。
+constexpr uint32_t m_op(uint32_t f3, uint32_t rd, uint32_t a, uint32_t b_) {
+    return r(0x01, b_, a, f3, rd, 0x33);
+}
+constexpr uint32_t mul(uint32_t rd, uint32_t a, uint32_t b_) {
+    return m_op(0, rd, a, b_);
+}
+constexpr uint32_t mulh(uint32_t rd, uint32_t a, uint32_t b_) {
+    return m_op(1, rd, a, b_);
+}
+constexpr uint32_t mulhsu(uint32_t rd, uint32_t a, uint32_t b_) {
+    return m_op(2, rd, a, b_);
+}
+constexpr uint32_t mulhu(uint32_t rd, uint32_t a, uint32_t b_) {
+    return m_op(3, rd, a, b_);
+}
+constexpr uint32_t div(uint32_t rd, uint32_t a, uint32_t b_) {
+    return m_op(4, rd, a, b_);
+}
+constexpr uint32_t divu(uint32_t rd, uint32_t a, uint32_t b_) {
+    return m_op(5, rd, a, b_);
+}
+constexpr uint32_t rem(uint32_t rd, uint32_t a, uint32_t b_) {
+    return m_op(6, rd, a, b_);
+}
+constexpr uint32_t remu(uint32_t rd, uint32_t a, uint32_t b_) {
+    return m_op(7, rd, a, b_);
+}
+
 // Zicsr：csr 是 12 位元的 CSR 位址，放在 I 型立即數的位置；立即數版本的 zimm 放在 rs1 的位置。
 constexpr uint32_t csr_op(uint32_t f3, uint32_t rd, uint32_t csr, uint32_t src) {
     return csr << 20 | src << 15 | f3 << 12 | rd << 7 | 0x73;

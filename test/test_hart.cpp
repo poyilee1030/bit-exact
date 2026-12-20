@@ -408,8 +408,8 @@ TEST_F(HartTest, MisalignedPcTrapsBeforeFetch) {
 TEST_F(HartTest, IllegalInstructionReportsInstructionWord) {
     expect_trap(exec(0x00000000), cause::kIllegalInstr, 0x00000000, kCode);
     expect_trap(exec(0xFFFFFFFF), cause::kIllegalInstr, 0xFFFFFFFF, kCode);
-    const uint32_t mul = enc::r(0x01, t1, t0, 0, t2, 0x33);  // M 擴充：Step 8 才做
-    expect_trap(exec(mul), cause::kIllegalInstr, mul, kCode);
+    const uint32_t reserved = enc::r(0x02, t1, t0, 0, t2, 0x33);  // OP 的 funct7 = 0000010：保留
+    expect_trap(exec(reserved), cause::kIllegalInstr, reserved, kCode);
 }
 
 TEST_F(HartTest, EcallEbreak) {

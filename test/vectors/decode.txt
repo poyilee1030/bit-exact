@@ -1,5 +1,5 @@
 # test/vectors/decode.txt — 由 scripts/gen_decode_vectors.py 產生，不要手改。
-# 標準答案來自 riscv64-unknown-elf-as / riscv64-unknown-elf-objdump -M numeric,no-aliases（-march=rv32i_zicsr_zifencei）。
+# 標準答案來自 riscv64-unknown-elf-as / riscv64-unknown-elf-objdump -M numeric,no-aliases（-march=rv32im_zicsr_zifencei）。
 # 每行：指令字（十六進位） 助憶符 欄位=值 …；沒列出的欄位對那種格式沒有意義。
 003100b3 add rd=1 rs1=2 rs2=3
 01f00fb3 add rd=31 rs1=0 rs2=31
@@ -41,6 +41,38 @@
 01f07fb3 and rd=31 rs1=0 rs2=31
 001ff033 and rd=0 rs1=31 rs2=1
 00f7f7b3 and rd=15 rs1=15 rs2=15
+023100b3 mul rd=1 rs1=2 rs2=3
+03f00fb3 mul rd=31 rs1=0 rs2=31
+021f8033 mul rd=0 rs1=31 rs2=1
+02f787b3 mul rd=15 rs1=15 rs2=15
+023110b3 mulh rd=1 rs1=2 rs2=3
+03f01fb3 mulh rd=31 rs1=0 rs2=31
+021f9033 mulh rd=0 rs1=31 rs2=1
+02f797b3 mulh rd=15 rs1=15 rs2=15
+023120b3 mulhsu rd=1 rs1=2 rs2=3
+03f02fb3 mulhsu rd=31 rs1=0 rs2=31
+021fa033 mulhsu rd=0 rs1=31 rs2=1
+02f7a7b3 mulhsu rd=15 rs1=15 rs2=15
+023130b3 mulhu rd=1 rs1=2 rs2=3
+03f03fb3 mulhu rd=31 rs1=0 rs2=31
+021fb033 mulhu rd=0 rs1=31 rs2=1
+02f7b7b3 mulhu rd=15 rs1=15 rs2=15
+023140b3 div rd=1 rs1=2 rs2=3
+03f04fb3 div rd=31 rs1=0 rs2=31
+021fc033 div rd=0 rs1=31 rs2=1
+02f7c7b3 div rd=15 rs1=15 rs2=15
+023150b3 divu rd=1 rs1=2 rs2=3
+03f05fb3 divu rd=31 rs1=0 rs2=31
+021fd033 divu rd=0 rs1=31 rs2=1
+02f7d7b3 divu rd=15 rs1=15 rs2=15
+023160b3 rem rd=1 rs1=2 rs2=3
+03f06fb3 rem rd=31 rs1=0 rs2=31
+021fe033 rem rd=0 rs1=31 rs2=1
+02f7e7b3 rem rd=15 rs1=15 rs2=15
+023170b3 remu rd=1 rs1=2 rs2=3
+03f07fb3 remu rd=31 rs1=0 rs2=31
+021ff033 remu rd=0 rs1=31 rs2=1
+02f7f7b3 remu rd=15 rs1=15 rs2=15
 80030293 addi rd=5 rs1=6 imm=-2048
 aaa30293 addi rd=5 rs1=6 imm=-1366
 fff30293 addi rd=5 rs1=6 imm=-1

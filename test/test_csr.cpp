@@ -29,7 +29,7 @@ uint32_t rd(const CsrFile& f, uint16_t addr) {
 TEST(CsrFile, ResetValues) {
     CsrFile f;
     EXPECT_EQ(rd(f, csr::kMstatus), 0x00001800u);  // 只有 MPP = 11（M-mode）
-    EXPECT_EQ(rd(f, csr::kMisa), 0x40000100u);     // MXL = 1（32 位元）、I
+    EXPECT_EQ(rd(f, csr::kMisa), 0x40001100u);     // MXL = 1（32 位元）、I、M
     EXPECT_EQ(rd(f, csr::kMhartid), 0u);
     EXPECT_EQ(rd(f, csr::kMvendorid), 0u);
     EXPECT_EQ(rd(f, csr::kMarchid), 0u);
@@ -65,7 +65,7 @@ TEST(CsrFile, WarlFieldsAreLegalized) {
     EXPECT_EQ(rd(f, csr::kMie), 0x00000888u);
     // misa：可寫，但寫什麼都不改（規格允許 misa 不可改）。
     ASSERT_TRUE(f.write(csr::kMisa, 0));
-    EXPECT_EQ(rd(f, csr::kMisa), 0x40000100u);
+    EXPECT_EQ(rd(f, csr::kMisa), 0x40001100u);
 }
 
 TEST(CsrFile, ReadOnlyCsrsRejectWrites) {
@@ -272,7 +272,7 @@ TEST_F(CsrInsnTest, CsrrsWithX0ReadsReadOnlyCsrWithoutWriting) {
     EXPECT_FALSE(exec(enc::csrrs(t2, csr::kMhartid, x0)).trapped);
     EXPECT_EQ(hart.reg(t2), 0u);
     EXPECT_FALSE(exec(enc::csrrsi(t2, csr::kMisa, 0)).trapped);  // zimm = 0 也不算寫入
-    EXPECT_EQ(hart.reg(t2), 0x40000100u);
+    EXPECT_EQ(hart.reg(t2), 0x40001100u);
     EXPECT_FALSE(exec(enc::csrrc(t2, csr::kMarchid, x0)).trapped);
 }
 

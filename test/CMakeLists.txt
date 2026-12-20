@@ -8,6 +8,7 @@ add_executable(bitexact_tests
     test_decode.cpp
     test_elf.cpp
     test_hart.cpp
+    test_muldiv.cpp
     test_smoke.cpp
     test_system.cpp
     test_tohost.cpp
@@ -57,6 +58,16 @@ add_custom_command(
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.S ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
     COMMENT "組譯 test/asm/elf_sample.S（ELF 載入器的測試檔）")
 list(APPEND ASM_BINS ${ASM_OUT}/elf_sample.elf)
+# M 擴充的掃描程式（Step 8）：跑到 tohost 的單元測試、以及回歸裡和 Spike 的逐指令比對都用它。
+add_custom_command(
+    OUTPUT ${ASM_OUT}/muldiv_sweep.elf
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}
+    COMMAND ${RV_GCC} -march=rv32im_zicsr -mabi=ilp32 -nostdlib
+            -T ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
+            -o ${ASM_OUT}/muldiv_sweep.elf ${CMAKE_CURRENT_SOURCE_DIR}/asm/muldiv_sweep.S
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/asm/muldiv_sweep.S ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
+    COMMENT "組譯 test/asm/muldiv_sweep.S（M 擴充的掃描程式）")
+list(APPEND ASM_BINS ${ASM_OUT}/muldiv_sweep.elf)
 add_custom_target(bitexact_asm DEPENDS ${ASM_BINS})
 add_dependencies(bitexact_tests bitexact_asm)
 target_compile_definitions(bitexact_tests PRIVATE BITEXACT_ASM_DIR="${ASM_OUT}")

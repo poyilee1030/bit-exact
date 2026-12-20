@@ -127,7 +127,7 @@ for cc in $COMPILERS; do
         item "unit-$cc" unit "$cc"
     fi
 done
-# 官方的 riscv-tests（rv32ui-p、rv32mi-p）與跑它的腳本本身的測試，用 GCC 建的 bitexact。
+# 官方的 riscv-tests（rv32ui-p、rv32um-p、rv32mi-p）與跑它的腳本本身的測試，用 GCC 建的 bitexact。
 # tests/test_regress.sh 在副本裡跑本腳本時（REGRESS_INNER=1）略過：副本裡沒有子模組的內容。
 if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
     first_cc="${COMPILERS%% *}"
@@ -144,8 +144,10 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
         # 逐指令和 Spike 比對：比對工具本身的測試、腳本的測試、整套官方測試（清單由上一項寫出）。
         item diff-trace-tests python3 "$ROOT/tests/test_diff_trace.py"
         item diff-spike-tests bash "$ROOT/tests/test_diff_spike.sh" "$BX"
+        # 再加上 M 擴充的掃描程式（Step 8）：2592 個乘除法結果逐一和 Spike 比。
         item spike-diff bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" \
-            --from-list "$ROOT/build/riscv-tests/tests.list"
+            --from-list "$ROOT/build/riscv-tests/tests.list" \
+            "$ROOT/build/regress-$first_cc/test/asm/muldiv_sweep.elf"
     fi
     item regress-self-test bash "$ROOT/tests/test_regress.sh"
 fi
