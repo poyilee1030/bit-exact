@@ -39,22 +39,42 @@ def need_int(where, key, v, lo, hi):
     return v
 
 
+def tables(where, key, v):
+    """TOML 的 [[x]] 或 x = [ {…}, … ]：要是一串表格。寫成 [x] 或放了數字時，說出是哪一個。"""
+    if not isinstance(v, list) or not all(isinstance(t, dict) for t in v):
+        raise SpecError(f"{where}：{key} 要是一串表格（[[{key}]] 或 {key} = [ {{…}}, … ]）")
+    return v
+
+
+def check_desc(where, t):
+    """desc 會寫進 // 註解：換行會讓下一行變成程式碼，結尾的反斜線會把下一行（常常是 #define）吃進註解。"""
+    d = t.get("desc", "")
+    if not isinstance(d, str):
+        raise SpecError(f"{where}：desc 要是字串")
+    if "\n" in d or "\r" in d:
+        raise SpecError(f"{where}：desc 不能有換行")
+    if d.endswith("\\"):
+        raise SpecError(f"{where}：desc 不能以反斜線結尾")
+
+
 def validate(spec):
     block = spec.get("block")
     if not isinstance(block, dict):
         raise SpecError("缺少 [block]")
     check_name("區塊", block.get("name"), set())
+    check_desc("[block]", block)
     need_int("[block]", "base", block.get("base"), 0, 0xFFFFFFFF)
-    size = need_int("[block]", "size", block.get("size"), 4, 1 << 32)
+    size = need_int("[block]", "size", block.get("size"), 4, 1 << 31)  # 標頭裡的 size 要放得進 32 位元
     if block["base"] % 4 or size % 4 or block["base"] + size > 1 << 32:
         raise SpecError("[block]：base、size 要 4 位元組對齊，而且不能超出 32 位元位址空間")
-    regs = spec.get("registers", [])
+    regs = tables("檔案", "registers", spec.get("registers", []))
     if not regs:
         raise SpecError("沒有任何暫存器")
     names, offsets = set(), {}
     for r in regs:
         check_name("暫存器", r.get("name"), names)
         where = f"暫存器 {r['name']}"
+        check_desc(where, r)
         off = need_int(where, "offset", r.get("offset"), 0, 0xFFFFFFFF)
         if off % 4:
             raise SpecError(f"{where}：位址 0x{off:x} 沒有 4 位元組對齊")
@@ -63,13 +83,14 @@ def validate(spec):
         if off in offsets:
             raise SpecError(f"{where}：位址 0x{off:x} 和 {offsets[off]} 重複")
         offsets[off] = r["name"]
-        fields = r.get("fields", [])
+        fields = tables(where, "fields", r.get("fields", []))
         if not fields:
             raise SpecError(f"{where}：沒有欄位")
         fnames, used = set(), 0
         for f in fields:
             check_name(f"{where} 的欄位", f.get("name"), fnames)
             fw = f"{where} 的欄位 {f['name']}"
+            check_desc(fw, f)
             lsb = need_int(fw, "lsb", f.get("lsb"), 0, 31)
             width = need_int(fw, "width", f.get("width"), 1, 32)
             if lsb + width > 32:
@@ -86,15 +107,26 @@ def validate(spec):
             if f["access"] == "w1p" and reset != 0:
                 raise SpecError(f"{fw}：w1p 讀回永遠是 0，重置值要是 0")
     enames = set()
-    for e in spec.get("enums", []):
+    for e in tables("檔案", "enums", spec.get("enums", [])):
         check_name("列舉", e.get("name"), enames)
+        check_desc(f"列舉 {e['name']}", e)
         vnames, values = set(), set()
-        for v in e.get("values", []):
+        for v in tables(f"列舉 {e['name']}", "values", e.get("values", [])):
             check_name(f"列舉 {e['name']} 的值", v.get("name"), vnames)
+            check_desc(f"列舉 {e['name']} 的 {v['name']}", v)
             val = need_int(f"列舉 {e['name']} 的 {v['name']}", "value", v.get("value"), 0, 0xFFFFFFFF)
             if val in values:
                 raise SpecError(f"列舉 {e['name']} 的 {v['name']}：值 {val} 重複")
             values.add(val)
+    # 名字在各自的範圍裡不重複，組成的巨集還是可能撞名（欄位叫 RW → <B>_<REG>_RW_MASK；
+    # 暫存器 A_B 的欄位 C 和暫存器 A 的欄位 B_C）：照實際產生的 #define 檢查一次。
+    seen = {}
+    for line in generate(spec, "").splitlines():
+        m = re.match(r"#define (\w+)", line)
+        if m and m.group(1) in seen:
+            raise SpecError(f"產生的巨集 {m.group(1)} 重複（兩個名字組成同一個巨集，改其中一個）")
+        if m:
+            seen[m.group(1)] = True
     return spec
 
 

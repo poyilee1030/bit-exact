@@ -132,6 +132,27 @@ class Reject(unittest.TestCase):
         self.check(GOOD.replace('name = "BUSY"', 'name = "busy flag"'), "busy flag")
 
 
+    def test_macro_names_that_collide(self):
+        # 欄位叫 RW：NPU_CTRL_RW_MASK 會和暫存器的 rw 遮罩同名
+        self.check(GOOD.replace('name = "IRQ_EN"', 'name = "RW"'), "DEV_CTRL_RW_MASK", "重複")
+        # 列舉 CTRL 的值 OFFSET：DEV_CTRL_OFFSET 和暫存器的位址同名
+        self.check(GOOD.replace('name = "ERR"', 'name = "CTRL"').replace('name = "BAD"', 'name = "OFFSET"'),
+                   "DEV_CTRL_OFFSET", "重複")
+
+    def test_desc_that_would_break_the_header(self):
+        self.check(GOOD.replace('desc = "控制"', 'desc = "第一行\\n第二行"'), "CTRL", "換行")
+        self.check(GOOD.replace('desc = "控制"', 'desc = "結尾是反斜線\\\\"'), "CTRL", "反斜線")
+
+    def test_wrong_toml_shapes(self):
+        self.check(GOOD.replace("[[registers]]", "[registers]", 1).split("[[registers]]")[0], "registers")
+        broken = GOOD.replace('fields = [\n  { name = "START"', 'fields = [ 1,\n  { name = "START"')
+        self.assertNotEqual(broken, GOOD)
+        self.check(broken, "CTRL", "fields")
+
+    def test_block_size_fits_32_bits(self):
+        self.check(GOOD.replace("base = 0x10010000", "base = 0").replace("size = 0x100", "size = 0x100000000"), "size")
+
+
 class Repository(unittest.TestCase):
     def test_committed_header_is_fresh(self):
         p = subprocess.run([sys.executable, str(GEN), str(SPEC), str(HEADER), "--check"],
@@ -148,7 +169,7 @@ class Repository(unittest.TestCase):
             self.assertEqual(stale.read_text(encoding="utf-8"), "// 舊的\n", "--check 不寫檔")
 
     def test_compiles_as_c_cpp_and_rv32(self):
-        """同一份標頭給模擬器（C++20）、x86 的 C、RV32 韌體（Phase 5）用：三個編譯器都要過，值也要對。"""
+        """同一份標頭給模擬器（C++20）、主機的 C、RV32 韌體（Phase 5）用：三種編譯都要過，值也要對。"""
         src = textwrap.dedent('''
             #include "bitexact/npu/regs.h"
             #ifdef __cplusplus
@@ -160,7 +181,10 @@ class Repository(unittest.TestCase):
             _Static_assert(0 NPU_REGISTER_LIST(COUNT) >= 10, "暫存器表");
             int npu_regs_compiled(void) { return (int)NPU_ID_RESET; }
         ''')
-        compilers = [("gcc", ["-std=c11", "-x", "c"]), ("g++", ["-std=c++20", "-x", "c++"]),
+        # 主機的 C 與 C++ 編譯器用找得到的那一個（回歸可能只裝了 gcc 或只裝了 clang）；RV32 的一定要有。
+        c_cc = next((c for c in ("gcc", "clang") if shutil.which(c)), "gcc")
+        cxx = next((c for c in ("g++", "clang++") if shutil.which(c)), "g++")
+        compilers = [(c_cc, ["-std=c11", "-x", "c"]), (cxx, ["-std=c++20", "-x", "c++"]),
                      ("riscv64-unknown-elf-gcc", ["-std=c11", "-x", "c", "-march=rv32im_zicsr", "-mabi=ilp32",
                                                   "-ffreestanding"])]
         with tempfile.TemporaryDirectory() as d:

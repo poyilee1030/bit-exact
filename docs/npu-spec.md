@@ -206,12 +206,12 @@ relu 的計算週期              = H × W × ceil(C / N)
   所以韌體可以把整個模型檔連結進 ELF，逐層把位址交給 NPU。
 - 輸入與輸出都是 NHWC 的 int8，連續存放；N 一律是 1。輸出的 zero point、scale 在層紀錄裡。
 - 層的輸出形狀照 `docs/quant-spec.md` 計算；DONE 時寫進 `OUT_H`、`OUT_W`、`OUT_C`。
-- `BUSY` 期間寫設定暫存器（0x020–0x03C）沒有作用；寫 `CTRL.START` 是錯誤（`ERR_BUSY`），但正在算的這一層繼續、不受影響。
+- `BUSY` 期間寫設定暫存器（0x020–0x03C）沒有作用；寫 `CTRL.START` 是錯誤：在那個週期 `ERROR` 設起、`ERR_CODE` = `ERR_BUSY`，但正在算的這一層繼續、不受影響，算完時照樣設 `DONE`、寫 `CYCLES` 與 `OUT_*`。所以這時 `DONE` 與 `ERROR` 可能同時是 1。
 - `CTRL.SOFT_RESET`：所有暫存器回到重置值（包括 `IRQ_EN`），正在算的層中止，RAM 裡的輸出內容不保證。
 
 ### 7.2 啟動時的檢查
 
-照下列順序檢查，第一個不合的就是錯誤碼；出錯時不讀也不寫 RAM 的張量，`BUSY` 在 C_START 個週期之後清除、`ERROR` 設起：
+照下列順序檢查，第一個不合的就是錯誤碼。出錯時不讀也不寫 RAM 的張量，`BUSY` 在 C_START 個週期之後清除、`ERROR` 設起、`CYCLES` = C_START，`OUT_H`、`OUT_W`、`OUT_C` 保持原來的值：
 
 1. `LAYER_ADDR` 4 位元組對齊，層紀錄的標頭（8 位元組）在 RAM 裡 → 否則 `ERR_ADDR`
 2. 種類是 1–6 → 否則 `ERR_LAYER_TYPE`
@@ -220,7 +220,7 @@ relu 的計算週期              = H × W × ceil(C / N)
 5. 超過第 8 節的上限 → `ERR_TOO_LARGE`
 6. 輸入（IN_H × IN_W × IN_C 位元組）與輸出的範圍都在 RAM 裡 → 否則 `ERR_ADDR`
 
-計算中累加器超出 int32 → `ERR_OVERFLOW`：`BUSY` 清除、`ERROR` 設起；這時輸出區的內容不保證。
+計算中累加器超出 int32 → `ERR_OVERFLOW`。為了讓兩個模型的時間一樣，溢位不提早結束：照常走完第 9 節的總週期數，那時 `BUSY` 清除、`ERROR` 設起（不設 `DONE`），`CYCLES` 與 `OUT_*` 照常寫好；輸出區的內容不保證。
 
 ### 7.3 錯誤碼（`ERR_CODE`）
 

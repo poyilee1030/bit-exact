@@ -862,3 +862,20 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 |---|---|---|
 | `_Static_assert` C 與 C++ 都能用 | g++ 不認得 `_Static_assert`（C++ 是 `static_assert`） | 測試的原始檔用 `#ifdef __cplusplus` 轉換；產生的標頭本身只有 `#define`，不受影響 |
 | 小 CNN 在 NPU 上主要是計算 | 搬資料（讀紀錄、輸入、寫輸出）863 週期，約三分之一；depthwise 一層佔一半的計算週期 | 寫進規格 9.1 的表與第 14 章；Step 16 的報告會量出同樣的數字 |
+
+### Step 14 自審之後（同一個 PR）
+
+`/code-review` 找到 8 個問題（4 個重要），全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| 產生器用 Python 3.11 的 `tomllib`，環境檢查卻只要求 3.10（重要） | `MIN_PYTHON` 改成 3.11，`docs/setup.md` 註明 | 環境檢查的新情境（3.10 → FAIL）先紅 |
+| 編譯測試寫死 gcc、g++，只裝 clang 的回歸會失敗（重要） | 用找得到的主機編譯器（gcc 或 clang）；RV32 的一定要有 | — |
+| 名字各自不重複，組成的巨集仍可能撞名（欄位叫 RW；列舉 CTRL 的值 OFFSET）（重要） | 照實際產生的 `#define` 檢查一次，撞名就拒收 | 新測試先紅 |
+| desc 有換行或以反斜線結尾，會讓下一行變成程式碼或被吃進註解（重要） | 拒收 | 新測試先紅 |
+| TOML 寫成別的形狀（`[registers]`、`fields = [1]`）時是 Python 的 traceback | 說出是哪一個、要什麼形狀 | 新測試先紅 |
+| 區塊大小 2^32 時，標頭裡的數字放不進 32 位元 | 區塊最大 2^31 | 新測試先紅 |
+| 規格沒寫出錯時的 `CYCLES`、`OUT_*`、溢位的完成時間、`ERR_BUSY` 時 DONE 與 ERROR 的組合 | 補進規格 7.1、7.2：出錯時 `CYCLES` = C_START、`OUT_*` 不變；溢位照常走完總週期才報錯；`ERR_BUSY` 立刻設 ERROR，正在算的層照樣設 DONE | — |
+| 錄書腳本寫固定的 /tmp 路徑 | 改到 repo 裡的 `build/step14/`（不入庫） | — |
+
+`tests/test_gen_regs.py` 18 個、環境檢查的測試 20 個情境；回歸照樣 27 項。

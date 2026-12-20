@@ -21,8 +21,9 @@ sed -n '/^\/\/ STATUS/,/^$/p' include/bitexact/npu/regs.h
 save run_gen.txt 0 $?
 
 {
-sed 's/name = "ERROR", lsb = 2/name = "ERROR", lsb = 1/' spec/npu_regs.toml > /tmp/step14_bad.toml
-python3 scripts/gen_regs.py /tmp/step14_bad.toml /tmp/step14_bad.h
+mkdir -p build/step14
+sed 's/name = "ERROR", lsb = 2/name = "ERROR", lsb = 1/' spec/npu_regs.toml > build/step14/bad.toml
+python3 scripts/gen_regs.py build/step14/bad.toml build/step14/bad.h
 } > $OUT/bad_spec.txt.tmp 2>&1
 save bad_spec.txt 1 $?
 

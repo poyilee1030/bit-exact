@@ -423,7 +423,7 @@
   <text class="s-lbl" x="286" y="86">scripts/gen_regs.py</text>
   <text class="s-sm" x="286" y="110">先檢查：位址重複、沒對齊、超出區塊、</text>
   <text class="s-sm" x="286" y="132">欄位重疊或超出 32 位元、未知的屬性、</text>
-  <text class="s-sm" x="286" y="154">重置值放不進欄位、名字重複</text>
+  <text class="s-sm" x="286" y="154">重置值放不進欄位、名字或巨集重複</text>
   <text class="s-bad" x="286" y="178">有錯：說出哪一個，不寫檔</text>
   <rect class="s-box guest" x="590" y="80" width="190" height="90" rx="6"/>
   <text class="s-lbl" x="606" y="108">regs.h（產生的）</text>
@@ -468,7 +468,7 @@
 <p>為什麼狀態旗標用「寫 1 清除」而不是「寫 0 清除」？韌體常見的寫法是「讀出 STATUS、處理、寫回剛剛讀到的值」。如果是寫 0 清除，寫回時其他還沒處理的 0 位元也會被寫進去，可能清掉一個剛好在這時候設起來的旗標；寫 1 清除只會清掉韌體讀到、而且確實看過的那幾個 1。描述檔裡 STATUS 長這樣：</p>
 <!--@@excerpt {"src": "spec/npu_regs.toml", "from": "name = \"STATUS\"", "to": "]", "hl": ["  { name = \"DONE\", lsb = 1, width = 1, access = \"w1c\", reset = 0, desc = \"一層算完、輸出已寫進 RAM\" },"], "cap": "STATUS 的三個欄位：BUSY 唯讀，DONE 與 ERROR 寫 1 清除", "lang": "toml"}@@-->
 <p>描述檔寫錯時，產生器拒收並說出是哪一個暫存器、哪一個欄位。例如把 ERROR 的位元改成和 DONE 一樣：</p>
-<!--@@run {"file": "step14/bad_spec.txt", "cmd": "sed 's/name = \"ERROR\", lsb = 2/name = \"ERROR\", lsb = 1/' spec/npu_regs.toml > /tmp/step14_bad.toml\npython3 scripts/gen_regs.py /tmp/step14_bad.toml /tmp/step14_bad.h", "marks": {"暫存器 STATUS 的欄位 ERROR：和同一個暫存器的其他欄位重疊": 1}}@@-->
+<!--@@run {"file": "step14/bad_spec.txt", "cmd": "mkdir -p build/step14\nsed 's/name = \"ERROR\", lsb = 2/name = \"ERROR\", lsb = 1/' spec/npu_regs.toml > build/step14/bad.toml\npython3 scripts/gen_regs.py build/step14/bad.toml build/step14/bad.h", "marks": {"暫存器 STATUS 的欄位 ERROR：和同一個暫存器的其他欄位重疊": 1}}@@-->
 <ol class="marks">
   <li data-m="①">結束碼 1、不寫檔。兩個欄位共用一個位元，韌體寫 DONE 時會連 ERROR 一起清掉，這種錯要在產生標頭時就擋下。</li>
 </ol>
@@ -518,13 +518,13 @@
 <!-- ============================================================ -->
 <h2 id="sec-test">7　測試</h2>
 <figure class="fig" id="fig-14-10">
-<svg viewBox="0 0 1040 230" role="img" aria-label="這一步的測試。產生器 14 項：產生的巨集與 X-macro 表、同一個輸入產生同一個輸出；拒收欄位重疊、位址重複、沒對齊、超出區塊、超出 32 位元、未知的屬性、重置值放不進、名字重複、名字不合法；入庫的標頭是最新的、--check 抓得到舊的而且不寫檔；用 gcc、g++、RV32 的交叉編譯器各編一次。C++ 4 項：暫存器照位址排、對齊、在區塊內；屬性遮罩不重疊、w1p 的重置值是 0；規格固定的值；層的種類和模型檔相同">
+<svg viewBox="0 0 1040 230" role="img" aria-label="這一步的測試。產生器 18 項：產生的巨集與 X-macro 表、同一個輸入產生同一個輸出；拒收欄位重疊、位址重複、沒對齊、超出區塊、超出 32 位元、未知的屬性、重置值放不進、名字重複、名字不合法；入庫的標頭是最新的、--check 抓得到舊的而且不寫檔；用 gcc、g++、RV32 的交叉編譯器各編一次。C++ 4 項：暫存器照位址排、對齊、在區塊內；屬性遮罩不重疊、w1p 的重置值是 0；規格固定的值；層的種類和模型檔相同">
   <rect class="s-box tool" x="20" y="20" width="520" height="150" rx="6"/>
-  <text class="s-lbl" x="36" y="46">產生器（tests/test_gen_regs.py，14 項）</text>
+  <text class="s-lbl" x="36" y="46">產生器（tests/test_gen_regs.py，18 項）</text>
   <text class="s-sm" x="36" y="74">產生的巨集、X-macro 表；同一個輸入 → 同一個輸出</text>
-  <text class="s-sm" x="36" y="98">拒收 9 種錯：重疊、重複、沒對齊、超出、32 位元、屬性、重置值、名字…</text>
+  <text class="s-sm" x="36" y="98">拒收 13 種錯：重疊、重複、沒對齊、超出、屬性、重置值、巨集撞名…</text>
   <text class="s-sm" x="36" y="122">入庫的標頭是最新的；--check 抓得到舊的而且不寫檔</text>
-  <text class="s-sm" x="36" y="146">gcc（C11）、g++（C++20）、RV32 交叉編譯器各編一次</text>
+  <text class="s-sm" x="36" y="146">主機的 C11、C++20 與 RV32 交叉編譯器各編一次</text>
   <rect class="s-box model" x="560" y="20" width="460" height="150" rx="6"/>
   <text class="s-lbl" x="576" y="46">C++（test/test_npu_regs.cpp，4 項）</text>
   <text class="s-sm" x="576" y="74">照位址排、對齊、在區塊內</text>
@@ -535,10 +535,10 @@
 </svg>
 <figcaption>圖 14.10　這一步的測試。每一項都先紅過。</figcaption>
 </figure>
-<!--@@run {"file": "step14/tests_step14.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/bitexact_tests --gtest_filter='NpuRegs*' --gtest_brief=1 &&\npython3 tests/test_gen_regs.py 2>&1 | tail -3", "marks": {"4 tests from 1 test suite": 1, "Ran 14 tests": 2}}@@-->
+<!--@@run {"file": "step14/tests_step14.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/bitexact_tests --gtest_filter='NpuRegs*' --gtest_brief=1 &&\npython3 tests/test_gen_regs.py 2>&1 | tail -3", "marks": {"4 tests from 1 test suite": 1, "Ran 18 tests": 2}}@@-->
 <ol class="marks">
   <li data-m="①">C++ 4 項：標頭還沒產生（空的標頭）時編譯失敗，這就是它們的紅。</li>
-  <li data-m="②">產生器 14 項：對著空殼（結束碼 3、不寫檔）全部先紅。</li>
+  <li data-m="②">產生器 18 項：最早的 14 項對著空殼（結束碼 3、不寫檔）全部先紅；自審後加的 4 項（巨集撞名、desc 會弄壞標頭、TOML 寫成別的形狀、區塊太大）在修之前都失敗。</li>
 </ol>
 
 <!-- ============================================================ -->

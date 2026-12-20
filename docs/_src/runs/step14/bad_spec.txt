@@ -1,1 +1,1 @@
-gen_regs：/tmp/step14_bad.toml：暫存器 STATUS 的欄位 ERROR：和同一個暫存器的其他欄位重疊
+gen_regs：build/step14/bad.toml：暫存器 STATUS 的欄位 ERROR：和同一個暫存器的其他欄位重疊
