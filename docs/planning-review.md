@@ -188,3 +188,19 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 - 交叉組譯器 `-march=rv32im_zicsr_zifencei` 認得 8 條指令，objdump `-M numeric,no-aliases` 印的助憶符和規格相同，解碼向量照舊從組譯器產生。
 - Spike 用 `--isa=rv32im_zicsr_zicntr`（D17 的後半）；官方 rv32um-p 的 8 個測試在 Spike 上都通過。
 - 這一步沒有新的決策：特殊情形是規格定義，不是選擇。
+
+## 2026-12-20 查證（Step 9）
+
+工具版本與前幾步相同（交叉編譯器 riscv64-unknown-elf-gcc 13.2.0）。
+
+- 讀 Spike 的 `riscv/ns16550.cc` 與它產生的裝置樹：預設有一個 ns16550 UART 在 0x10000000，`reg-shift` = 0、`reg-io-width` = 1；寫 THR（位移 0）的位元組直接印到 stdout，LSR（位移 5）讀到 0x60（THRE | TEMT）。寬度不是 1 的存取回報存取錯誤。
+- 交叉編譯器沒有 C 函式庫（D4）：`-nostdlib -nostartfiles` 下 gcc 仍會為結構複製、區域陣列清零產生 memcpy／memset 呼叫，`-O2` 還會把「看起來像 memset 的迴圈」換成 memset 呼叫（tree-loop-distribute-patterns），所以函式庫自己的 memset 必須關掉這個轉換。
+- GNU ld：段定義在 MEMORY 區域裡時，段外面的 `. = ALIGN(0x1000)` 沒有讓下一段對齊（實測 `.tohost` 落在 0x800005c0）；把對齊寫在段的位址上（`.tohost ALIGN(0x1000) :`）才生效。
+- `-march=rv32im_zicsr` 編出的 6 個 ELF：靜態指令統計裡沒有壓縮指令、沒有 CSR 指令，全部在 RV32IM 之內。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D20 | console 照 Spike 的 UART：位址 0x10000000，只接受 1 位元組的存取，寫 THR 印一個字、LSR 永遠讀 0x60、其他暫存器讀 0 寫了不理；`bitexact run` 的狀態（PASS／FAIL、trap）改印到 stderr，stdout 只留程式的輸出 | 同一個 ELF 不用改就能在兩個模擬器上跑、逐指令比對連 console 的存取也一樣；stdout 只有程式的輸出，才能直接和 x86 版比 | 之後要輸入時再做 RBR 與 LSR 的 DR 位元 |
+| D21 | 韌體一律加 `-fno-tree-loop-distribute-patterns`，自己提供 memcpy、memmove、memset、memcmp | 不加的話函式庫自己的 memset 會被換成呼叫自己；四個函式是 gcc 文件說 freestanding 環境也必須提供的 | 改用 picolibc（D4 的後備） |

@@ -502,3 +502,48 @@ DIFF     rv32ui-p-sra
 - `docs/examples/step08/mutate_overflow.sh` 確認突變有發生的那一行原本寫成 `! grep -q …`：bash 在 `set -e` 下不理會以 `!` 開頭的命令，sed 沒刪到時腳本照樣跑未改的程式、結束碼 0（把 sed 的樣式故意改成對不上，實際跑過：結束碼 0）。改成 `if grep -q …; then … exit 2; fi`，同樣情況現在印出「突變沒發生」、結束碼 2。
 - 上面「未定義行為的突變」那一條的說明改成「只改 /tmp 裡的副本」（原本寫「不入庫」，但腳本本身有入庫）。
 - 產品程式碼（解碼、乘除法、misa）自審沒有發現問題。
+
+## Step 9 — 跑真正的 C 程式（2026-12-20）
+
+### 驗收
+
+- 三支 C 程式（`fw/apps/` 的 crc32、sort、matmul）各編 `-O0`、`-O2` 兩份 RV32IM 的 ELF：6 份在模擬器上的輸出、同一份 C 在 x86 上的輸出、在 Spike 上的輸出，三者逐位元組相同（`scripts/run_fw_apps.sh`）。每支程式也自己檢查答案：CRC-32 的標準檢查值 0xcbf43926、排序後遞增、A × I = A。
+- 6 份 ELF 都和 Spike 逐指令相同（`scripts/diff_spike.sh`），共約 117 萬條指令；最長的是 sort -O0，376708 條。
+- 步數：crc32 223636／88677、matmul 264566／76439、sort 376708／138992（-O0／-O2）。
+- 靜態指令統計：6 份 ELF 只用到 RV32IM 的指令，沒有壓縮指令、沒有 CSR 指令。
+- 單元測試 140 個全過（新增 `Console` 5 個）；`tests/test_fw_apps.sh` 8 個情境全過。回歸 16 項全過（新增 fw-apps-tests、fw-apps；spike-diff 加上 6 份韌體 ELF，步數上限改為 1000000）。
+- x86 版也用 GCC 與 clang 各建一次（Debug 建置，開 ASan／UBSan、`-Werror`）。
+
+### 先紅的證據
+
+- `Console` 只有空殼（讀寫都回 Ok、什麼都不做）：新增的 5 個測試 4 個失敗；在空殼下會過的 `OtherRegistersReadZeroAndIgnoreWrites` 用突變證明會紅（任何位移的寫入都印出字元）。
+- `tests/test_fw_apps.sh` 在 `scripts/run_fw_apps.sh` 只有空殼時 8 個情境全部失敗。
+- 第一版測試期待「main 回傳 3 → 結束碼 1、說出回傳值」，但測試用的假 x86 版也回傳 3，先在 x86 那一關失敗，沒有測到模擬器那一關；拆成「x86 版回傳 0、模擬器的 main 回傳 3」與「x86 版回傳非 0」兩個情境。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| fw/crt0.S、fw/link.ld | 53 |
+| fw/lib/（fwlib.h、print.c、rv_console.c、host.c） | 65 |
+| src/console.cpp、include/bitexact/console.h | 29 |
+| src/system.cpp、src/main.cpp 的修改 | 約 10 |
+| 合計（啟動碼、函式庫、console） | 約 157（預估約 200） |
+| fw/apps/ 三支程式（不算在預估裡） | 142 |
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 連結腳本寫 `. = ALIGN(0x1000)` 下一段就會對齊 | 段放在 MEMORY 區域裡時沒有生效，`.tohost` 落在 0x800005c0 | 對齊寫在段的位址上：`.tohost ALIGN(0x1000) :`（查證記在 planning-review 的 Step 9） |
+| 程式裡沒寫 memset 就不需要 memset | 區域陣列清零（matmul -O0／-O2）、結構複製（sort -O0）都會產生呼叫；自己寫的 memset 迴圈在 -O2 會被換成呼叫自己 | 函式庫提供 memcpy、memmove、memset、memcmp，加 `-fno-tree-loop-distribute-patterns`（D21） |
+| `bitexact run` 的 PASS 印在 stdout 沒關係 | 程式的輸出和 PASS 混在一起，永遠和 x86 版不同 | 狀態改印到 stderr（D20） |
+| 註解裡寫檔案樣式沒關係 | 標頭檔註解裡的 `fw/apps/*.c` 有 `/*`，`-Wcomment` 在 `-Werror` 下變成錯誤 | 改寫說法 |
+| 只有一塊 RAM 沒什麼好警告的 | 連結器警告 RWX 的 LOAD 段 | 刻意如此，加 `-Wl,--no-warn-rwx-segments` |
+| ROADMAP 說啟動碼要「搬 .data」 | ELF 載入器直接把 .data 放在執行位址，沒有 flash 可以搬 | 不搬；第 9 章圖 9.3 和 STM32 的 Reset_Handler 對照 |
+
+### 範圍說明
+
+- console 只有 8 個位元組（THR 到 SCR），Spike 的 UART 佔一整頁（4 KiB）：韌體存取 0x10000008 以上時，本模型是存取錯誤、Spike 讀 0 寫了不理。三支程式不會碰到。
+- console 只能輸出；沒有輸入（RBR、LSR 的 DR）、沒有中斷。
+- 不模擬系統呼叫、不用 C 函式庫（D4）。
