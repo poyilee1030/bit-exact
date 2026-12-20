@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 14 — NPU 規格：先把硬體寫成文字，再寫模型 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step13.html">← Step 13：其他層與一個小 CNN 端到端</a><span class="off">Step 15：MAC 陣列的週期模型（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 14</span>
+  <h1>NPU 規格：先把硬體寫成文字，再寫模型</h1>
+  <p class="lede">Phase 3 的功能模型回答「算出什麼」。Phase 4 要回答「硬體怎麼算、花幾個週期」，但在寫任何模型之前，先要有一份<strong class="key">具體到兩個人各寫一個模型，結果與週期數都一樣</strong>的規格。
+  這一章定義一個玩具 NPU：8×8 的 weight-stationary MAC 陣列、每個週期誰在做什麼、一層要幾個週期的公式（附手算例子），以及韌體怎麼經暫存器叫它做事。暫存器表只寫一份，<strong class="key">由腳本產生模擬器（C++）與韌體（C）共用的標頭檔</strong>。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-arch">2</a>–<a href="#sec-proto">6</a></td><td class="new">docs/npu-spec.md</td><td>NPU 的結構、對應、時序與週期公式、暫存器、協定、中斷、DMA、和核心的時間對齊</td></tr>
+  <tr><td><a href="#sec-regs">5</a></td><td class="new">spec/npu_regs.toml</td><td>暫存器表的唯一一份描述</td></tr>
+  <tr><td><a href="#sec-regs">5</a></td><td class="new">scripts/gen_regs.py、include/bitexact/npu/regs.h</td><td>檢查描述檔、產生 C 與 C++ 共用的標頭</td></tr>
+  <tr><td><a href="#sec-test">7</a></td><td class="new">tests/test_gen_regs.py、test/test_npu_regs.cpp</td><td>產生器的測試；暫存器表本身合乎規格</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>規格寫完，手算的週期例子寫在裡面（例子 A：10 週期；小 CNN 一張影像：2453 週期）；暫存器表一份描述、產生一個標頭，x86 的 C、C++ 與 RV32 的交叉編譯器都編得過。</div>
+  <div><h4>這一章的互動雙方</h4>規格（文字與 TOML）⇄ 之後的三個讀者：Step 15、16 的架構模型（照時序走）、Step 17 的 NPU 裝置（照暫存器表）、Step 18 的韌體（include 同一個標頭）。</div>
+  <div><h4>這一步不做</h4>不寫模型（Step 15）；切塊的公式留到 Step 16 補進規格。這一步的驗收是設計審查：規格要經使用者讀過、同意。</div>
+</div>
+
+<div class="legend"><span class="model">NPU 的運算單元</span><span class="guest">資料（張量、輸入向量）</span><span class="tool">工具、控制</span><span class="ref">規格、權重、參考</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：一份描述，一個標頭</h2>
+<!--@@run {"file": "step14/run_gen.txt", "cmd": "python3 scripts/gen_regs.py spec/npu_regs.toml include/bitexact/npu/regs.h --check &&\nsed -n '/^\\/\\/ STATUS/,/^$/p' include/bitexact/npu/regs.h", "marks": {"和描述檔一致": 1, "#define NPU_STATUS_DONE_MASK 0x00000002u": 2, "#define NPU_STATUS_W1C_MASK 0x00000006u": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">入庫的標頭和描述檔產生的一字不差。回歸每次都檢查：有人改了描述檔卻忘了重新產生，回歸就紅。</li>
+  <li data-m="②">每個欄位有 SHIFT、MASK、WIDTH：韌體寫 <code>NPU_STATUS_DONE_MASK</code>，不寫 <code>0x2</code>。</li>
+  <li data-m="③">每個暫存器還有各種讀寫屬性的遮罩：Step 17 的 NPU 裝置照這些遮罩決定哪些位元寫得進去、哪些是寫 1 清除。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-arch">2　為什麼先寫規格：兩個模型、一個標準</h2>
+<figure class="fig" id="fig-14-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="規格在中間，四個讀者各取所需。功能模型（Phase 3）是數值的標準答案；架構模型（Step 15、16）照規格的時序一個週期一個週期地走，結果要和功能模型逐位元相同、週期數要和規格的公式相同；NPU 裝置（Step 17）照暫存器表處理讀寫；韌體（Step 18）include 同一個產生的標頭。規格裡的手算例子是週期數的考題">
+  <defs><marker id="a141" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="370" y="100" width="300" height="120" rx="8"/>
+  <text class="s-lbl" x="390" y="128">docs/npu-spec.md</text>
+  <text class="s-sm" x="390" y="154">結構、資料流、每個週期誰做什麼</text>
+  <text class="s-sm" x="390" y="176">週期公式＋手算例子</text>
+  <text class="s-sm" x="390" y="198">暫存器表（spec/npu_regs.toml）、協定</text>
+  <rect class="s-box model" x="20" y="30" width="290" height="80" rx="6"/>
+  <text class="s-lbl" x="36" y="56">功能模型（Phase 3，已完成）</text>
+  <text class="s-sm" x="36" y="80">數值的標準答案：每一個 int8</text>
+  <text class="s-sm" x="36" y="100">不管時間，只管結果</text>
+  <rect class="s-box model" x="20" y="200" width="290" height="100" rx="6"/>
+  <text class="s-lbl" x="36" y="226">架構模型（Step 15、16）</text>
+  <text class="s-sm" x="36" y="250">照時序一個週期一個週期走</text>
+  <text class="s-sm" x="36" y="272">結果 == 功能模型（逐位元）</text>
+  <text class="s-sm" x="36" y="292">週期數 == 規格的公式（容差 0）</text>
+  <rect class="s-box tool" x="730" y="30" width="290" height="80" rx="6"/>
+  <text class="s-lbl" x="746" y="56">NPU 裝置（Step 17）</text>
+  <text class="s-sm" x="746" y="80">照暫存器表處理讀寫</text>
+  <text class="s-sm" x="746" y="100">寫 START 就開始算</text>
+  <rect class="s-box tool" x="730" y="200" width="290" height="100" rx="6"/>
+  <text class="s-lbl" x="746" y="226">RISC-V 韌體（Step 18）</text>
+  <text class="s-sm" x="746" y="250">include 同一個產生的標頭</text>
+  <text class="s-sm" x="746" y="272">設定一層、啟動、等完成</text>
+  <text class="s-sm" x="746" y="292">（C，交叉編譯成 RV32）</text>
+  <line class="s-arrow" x1="370" y1="130" x2="312" y2="80" marker-end="url(#a141)"/>
+  <line class="s-arrow" x1="370" y1="190" x2="312" y2="240" marker-end="url(#a141)"/>
+  <line class="s-arrow" x1="670" y1="130" x2="728" y2="80" marker-end="url(#a141)"/>
+  <line class="s-arrow" x1="670" y1="190" x2="728" y2="240" marker-end="url(#a141)"/>
+  <text class="s-key" x="370" y="270">規格寫得夠具體，四個讀者</text>
+  <text class="s-key" x="370" y="292">才會得到同一個答案</text>
+</svg>
+<figcaption>圖 14.1　規格是四個讀者共同的依據。功能模型管數值，規格的公式管週期。</figcaption>
+</figure>
+<p>在晶片公司裡，這份文件通常叫 architecture spec 或 micro-architecture spec。C-Model 工程師、RTL 工程師、韌體工程師都照它工作；三個人寫出來的東西對不上時，先查是誰沒照規格，或是規格本身沒寫清楚。所以規格的標準很硬：<strong>只要有一件事可以有兩種讀法，就是規格的錯</strong>。例如「部分和往下傳」還不夠，要寫到「第 p 個向量的第 r 個元素在第幾個週期到 PE(r, c)」。</p>
+<p>你寫過 STM32 的程式：看的是 ST 的 Reference Manual，裡面每個暫存器都有位址、欄位、重置值、rw／rc_w1 這些屬性。這一章就是在替我們的 NPU 寫那本手冊。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-map">3　卷積怎麼變成矩陣乘法</h2>
+<figure class="fig" id="fig-14-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="im2col 的概念。卷積的每一個輸出位置 p，把它的 3×3×C_in 窗口攤平成一列，K = 9 × C_in 個數字；濾波器也攤平成一行；所有輸出位置的列疊起來是矩陣 X（P 列、K 行），所有濾波器的行並排是矩陣 W（K 列、M 行）。卷積的輸出 Y = X × W，Y[p][m] 就是位置 p、輸出通道 m 的累加器。NPU 不真的展開 X：輸入偏移單元依 (p, k) 算出座標，從輸入緩衝讀，圖外送 0">
+  <defs><marker id="a142" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">輸入（一個通道）</text>
+  <rect class="s-box guest" x="20" y="40" width="160" height="160"/>
+  <rect class="s-box model" x="20" y="40" width="96" height="96" style="fill:none;stroke-width:3"/>
+  <text class="s-sm" x="28" y="160">窗口：位置 p 的 3×3</text>
+  <text class="s-sm" x="20" y="226">（每個輸入通道各一塊，一起算）</text>
+  <line class="s-arrow" x1="190" y1="90" x2="248" y2="90" marker-end="url(#a142)"/>
+  <text class="s-sm" x="196" y="78">攤平</text>
+  <text class="s-lbl" x="260" y="28">X（P 列 × K 行）</text>
+  <rect class="s-box guest" x="260" y="40" width="250" height="150"/>
+  <rect class="s-box model" x="260" y="70" width="250" height="22" style="stroke-width:3"/>
+  <text class="s-sm" x="268" y="86">第 p 列：窗口的 K = 9 × C_in 個 x − zp</text>
+  <text class="s-sm" x="268" y="130">P = OH × OW 列</text>
+  <text class="s-lbl" x="540" y="120">×</text>
+  <text class="s-lbl" x="570" y="28">W（K 列 × M 行）</text>
+  <rect class="s-box ref" x="570" y="40" width="160" height="150"/>
+  <rect class="s-box model" x="620" y="40" width="26" height="150" style="stroke-width:3"/>
+  <text class="s-sm" x="578" y="210">第 m 行：濾波器 m 攤平</text>
+  <text class="s-lbl" x="760" y="120">=</text>
+  <text class="s-lbl" x="790" y="28">Y（P × M）</text>
+  <rect class="s-box model" x="790" y="40" width="160" height="150"/>
+  <rect class="s-box model" x="840" y="70" width="26" height="22" style="stroke-width:3"/>
+  <text class="s-sm" x="798" y="130">Y[p][m]：位置 p、通道 m</text>
+  <text class="s-sm" x="798" y="152">的累加器（還沒再量化）</text>
+  <text class="s-mono" x="20" y="262">k = (fy × FW + fx) × C_in + ic　　m = oc　　p = oy × OW + ox</text>
+  <text class="s-key" x="20" y="292">k 的順序和權重的 OHWI 排列一致，所以權重照順序讀就是 W 的一行。NPU 不真的展開 X（第 4 節的輸入偏移單元依 (p, k) 算座標）。</text>
+  <text class="s-sm" x="20" y="316">depthwise 沒有跨通道的加總：每個輸入通道各是一個 K = FH × FW 的小矩陣乘法。全連接是 P = 1 的矩陣乘法。</text>
+</svg>
+<figcaption>圖 14.2　im2col：卷積就是一個矩陣乘法。這是 MAC 陣列能加速卷積的原因。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-array">4　MAC 陣列：權重不動，輸入流過</h2>
+<figure class="fig" id="fig-14-3">
+<svg viewBox="0 0 1040 360" role="img" aria-label="2×2 的 weight-stationary 陣列在例子 A 的週期 4。四個 PE 各存一個權重 w[r][c]，不動。輸入向量從左邊進入，第 r 列晚 r 個週期（skew），每週期往右一格；部分和從上往下，每週期一格；每一行的最下面把結果交給累加器。週期 4：PE(0,0) 在算 x2[0]，PE(0,1) 與 PE(1,0) 在算 x1，PE(1,1) 在算 x0[1]；第 0 行交出 y1[0] = 11，第 1 行交出 y0[1] = 1">
+  <defs><marker id="a143" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">例子 A（N = 2）的週期 4</text>
+  <text class="s-sm" x="20" y="92">第 0 列的輸入</text>
+  <text class="s-mono" x="20" y="114">… x2[0]</text>
+  <text class="s-sm" x="20" y="212">第 1 列的輸入</text>
+  <text class="s-mono" x="20" y="234">… x1[1]</text>
+  <text class="s-sm" x="20" y="256">（晚一個週期）</text>
+  <line class="s-arrow" x1="130" y1="110" x2="198" y2="110" marker-end="url(#a143)"/>
+  <line class="s-arrow" x1="130" y1="230" x2="198" y2="230" marker-end="url(#a143)"/>
+  <rect class="s-box model" x="200" y="60" width="150" height="100" rx="6"/>
+  <text class="s-lbl" x="214" y="86">PE(0,0)</text><text class="s-mono" x="214" y="112">w = 1</text><text class="s-sm" x="214" y="140">在算 x2[0]</text>
+  <rect class="s-box model" x="420" y="60" width="150" height="100" rx="6"/>
+  <text class="s-lbl" x="434" y="86">PE(0,1)</text><text class="s-mono" x="434" y="112">w = −1</text><text class="s-sm" x="434" y="140">在算 x1[0]</text>
+  <rect class="s-box model" x="200" y="180" width="150" height="100" rx="6"/>
+  <text class="s-lbl" x="214" y="206">PE(1,0)</text><text class="s-mono" x="214" y="232">w = 2</text><text class="s-sm" x="214" y="260">在算 x1[1]</text>
+  <rect class="s-box model" x="420" y="180" width="150" height="100" rx="6"/>
+  <text class="s-lbl" x="434" y="206">PE(1,1)</text><text class="s-mono" x="434" y="232">w = 1</text><text class="s-sm" x="434" y="260">在算 x0[1]</text>
+  <line class="s-arrow" x1="350" y1="110" x2="418" y2="110" marker-end="url(#a143)"/>
+  <line class="s-arrow" x1="350" y1="230" x2="418" y2="230" marker-end="url(#a143)"/>
+  <line class="s-arrow" x1="275" y1="160" x2="275" y2="178" marker-end="url(#a143)"/>
+  <line class="s-arrow" x1="495" y1="160" x2="495" y2="178" marker-end="url(#a143)"/>
+  <line class="s-arrow" x1="275" y1="280" x2="275" y2="318" marker-end="url(#a143)"/>
+  <line class="s-arrow" x1="495" y1="280" x2="495" y2="318" marker-end="url(#a143)"/>
+  <text class="s-mono" x="236" y="340">y1[0] = 11</text>
+  <text class="s-mono" x="460" y="340">y0[1] = 1</text>
+  <text class="s-sm" x="590" y="114">輸入往右 →</text>
+  <text class="s-sm" x="590" y="172">部分和往下 ↓</text>
+  <rect class="s-box ref" x="680" y="40" width="340" height="250" rx="6"/>
+  <text class="s-lbl" x="696" y="66">一個 PE 每個週期只做一件事</text>
+  <text class="s-mono" x="696" y="96">psum_out = psum_in + w × x</text>
+  <text class="s-sm" x="696" y="124">x 交給右邊的 PE、psum 交給下面的 PE。</text>
+  <text class="s-sm" x="696" y="148">權重載入之後一直留在 PE 裡：</text>
+  <text class="s-sm" x="696" y="170">weight-stationary（權重固定）。</text>
+  <text class="s-lbl" x="696" y="204">時間的規定（規格 4.1）</text>
+  <text class="s-mono" x="696" y="230">x_p[r] 在週期 s + p + r + c 到 PE(r,c)</text>
+  <text class="s-mono" x="696" y="254">第 c 行的 y_p 在 s + p + N − 1 + c 出來</text>
+  <text class="s-sm" x="696" y="278">s = N（前 N 個週期在載入權重）</text>
+</svg>
+<figcaption>圖 14.3　weight-stationary 陣列的一個快照。你記得的 5 級管線是一維的：每級一個週期，指令往前走；這裡是二維的管線（systolic array）。</figcaption>
+</figure>
+<p>為什麼第 1 列的輸入要晚一個週期（skew）？因為 PE(1,0) 要的部分和，是 PE(0,0) 在上一個週期算出來的。輸入如果同時進來，部分和還沒到。這和 5 級管線裡「下一級拿的是上一級上個週期的結果」是同一個道理。</p>
+<figure class="fig" id="fig-14-4">
+<svg viewBox="0 0 1040 360" role="img" aria-label="例子 A 的時間—空間圖：N = 2、P = 3。橫軸是週期 0 到 9，縱軸是陣列的各個部分。週期 0、1 載入權重的兩列；PE(0,0) 在週期 2、3、4 依序處理輸入向量 x0、x1、x2；PE(0,1) 與 PE(1,0) 晚一個週期，在 3、4、5；PE(1,1) 再晚一個，在 4、5、6。第 0 行的結果在週期 3、4、5 出來，第 1 行在 4、5、6。週期 7、8、9 再量化 p = 0、1、2。對角線的形狀就是 skew：每往右或往下一格晚一個週期">
+  <text class="s-mono" x="187" y="36">0</text>
+  <text class="s-mono" x="269" y="36">1</text>
+  <text class="s-mono" x="351" y="36">2</text>
+  <text class="s-mono" x="433" y="36">3</text>
+  <text class="s-mono" x="515" y="36">4</text>
+  <text class="s-mono" x="597" y="36">5</text>
+  <text class="s-mono" x="679" y="36">6</text>
+  <text class="s-mono" x="761" y="36">7</text>
+  <text class="s-mono" x="843" y="36">8</text>
+  <text class="s-mono" x="925" y="36">9</text>
+  <text class="s-sm" x="20" y="36">週期 →</text>
+  <text class="s-lbl" x="20" y="72">載入權重</text>
+  <rect class="s-box" x="150" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="232" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="314" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="396" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="478" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="560" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="642" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="724" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="806" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="888" y="50" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <text class="s-lbl" x="20" y="106">PE(0,0)</text>
+  <rect class="s-box" x="150" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="232" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="314" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="396" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="478" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="560" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="642" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="724" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="806" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="888" y="84" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <text class="s-lbl" x="20" y="140">PE(0,1)</text>
+  <rect class="s-box" x="150" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="232" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="314" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="396" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="478" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="560" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="642" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="724" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="806" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="888" y="118" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <text class="s-lbl" x="20" y="174">PE(1,0)</text>
+  <rect class="s-box" x="150" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="232" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="314" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="396" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="478" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="560" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="642" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="724" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="806" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="888" y="152" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <text class="s-lbl" x="20" y="208">PE(1,1)</text>
+  <rect class="s-box" x="150" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="232" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="314" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="396" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="478" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="560" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="642" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="724" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="806" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="888" y="186" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <text class="s-lbl" x="20" y="242">結果出來</text>
+  <rect class="s-box" x="150" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="232" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="314" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="396" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="478" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="560" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="642" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="724" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="806" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="888" y="220" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <text class="s-lbl" x="20" y="276">再量化</text>
+  <rect class="s-box" x="150" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="232" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="314" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="396" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="478" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="560" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="642" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="724" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="806" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box" x="888" y="254" width="82" height="34" style="fill:none;stroke-opacity:0.35"/>
+  <rect class="s-box ref" x="153" y="53" width="76" height="28" rx="3"/>
+  <text class="s-sm" x="162" y="72">第 0 列</text>
+  <rect class="s-box ref" x="235" y="53" width="76" height="28" rx="3"/>
+  <text class="s-sm" x="244" y="72">第 1 列</text>
+  <rect class="s-box guest" x="317" y="87" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="326" y="106">x0</text>
+  <rect class="s-box guest" x="399" y="87" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="408" y="106">x1</text>
+  <rect class="s-box guest" x="481" y="87" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="490" y="106">x2</text>
+  <rect class="s-box guest" x="399" y="121" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="408" y="140">x0</text>
+  <rect class="s-box guest" x="481" y="121" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="490" y="140">x1</text>
+  <rect class="s-box guest" x="563" y="121" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="572" y="140">x2</text>
+  <rect class="s-box guest" x="399" y="155" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="408" y="174">x0</text>
+  <rect class="s-box guest" x="481" y="155" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="490" y="174">x1</text>
+  <rect class="s-box guest" x="563" y="155" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="572" y="174">x2</text>
+  <rect class="s-box guest" x="481" y="189" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="490" y="208">x0</text>
+  <rect class="s-box guest" x="563" y="189" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="572" y="208">x1</text>
+  <rect class="s-box guest" x="645" y="189" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="654" y="208">x2</text>
+  <rect class="s-box model" x="399" y="223" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="408" y="242">y0[0]</text>
+  <rect class="s-box model" x="481" y="223" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="490" y="242">y0[1]</text>
+  <rect class="s-box model" x="481" y="223" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="490" y="242">y1[0]</text>
+  <rect class="s-box model" x="563" y="223" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="572" y="242">y1[1]</text>
+  <rect class="s-box model" x="563" y="223" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="572" y="242">y2[0]</text>
+  <rect class="s-box model" x="645" y="223" width="76" height="28" rx="3"/>
+  <text class="s-mono" x="654" y="242">y2[1]</text>
+  <rect class="s-box model" x="727" y="257" width="76" height="28" rx="3"/>
+  <text class="s-sm" x="736" y="276">p=0</text>
+  <rect class="s-box model" x="809" y="257" width="76" height="28" rx="3"/>
+  <text class="s-sm" x="818" y="276">p=1</text>
+  <rect class="s-box model" x="891" y="257" width="76" height="28" rx="3"/>
+  <text class="s-sm" x="900" y="276">p=2</text>
+  <text class="s-key" x="20" y="320">對角線就是 skew：輸入每往右一格、部分和每往下一格，都晚一個週期。一塊 = N（載入）+ P + 2N − 2 = 2 + 3 + 2 = 7 週期。</text>
+  <text class="s-sm" x="20" y="344">週期 2、6 只有一個 PE 在做事（填滿與排空）：P 越大，這兩段的比例越小，利用率越高。</text>
+</svg>
+<figcaption>圖 14.4　例子 A 的時間—空間圖（規格 4.3 的表畫成圖）。Step 15 的測試會逐週期檢查這張圖。</figcaption>
+</figure>
+
+<h3>一層的週期公式</h3>
+<figure class="fig" id="fig-14-5">
+<svg viewBox="0 0 1040 330" role="img" aria-label="一層的時間線。矩陣太大時切成 T_k × T_m 塊。例子 B：N = 2、P = 2、K = 3、M = 3，T_k = 2、T_m = 2。時間線依序是：第 0 個輸出塊的 K 塊 0（載入 2、流過 4）、K 塊 1（載入 2、流過 4）、再量化 2；第 1 個輸出塊同樣。每塊 6 週期，共 2 × (2 × 6 + 2) = 28 週期。下方的格子圖顯示 3×3 的權重切成 4 塊 2×2，右邊一行與下面一列是補的 0，照樣花週期">
+  <text class="s-lbl" x="20" y="28">例子 B：N = 2、P = 2、K = 3、M = 3 → T_k = 2、T_m = 2</text>
+  <text class="s-sm" x="20" y="64">mt = 0</text>
+  <rect class="s-box ref" x="90" y="46" width="56" height="28"/><text class="s-sm" x="96" y="65">載入 2</text>
+  <rect class="s-box guest" x="146" y="46" width="112" height="28"/><text class="s-sm" x="152" y="65">流過 4（kt 0）</text>
+  <rect class="s-box ref" x="258" y="46" width="56" height="28"/><text class="s-sm" x="264" y="65">載入 2</text>
+  <rect class="s-box guest" x="314" y="46" width="112" height="28"/><text class="s-sm" x="320" y="65">流過 4（kt 1）</text>
+  <rect class="s-box model" x="426" y="46" width="56" height="28"/><text class="s-sm" x="430" y="65">再量化</text>
+  <text class="s-sm" x="20" y="108">mt = 1</text>
+  <rect class="s-box ref" x="482" y="90" width="56" height="28"/><text class="s-sm" x="488" y="109">載入 2</text>
+  <rect class="s-box guest" x="538" y="90" width="112" height="28"/><text class="s-sm" x="544" y="109">流過 4（kt 0）</text>
+  <rect class="s-box ref" x="650" y="90" width="56" height="28"/><text class="s-sm" x="656" y="109">載入 2</text>
+  <rect class="s-box guest" x="706" y="90" width="112" height="28"/><text class="s-sm" x="712" y="109">流過 4（kt 1）</text>
+  <rect class="s-box model" x="818" y="90" width="56" height="28"/><text class="s-sm" x="822" y="109">再量化</text>
+  <text class="s-mono" x="890" y="109">= 28 週期</text>
+  <text class="s-sm" x="90" y="142">一塊 = N + (P + 2N − 2) = 2 + 4 = 6 週期；再量化 P = 2 週期</text>
+  <text class="s-lbl" x="20" y="182">權重 3×3 切成 4 塊</text>
+  <rect class="s-box ref" x="40" y="196" width="40" height="40"/><rect class="s-box ref" x="80" y="196" width="40" height="40"/><rect class="s-box ref" x="120" y="196" width="40" height="40"/><rect class="s-box" x="160" y="196" width="40" height="40" style="stroke-dasharray:4 3"/>
+  <rect class="s-box ref" x="40" y="236" width="40" height="40"/><rect class="s-box ref" x="80" y="236" width="40" height="40"/><rect class="s-box ref" x="120" y="236" width="40" height="40"/><rect class="s-box" x="160" y="236" width="40" height="40" style="stroke-dasharray:4 3"/>
+  <rect class="s-box ref" x="40" y="276" width="40" height="40"/><rect class="s-box ref" x="80" y="276" width="40" height="40"/><rect class="s-box ref" x="120" y="276" width="40" height="40"/><rect class="s-box" x="160" y="276" width="40" height="40" style="stroke-dasharray:4 3"/>
+  <line class="s-arrow" x1="120" y1="190" x2="120" y2="322"/>
+  <line class="s-arrow" x1="34" y1="276" x2="206" y2="276"/>
+  <text class="s-sm" x="210" y="222">虛線格：補的 0（M = 3 不是 2 的倍數）</text>
+  <text class="s-sm" x="210" y="300">第 4 列（K = 3）也是補的 0，沒有畫出來</text>
+  <rect class="s-box tool" x="560" y="170" width="460" height="140" rx="6"/>
+  <text class="s-lbl" x="576" y="196">規格 4.2</text>
+  <text class="s-mono" x="576" y="224">G(P, K, M) = T_m × (T_k × (3N + P − 2) + P)</text>
+  <text class="s-sm" x="576" y="252">conv2d、全連接：G(P, K, M)</text>
+  <text class="s-sm" x="576" y="274">depthwise：C_in × G(P, FH × FW, M)</text>
+  <text class="s-sm" x="576" y="296">補 0 的列、行照樣花週期 → 利用率下降</text>
+</svg>
+<figcaption>圖 14.5　一層 = 很多塊。外層是輸出通道的塊，內層是 K 的塊，每個輸出塊做完再量化一次。</figcaption>
+</figure>
+<p>手算的例子就是 Step 15 的考題：模型照時序一個週期一個週期地走，數出來的週期數要和公式完全相同，容差 0。下面用 Python 把公式算一次（這不是模型，只是驗算手算的數字）：</p>
+<!--@@run {"file": "step14/formula.txt", "cmd": "python3 -c '\nimport math\ndef G(N, P, K, M):\n    tk, tm = math.ceil(K / N), math.ceil(M / N)\n    return tm * (tk * (3 * N + P - 2) + P)\nprint(\"例子 A  N=2 P=3 K=2 M=2：\", G(2, 3, 2, 2))\nprint(\"例子 B  N=2 P=2 K=3 M=3：\", G(2, 2, 3, 3))\nprint(\"第 0 層 conv 3×3：      \", G(8, 64, 9, 8))\nprint(\"第 2 層 depthwise × 8： \", 8 * G(8, 16, 9, 1))\nprint(\"第 6 層 全連接：        \", G(8, 1, 64, 10))'", "marks": {"例子 A  N=2 P=3 K=2 M=2： 10": 1, "第 2 層 depthwise × 8：  736": 2, "第 6 層 全連接：         370": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">例子 A：一塊 7 週期、再量化 3 週期，和圖 14.4 數出來的一樣。</li>
+  <li data-m="②">depthwise：每個通道只用陣列的 1 行，8 個通道各做一次，736 週期。</li>
+  <li data-m="③">全連接：P = 1，每塊的 7 + 7 個填滿與排空週期只服務一個輸入向量，所以很慢。</li>
+</ol>
+
+<figure class="fig" id="fig-14-6">
+<svg viewBox="0 0 1040 380" role="img" aria-label="小 CNN 每一層的總週期，拆成啟動、讀入（層紀錄與輸入）、計算、寫出四段。第 0 層 388、第 1 層 201、第 2 層 depthwise 848、第 3 層 101、第 4 層 255、第 5 層 129、第 6 層全連接 531，合計 2453 週期。depthwise 的計算 736 週期最長，佔全部計算的一半；搬資料（讀入與寫出）合計約 800 週期，佔三分之一">
+  <text class="s-lbl" x="20" y="62">0 conv 3×3</text>
+  <rect class="s-box tool" x="150.0" y="44" width="3.2" height="26"/>
+  <rect class="s-box ref" x="153.2" y="44" width="54.4" height="26"/>
+  <rect class="s-box model" x="207.6" y="44" width="188.8" height="26"/>
+  <rect class="s-box guest" x="396.4" y="44" width="64.0" height="26"/>
+  <text class="s-mono" x="470.4" y="62">388</text>
+  <text class="s-lbl" x="20" y="100">1 max_pool</text>
+  <rect class="s-box tool" x="150.0" y="82" width="3.2" height="26"/>
+  <rect class="s-box ref" x="153.2" y="82" width="80.8" height="26"/>
+  <rect class="s-box model" x="234.0" y="82" width="51.2" height="26"/>
+  <rect class="s-box guest" x="285.2" y="82" width="25.6" height="26"/>
+  <text class="s-mono" x="320.8" y="100">201</text>
+  <text class="s-lbl" x="20" y="138">2 depthwise</text>
+  <rect class="s-box tool" x="150.0" y="120" width="3.2" height="26"/>
+  <rect class="s-box ref" x="153.2" y="120" width="60.8" height="26"/>
+  <rect class="s-box model" x="214.0" y="120" width="588.8" height="26"/>
+  <rect class="s-box guest" x="802.8" y="120" width="25.6" height="26"/>
+  <text class="s-mono" x="838.4" y="138">848</text>
+  <text class="s-lbl" x="20" y="176">3 relu</text>
+  <rect class="s-box tool" x="150.0" y="158" width="3.2" height="26"/>
+  <rect class="s-box ref" x="153.2" y="158" width="39.2" height="26"/>
+  <rect class="s-box model" x="192.4" y="158" width="12.8" height="26"/>
+  <rect class="s-box guest" x="205.2" y="158" width="25.6" height="26"/>
+  <text class="s-mono" x="240.8" y="176">101</text>
+  <text class="s-lbl" x="20" y="214">4 conv 1×1</text>
+  <rect class="s-box tool" x="150.0" y="196" width="3.2" height="26"/>
+  <rect class="s-box ref" x="153.2" y="196" width="76.0" height="26"/>
+  <rect class="s-box model" x="229.2" y="196" width="86.4" height="26"/>
+  <rect class="s-box guest" x="315.6" y="196" width="38.4" height="26"/>
+  <text class="s-mono" x="364.0" y="214">255</text>
+  <text class="s-lbl" x="20" y="252">5 avg_pool</text>
+  <rect class="s-box tool" x="150.0" y="234" width="3.2" height="26"/>
+  <rect class="s-box ref" x="153.2" y="234" width="55.2" height="26"/>
+  <rect class="s-box model" x="208.4" y="234" width="25.6" height="26"/>
+  <rect class="s-box guest" x="234.0" y="234" width="19.2" height="26"/>
+  <text class="s-mono" x="263.2" y="252">129</text>
+  <text class="s-lbl" x="20" y="290">6 全連接</text>
+  <rect class="s-box tool" x="150.0" y="272" width="3.2" height="26"/>
+  <rect class="s-box ref" x="153.2" y="272" width="111.2" height="26"/>
+  <rect class="s-box model" x="264.4" y="272" width="296.0" height="26"/>
+  <rect class="s-box guest" x="560.4" y="272" width="14.4" height="26"/>
+  <text class="s-mono" x="584.8" y="290">531</text>
+  <rect class="s-box tool" x="150" y="318" width="22" height="16"/>
+  <text class="s-sm" x="180" y="331">啟動 4</text>
+  <rect class="s-box ref" x="350" y="318" width="22" height="16"/>
+  <text class="s-sm" x="380" y="331">讀入（層紀錄＋輸入）</text>
+  <rect class="s-box model" x="550" y="318" width="22" height="16"/>
+  <text class="s-sm" x="580" y="331">計算</text>
+  <rect class="s-box guest" x="750" y="318" width="22" height="16"/>
+  <text class="s-sm" x="780" y="331">寫出</text>
+  <text class="s-key" x="20" y="368">一張影像共 2453 週期：計算 1562、搬資料 863、啟動 28。depthwise 一層就用掉一半的計算週期，陣列卻只用到 1 行。</text>
+</svg>
+<figcaption>圖 14.6　入庫的小 CNN 在這個 NPU 上（規格 9.1 的表）。總週期 = 啟動 + 讀入 + 計算 + 寫出，彼此不重疊。</figcaption>
+</figure>
+<p>這張圖就是架構模型存在的理由：功能模型只會說「答對 287 張」，架構模型會說「depthwise 太慢、全連接的陣列幾乎都在等、搬資料佔三分之一」。架構師據此決定要不要加一個專門做 depthwise 的單元、要不要讓計算和搬資料重疊（雙緩衝）。這些數字都還沒有模型，Step 15、16 的模型要算出和這張表一樣的數字。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-regs">5　暫存器表：一份描述，產生兩種語言</h2>
+<figure class="fig" id="fig-14-7">
+<svg viewBox="0 0 1040 300" role="img" aria-label="暫存器表的產生流程。spec/npu_regs.toml 是唯一的一份描述；gen_regs.py 先檢查（位址重複、沒對齊、超出區塊、欄位重疊、超出 32 位元、未知的讀寫屬性、重置值放不進欄位、名字重複），有錯就不寫檔；沒錯就產生 include/bitexact/npu/regs.h。模擬器的 C++（Step 17）、單元測試、RISC-V 韌體的 C（Step 18）都 include 這個標頭。回歸用 --check 確認入庫的標頭和描述檔一致">
+  <defs><marker id="a147" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="20" y="80" width="190" height="90" rx="6"/>
+  <text class="s-lbl" x="36" y="108">spec/npu_regs.toml</text>
+  <text class="s-sm" x="36" y="132">唯一的一份</text>
+  <text class="s-sm" x="36" y="154">位址、欄位、屬性、重置值</text>
+  <rect class="s-box tool" x="270" y="60" width="260" height="130" rx="6"/>
+  <text class="s-lbl" x="286" y="86">scripts/gen_regs.py</text>
+  <text class="s-sm" x="286" y="110">先檢查：位址重複、沒對齊、超出區塊、</text>
+  <text class="s-sm" x="286" y="132">欄位重疊或超出 32 位元、未知的屬性、</text>
+  <text class="s-sm" x="286" y="154">重置值放不進欄位、名字重複</text>
+  <text class="s-bad" x="286" y="178">有錯：說出哪一個，不寫檔</text>
+  <rect class="s-box guest" x="590" y="80" width="190" height="90" rx="6"/>
+  <text class="s-lbl" x="606" y="108">regs.h（產生的）</text>
+  <text class="s-sm" x="606" y="132">只有 #define</text>
+  <text class="s-sm" x="606" y="154">C 與 C++ 都能用</text>
+  <line class="s-arrow" x1="210" y1="125" x2="268" y2="125" marker-end="url(#a147)"/>
+  <line class="s-arrow" x1="530" y1="125" x2="588" y2="125" marker-end="url(#a147)"/>
+  <rect class="s-box model" x="840" y="20" width="180" height="60" rx="6"/>
+  <text class="s-lbl" x="856" y="46">模擬器（C++）</text><text class="s-sm" x="856" y="68">NPU 裝置，Step 17</text>
+  <rect class="s-box model" x="840" y="95" width="180" height="60" rx="6"/>
+  <text class="s-lbl" x="856" y="121">單元測試</text><text class="s-sm" x="856" y="143">test_npu_regs.cpp</text>
+  <rect class="s-box tool" x="840" y="170" width="180" height="60" rx="6"/>
+  <text class="s-lbl" x="856" y="196">韌體（C、RV32）</text><text class="s-sm" x="856" y="218">驅動，Step 18</text>
+  <line class="s-arrow" x1="780" y1="110" x2="838" y2="52" marker-end="url(#a147)"/>
+  <line class="s-arrow" x1="780" y1="125" x2="838" y2="125" marker-end="url(#a147)"/>
+  <line class="s-arrow" x1="780" y1="140" x2="838" y2="198" marker-end="url(#a147)"/>
+  <text class="s-key" x="20" y="270">位址只寫在一個地方：韌體與模擬器不可能各自抄錯。回歸用 --check 確認入庫的標頭是最新的。</text>
+</svg>
+<figcaption>圖 14.7　單一來源。真實的晶片專案也這樣做（常見的是 SystemRDL、IP-XACT 這類格式）；這裡用 Python 內建就能讀的 TOML。</figcaption>
+</figure>
+<figure class="fig" id="fig-14-8">
+<svg viewBox="0 0 1040 300" role="img" aria-label="CTRL 與 STATUS 兩個暫存器的位元圖。CTRL：位元 0 START 是 w1p（寫 1 啟動一次，讀回 0），位元 1 IRQ_EN 是 rw，位元 31 SOFT_RESET 是 w1p，其餘保留（讀回 0）。STATUS：位元 0 BUSY 是 ro，位元 1 DONE 與位元 2 ERROR 是 w1c（寫 1 清除）。四種讀寫屬性的意思：ro 寫入沒有作用；rw 寫什麼讀回什麼；w1c 寫 1 清除；w1p 寫 1 觸發、讀回 0">
+  <text class="s-lbl" x="20" y="34">CTRL（0x010）</text>
+  <rect class="s-box tool" x="160" y="16" width="170" height="30"/><text class="s-sm" x="168" y="36">31 SOFT_RESET w1p</text>
+  <rect class="s-box" x="330" y="16" width="290" height="30" style="stroke-dasharray:4 3"/><text class="s-sm" x="340" y="36">30–2：保留（讀回 0）</text>
+  <rect class="s-box tool" x="620" y="16" width="120" height="30"/><text class="s-sm" x="628" y="36">1 IRQ_EN rw</text>
+  <rect class="s-box tool" x="740" y="16" width="120" height="30"/><text class="s-sm" x="748" y="36">0 START w1p</text>
+  <text class="s-lbl" x="20" y="94">STATUS（0x014）</text>
+  <rect class="s-box" x="160" y="76" width="460" height="30" style="stroke-dasharray:4 3"/><text class="s-sm" x="170" y="96">31–3：保留（讀回 0）</text>
+  <rect class="s-box model" x="620" y="76" width="120" height="30"/><text class="s-sm" x="628" y="96">2 ERROR w1c</text>
+  <rect class="s-box model" x="740" y="76" width="120" height="30"/><text class="s-sm" x="748" y="96">1 DONE w1c</text>
+  <rect class="s-box model" x="860" y="76" width="120" height="30"/><text class="s-sm" x="868" y="96">0 BUSY ro</text>
+  <rect class="s-box ref" x="20" y="130" width="1000" height="150" rx="6"/>
+  <text class="s-lbl" x="36" y="156">四種讀寫屬性（和 STM32 手冊的 r、rw、rc_w1 同一類東西）</text>
+  <text class="s-mono" x="36" y="186">ro</text><text class="s-sm" x="100" y="186">唯讀：寫入沒有作用。BUSY 由硬體決定，韌體寫 1 也不會讓 NPU 忙起來。</text>
+  <text class="s-mono" x="36" y="212">rw</text><text class="s-sm" x="100" y="212">寫什麼讀回什麼（只有欄位內的位元；保留位元讀回 0）。</text>
+  <text class="s-mono" x="36" y="238">w1c</text><text class="s-sm" x="100" y="238">寫 1 清除：韌體寫回讀到的值就清掉它看過的旗標，不會誤清別的。寫 0 沒有作用。</text>
+  <text class="s-mono" x="36" y="264">w1p</text><text class="s-sm" x="100" y="264">寫 1 觸發一次動作，讀回永遠是 0：START 不會「卡在 1」，不需要韌體再寫 0。</text>
+</svg>
+<figcaption>圖 14.8　兩個最常用的暫存器。完整的表在規格第 6 節與 spec/npu_regs.toml。</figcaption>
+</figure>
+<p>為什麼狀態旗標用「寫 1 清除」而不是「寫 0 清除」？韌體常見的寫法是「讀出 STATUS、處理、寫回剛剛讀到的值」。如果是寫 0 清除，寫回時其他還沒處理的 0 位元也會被寫進去，可能清掉一個剛好在這時候設起來的旗標；寫 1 清除只會清掉韌體讀到、而且確實看過的那幾個 1。描述檔裡 STATUS 長這樣：</p>
+<!--@@excerpt {"src": "spec/npu_regs.toml", "from": "name = \"STATUS\"", "to": "]", "hl": ["  { name = \"DONE\", lsb = 1, width = 1, access = \"w1c\", reset = 0, desc = \"一層算完、輸出已寫進 RAM\" },"], "cap": "STATUS 的三個欄位：BUSY 唯讀，DONE 與 ERROR 寫 1 清除", "lang": "toml"}@@-->
+<p>描述檔寫錯時，產生器拒收並說出是哪一個暫存器、哪一個欄位。例如把 ERROR 的位元改成和 DONE 一樣：</p>
+<!--@@run {"file": "step14/bad_spec.txt", "cmd": "sed 's/name = \"ERROR\", lsb = 2/name = \"ERROR\", lsb = 1/' spec/npu_regs.toml > /tmp/step14_bad.toml\npython3 scripts/gen_regs.py /tmp/step14_bad.toml /tmp/step14_bad.h", "marks": {"暫存器 STATUS 的欄位 ERROR：和同一個暫存器的其他欄位重疊": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">結束碼 1、不寫檔。兩個欄位共用一個位元，韌體寫 DONE 時會連 ERROR 一起清掉，這種錯要在產生標頭時就擋下。</li>
+</ol>
+<!--@@excerpt {"src": "scripts/gen_regs.py", "from": "            mask = ((1 << width) - 1) << lsb", "to": "            used |= mask", "hl": ["            if used & mask:"], "cap": "欄位重疊的檢查：把每個欄位的位元遮罩 OR 起來，新的欄位和已用的位元有交集就拒收", "lang": "python"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-proto">6　協定：韌體怎麼叫 NPU 做一層</h2>
+<figure class="fig" id="fig-14-9">
+<svg viewBox="0 0 1040 400" role="img" aria-label="一層的啟動與完成。韌體先寫 LAYER_ADDR、IN_ADDR、OUT_ADDR、IN_H、IN_W、IN_C、IN_ZP，再寫 CTRL.START = 1。NPU 設 BUSY、檢查參數、經 DMA 讀層紀錄與輸入、計算、寫輸出，經過規格第 9 節的總週期數後清 BUSY、設 DONE；IRQ_EN 為 1 時中斷線拉高。韌體輪詢 STATUS 或等中斷，讀 OUT_H／W／C，寫 STATUS.DONE = 1 清除，中斷線放開。下方的波形：BUSY 在 START 之後為 1，持續總週期數；DONE 之後為 1，直到韌體寫 1 清除；中斷線和 DONE 同時拉高、同時放開（位準訊號）">
+  <defs><marker id="a149" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="60" y="28">韌體（核心）</text>
+  <text class="s-lbl" x="760" y="28">NPU</text>
+  <line class="s-dash" x1="110" y1="40" x2="110" y2="230"/>
+  <line class="s-dash" x1="790" y1="40" x2="790" y2="230"/>
+  <line class="s-arrow" x1="110" y1="60" x2="788" y2="60" marker-end="url(#a149)"/>
+  <text class="s-sm" x="130" y="54">① 寫 LAYER_ADDR、IN_ADDR、OUT_ADDR、IN_H、IN_W、IN_C、IN_ZP（BUSY 時寫入無效）</text>
+  <line class="s-arrow" x1="110" y1="96" x2="788" y2="96" marker-end="url(#a149)"/>
+  <text class="s-sm" x="130" y="90">② 寫 CTRL.START = 1</text>
+  <text class="s-sm" x="810" y="100">BUSY = 1；檢查參數（規格 7.2）</text>
+  <text class="s-sm" x="810" y="124">DMA 讀層紀錄、輸入 → 計算</text>
+  <text class="s-sm" x="810" y="148">→ DMA 寫輸出</text>
+  <line class="s-arrow" x1="788" y1="176" x2="112" y2="176" marker-end="url(#a149)"/>
+  <text class="s-sm" x="400" y="170">③ BUSY = 0、DONE = 1、CYCLES、OUT_* 設好（中斷）</text>
+  <line class="s-arrow" x1="110" y1="212" x2="788" y2="212" marker-end="url(#a149)"/>
+  <text class="s-sm" x="130" y="206">④ 讀 OUT_H／W／C；寫 STATUS.DONE = 1（清除）</text>
+  <text class="s-lbl" x="20" y="268">START</text>
+  <path class="s-arrow" d="M110,276 L200,276 L200,256 L216,256 L216,276 L1000,276" fill="none"/>
+  <text class="s-lbl" x="20" y="306">BUSY</text>
+  <path class="s-arrow" d="M110,314 L216,314 L216,294 L640,294 L640,314 L1000,314" fill="none"/>
+  <text class="s-sm" x="330" y="290">總週期數（規格 9）</text>
+  <text class="s-lbl" x="20" y="344">DONE／中斷</text>
+  <path class="s-arrow" d="M110,352 L640,352 L640,332 L860,332 L860,352 L1000,352" fill="none"/>
+  <text class="s-sm" x="660" y="328">一直是 1，直到韌體寫 1 清除</text>
+  <text class="s-key" x="20" y="392">中斷線 = IRQ_EN 且（DONE 或 ERROR）：位準訊號。只要旗標沒清，核心一打開中斷就會進 trap。</text>
+</svg>
+<figcaption>圖 14.9　一層的協定與波形。韌體可以輪詢 STATUS.DONE，也可以打開 IRQ_EN 等中斷（Step 18 兩種都做）。</figcaption>
+</figure>
+<p>層的參數放在哪裡？規格選擇讓 <code>LAYER_ADDR</code> 指向 RAM 裡的一筆層紀錄，格式就是上一章模型檔裡的層（種類、長度、內容）。好處是韌體可以把整個 <code>tiny_cnn.bin</code> 連結進 ELF，逐層把位址交給 NPU，不用把幾十個參數一個一個寫進暫存器；NPU 用 DMA 讀紀錄，這段時間也算進週期（規格第 9 節）。</p>
+<div class="box tip">
+  <h4>錯誤要說清楚，而且不能讓 NPU 當掉</h4>
+  <p>啟動時的檢查照固定順序（位址 → 種類 → 長度 → 形狀與參數 → 上限 → 張量的位址），第一個不合的就是錯誤碼（共 7 種，規格 7.3）。出錯時不讀也不寫張量，BUSY 清掉、ERROR 設起。固定順序很重要：同一個壞檔案，兩個模型要回報同一個錯誤碼，Step 17 的測試才寫得出來。</p>
+</div>
+
+<h3>和核心的時間對齊</h3>
+<p>模擬器只有一個主迴圈：核心退休一條指令，NPU 前進 1 個週期（規格第 10 節）。所以小 CNN 一張影像的 7 層共 2453 個 NPU 週期，就是核心跑 2453 條指令的時間。這是一個簡化（真實晶片的 NPU 和 CPU 時脈不同），但寫進規格之後，「韌體在第幾條指令看到 DONE」就是確定的，可以測。匯流排上的兩個 master（核心、NPU 的 DMA）不模擬仲裁的等待，也明寫在規格裡。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">7　測試</h2>
+<figure class="fig" id="fig-14-10">
+<svg viewBox="0 0 1040 230" role="img" aria-label="這一步的測試。產生器 14 項：產生的巨集與 X-macro 表、同一個輸入產生同一個輸出；拒收欄位重疊、位址重複、沒對齊、超出區塊、超出 32 位元、未知的屬性、重置值放不進、名字重複、名字不合法；入庫的標頭是最新的、--check 抓得到舊的而且不寫檔；用 gcc、g++、RV32 的交叉編譯器各編一次。C++ 4 項：暫存器照位址排、對齊、在區塊內；屬性遮罩不重疊、w1p 的重置值是 0；規格固定的值；層的種類和模型檔相同">
+  <rect class="s-box tool" x="20" y="20" width="520" height="150" rx="6"/>
+  <text class="s-lbl" x="36" y="46">產生器（tests/test_gen_regs.py，14 項）</text>
+  <text class="s-sm" x="36" y="74">產生的巨集、X-macro 表；同一個輸入 → 同一個輸出</text>
+  <text class="s-sm" x="36" y="98">拒收 9 種錯：重疊、重複、沒對齊、超出、32 位元、屬性、重置值、名字…</text>
+  <text class="s-sm" x="36" y="122">入庫的標頭是最新的；--check 抓得到舊的而且不寫檔</text>
+  <text class="s-sm" x="36" y="146">gcc（C11）、g++（C++20）、RV32 交叉編譯器各編一次</text>
+  <rect class="s-box model" x="560" y="20" width="460" height="150" rx="6"/>
+  <text class="s-lbl" x="576" y="46">C++（test/test_npu_regs.cpp，4 項）</text>
+  <text class="s-sm" x="576" y="74">照位址排、對齊、在區塊內</text>
+  <text class="s-sm" x="576" y="98">屬性遮罩不重疊、w1p 重置值是 0</text>
+  <text class="s-sm" x="576" y="122">規格固定的值（ID、陣列 8、旗標的屬性）</text>
+  <text class="s-sm" x="576" y="146">層的種類 == 模型檔的種類（LayerType）</text>
+  <text class="s-key" x="20" y="206">回歸新增 gen-regs-tests（共 27 項）。單元測試共 211 項（新增 4 項）。</text>
+</svg>
+<figcaption>圖 14.10　這一步的測試。每一項都先紅過。</figcaption>
+</figure>
+<!--@@run {"file": "step14/tests_step14.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/bitexact_tests --gtest_filter='NpuRegs*' --gtest_brief=1 &&\npython3 tests/test_gen_regs.py 2>&1 | tail -3", "marks": {"4 tests from 1 test suite": 1, "Ran 14 tests": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">C++ 4 項：標頭還沒產生（空的標頭）時編譯失敗，這就是它們的紅。</li>
+  <li data-m="②">產生器 14 項：對著空殼（結束碼 3、不寫檔）全部先紅。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過（Python 3.11 以上：產生器用內建的 tomllib）</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄</td></tr>
+</table>
+<!--@@cmd {"cmd": "bash docs/_src/runs/step14/record.sh"}@@-->
+<p>除了 gtest 與 unittest 印的毫秒數、秒數，輸出應該逐字相同。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>兩個模型的週期數差 1、2 個</dd>
+  <dt>後果</dt><dd>規格只寫「流過、排空」，沒寫第幾個週期開始、結束</dd>
+  <dt>正解</dt><dd>寫到每個元素在第幾個週期到哪個 PE（規格 4.1）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>韌體與模擬器的暫存器位址不一致</dd>
+  <dt>後果</dt><dd>兩邊各自手抄位址</dd>
+  <dt>正解</dt><dd>一份描述檔產生標頭，兩邊 include 同一份；回歸檢查是最新的</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>清掉 DONE 時順便清掉了 ERROR</dd>
+  <dt>後果</dt><dd>旗標用寫 0 清除，或兩個欄位共用位元</dd>
+  <dt>正解</dt><dd>寫 1 清除；產生器拒收重疊的欄位</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>START 寫 1 之後，下一層啟動不了</dd>
+  <dt>後果</dt><dd>START 是普通的 rw 位元，卡在 1</dd>
+  <dt>正解</dt><dd>w1p：寫 1 觸發一次，讀回 0</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>同一個壞檔案，兩個模型回報不同的錯誤碼</dd>
+  <dt>後果</dt><dd>規格沒定檢查的順序</dd>
+  <dt>正解</dt><dd>固定順序，第一個不合的就是錯誤碼（規格 7.2）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>以為 MAC 陣列越大越快</dd>
+  <dt>後果</dt><dd>忽略填滿與排空、補 0 的列與行</dd>
+  <dt>正解</dt><dd>看公式：P 小（全連接）、M 小（depthwise）時陣列幾乎都在等</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：weight-stationary 的 systolic array，一塊矩陣乘法要幾個週期？</p>
+  <p>結論：<strong>載入權重 N 個週期，加上 P + 2N − 2 個週期讓 P 個輸入向量流過並排空</strong>。理由：第 r 列的輸入要晚 r 個週期進來（skew），因為 PE(r, c) 要的部分和是上面那個 PE 上一個週期算的；最後一個向量的最後一個元素在第 N + P − 1 + (N − 1) 個週期進到最後一列，再往右走 N − 1 格才出來。所以一塊是 3N + P − 2。P 大的時候填滿與排空可以忽略，P 小（例如全連接、batch 1）時陣列大部分時間在等。我在自己的規格裡把每個元素第幾個週期到哪個 PE 都寫下來，再手算一個 2×2 的例子（10 個週期）當模型的考題。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：狀態暫存器的旗標為什麼常用 write-1-to-clear？</p>
+  <p>結論：<strong>讓韌體只清掉它讀到、確實處理過的旗標，不會誤清同時發生的新事件</strong>。理由：韌體常見的做法是讀出狀態、處理、把讀到的值寫回去。寫 1 清除時，寫回的 1 只會清掉剛才看到的那幾個；如果是寫 0 清除，寫回值裡的 0 會把讀完之後才設起來的旗標也清掉，事件就丟了。觸發動作的位元（例如 START）則用寫 1 觸發、讀回 0，避免卡在 1。我的暫存器表用一份描述檔產生 C 與 C++ 的標頭，每種屬性各有一個遮罩，NPU 模型照遮罩處理寫入，韌體用同一份標頭。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>規格的標準：兩個人各寫一個模型，結果與週期數都一樣。所以要寫到每個週期誰在做什麼。</li>
+  <li>卷積 = 矩陣乘法（im2col）；depthwise 是每個通道一個小矩陣乘法；全連接是 P = 1。</li>
+  <li>weight-stationary：權重固定、輸入往右、部分和往下；一塊 = 3N + P − 2 週期，一層 = T_m × (T_k × 一塊 + P)。</li>
+  <li>暫存器：ro、rw、w1c、w1p；保留位元讀回 0；START 之後照固定順序檢查，錯誤碼 7 種；中斷是位準訊號。</li>
+  <li><strong class="ok">暫存器表一份描述，產生 C 與 C++ 共用的標頭；三個編譯器都編得過，回歸檢查標頭是最新的</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 15 照第 4 節的時序寫 MAC 陣列的週期模型：一個週期一個週期地走，結果要和功能模型逐位元相同，週期數要和這一章的公式完全相同（例子 A 的 10、小 CNN 各層的計算週期）。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. N = 8，一層卷積 P = 64、K = 9、M = 8，計算週期是多少？</summary>
+<p>T_k = 2、T_m = 1；一塊 = 3 × 8 + 64 − 2 = 86；G = 1 × (2 × 86 + 64) = 236。</p></details>
+<details><summary>2. 例子 A 裡，x1[1] 在第幾個週期到 PE(1,1)？</summary>
+<p>s + p + r + c = 2 + 1 + 1 + 1 = 5。</p></details>
+<details><summary>3. 為什麼全連接（P = 1）在這個陣列上這麼慢？</summary>
+<p>每一塊都要付 N 個週期載入權重與 2N − 2 個週期的填滿與排空，卻只有 1 個輸入向量分攤：一塊 3N − 1 = 23 個週期裡只有 1 個週期是「流過」。</p></details>
+<details><summary>4. 韌體讀到 STATUS = 0x6（DONE 與 ERROR），寫回 0x6 會發生什麼？寫 0x2 呢？</summary>
+<p>0x6：DONE 與 ERROR 都清掉。0x2：只清 DONE，ERROR 仍是 1（中斷線也還拉著，如果 IRQ_EN 是 1）。</p></details>
+<details><summary>5. 為什麼規格要定「啟動時檢查的順序」？</summary>
+<p>一個參數可能同時犯好幾種錯（例如位址不對而且種類也不對）。沒定順序，兩個模型可能回報不同的錯誤碼，測試就沒有唯一的答案。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step13.html">← Step 13：其他層與一個小 CNN 端到端</a><span class="off">Step 15：MAC 陣列的週期模型（尚未寫成）→</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

@@ -823,3 +823,42 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | scikit-learn 不在時環境檢查是 FAIL，但只有重新產生模型時要用 | 改成 WARN（D36） | 環境檢查的測試先改、先紅 |
 
 單元測試 207 個（新增 1 個）；`tests/test_golden_model.py` 7 個、`tests/test_export_model.py` 3 個、`tests/test_npu_run.sh` 13 個情境；回歸 26 項（新增 export-model-tests）。
+
+## Step 14 — NPU 規格（2026-12-20）
+
+### 驗收
+
+- `docs/npu-spec.md`：結構、運算的對應（im2col 的索引）、MAC 陣列逐週期的時序與週期公式、PPU、暫存器表、啟動與完成的協定（檢查順序、7 種錯誤碼）、中斷、上限、DMA 與一層的總週期、和核心的時間對齊。
+- 手算的週期例子寫在規格裡（Step 15、16 的考題）：
+
+| 例子 | 參數 | 計算週期 |
+|---|---|---|
+| A | N 2、P 3、K 2、M 2（附逐週期的表） | 10 |
+| B | N 2、P 2、K 3、M 3（不整除） | 28 |
+| C | 入庫的小 CNN，N 8，一張影像 | 計算 1562、總週期 2453（各層 388、201、848、101、255、129、531） |
+
+- 暫存器表 `spec/npu_regs.toml`（18 個暫存器、2 組列舉）→ `scripts/gen_regs.py` → `include/bitexact/npu/regs.h`；gcc（C11）、g++（C++20）、RV32 交叉編譯器都編得過，`-Wall -Wextra -Wpedantic -Werror`。
+- 單元測試 211 個全過（新增 `NpuRegs` 4 個）；`tests/test_gen_regs.py` 14 個全過。回歸 27 項全過（新增 gen-regs-tests）。
+- **待使用者審查規格**（phase04 的驗收條件）。
+
+### 先紅的證據
+
+- `tests/test_gen_regs.py` 14 個對著空殼（結束碼 3、不寫檔）13 個失敗；剩下的「同一個輸入產生同一個輸出」在空殼下兩邊都是空字串而會過，加上「輸出不能是空的」之後也先紅。
+- `test/test_npu_regs.cpp` 4 個：標頭換成空的時編譯失敗。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| scripts/gen_regs.py | 約 140 |
+| spec/npu_regs.toml（資料） | 約 150 |
+| test/test_npu_regs.cpp | 約 50 |
+
+比預估的約 50 行多：預估只算了標頭裡的常數；檢查描述檔（9 種錯誤）是產生器的大半。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| `_Static_assert` C 與 C++ 都能用 | g++ 不認得 `_Static_assert`（C++ 是 `static_assert`） | 測試的原始檔用 `#ifdef __cplusplus` 轉換；產生的標頭本身只有 `#define`，不受影響 |
+| 小 CNN 在 NPU 上主要是計算 | 搬資料（讀紀錄、輸入、寫輸出）863 週期，約三分之一；depthwise 一層佔一半的計算週期 | 寫進規格 9.1 的表與第 14 章；Step 16 的報告會量出同樣的數字 |
