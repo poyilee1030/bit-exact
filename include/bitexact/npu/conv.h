@@ -36,6 +36,9 @@ struct ConvGeometry {
 };
 ConvGeometry check_conv_args(const Tensor<int8_t>& input, const Tensor<int8_t>& filter,
                              const std::vector<int32_t>& bias, const ConvParams& p, bool depthwise);
+// 只看輸入的形狀（NHWC）：NPU 檢查層紀錄時還沒有輸入張量（Step 17）。
+ConvGeometry check_conv_args(const Shape& input, const Tensor<int8_t>& filter, const std::vector<int32_t>& bias,
+                             const ConvParams& p, bool depthwise);
 
 // filter：[C_out, FH, FW, C_in]；bias：C_out 個或空的。acc 不是 nullptr 時，也輸出再量化之前的累加器
 // （比對失敗時用來分辨是累加錯還是再量化錯）。形狀或參數不合規格丟 std::invalid_argument；

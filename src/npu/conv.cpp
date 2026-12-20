@@ -21,11 +21,16 @@ int conv_padding_before(int in, int filter, int stride, Padding padding) {
 
 ConvGeometry check_conv_args(const Tensor<int8_t>& input, const Tensor<int8_t>& filter,
                              const std::vector<int32_t>& bias, const ConvParams& p, bool depthwise) {
-    const Shape& is = input.shape();
+    if (input.layout() != Layout::NHWC) throw std::invalid_argument("卷積：輸入與濾波器都要是 NHWC");
+    return check_conv_args(input.shape(), filter, bias, p, depthwise);
+}
+
+ConvGeometry check_conv_args(const Shape& is, const Tensor<int8_t>& filter, const std::vector<int32_t>& bias,
+                             const ConvParams& p, bool depthwise) {
     const Shape& fs = filter.shape();
     const int cout = depthwise ? fs.c : fs.n;
     auto fail = [](const char* why) { throw std::invalid_argument(std::string("卷積：") + why); };
-    if (input.layout() != Layout::NHWC || filter.layout() != Layout::NHWC) fail("輸入與濾波器都要是 NHWC");
+    if (filter.layout() != Layout::NHWC) fail("輸入與濾波器都要是 NHWC");
     if (depthwise) {
         if (p.depth_multiplier < 1) fail("depth_multiplier 要 ≥ 1");
         if (fs.n != 1 || fs.c != is.c * p.depth_multiplier) fail("depthwise 的濾波器要是 [1, FH, FW, C_in × M]");

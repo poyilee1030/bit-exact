@@ -178,7 +178,7 @@
 <figcaption>圖 17.3　啟動的流程。錯誤也要有固定的時間（4 個週期）和固定的痕跡（CYCLES、OUT_*），韌體與測試才有唯一的答案。</figcaption>
 </figure>
 <p>檢查的順序就是程式的順序。第 3、4 步共用模型檔的解析：<code>parse_layer_record</code> 原本是第 13 章讀模型檔的一部分，這一章抽出來，模型檔與 NPU 拒收同樣的東西；差別只在先報哪一個（模型檔先報「C_in 接不上」比較好懂，NPU 照規格先報位元組數）：</p>
-<!--@@excerpt {"src": "src/npu/device.cpp", "from": "    // 1. 層紀錄對齊 4 位元組、標頭（8 位元組）在 RAM 裡。", "to": "    if (!in_ram(ia, in_shape.elements()) || !in_ram(oa, os.elements())) return fail(NPU_ERR_ADDR);", "hl": ["    if (rc.error == RecordError::Size) return fail(NPU_ERR_LAYER_SIZE);"], "cap": "規格 7.2 的六道檢查，一行一道", "lang": "c++"}@@-->
+<!--@@excerpt {"src": "src/npu/device.cpp", "from": "    // 1. 層紀錄對齊 4 位元組、標頭（8 位元組）在 RAM 裡。", "to": "        return fail(NPU_ERR_ADDR);", "hl": ["    if (rc.error == RecordError::Size) return fail(NPU_ERR_LAYER_SIZE);"], "cap": "規格 7.2 的六道檢查，一行一道", "lang": "c++"}@@-->
 <p>檢查通過之後，時間只看形狀：模型用一張填滿輸入 zero point 的輸入跑一次架構模型，拿到總週期 T（累加器只有 bias，這一步不會溢位）；真正的輸入另外算一次，溢位時照樣走完 T 才報 <code>ERR_OVERFLOW</code>。完成那一刻的事都在 <code>tick()</code>：</p>
 <!--@@excerpt {"src": "src/npu/device.cpp", "from": "void NpuDevice::tick() {", "to": "    job_.reset();", "hl": ["    if (--job_->remaining > 0) return;"], "cap": "每個週期倒數一次；倒數到 0 的那個週期寫出結果、更新狀態", "lang": "c++"}@@-->
 
@@ -222,17 +222,17 @@
 <p>主迴圈只多了一行：</p>
 <!--@@excerpt {"src": "src/system.cpp", "from": "        const StepResult s = hart_.step();", "to": "        npu_.tick();  // 這一步（退休一條指令或一次 trap）NPU 走一個週期：寫 START 的那一步就是第 1 個週期", "hl": [], "cap": "k = 1：核心走一步，NPU 走一個週期（規格第 10 節）", "lang": "c++"}@@-->
 <h3>突變實驗：完成晚一個週期</h3>
-<!--@@run {"file": "step17/late_done.txt", "cmd": "bash docs/examples/step17/late_done.sh", "marks": {"  sys.hart().reg(12)": 1, "[  FAILED  ] NpuDevice.RunsALayerThroughRegisters (": 2, "[  PASSED  ] 7 tests.": 3}}@@-->
+<!--@@run {"file": "step17/late_done.txt", "cmd": "bash docs/examples/step17/late_done.sh", "marks": {"  sys.hart().reg(12)": 1, "[  FAILED  ] NpuDevice.RunsALayerThroughRegisters (": 2, "[  PASSED  ] 8 tests.": 3}}@@-->
 <ol class="marks">
   <li data-m="①">把 <code>--job_-&gt;remaining &gt; 0</code> 改成先比較再減：組語程式第 78 步讀到的是 1（還在忙），規格要 2。注意 a3（CYCLES）沒有失敗：它照樣是 59。</li>
   <li data-m="②">裝置的單元測試也抓到：第 387 個週期還在忙、第 388 個要完成，差一個週期就錯。</li>
-  <li data-m="③">7 個沒失敗的是暫存器屬性、重置、對齊、CONFIG、整個 CNN（用迴圈等 BUSY，不數週期）、SOFT_RESET：它們本來就不量時間。測試要有人專門量時間，這種錯才抓得到。</li>
+  <li data-m="③">8 個沒失敗的是暫存器屬性、重置、對齊、CONFIG、整個 CNN（用迴圈等 BUSY，不數週期）、SOFT_RESET、DMA 範圍：它們本來就不量時間。測試要有人專門量時間，這種錯才抓得到。</li>
 </ol>
 
 <!-- ============================================================ -->
 <h2 id="sec-test">6　驗證：每一條規格一個測試</h2>
 <figure class="fig" id="fig-17-5">
-<svg viewBox="0 0 1040 300" role="img" aria-label="驗收的三層。第一層暫存器：重置值等於表、每個位元照 ro、rw、w1c、w1p 反應、沒有列出的位址讀 0、只接受對齊的 4 位元組、CONFIG 回報建立時的硬體。第二層協定：一層經暫存器跑，第 387 個週期還在忙、第 388 個完成，輸出等於功能模型；DMA 在啟動時讀、完成時寫；功能模型模式 16 個週期；啟動的五種錯誤照規格的順序（14 種情況）；溢位走完總週期才報；BUSY 時又寫 START；SOFT_RESET 中止。第三層整合：整個小 CNN 一層一層經暫存器跑 3 張影像，每一層等於功能模型，CYCLES 加起來 2453；組語程式在模擬器裡跑，第 58 條指令讀到 BUSY、第 59 條讀到 DONE">
+<svg viewBox="0 0 1040 300" role="img" aria-label="驗收的三層。第一層暫存器：重置值等於表、每個位元照 ro、rw、w1c、w1p 反應、沒有列出的位址讀 0、只接受對齊的 4 位元組、CONFIG 回報建立時的硬體。第二層協定：一層經暫存器跑，第 387 個週期還在忙、第 388 個完成，輸出等於功能模型；DMA 在啟動時讀、完成時寫；功能模型模式 16 個週期；啟動的五種錯誤照規格的順序（18 種情況）；DMA 的每個位元組都要存取得到；溢位走完總週期才報；BUSY 時又寫 START；SOFT_RESET 中止。第三層整合：整個小 CNN 一層一層經暫存器跑 3 張影像，每一層等於功能模型，CYCLES 加起來 2453；組語程式在模擬器裡跑，第 58 條指令讀到 BUSY、第 59 條讀到 DONE">
   <rect class="s-box tool" x="20" y="20" width="320" height="260" rx="6"/>
   <text class="s-lbl" x="36" y="46">暫存器（5 個測試）</text>
   <text class="s-sm" x="36" y="74">重置值 == 表（18 個）</text>
@@ -242,14 +242,15 @@
   <text class="s-sm" x="36" y="170">CONFIG 回報建立時的硬體</text>
   <text class="s-sm" x="36" y="206">全部從 regs.h 的同一張表長出來</text>
   <rect class="s-box npu" x="360" y="20" width="320" height="260" rx="6"/>
-  <text class="s-lbl" x="376" y="46">協定（7 個測試）</text>
+  <text class="s-lbl" x="376" y="46">協定（8 個測試）</text>
   <text class="s-sm" x="376" y="74">第 387 個週期忙、第 388 個完成</text>
   <text class="s-sm" x="376" y="98">輸出 == 功能模型</text>
   <text class="s-sm" x="376" y="122">啟動時讀、完成時寫</text>
   <text class="s-sm" x="376" y="146">功能模型模式：16 個週期</text>
-  <text class="s-sm" x="376" y="170">啟動的 5 種錯誤照 7.2 的順序（14 種情況）</text>
+  <text class="s-sm" x="376" y="170">啟動的 5 種錯誤照 7.2 的順序（18 種情況）</text>
   <text class="s-sm" x="376" y="194">溢位：走完總週期才報</text>
   <text class="s-sm" x="376" y="218">BUSY 時 START；SOFT_RESET 中止</text>
+  <text class="s-sm" x="376" y="242">DMA 的每個位元組都要存取得到</text>
   <rect class="s-box ref" x="700" y="20" width="320" height="260" rx="6"/>
   <text class="s-lbl" x="716" y="46">整合（2 個測試）</text>
   <text class="s-sm" x="716" y="74">小 CNN 7 層經暫存器跑 3 張</text>
@@ -259,11 +260,11 @@
   <text class="s-sm" x="716" y="182">第 58 條讀到 BUSY、第 59 條 DONE</text>
   <text class="s-sm" x="716" y="206">輸出 = max(x, −5)</text>
 </svg>
-<figcaption>圖 17.5　14 個測試，對應規格第 6、7、10 節的每一條。</figcaption>
+<figcaption>圖 17.5　15 個測試，對應規格第 6、7、10 節的每一條。</figcaption>
 </figure>
-<!--@@run {"file": "step17/tests_step17.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='NpuDevice*:System.Npu*' --gtest_brief=1", "marks": {"14 tests from 2 test suites": 1}}@@-->
+<!--@@run {"file": "step17/tests_step17.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='NpuDevice*:System.Npu*' --gtest_brief=1", "marks": {"15 tests from 2 test suites": 1}}@@-->
 <ol class="marks">
-  <li data-m="①">裝置 13 個、模擬器 1 個。對著空殼（暫存器全讀 0、tick 什麼都不做）裝置的 13 個有 12 個先紅：「沒有列出的位址讀 0」空殼本來就做得到。模擬器那一個在 NPU 還沒接上匯流排時先紅（寫 0x1001_0020 就 access fault）。</li>
+  <li data-m="①">裝置 14 個、模擬器 1 個。對著空殼（暫存器全讀 0、tick 什麼都不做）裝置的前 13 個有 12 個先紅：「沒有列出的位址讀 0」空殼本來就做得到；第 14 個「DMA 的每個位元組都要存取得到」是自審時補的，也先紅過。模擬器那一個在 NPU 還沒接上匯流排時先紅（寫 0x1001_0020 就 access fault）。</li>
 </ol>
 
 <!-- ============================================================ -->

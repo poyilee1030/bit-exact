@@ -108,10 +108,12 @@ void NpuDevice::tick() {
     if (!job_) return;
     if (--job_->remaining > 0) return;
     // 第 T 個週期走完：寫出輸出（DMA 在完成的那一刻一次寫完，規格第 10 節），更新暫存器。
-    const Job& j = *job_;
+    Job& j = *job_;
     if (j.write_out) {
         for (size_t i = 0; i < j.out.size(); ++i)
-            dma_.write(j.out_addr + static_cast<uint32_t>(i), 1, static_cast<uint8_t>(j.out[i]));
+            if (dma_.write(j.out_addr + static_cast<uint32_t>(i), 1, static_cast<uint8_t>(j.out[i])) != MemResult::Ok &&
+                j.err == NPU_ERR_NONE)
+                j.err = NPU_ERR_ADDR;  // 啟動時試讀過，不該發生；真的發生就報出來，不默默丟掉
         reg(NPU_OUT_H_OFFSET) = static_cast<uint32_t>(j.out_shape.h);
         reg(NPU_OUT_W_OFFSET) = static_cast<uint32_t>(j.out_shape.w);
         reg(NPU_OUT_C_OFFSET) = static_cast<uint32_t>(j.out_shape.c);
@@ -139,14 +141,14 @@ bool NpuDevice::in_ram(uint64_t addr, uint64_t n) const {
     return addr >= ram_base_ && addr + n <= uint64_t{ram_base_} + ram_size_;
 }
 
-std::vector<unsigned char> NpuDevice::dma_read(uint32_t addr, uint32_t n) {
-    std::vector<unsigned char> out(n);
+bool NpuDevice::dma_read(uint32_t addr, uint32_t n, std::vector<unsigned char>& out) {
+    out.assign(n, 0);
     for (uint32_t i = 0; i < n; ++i) {
         uint32_t v = 0;
-        dma_.read(addr + i, 1, v);
+        if (dma_.read(addr + i, 1, v) != MemResult::Ok) return false;  // 範圍裡有讀不到的位元組
         out[i] = static_cast<unsigned char>(v);
     }
-    return out;
+    return true;
 }
 
 NpuDevice::Job NpuDevice::prepare() {
@@ -160,14 +162,13 @@ NpuDevice::Job NpuDevice::prepare() {
     };
     const uint32_t la = reg(NPU_LAYER_ADDR_OFFSET);
     // 1. 層紀錄對齊 4 位元組、標頭（8 位元組）在 RAM 裡。
-    if (la % 4 != 0 || !in_ram(la, 8)) return fail(NPU_ERR_ADDR);
-    const std::vector<unsigned char> hdr = dma_read(la, 8);
+    std::vector<unsigned char> hdr, body, raw, probe;
+    if (la % 4 != 0 || !in_ram(la, 8) || !dma_read(la, 8, hdr)) return fail(NPU_ERR_ADDR);
     const uint32_t type = le32(hdr, 0), b = le32(hdr, 4);
     // 2. 種類。
     if (type < 1 || type > 6) return fail(NPU_ERR_LAYER_TYPE);
     // 3. 整筆紀錄在 RAM 裡；B 和依內容算出的大小相同。
-    if (!in_ram(uint64_t{la} + 8, b)) return fail(NPU_ERR_ADDR);
-    const std::vector<unsigned char> body = dma_read(la + 8, b);
+    if (!in_ram(uint64_t{la} + 8, b) || !dma_read(la + 8, b, body)) return fail(NPU_ERR_ADDR);
     const int h = static_cast<int>(reg(NPU_IN_H_OFFSET)), w = static_cast<int>(reg(NPU_IN_W_OFFSET)),
               c = static_cast<int>(reg(NPU_IN_C_OFFSET));
     const auto zp = static_cast<int32_t>(static_cast<int8_t>(reg(NPU_IN_ZP_OFFSET) & 0xFFu));  // int8 的二補數
@@ -185,14 +186,14 @@ NpuDevice::Job NpuDevice::prepare() {
     } catch (const NpuError& e) {
         return fail(e.code);
     }
-    // 6. 輸入與輸出的範圍都在 RAM 裡。
+    // 6. 輸入與輸出的範圍都在 RAM 裡，而且每一個位元組都存取得到（規格第 10 節）：
+    //    輸入在這一刻讀進來（DMA 啟動時讀）；輸出區先試讀一次，完成時才寫。
     const uint32_t ia = reg(NPU_IN_ADDR_OFFSET), oa = reg(NPU_OUT_ADDR_OFFSET);
     const Shape os = L.output_shape;
-    if (!in_ram(ia, in_shape.elements()) || !in_ram(oa, os.elements())) return fail(NPU_ERR_ADDR);
-
-    // 檢查都過了：DMA 在啟動的這一刻讀進輸入（規格第 10 節）。
+    const auto in_n = static_cast<uint32_t>(in_shape.elements()), out_n = static_cast<uint32_t>(os.elements());
+    if (!in_ram(ia, in_n) || !in_ram(oa, out_n) || !dma_read(ia, in_n, raw) || !dma_read(oa, out_n, probe))
+        return fail(NPU_ERR_ADDR);
     Tensor<int8_t> input(in_shape);
-    const std::vector<unsigned char> raw = dma_read(ia, static_cast<uint32_t>(in_shape.elements()));
     for (size_t i = 0; i < raw.size(); ++i) input.data()[i] = static_cast<int8_t>(raw[i]);
 
     Job j;

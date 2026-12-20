@@ -57,6 +57,35 @@ std::vector<std::vector<uint8_t>> records(const std::string& path) {
     return out;
 }
 
+// 自己組一筆 conv2d 的層紀錄（docs/model-format.md）。b_extra：故意讓 B 和內容差幾個位元組。
+std::vector<uint8_t> conv_record(int fh, int fw, int cin, int cout, int stride, int b_extra = 0) {
+    std::vector<uint8_t> body;
+    auto i32 = [&](int32_t v) {
+        for (int i = 0; i < 4; ++i) body.push_back(static_cast<uint8_t>(static_cast<uint32_t>(v) >> (8 * i)));
+    };
+    for (int32_t v : {fh, fw, cin, cout, stride, stride, 0, -128, 127, 0}) i32(v);
+    float scale = 1.0f;
+    int32_t sbits = 0;
+    std::memcpy(&sbits, &scale, 4);
+    i32(sbits);
+    for (int c = 0; c < cout; ++c) {
+        i32(1 << 30);
+        i32(-1);
+        i32(0);
+    }
+    const long n = static_cast<long>(fh > 0 ? fh : 0) * (fw > 0 ? fw : 0) * cin * cout;
+    for (long k = 0; k < n; ++k) body.push_back(1);
+    std::vector<uint8_t> rec;
+    auto u32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) rec.push_back(static_cast<uint8_t>(v >> (8 * i)));
+    };
+    u32(1);
+    u32(static_cast<uint32_t>(static_cast<int>(body.size()) + b_extra));
+    rec.insert(rec.end(), body.begin(), body.end());
+    for (int k = 0; k < b_extra; ++k) rec.push_back(0);
+    return rec;
+}
+
 struct Fixture {
     explicit Fixture(const npu::NpuConfig& cfg = {}, NpuDevice::Mode mode = NpuDevice::Mode::Cycle)
         : ram(kRamSize), dev(bus, kRamBase, kRamSize, cfg, mode) {
@@ -334,6 +363,17 @@ TEST(NpuDevice, StartChecksInTheSpecOrder) {
         f.setup(recs[0], Shape{1, 1025, 8, 1}, zp);  // 4：IN_H > 1024
         expect_error(f, "IN_H 超過 1024", NPU_ERR_SHAPE);
 
+        // 4 在 5 之前：參數錯（stride 0）而且大到超過上限（1024 × 1024 的輸入、300 個輸出通道）時報 SHAPE。
+        f.setup(conv_record(1, 1, 1, 300, 0), Shape{1, 1024, 1024, 1}, 0);
+        expect_error(f, "stride 0 而且很大", NPU_ERR_SHAPE);
+        f.setup(conv_record(1, 1, 1, 300, 1), Shape{1, 1024, 1024, 1}, 0);
+        expect_error(f, "參數對、但超過上限", NPU_ERR_TOO_LARGE);
+        // 3 在 4 之前：FH = 0（維度超出範圍）而且 B 和內容不符時報 LAYER_SIZE。
+        f.setup(conv_record(0, 3, 1, 8, 1, 4), in, zp);
+        expect_error(f, "FH 是 0、B 也錯", NPU_ERR_LAYER_SIZE);
+        f.setup(conv_record(0, 3, 1, 8, 1), in, zp);
+        expect_error(f, "FH 是 0、B 對", NPU_ERR_SHAPE);
+
         f.setup(recs[0], in, zp);
         f.wr(NPU_IN_ADDR_OFFSET, kRamBase + kRamSize - 32);  // 6：輸入 64 位元組超出 RAM
         expect_error(f, "輸入超出 RAM", NPU_ERR_ADDR);
@@ -437,4 +477,42 @@ TEST(NpuDevice, SoftResetAbortsTheLayer) {
     EXPECT_EQ(f.rd(NPU_LAYER_ADDR_OFFSET), 0u);
 }
 
+// DMA 的每一個位元組都要存取得到：範圍在「RAM」裡但匯流排上沒有裝置（或裝置拒收），
+// 啟動時就報 ERR_ADDR（規格 7.2 第 6 步），不會默默讀到 0、丟掉寫入。
+TEST(NpuDevice, DmaRangeMustBeReachable) {
+    const auto model = npu::Model::load(kModel);
+    const auto recs = records(kModel);
+    bitexact::Ram ram(kRamSize);
+    bitexact::SystemBus bus;
+    bus.map(kRamBase, ram);
+    NpuDevice dev(bus, kRamBase, 2 * kRamSize);  // 宣告的 RAM 比匯流排上的大一倍
+    auto wr = [&](uint32_t off, uint32_t v) { ASSERT_EQ(dev.write(off, 4, v), MemResult::Ok); };
+    auto rd = [&](uint32_t off) {
+        uint32_t v = 0;
+        EXPECT_EQ(dev.read(off, 4, v), MemResult::Ok);
+        return v;
+    };
+    for (size_t i = 0; i < recs[3].size(); ++i) ASSERT_EQ(bus.write(kRec + static_cast<uint32_t>(i), 1, recs[3][i]), MemResult::Ok);
+    for (const uint32_t out : {kOut, kRamBase + kRamSize + 0x100}) {
+        for (const uint32_t in : {kIn, kRamBase + kRamSize + 0x100}) {
+            wr(NPU_LAYER_ADDR_OFFSET, kRec);
+            wr(NPU_IN_ADDR_OFFSET, in);
+            wr(NPU_OUT_ADDR_OFFSET, out);
+            wr(NPU_IN_H_OFFSET, 4);
+            wr(NPU_IN_W_OFFSET, 4);
+            wr(NPU_IN_C_OFFSET, 8);
+            wr(NPU_CTRL_OFFSET, NPU_CTRL_START_MASK);
+            for (int k = 0; k < 1000; ++k) dev.tick();
+            const bool reachable = in == kIn && out == kOut;
+            EXPECT_EQ(rd(NPU_STATUS_OFFSET), reachable ? NPU_STATUS_DONE_MASK : NPU_STATUS_ERROR_MASK)
+                << std::hex << "in " << in << " out " << out;
+            if (!reachable) {
+                EXPECT_EQ(rd(NPU_ERR_CODE_OFFSET), NPU_ERR_ADDR);
+                EXPECT_EQ(rd(NPU_CYCLES_OFFSET), npu::kNpuStartCycles);
+            }
+        }
+    }
+}
+
 }  // namespace
+

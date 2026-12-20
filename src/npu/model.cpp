@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <initializer_list>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -67,6 +69,30 @@ void read_per_channel(Reader& r, Layer& L, int cout) {
 // 1–1024 的維度；先檢查再相乘，避免奇怪的檔案讓大小算出來溢位。
 bool sane_dim(int32_t v) { return v >= 1 && v <= 1024; }
 
+// 依內容算大小時用（NPU 的檢查順序：位元組數在維度之前）：負的維度算不出大小，乘積溢位時夾在最大值。
+// 兩種情況都不可能等於實際的 B，所以會報「位元組數不對」。
+uint64_t sat_mul(uint64_t a, uint64_t b) {
+    if (a != 0 && b > UINT64_MAX / a) return UINT64_MAX;
+    return a * b;
+}
+uint64_t raw_size(std::initializer_list<int64_t> terms_base, std::initializer_list<std::initializer_list<int64_t>> products) {
+    uint64_t total = 0;
+    for (int64_t t : terms_base) {
+        if (t < 0) return UINT64_MAX;
+        total += static_cast<uint64_t>(t);
+    }
+    for (const auto& prod : products) {
+        uint64_t v = 1;
+        for (int64_t f : prod) {
+            if (f < 0) return UINT64_MAX;
+            v = sat_mul(v, static_cast<uint64_t>(f));
+        }
+        if (v > UINT64_MAX - total) return UINT64_MAX;
+        total += v;
+    }
+    return total;
+}
+
 // 讀檔時每一層都用全 0 的輸入真的跑一次（D31），所以先擋掉跑起來太花時間或記憶體的檔案：
 // 一個 40 位元組的檔案就能宣告 1 GiB 的輸入。上限遠大於這個專案會用到的模型。
 constexpr uint64_t kMaxElements = uint64_t{1} << 22;  // 每個張量最多約 400 萬個值
@@ -96,6 +122,13 @@ RecordCheck parse_layer_record(uint32_t type, const std::vector<unsigned char>& 
             int32_t v[10];
             for (auto& x : v) x = b.get<int32_t>("卷積的參數");
             const int32_t fh = v[0], fw = v[1], cin = v[2], k = v[3];  // k：conv2d 是 C_out，depthwise 是 M
+            if (!shape_first) {  // NPU：先比位元組數（規格 7.2 第 3 步），維度不合是第 4 步
+                const int64_t cout_raw = dw ? int64_t{cin} * k : int64_t{k};
+                const uint64_t want_raw =
+                    cin < 0 ? UINT64_MAX
+                            : raw_size({44}, {{12, cout_raw}, {fh, fw, cout_raw, dw ? 1 : int64_t{cin}}});
+                if (want_raw != size) return RecordCheck{RecordError::Size, "位元組數是 " + std::to_string(size) + "，和內容不符"};
+            }
             if (!sane_dim(fh) || !sane_dim(fw) || !sane_dim(cin) || !sane_dim(k)) return shape("維度要在 1–1024");
             const int32_t cout = dw ? cin * k : k;
             const size_t want = 44 + static_cast<size_t>(cout) * 12 +
@@ -139,6 +172,8 @@ RecordCheck parse_layer_record(uint32_t type, const std::vector<unsigned char>& 
             int32_t v[5];
             for (auto& x : v) x = b.get<int32_t>("全連接的參數");
             const int32_t k = v[0], cout = v[1];
+            if (!shape_first && raw_size({24}, {{12, cout}, {cout, k}}) != size)  // NPU：位元組數在範圍之前
+                return RecordCheck{RecordError::Size, "位元組數是 " + std::to_string(size) + "，和內容不符"};
             if (k < 1 || k > (1 << 20) || !sane_dim(cout)) return shape("K、C_out 超出範圍");
             const size_t want = 24 + static_cast<size_t>(cout) * 12 + static_cast<size_t>(cout) * static_cast<size_t>(k);
             const bool k_ok =
@@ -160,58 +195,61 @@ RecordCheck parse_layer_record(uint32_t type, const std::vector<unsigned char>& 
             break;
         }
     }
-    // 輸出的每一維不會比輸入大（stride ≥ 1），所以用輸入的 H、W 估上限。
-    {
-        const uint64_t hw = static_cast<uint64_t>(cur.h) * static_cast<uint64_t>(cur.w);
-        const uint64_t c = static_cast<uint64_t>(cur.c);
-        const Shape& ws = L.weights.shape();
-        uint64_t o = hw * c, work = o;
+    // 形狀與參數（規格 7.2 第 4 步）：和功能模型同一組檢查（Step 15），順便拿到輸出形狀。
+    // 只看形狀、不跑資料，所以很大的層也不會在這裡花時間，也不會因為資料溢位。
+    try {
         switch (L.type) {
             case LayerType::Conv2d:
-                o = hw * static_cast<uint64_t>(ws.n);
-                work = o * static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w) * c;
+            case LayerType::Depthwise: {
+                const ConvGeometry g = check_conv_args(cur, L.weights, L.bias, L.conv, L.type == LayerType::Depthwise);
+                L.output_shape = Shape{cur.n, g.oh, g.ow, g.cout};
                 break;
-            case LayerType::Depthwise:
-                o = hw * static_cast<uint64_t>(ws.c);
-                work = o * static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w);
-                break;
+            }
             case LayerType::MaxPool:
-            case LayerType::AvgPool:
-                work = o * static_cast<uint64_t>(L.pool.filter_h) * static_cast<uint64_t>(L.pool.filter_w);
+            case LayerType::AvgPool: {
+                const PoolGeometry g = check_pool_args(layer_name(L.type), cur, L.pool);
+                L.output_shape = Shape{cur.n, g.oh, g.ow, cur.c};
                 break;
-            case LayerType::Relu: break;
+            }
+            case LayerType::Relu:
+                check_relu_args(L.relu_zero_point);
+                L.output_shape = cur;
+                break;
             case LayerType::FullyConnected:
-                o = static_cast<uint64_t>(ws.n);
-                work = o * static_cast<uint64_t>(ws.c);
+                check_fully_connected_args(cur, L.weights, L.bias, L.conv);
+                L.output_shape = Shape{cur.n, 1, 1, L.weights.shape().n};
                 break;
         }
-        if (cur.elements() > kMaxElements || o > kMaxElements || work > kMaxWork)
-            return RecordCheck{RecordError::TooLarge, "太大：輸出或運算量超過功能模型的上限"};
-    }
-    // 用一張填滿輸入 zero point 的輸入真的跑一次，拿到輸出形狀；形狀或參數不合規格時，各層的函式會丟
-    // invalid_argument。x − zp 全是 0，累加器只有 bias，所以這一步不會因為資料溢位（溢位要看真的資料，
-    // 規格 7.2 在完成時才報）。
-    try {
-        Tensor<int8_t> probe(cur);
-        std::fill(probe.data().begin(), probe.data().end(), static_cast<int8_t>(cur_zp));
-        Tensor<int8_t> o(Shape{1, 1, 1, 1});
-        switch (L.type) {
-            case LayerType::Conv2d: o = conv2d(probe, L.weights, L.bias, L.conv); break;
-            case LayerType::Depthwise: o = depthwise_conv2d(probe, L.weights, L.bias, L.conv); break;
-            case LayerType::MaxPool: o = max_pool(probe, L.pool); break;
-            case LayerType::AvgPool: o = avg_pool(probe, L.pool); break;
-            case LayerType::Relu: o = relu(probe, L.relu_zero_point); break;
-            case LayerType::FullyConnected: o = fully_connected(probe, L.weights, L.bias, L.conv); break;
-        }
-        L.output_shape = o.shape();
     } catch (const std::invalid_argument& e) {
-        return shape(e.what());
-    } catch (const std::overflow_error& e) {
         return shape(e.what());
     }
     if ((L.type == LayerType::Conv2d || L.type == LayerType::Depthwise || L.type == LayerType::FullyConnected) &&
         !(std::isfinite(L.output_scale) && L.output_scale > 0.0f))
         return shape("輸出 scale 要是正數");
+    // 上限（規格 7.2 第 5 步、第 8 節）：每個張量最多 2^22 個值、每一層最多 2^28 次乘加（或比較）。
+    {
+        const Shape& os = L.output_shape;
+        const Shape& ws = L.weights.shape();
+        uint64_t work = os.elements();
+        switch (L.type) {
+            case LayerType::Conv2d:
+                work = sat_mul(os.elements(), static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w) *
+                                                  static_cast<uint64_t>(ws.c));
+                break;
+            case LayerType::Depthwise:
+                work = sat_mul(os.elements(), static_cast<uint64_t>(ws.h) * static_cast<uint64_t>(ws.w));
+                break;
+            case LayerType::MaxPool:
+            case LayerType::AvgPool:
+                work = sat_mul(os.elements(),
+                               static_cast<uint64_t>(L.pool.filter_h) * static_cast<uint64_t>(L.pool.filter_w));
+                break;
+            case LayerType::Relu: break;
+            case LayerType::FullyConnected: work = sat_mul(os.elements(), static_cast<uint64_t>(ws.c)); break;
+        }
+        if (cur.elements() > kMaxElements || os.elements() > kMaxElements || work > kMaxWork)
+            return RecordCheck{RecordError::TooLarge, "太大：輸出或運算量超過功能模型的上限"};
+    }
     if (out) *out = std::move(L);
     return {};
 }

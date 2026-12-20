@@ -49,13 +49,14 @@ class NpuDevice : public Device {
     // 規格 7.2 的檢查與計算；回傳這一層的 Job。
     Job prepare();
     bool in_ram(uint64_t addr, uint64_t n) const;
-    std::vector<unsigned char> dma_read(uint32_t addr, uint32_t n);
+    // 讀 n 個位元組；有任何一個讀不到（沒有裝置、裝置拒收）回傳 false。
+    bool dma_read(uint32_t addr, uint32_t n, std::vector<unsigned char>& out);
 
     Bus& dma_;
     uint32_t ram_base_, ram_size_;
     NpuConfig cfg_;
     Mode mode_;
-    std::vector<uint32_t> regs_;  // 每 4 位元組一個（0x000–0x04C）
+    std::vector<uint32_t> regs_;  // 每 4 位元組一個（0x000–0x048）
     std::optional<Job> job_;
 };
 

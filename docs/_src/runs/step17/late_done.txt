@@ -4,10 +4,10 @@
   0x00000002u
     Which is: 2
 == 裝置的單元測試
-[  FAILED  ] NpuDevice.RunsALayerThroughRegisters (11 ms)
-[  FAILED  ] NpuDevice.ReadsAtStartAndWritesAtCompletion (9 ms)
-[  FAILED  ] NpuDevice.FunctionalModeTakes16Cycles (8 ms)
-[  FAILED  ] NpuDevice.StartChecksInTheSpecOrder (5 ms)
+[  FAILED  ] NpuDevice.RunsALayerThroughRegisters (10 ms)
+[  FAILED  ] NpuDevice.ReadsAtStartAndWritesAtCompletion (8 ms)
+[  FAILED  ] NpuDevice.FunctionalModeTakes16Cycles (7 ms)
+[  FAILED  ] NpuDevice.StartChecksInTheSpecOrder (7 ms)
 [  FAILED  ] NpuDevice.OverflowReportsAfterTheFullTime (0 ms)
-[  FAILED  ] NpuDevice.StartWhileBusyIsAnErrorButTheLayerFinishes (9 ms)
-[  PASSED  ] 7 tests.
+[  FAILED  ] NpuDevice.StartWhileBusyIsAnErrorButTheLayerFinishes (8 ms)
+[  PASSED  ] 8 tests.
