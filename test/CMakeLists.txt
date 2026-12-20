@@ -13,6 +13,7 @@ add_executable(bitexact_tests
     test_depthwise.cpp
     test_elf.cpp
     test_layers.cpp
+    test_mac_array.cpp
     test_hart.cpp
     test_model_format.cpp
     test_muldiv.cpp
@@ -27,7 +28,8 @@ add_executable(bitexact_tests
     test_trace.cpp
     test_trap.cpp)
 # 測試讀的資料檔（scripts/ 產生的向量表）放在 test/vectors/。
-target_compile_definitions(bitexact_tests PRIVATE BITEXACT_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors")
+target_compile_definitions(bitexact_tests PRIVATE BITEXACT_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors"
+                                                  BITEXACT_MODEL_DIR="${CMAKE_SOURCE_DIR}/models")
 # 驗收用的組語（test/asm/*.S）：用交叉工具鏈組譯、連結到 0x80000000，再 objcopy 成純二進位，
 # test_hart.cpp 直接把它載進 RAM。找不到工具鏈就停下來：沒有它，驗收測試沒辦法跑。
 find_program(RV_GCC riscv64-unknown-elf-gcc)

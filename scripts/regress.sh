@@ -149,7 +149,7 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
     BX="$ROOT/build/regress-$first_cc/bitexact"
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$first_cc "* ]]; then
         for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests \
-            npu-run-tests e2e-cnn; do
+            npu-run-tests e2e-cnn cycle-vs-functional; do
             printf 'FAIL  %-24s 建置失敗，沒有 bitexact 可跑\n' "$name"
             N_FAIL=$((N_FAIL + 1))
             FAILED_ITEMS+=("$name")
@@ -184,6 +184,9 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
         # 量化模型（Step 13）：npu-run 與逐層比對工具本身的測試；入庫的小 CNN 跑完測試集，每一層和 NumPy 相同。
         item npu-run-tests bash "$ROOT/tests/test_npu_run.sh" "$BX"
         item e2e-cnn bash "$ROOT/tests/test_e2e_cnn.sh" "$BX"
+        # NPU 的架構模型（Step 15）：卷積向量與小 CNN 300 張，和 NumPy 逐位元相同、週期數照規格。
+        item cycle-vs-functional bash "$ROOT/tests/test_cycle_vs_functional.sh" \
+            "$ROOT/build/regress-$first_cc/test/bitexact_tests" "$BX"
     fi
     item regress-self-test bash "$ROOT/tests/test_regress.sh"
 fi

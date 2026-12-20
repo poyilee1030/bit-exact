@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 15 — MAC 陣列的週期模型：一個週期一個週期地走，結果和功能模型一樣 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step14.html">← Step 14：NPU 規格</a><span class="off">Step 16：切塊、緩衝區與 DMA（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 15</span>
+  <h1>MAC 陣列的週期模型：一個週期一個週期地走，結果和功能模型一樣</h1>
+  <p class="lede">上一章把 NPU 寫成文字。這一章照那份文字寫出<strong class="key">架構模型</strong>：模擬器裡真的有 N×N 個 PE，每個週期每個 PE 從左邊拿輸入、從上面拿部分和，算完交給右邊和下面。
+  它要通過兩個考試：<strong class="key">結果和功能模型逐位元相同</strong>（卷積向量 2000 組、小 CNN 300 張 × 7 層），<strong class="key">週期數和規格的公式完全相同</strong>（容差 0，例子 A 是 10、小 CNN 一張 2453）。故意讓 skew 少一個週期，例子 A 的數值就從 5、11、17 變成 4、9、15。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-pe">2</a>、<a href="#sec-layer">3</a></td><td class="new">include/bitexact/npu/mac_array.h、src/npu/mac_array.cpp</td><td>MacArray（逐週期的陣列）、各層的架構模型、PPU、整層的 DMA 與總週期、放不放得進緩衝區</td></tr>
+  <tr><td><a href="#sec-layer">3</a></td><td>src/npu/{conv,layers}.cpp、標頭</td><td>參數檢查抽成函式，功能模型與架構模型共用</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td>src/main.cpp</td><td><code>npu-run --npu-model=cycle</code>：印出每張的週期與每層的報告</td></tr>
+  <tr><td><a href="#sec-test">5</a></td><td class="new">test/test_mac_array.cpp、tests/test_cycle_vs_functional.sh</td><td>規格的時序表、公式、和功能模型比；向量與小 CNN 的端到端</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>架構模型跑小 CNN：每張 2453 週期（和規格的手算表一樣），300 張 × 7 層和 NumPy 逐位元相同；卷積、depthwise 各 1000 組向量也相同。</div>
+  <div><h4>這一章的互動雙方</h4>規格第 4、5、9 節 ⇄ 架構模型（照時序走）；功能模型是數值的裁判，規格的公式是週期的裁判。</div>
+  <div><h4>這一步不做</h4>不切塊、不模擬 DMA 的細節（Step 16）：放不進緩衝區的層直接回報 ERR_TOO_LARGE。</div>
+</div>
+
+<div class="legend"><span class="model">架構模型（這一章寫的）</span><span class="guest">資料</span><span class="tool">工具、測試</span><span class="ref">裁判：功能模型、規格</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：同樣答對 287 張，多了週期與利用率</h2>
+<!--@@run {"file": "step15/run_cycle.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/bitexact npu-run models/tiny_cnn.bin models/test_inputs.bin --npu-model=cycle", "marks": {"300 張，答對 287 張": 1, "每張 2453 週期（計算 1562）": 2, "2  depthwise_conv2d   736     848": 3, "6  fully_connected    370     531": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">答對的張數和功能模型一樣：每一層的每一個數字都一樣（第 4 節驗證），分類當然一樣。</li>
+  <li data-m="②">2453 不是套公式算的，是模擬器一個週期一個週期數出來的，剛好等於上一章規格 9.1 手算的表。</li>
+  <li data-m="③">depthwise 一層 736 個計算週期，整層利用率 2.1 %：陣列只用到 1 行。</li>
+  <li data-m="④">全連接 P = 1，每塊要付 22 個週期的載入、填滿與排空，只換來 1 個週期的有用工作。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　兩種模型：一個管答案，一個管時間</h2>
+<figure class="fig" id="fig-15-1">
+<svg viewBox="0 0 1040 320" role="img" aria-label="同一個輸入影像交給兩個模型。功能模型照數學定義的迴圈算，只輸出每一層的結果；架構模型照硬體的結構，N×N 個 PE 一個週期一個週期地走，輸出每一層的結果，再加上週期數、外部記憶體流量、利用率。兩邊的結果要逐位元相同，這是架構模型的第一個考試；週期數要等於規格的公式，這是第二個考試">
+  <defs><marker id="a151" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="120" width="140" height="70" rx="6"/>
+  <text class="s-lbl" x="36" y="148">同一張影像</text>
+  <text class="s-sm" x="36" y="172">8×8 的 int8</text>
+  <rect class="s-box ref" x="240" y="30" width="330" height="100" rx="6"/>
+  <text class="s-lbl" x="256" y="56">功能模型（Phase 3）</text>
+  <text class="s-sm" x="256" y="82">照數學定義的迴圈：Σ w × (x − zp)</text>
+  <text class="s-sm" x="256" y="104">只回答「結果是什麼」</text>
+  <rect class="s-box model" x="240" y="180" width="330" height="120" rx="6"/>
+  <text class="s-lbl" x="256" y="206">架構模型（這一章）</text>
+  <text class="s-sm" x="256" y="232">N×N 個 PE，每個週期：從左拿 x、從上拿部分和</text>
+  <text class="s-sm" x="256" y="254">算完交給右邊與下面；權重載入、排空、再量化</text>
+  <text class="s-sm" x="256" y="276">回答「結果」＋「要幾個週期、搬多少資料」</text>
+  <line class="s-arrow" x1="160" y1="140" x2="238" y2="80" marker-end="url(#a151)"/>
+  <line class="s-arrow" x1="160" y1="170" x2="238" y2="240" marker-end="url(#a151)"/>
+  <rect class="s-box tool" x="650" y="30" width="370" height="100" rx="6"/>
+  <text class="s-lbl" x="666" y="56">考試一：結果逐位元相同</text>
+  <text class="s-sm" x="666" y="82">每一層的 int8 輸出與 int32 累加器</text>
+  <text class="s-sm" x="666" y="104">卷積向量 2000 組、小 CNN 300 張 × 7 層</text>
+  <rect class="s-box tool" x="650" y="180" width="370" height="120" rx="6"/>
+  <text class="s-lbl" x="666" y="206">考試二：週期數 == 規格的公式</text>
+  <text class="s-sm" x="666" y="232">例子 A 的逐週期時序表（規格 4.3）</text>
+  <text class="s-sm" x="666" y="254">隨機 300 組形狀：數出來的 == G(P, K, M)</text>
+  <text class="s-sm" x="666" y="276">小 CNN 各層 == 規格 9.1 的表</text>
+  <line class="s-arrow" x1="570" y1="80" x2="648" y2="80" marker-end="url(#a151)"/>
+  <line class="s-arrow" x1="570" y1="220" x2="648" y2="110" marker-end="url(#a151)"/>
+  <line class="s-arrow" x1="570" y1="250" x2="648" y2="250" marker-end="url(#a151)"/>
+</svg>
+<figcaption>圖 15.1　兩種模型的分工。架構模型比功能模型慢、複雜，但只有它能回答「硬體要多久」。</figcaption>
+</figure>
+<p>為什麼不直接改功能模型、讓它順便算週期？因為兩個模型要能互相檢查。架構模型照硬體的結構走，任何一個時序寫錯（例如 skew 少一個週期），算出來的數字就會錯；功能模型照數學定義，不知道什麼叫週期，所以它的答案不會被時序的錯誤影響。兩個模型互為裁判，這就是第 13 章逐層比對工具的用途。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pe">3　模擬器裡的 PE：兩個暫存器，先算再換</h2>
+<figure class="fig" id="fig-15-2">
+<svg viewBox="0 0 1040 360" role="img" aria-label="一個 PE 在模擬器裡是三個暫存器：往右傳的輸入 x、往下傳的部分和 psum、標記「這是第幾個向量」的 tag。每個週期分兩半：第一半，所有 PE 用鄰居上一個週期的暫存器算出新值，寫到 new 陣列；第二半，所有 PE 一起把 new 換成 reg。這就是硬體的正反器在時脈邊緣同時更新。如果邊算邊寫，PE(1,0) 會讀到 PE(0,0) 這個週期剛算出的值，等於部分和一個週期走了兩格，時序就錯了">
+  <defs><marker id="a152" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="28">一個 PE(r, c) 在模擬器裡</text>
+  <rect class="s-box model" x="20" y="44" width="380" height="180" rx="6"/>
+  <text class="s-mono" x="40" y="80" xml:space="preserve">w        固定（載入時寫入）</text>
+  <text class="s-mono" x="40" y="108" xml:space="preserve">x_reg    往右傳的輸入</text>
+  <text class="s-mono" x="40" y="136" xml:space="preserve">s_reg    往下傳的部分和（int64）</text>
+  <text class="s-mono" x="40" y="164" xml:space="preserve">tag_reg  手上是第幾個向量（−1 = 空）</text>
+  <text class="s-sm" x="40" y="196">tag 不是硬體的一部分：模型用它知道結果要寫到</text>
+  <text class="s-sm" x="40" y="216">累加器的哪一列，也讓測試檢查每個週期誰在算誰。</text>
+  <text class="s-lbl" x="460" y="28">每個週期分兩半</text>
+  <rect class="s-box tool" x="460" y="44" width="560" height="84" rx="6"/>
+  <text class="s-lbl" x="476" y="70">① 所有 PE 用鄰居「上一個週期」的值算新值</text>
+  <text class="s-mono" x="476" y="96">s_new[r][c] = s_reg[r−1][c] + w × x_reg[r][c−1]</text>
+  <text class="s-sm" x="476" y="118">（第 0 列的部分和是 0；第 0 行的 x 從外面送）</text>
+  <rect class="s-box tool" x="460" y="140" width="560" height="60" rx="6"/>
+  <text class="s-lbl" x="476" y="166">② 所有 PE 一起把 new 換成 reg</text>
+  <text class="s-sm" x="476" y="188">硬體的正反器在時脈邊緣同時更新，就是這一步</text>
+  <rect class="s-box ref" x="20" y="250" width="1000" height="90" rx="6"/>
+  <text class="s-lbl" x="36" y="276">如果邊算邊寫會怎樣？</text>
+  <text class="s-sm" x="36" y="302">PE(1,0) 在同一個週期就讀到 PE(0,0) 剛算出的部分和：部分和一個週期走了兩格，和規格「每週期往下一格」不符。</text>
+  <text class="s-sm" x="36" y="326">你記得 5 級管線裡每一級之間的管線暫存器嗎？同一個道理：每一級讀的是上一級「上個時脈」寫進暫存器的值。</text>
+</svg>
+<figcaption>圖 15.2　PE 的狀態與更新規則。寫週期模型最常見的錯，就是忘了第二半、邊算邊寫。</figcaption>
+</figure>
+<p>程式碼就是圖 15.2 的直譯。第 0 行的輸入從外面送：第 p 個向量的第 r 個元素在 s + p + r 進第 r 列，所以反過來，週期 t 送進第 r 列的是第 p = t − s − r 個向量（skew 就在這一行）；其他行的輸入是左邊 PE 上一個週期的暫存器：</p>
+<!--@@excerpt {"src": "src/npu/mac_array.cpp", "from": "                        if (c == 0) {", "to": "                        if (tag >= 0) emit({ArrayEvent::Mac, t, r, c, tag});", "hl": ["                            const auto p = static_cast<int64_t>(t - s) - r;  // 第 p 個向量在 s + p + r 進第 r 列", "                        const int64_t psum_in = r == 0 ? 0 : s_reg[i - N];"], "cap": "一個 PE 一個週期做的事：x 從左邊（或外面）來，部分和從上面來，都是上一個週期的暫存器", "lang": "c++"}@@-->
+
+<h3>skew 少一個週期會怎樣</h3>
+<figure class="fig" id="fig-15-3">
+<svg viewBox="0 0 1040 330" role="img" aria-label="例子 A 的第 0 行。正確：第 1 列的 x_p[1] 晚一個週期進來，剛好遇到 PE(0,0) 上個週期為同一個向量 p 算的部分和 x_p[0]·1，所以 y_p[0] = x_p[0]·1 + x_p[1]·2：5、11、17。突變（skew 少一個週期）：x_p[1] 早一個週期到 PE(1,0)，遇到的是 PE(0,0) 為前一個向量 p−1 算的部分和，所以變成 x_{p−1}[0]·1 + x_p[1]·2：0 + 4 = 4、1 + 8 = 9、3 + 12 = 15。部分和跟錯了向量">
+  <text class="s-lbl" x="20" y="28">第 0 行的兩個 PE（例子 A：w[0][0] = 1、w[1][0] = 2）</text>
+  <rect class="s-box" x="20" y="44" width="490" height="190" rx="6" style="stroke:#2ea043"/>
+  <text class="s-ok" x="36" y="70">正確：第 1 列晚 1 個週期</text>
+  <text class="s-mono" x="36" y="100" xml:space="preserve">PE(0,0)，週期 s+p   ：x_p[0]·1</text>
+  <text class="s-mono" x="36" y="126">PE(1,0)，週期 s+p+1 ：上面的 + x_p[1]·2</text>
+  <text class="s-sm" x="36" y="154">部分和和輸入屬於同一個向量 p</text>
+  <text class="s-mono" x="36" y="184">y_p[0] = x_p[0] + 2·x_p[1]</text>
+  <text class="s-ok" x="36" y="214">= 1+4、3+8、5+12 = 5、11、17</text>
+  <rect class="s-box" x="530" y="44" width="490" height="190" rx="6" style="stroke:#f85149"/>
+  <text class="s-bad" x="546" y="70">突變：第 1 列晚 0 個週期（少一個）</text>
+  <text class="s-mono" x="546" y="100">PE(0,0)，週期 s+p−1 ：x_{p−1}[0]·1</text>
+  <text class="s-mono" x="546" y="126" xml:space="preserve">PE(1,0)，週期 s+p   ：上面的 + x_p[1]·2</text>
+  <text class="s-sm" x="546" y="154">部分和是前一個向量的：跟錯了</text>
+  <text class="s-mono" x="546" y="184">y_p[0] = x_{p−1}[0] + 2·x_p[1]</text>
+  <text class="s-bad" x="546" y="214">= 0+4、1+8、3+12 = 4、9、15</text>
+  <text class="s-key" x="20" y="272">週期數沒有變（還是 10），程式也不會當掉：只有和功能模型比數值才抓得到。</text>
+  <text class="s-sm" x="20" y="300">實跑見第 5 節：例子 A 的測試印出 {4, 2, 9, 3, 15, 3}，卷積向量 977／1000 組不同（K ≤ 1 的組只用到第 0 列，不受影響）。</text>
+</svg>
+<figcaption>圖 15.3　skew 的意義：讓同一個向量的部分和與下一個輸入在同一個 PE 相遇。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-layer">4　從陣列到一整層</h2>
+<figure class="fig" id="fig-15-4">
+<svg viewBox="0 0 1040 330" role="img" aria-label="一層卷積在架構模型裡的流程。先用和功能模型共用的參數檢查（check_conv_args），不合規格丟一樣的例外。輸入偏移單元依 (p, k) 算出 x − zp，圖外是 0，排成 X；權重照 k 的順序排成 W；累加器以 bias 為初值。MacArray::gemm 一個週期一個週期地算，數出週期。累加器超出 int32 丟 overflow_error；再量化用 Phase 3 的 requantize。整層再加上 C_START、三次 DMA 的週期與流量。depthwise 是每個通道一次 gemm；全連接是 P = 1；池化與 ReLU 走 PPU">
+  <defs><marker id="a154" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="20" y="40" width="180" height="80" rx="6"/>
+  <text class="s-lbl" x="34" y="66">參數檢查</text>
+  <text class="s-sm" x="34" y="88">和功能模型共用</text>
+  <text class="s-sm" x="34" y="108">（check_conv_args）</text>
+  <rect class="s-box model" x="240" y="40" width="200" height="80" rx="6"/>
+  <text class="s-lbl" x="254" y="66">輸入偏移單元</text>
+  <text class="s-sm" x="254" y="88">(p, k) → x − zp</text>
+  <text class="s-sm" x="254" y="108">圖外送 0</text>
+  <rect class="s-box model" x="480" y="40" width="200" height="80" rx="6"/>
+  <text class="s-lbl" x="494" y="66">MacArray::gemm</text>
+  <text class="s-sm" x="494" y="88">逐週期；數出週期</text>
+  <text class="s-sm" x="494" y="108">累加器以 bias 為初值</text>
+  <rect class="s-box ref" x="720" y="40" width="300" height="80" rx="6"/>
+  <text class="s-lbl" x="734" y="66">int32 檢查 → requantize</text>
+  <text class="s-sm" x="734" y="88">超出 int32 丟 overflow_error</text>
+  <text class="s-sm" x="734" y="108">再量化用 Phase 3 的函式（數值的定義）</text>
+  <line class="s-arrow" x1="200" y1="80" x2="238" y2="80" marker-end="url(#a154)"/>
+  <line class="s-arrow" x1="440" y1="80" x2="478" y2="80" marker-end="url(#a154)"/>
+  <line class="s-arrow" x1="680" y1="80" x2="718" y2="80" marker-end="url(#a154)"/>
+  <rect class="s-box tool" x="20" y="150" width="1000" height="70" rx="6"/>
+  <text class="s-lbl" x="36" y="176">整層（run_model_cycle）：先查形狀，再查放不放得進緩衝區（規格 7.2），再加上時間與流量</text>
+  <text class="s-mono" x="36" y="204">總週期 = 4 + dma(層紀錄) + dma(輸入) + 計算 + dma(輸出)　　dma(n) = 16 + ceil(n / 8)</text>
+  <text class="s-lbl" x="20" y="256">各種層</text>
+  <text class="s-sm" x="20" y="282">conv2d：一次 gemm（P = OH × OW、K = FH × FW × C_in、M = C_out）　depthwise：每個輸入通道一次（K = FH × FW、M = 倍數）</text>
+  <text class="s-sm" x="20" y="306">全連接：P = 1　　池化、ReLU：PPU 的迴圈自己算（N 條通道一個週期），數值也是自己算的，一樣和功能模型比</text>
+</svg>
+<figcaption>圖 15.4　一層卷積在架構模型裡。參數檢查共用，讓兩個模型拒收同樣的東西；數值與時間各自算。</figcaption>
+</figure>
+<p>參數檢查為什麼要共用？兩個模型要「回報同樣的錯誤」，例如 −128 的權重、shift 超出範圍。各寫一份檢查，總有一天兩份會分岔（就像第 14 章說的「兩份規則會分岔」）。所以這一步把功能模型裡的檢查抽成 <code>check_conv_args</code>、<code>check_pool_args</code>、<code>check_fully_connected_args</code>，兩個模型都呼叫；原本功能模型的測試（手算例子、2000 組向量、小 CNN）照樣全過，證明抽出來沒有改變行為。</p>
+<div class="box tip">
+  <h4>模型裡的 X 為什麼真的排出來了？規格不是說不展開嗎？</h4>
+  <p>規格說的是硬體：輸入偏移單元每個週期依 (p, k) 算位址，從 IBUF 讀一個值。模型為了清楚，先把整個 X 排好再交給陣列；週期數只由陣列的時序決定，和 X 怎麼準備無關，所以數字一樣。Step 16 要算 IBUF 的大小與切塊時，用的是輸入張量的位元組數，不是 X 的大小。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">5　驗證：從一個 PE 到 300 張影像</h2>
+<figure class="fig" id="fig-15-5">
+<svg viewBox="0 0 1040 330" role="img" aria-label="驗證的五層，從小到大。第一層：規格 4.3 的例子 A，每個週期誰在算誰都對（23 件事），10 個週期。第二層：隨機 300 組 N、P、K、M，數出來的週期 == 公式、數值 == 矩陣乘法。第三層：隨機 40 組小的層（卷積、depthwise、全連接、兩種池化、ReLU），每一種都和功能模型逐位元相同、計算週期照公式。第四層：Phase 3 的卷積向量，卷積與 depthwise 各 1000 組，和 NumPy 相同。第五層：小 CNN 300 張 × 7 層，和 NumPy 相同；各層週期等於規格 9.1 的表">
+  <rect class="s-box tool" x="420" y="20" width="200" height="48" rx="6"/>
+  <text class="s-lbl" x="436" y="50">例子 A：23 件事</text>
+  <rect class="s-box tool" x="340" y="78" width="360" height="48" rx="6"/>
+  <text class="s-lbl" x="356" y="108">隨機 300 組 N、P、K、M：週期 == 公式</text>
+  <rect class="s-box model" x="260" y="136" width="520" height="48" rx="6"/>
+  <text class="s-lbl" x="276" y="166">隨機 40 組小的層 × 6 種：== 功能模型、週期照公式</text>
+  <rect class="s-box ref" x="180" y="194" width="680" height="48" rx="6"/>
+  <text class="s-lbl" x="196" y="224">Phase 3 的卷積向量：卷積、depthwise 各 1000 組 == NumPy</text>
+  <rect class="s-box guest" x="100" y="252" width="840" height="48" rx="6"/>
+  <text class="s-lbl" x="116" y="282">小 CNN 300 張 × 7 層 == NumPy；各層週期 == 規格 9.1 的表（一張 2453）</text>
+  <text class="s-sm" x="20" y="322">越上面越小、錯的時候越容易看懂；越下面越接近真的用法。突變實驗在最上面兩層就被抓到。</text>
+</svg>
+<figcaption>圖 15.5　驗證的金字塔。上面兩層查時序，下面三層查數值。</figcaption>
+</figure>
+<!--@@run {"file": "step15/vs_functional.txt", "cmd": "bash tests/test_cycle_vs_functional.sh build/dev/test/bitexact_tests build/dev/bitexact", "marks": {"PASS  卷積向量：架構模型 == NumPy（各 1000 組）": 1, "PASS  小 CNN 300 張 × 7 層：架構模型 == NumPy": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">第 12 章的 2000 組隨機卷積（各種 stride、padding、zero point、depth multiplier），架構模型的每個累加器、每個輸出都和 NumPy 相同。</li>
+  <li data-m="②">第 13 章的比對工具原封不動：架構模型的傾印和功能模型的傾印是同一種格式。</li>
+</ol>
+
+<h3>突變實驗：skew 少一個週期</h3>
+<!--@@run {"file": "step15/skew.txt", "cmd": "bash docs/examples/step15/skew.sh", "marks": {"Which is: { 4, 2, 9, 3, 15, 3 }": 1, "Which is: { 5, 1, 11, 1, 17, 1 }": 2, "累加器：C++ -289，NumPy 1186": 3, "conv.bin：977 組有不同（共 1000 組）": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">突變後例子 A 算出來的：第 0 行是 4、9、15（圖 15.3 推出來的數字）。</li>
+  <li data-m="②">規格要的 5、11、17。時序表的比對也失敗（這裡只印數值）。</li>
+  <li data-m="③">卷積向量：第 0 組的第一個輸出，累加器就不同，所以一看就知道是乘加（時序）錯，不是再量化錯。</li>
+  <li data-m="④">977 組不同；剩下的 23 組 K ≤ 1（只用到陣列的第 0 列），skew 不影響它們。</li>
+</ol>
+
+<!--@@run {"file": "step15/tests_step15.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='MacArray*:CycleLayers*:CycleModel*:CycleVectors*' --gtest_brief=1 &&\nbash tests/test_npu_run.sh build/dev/bitexact | tail -1", "marks": {"10 tests from 4 test suites": 1, "test_npu_run: 20 passed": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">C++ 10 項：例子 A、例子 B、公式、各層、錯誤、小 CNN 的表、放不進緩衝區、形狀錯誤先於放不進、兩組向量。每一項都先紅過（前 9 項對著空殼：陣列回傳 0 週期、各層回傳 1×1×1×1）。</li>
+  <li data-m="②">命令列多了 7 個情境（<code>--npu-model</code> 的用法錯誤、cycle 模式的輸出與對齊、cycle 的傾印和 NumPy 相同、放不進 NPU 時說出影像與錯誤碼），都先紅過。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-report">6　報告怎麼讀</h2>
+<figure class="fig" id="fig-15-6">
+<svg viewBox="0 0 1040 300" role="img" aria-label="架構模型的報告每一欄回答一個問題。計算週期：陣列或 PPU 本身要多久，看資料流好不好。總週期：加上啟動與 DMA，看整層多久。流量：外部記憶體搬了多少位元組，看頻寬夠不夠、要不要重用資料。整層利用率：64 個 PE 有多少比例的時間在做有用的乘加。小 CNN 的結論：depthwise 佔一半的計算週期但利用率 2.1 %；全連接利用率 1.9 %；搬資料佔約三分之一的時間。可能的改進：depthwise 專用模式、雙緩衝讓搬運和計算重疊、批次讓全連接的 P 變大">
+  <rect class="s-box tool" x="20" y="20" width="240" height="120" rx="6"/>
+  <text class="s-lbl" x="36" y="46">計算週期</text>
+  <text class="s-sm" x="36" y="72">陣列（或 PPU）本身多久</text>
+  <text class="s-sm" x="36" y="94">→ 資料流適不適合這一層</text>
+  <rect class="s-box tool" x="280" y="20" width="240" height="120" rx="6"/>
+  <text class="s-lbl" x="296" y="46">總週期</text>
+  <text class="s-sm" x="296" y="72">加上啟動與三次 DMA</text>
+  <text class="s-sm" x="296" y="94">→ 這一層實際多久</text>
+  <rect class="s-box tool" x="540" y="20" width="230" height="120" rx="6"/>
+  <text class="s-lbl" x="556" y="46">流量</text>
+  <text class="s-sm" x="556" y="72">外部記憶體的位元組</text>
+  <text class="s-sm" x="556" y="94">→ 頻寬、資料重用</text>
+  <rect class="s-box tool" x="790" y="20" width="230" height="120" rx="6"/>
+  <text class="s-lbl" x="806" y="46">整層利用率</text>
+  <text class="s-sm" x="806" y="72">有用的乘加 ÷ (64 × 總週期)</text>
+  <text class="s-sm" x="806" y="94">→ PE 有多少時間在做事</text>
+  <rect class="s-box ref" x="20" y="160" width="1000" height="120" rx="6"/>
+  <text class="s-lbl" x="36" y="186">小 CNN 的讀法 → 架構師可能的決定</text>
+  <text class="s-sm" x="36" y="212">depthwise：736／1562 的計算週期，利用率 2.1 %　→　加一個 depthwise 專用模式（每行一個通道）</text>
+  <text class="s-sm" x="36" y="236">全連接：P = 1，利用率 1.9 %　→　一次送多張影像（批次），讓 P 變大</text>
+  <text class="s-sm" x="36" y="260">搬資料約佔三分之一（863／2453）　→　雙緩衝：算這一塊時搬下一塊（Step 16 先量出不重疊的基線）</text>
+</svg>
+<figcaption>圖 15.6　報告的四欄與它們回答的問題。數字的意義只在比較：改了架構之後，同一份報告的數字怎麼變。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄</td></tr>
+</table>
+<!--@@cmd {"cmd": "bash docs/_src/runs/step15/record.sh"}@@-->
+<p>除了 gtest 印的毫秒數，輸出應該逐字相同。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>週期數對，數值錯</dd>
+  <dt>後果</dt><dd>skew 或部分和的時序差一個週期，部分和跟錯了向量</dd>
+  <dt>正解</dt><dd>和功能模型比數值；用小例子的逐週期表找第一個錯的事件</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>部分和一個週期走了兩格</dd>
+  <dt>後果</dt><dd>模擬時邊算邊寫，讀到鄰居這個週期的新值</dd>
+  <dt>正解</dt><dd>先算出全部的新值，再一起換上（圖 15.2）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>通道數不是 N 的倍數時結果錯</dd>
+  <dt>後果</dt><dd>補 0 的列或行沒有清乾淨，留著上一塊的權重</dd>
+  <dt>正解</dt><dd>每一塊載入時，超出 K、M 的位置一律寫 0；隨機形狀的測試含不整除的情形</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>模型的週期數和公式差一點</dd>
+  <dt>後果</dt><dd>在模型裡「套公式」，又在別處數一次，兩邊算法不同</dd>
+  <dt>正解</dt><dd>模型只數，公式只寫在規格與測試裡；容差 0</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>兩個模型對同一個壞參數，一個丟例外、一個照算</dd>
+  <dt>後果</dt><dd>參數檢查各寫一份，分岔了</dd>
+  <dt>正解</dt><dd>檢查抽成函式共用</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了架構，準確率沒變就以為沒事</dd>
+  <dt>後果</dt><dd>和第 13 章一樣：準確率不是判準</dd>
+  <dt>正解</dt><dd>每一層逐位元和功能模型比</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：功能模型和架構模型有什麼不同？為什麼兩個都要？</p>
+  <p>結論：<strong>功能模型定義答案，架構模型回答硬體要多久、搬多少資料，而且答案必須和功能模型逐位元相同</strong>。理由：功能模型照數學定義寫，簡單、快，是韌體開發與驗證的標準答案；架構模型照硬體的結構一個週期一個週期地走，給架構師做決策（陣列大小、緩衝區、資料流）。兩個模型互相檢查：架構模型的時序寫錯，數值就和功能模型不同。我做過的例子：8×8 weight-stationary 陣列，小 CNN 一張 2453 週期，和規格的手算表一樣；把 skew 改少一個週期，週期數不變，但數值從 5、11、17 變成 4、9、15，向量比對指出第一個不同的輸出，累加器就不同。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：用軟體模擬硬體的暫存器，最容易犯什麼錯？</p>
+  <p>結論：<strong>邊算邊寫，讓訊號一個週期走了不只一級</strong>。理由：硬體的正反器在時脈邊緣同時更新，每一級讀到的都是鄰居上一個時脈的值；軟體照順序執行，如果算完一個 PE 就馬上寫回，下一個 PE 就讀到了這個週期的新值。正確做法是每個週期分兩半：先用舊的狀態算出所有新值，再一起換上（雙緩衝的狀態陣列）。我的 MAC 陣列模型就是 x、部分和、標記各兩份陣列，每週期 swap 一次；再用規格的逐週期表檢查每個 PE 在哪個週期處理哪個向量。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>架構模型照規格的時序走：PE 有 x、部分和兩個暫存器，每個週期先算再換；第 r 列的輸入晚 r 個週期（skew）。</li>
+  <li>一層 = 參數檢查（和功能模型共用）＋ 輸入偏移 ＋ gemm（數出週期）＋ int32 檢查 ＋ requantize ＋ 啟動與 DMA。</li>
+  <li>池化與 ReLU 在 PPU：數值與週期都自己算，一樣和功能模型比。</li>
+  <li><strong class="ok">結果：卷積向量 2000 組、小 CNN 300 張 × 7 層和 NumPy 逐位元相同；週期：例子 A 10、隨機 300 組 == 公式、小 CNN 一張 2453 == 規格的表</strong>。</li>
+  <li>skew 少一個週期：週期數不變、程式不當掉，只有數值比對抓得到。</li>
+</ul>
+<p><strong>下一步</strong>：Step 16 處理放不進緩衝區的層：切塊（沿輸出通道、沿空間，卷積要多帶重疊區），DMA 真的一塊一塊搬，報告每層的計算、搬運、等待；改緩衝區大小，週期與流量照公式變化。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 例子 A 裡，週期 4 有哪幾個 PE 在做有用的乘加？</summary>
+<p>四個都在：PE(0,0) 算 x2、PE(0,1) 與 PE(1,0) 算 x1、PE(1,1) 算 x0。這是整個例子唯一一個陣列全滿的週期。</p></details>
+<details><summary>2. 為什麼 skew 的突變不會改變週期數？</summary>
+<p>週期數只由迴圈的長度決定（載入 N、流過 P + 2N − 2、再量化 P），突變只改了「哪個週期送哪個向量」。所以只看週期數的測試抓不到它，要比數值。</p></details>
+<details><summary>3. 模型裡的 tag 在硬體裡對應什麼？</summary>
+<p>硬體沒有 tag：資料在哪一格、哪一個週期，本身就決定了它是第幾個向量。模型用 tag 來把結果寫到累加器的正確位置，也讓測試能檢查時序。</p></details>
+<details><summary>4. 把陣列從 8×8 改成 16×16，小 CNN 的第 0 層會變快嗎？</summary>
+<p>P = 64、K = 9、M = 8：T_k = 1、T_m = 1，一塊 = 3 × 16 + 64 − 2 = 110，加再量化 64，共 174，比 236 快。但 M = 8 只用到 16 行裡的 8 行，利用率反而下降。</p></details>
+<details><summary>5. 為什麼參數檢查要兩個模型共用，數值計算卻要各寫各的？</summary>
+<p>檢查是「規格允許什麼輸入」，兩邊必須一樣，分開寫會分岔；數值是要互相驗證的東西，寫成一份就失去了比對的意義。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step14.html">← Step 14：NPU 規格</a><span class="off">Step 16：切塊、緩衝區與 DMA（尚未寫成）→</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

@@ -3,7 +3,7 @@
 //   bitexact --version
 //   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]
 //                                                       載入 ELF、跑到 tohost 有結果
-//   bitexact npu-run <model> <images> [--count N] [--dump FILE]
+//   bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]
 //                                                       用 C-Model 跑量化模型（docs/model-format.md）
 //
 // --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
@@ -12,7 +12,10 @@
 //
 // npu-run：每張影像跑完整個模型，預測 = 最後一層輸出最大的那個通道（同分取小的），印出答對幾張。
 // --dump：每張、每一層的輸出（和累加器）寫到 FILE，給 scripts/e2e_compare.py 和 NumPy 逐層比對。
-// npu-run 的結束碼：0 = 跑完；2 = 用法錯誤、檔案讀不了或格式不對。
+// --npu-model=cycle：改用 NPU 的架構模型（mac_array.h，docs/npu-spec.md）一個週期一個週期地算，
+//   結果要和預設的功能模型逐位元相同；另外印出每張的週期數與每一層的週期、流量、利用率。
+// npu-run 的結束碼：0 = 跑完；2 = 用法錯誤、檔案讀不了、格式不對、累加器超出 int32，
+//   或（--npu-model=cycle）某一層放不進 NPU 的緩衝區（NPU_ERR_TOO_LARGE，訊息附錯誤碼）。
 //
 // run 的結束碼：0 = 通過；1 = 失敗、逾時或不支援的 tohost 值；2 = 用法錯誤或載入失敗。
 // 程式寫到 console（0x10000000）的字印到 stdout；結果（PASS／FAIL…）印到 stderr。
@@ -27,6 +30,7 @@
 #include <string_view>
 
 #include "bitexact/elf.h"
+#include "bitexact/npu/mac_array.h"
 #include "bitexact/npu/model.h"
 #include "bitexact/stats.h"
 #include "bitexact/system.h"
@@ -40,7 +44,7 @@ int usage() {
     std::fprintf(stderr,
                  "用法：bitexact --version\n"
                  "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n"
-                 "      bitexact npu-run <model> <images> [--count N] [--dump FILE]\n");
+                 "      bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]\n");
     return 2;
 }
 
@@ -141,7 +145,7 @@ void put(std::ofstream& f, T v) {
 }
 
 int npu_run(const char* model_path, const char* images_path, std::optional<uint64_t> count,
-            const char* dump_path) {
+            const char* dump_path, bool cycle) {
     using namespace bitexact::npu;
     std::ofstream dump;
     try {
@@ -170,10 +174,18 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
             put(dump, static_cast<uint32_t>(model.layers().size()));
         }
         size_t correct = 0;
+        const NpuConfig cfg;
+        std::vector<LayerStats> stats;  // 每一層的週期只看形狀與參數，每張都一樣：留第一張的
         for (size_t i = 0; i < n; ++i) {
             std::vector<LayerOutput> outs;
             try {
-                outs = model.run(t.images[i]);
+                if (cycle)
+                    outs = run_model_cycle(model, t.images[i], cfg, i == 0 ? &stats : nullptr);
+                else
+                    outs = model.run(t.images[i]);
+            } catch (const NpuError& e) {
+                throw std::runtime_error("影像 " + std::to_string(i) + "：" + e.what() + "（NPU 錯誤碼 " +
+                                         std::to_string(e.code) + "）");
             } catch (const std::exception& e) {
                 // 讀檔時用全 0 的輸入檢查過，真的影像仍可能讓累加器超出 int32（規格 7.4）。
                 throw std::runtime_error("影像 " + std::to_string(i) + "：" + e.what());
@@ -200,6 +212,31 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
         }
         std::printf("npu-run：%zu 張，答對 %zu 張（%.1f%%）\n", n, correct,
                     n ? 100.0 * static_cast<double>(correct) / static_cast<double>(n) : 0.0);
+        if (cycle && !stats.empty()) {
+            uint64_t total = 0, compute = 0, bytes = 0;
+            for (const LayerStats& st : stats) {
+                total += st.total_cycles;
+                compute += st.compute_cycles;
+                bytes += st.ext_bytes;
+            }
+            std::printf("架構模型（N = %d）：每張 %llu 週期（計算 %llu），外部記憶體 %llu 位元組\n", cfg.n,
+                        static_cast<unsigned long long>(total), static_cast<unsigned long long>(compute),
+                        static_cast<unsigned long long>(bytes));
+            std::printf("  層  種類              計算  總週期  流量（位元組）  整層利用率\n");
+            const double pes = static_cast<double>(cfg.n) * static_cast<double>(cfg.n);
+            for (size_t k = 0; k < stats.size(); ++k) {
+                const LayerStats& st = stats[k];
+                std::printf("  %2zu  %-16s %5llu  %6llu  %14llu  ", k, layer_name(model.layers()[k].type),
+                            static_cast<unsigned long long>(st.compute_cycles),
+                            static_cast<unsigned long long>(st.total_cycles),
+                            static_cast<unsigned long long>(st.ext_bytes));
+                if (st.useful_macs)
+                    std::printf("%9.1f%%\n", 100.0 * static_cast<double>(st.useful_macs) /
+                                                     (pes * static_cast<double>(st.total_cycles)));
+                else
+                    std::printf("%9s—\n", "");  // 「—」佔 3 個位元組、1 格寬：手動補 9 格，和上面的 % 對齊
+            }
+        }
         return 0;
     } catch (const std::exception& e) {
         // ModelError（格式不對）、invalid_argument／overflow_error（參數或累加器超出規格）都到這裡。
@@ -256,8 +293,17 @@ int main(int argc, char** argv) {
     if (argc >= 4 && std::string_view(argv[1]) == "npu-run") {
         std::optional<uint64_t> count;
         const char* dump_path = nullptr;
+        std::optional<bool> cycle;
         for (int i = 4; i < argc; i += 2) {
             const std::string_view opt = argv[i];
+            // --npu-model=…：一個參數。
+            if (opt.substr(0, 12) == "--npu-model=" && !cycle) {
+                const std::string_view v = opt.substr(12);
+                if (v != "functional" && v != "cycle") return usage();
+                cycle = v == "cycle";
+                --i;
+                continue;
+            }
             if (i + 1 >= argc) return usage();
             if (opt == "--count" && !count) {
                 count = parse_count(argv[i + 1]);
@@ -268,7 +314,7 @@ int main(int argc, char** argv) {
                 return usage();
             }
         }
-        return npu_run(argv[2], argv[3], count, dump_path);
+        return npu_run(argv[2], argv[3], count, dump_path, cycle.value_or(false));
     }
     return usage();
 }

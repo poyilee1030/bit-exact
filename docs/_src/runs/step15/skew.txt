@@ -1,0 +1,9 @@
+== 規格 4.3 的例子 A（週期數與數值）
+    Which is: { 4, 2, 9, 3, 15, 3 }
+    Which is: { 5, 1, 11, 1, 17, 1 }
+[  FAILED  ] MacArray.ExampleAFollowsTheSpecTable (0 ms)
+== 卷積向量（1000 組）
+conv.bin 第一個不同：第 0 組、輸出座標 (n=0, y=0, x=0, c=0)
+  累加器：C++ -289，NumPy 1186
+  輸出：  C++ -19，NumPy -17
+conv.bin：977 組有不同（共 1000 組）

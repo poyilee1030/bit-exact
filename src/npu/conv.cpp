@@ -19,11 +19,8 @@ int conv_padding_before(int in, int filter, int stride, Padding padding) {
     return total > 0 ? total / 2 : 0;  // 多的一格在後面（下方、右方）
 }
 
-namespace {
-
-// 卷積與 depthwise 共用的檢查與迴圈。濾波器的取值方式不同，用 depthwise 這個旗標分開。
-Tensor<int8_t> run(const Tensor<int8_t>& input, const Tensor<int8_t>& filter, const std::vector<int32_t>& bias,
-                   const ConvParams& p, Tensor<int32_t>* acc_out, bool depthwise) {
+ConvGeometry check_conv_args(const Tensor<int8_t>& input, const Tensor<int8_t>& filter,
+                             const std::vector<int32_t>& bias, const ConvParams& p, bool depthwise) {
     const Shape& is = input.shape();
     const Shape& fs = filter.shape();
     const int cout = depthwise ? fs.c : fs.n;
@@ -51,8 +48,19 @@ Tensor<int8_t> run(const Tensor<int8_t>& input, const Tensor<int8_t>& filter, co
     const int oh = conv_output_size(is.h, fs.h, p.stride_h, p.padding);
     const int ow = conv_output_size(is.w, fs.w, p.stride_w, p.padding);
     if (oh < 1 || ow < 1) fail("輸出是空的（VALID 時濾波器比輸入大）");
-    const int pad_top = conv_padding_before(is.h, fs.h, p.stride_h, p.padding);
-    const int pad_left = conv_padding_before(is.w, fs.w, p.stride_w, p.padding);
+    return ConvGeometry{oh, ow, conv_padding_before(is.h, fs.h, p.stride_h, p.padding),
+                        conv_padding_before(is.w, fs.w, p.stride_w, p.padding), cout};
+}
+
+namespace {
+
+// 卷積與 depthwise 共用的迴圈。濾波器的取值方式不同，用 depthwise 這個旗標分開。
+Tensor<int8_t> run(const Tensor<int8_t>& input, const Tensor<int8_t>& filter, const std::vector<int32_t>& bias,
+                   const ConvParams& p, Tensor<int32_t>* acc_out, bool depthwise) {
+    const Shape& is = input.shape();
+    const Shape& fs = filter.shape();
+    const ConvGeometry g = check_conv_args(input, filter, bias, p, depthwise);
+    const int oh = g.oh, ow = g.ow, pad_top = g.pad_top, pad_left = g.pad_left, cout = g.cout;
 
     const Shape os{is.n, oh, ow, cout};
     Tensor<int8_t> out(os);

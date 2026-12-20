@@ -1,4 +1,5 @@
 // 卷積的向量（Step 12）：C++ 功能模型 vs NumPy 參考實作（scripts/golden/conv.py），卷積與 depthwise 各 1000 組。
+// 同一份向量也拿來驗 NPU 的架構模型（Step 15，mac_array.h）：一個週期一個週期地走，結果要一樣。
 //
 // 向量檔由 scripts/gen_conv_vectors.py 產生（格式見它的開頭）。不同時印出第一個不同的輸出座標 (n, y, x, c)、
 // 兩邊的累加器（int32）與輸出（int8）：累加器就不同是累加錯（例如 padding），累加器相同、輸出不同是再量化錯。
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "bitexact/npu/conv.h"
+#include "bitexact/npu/mac_array.h"
 
 namespace npu = bitexact::npu;
 using npu::Shape;
@@ -46,7 +48,7 @@ std::string where(const Shape& s, size_t i) {
     return o.str();
 }
 
-void check_file(const char* name, const char* magic, bool depthwise) {
+void check_file(const char* name, const char* magic, bool depthwise, bool cycle = false) {
     std::ifstream f(std::string(BITEXACT_VECTOR_DIR) + "/" + name, std::ios::binary);
     Reader r{std::vector<unsigned char>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>())};
     ASSERT_GE(r.d.size(), 12u) << name << " 讀不到（scripts/gen_conv_vectors.py 產生）";
@@ -104,7 +106,12 @@ void check_file(const char* name, const char* magic, bool depthwise) {
         Tensor<int32_t> acc(Shape{1, 1, 1, 1});
         Tensor<int8_t> out(Shape{1, 1, 1, 1});
         try {
-            out = depthwise ? npu::depthwise_conv2d(in, w, bias, p, &acc) : npu::conv2d(in, w, bias, p, &acc);
+            const npu::NpuConfig cfg;  // N = 8；架構模型的函式本身不檢查緩衝區（那是整層的事，規格第 8 節）
+            if (cycle)
+                out = depthwise ? npu::cycle_depthwise_conv2d(in, w, bias, p, cfg, nullptr, &acc)
+                                : npu::cycle_conv2d(in, w, bias, p, cfg, nullptr, &acc);
+            else
+                out = depthwise ? npu::depthwise_conv2d(in, w, bias, p, &acc) : npu::conv2d(in, w, bias, p, &acc);
         } catch (const std::exception& e) {
             ADD_FAILURE() << name << " 第 " << k << " 組：C++ 丟出例外：" << e.what();
             ++bad_cases;
@@ -134,5 +141,7 @@ void check_file(const char* name, const char* magic, bool depthwise) {
 
 TEST(ConvVectors, Conv2dMatchesTheNumpyReference) { check_file("conv.bin", "BXCV", false); }
 TEST(ConvVectors, DepthwiseMatchesTheNumpyReference) { check_file("dwconv.bin", "BXDW", true); }
+TEST(CycleVectors, Conv2dMatchesTheNumpyReference) { check_file("conv.bin", "BXCV", false, true); }
+TEST(CycleVectors, DepthwiseMatchesTheNumpyReference) { check_file("dwconv.bin", "BXDW", true, true); }
 
 }  // namespace
