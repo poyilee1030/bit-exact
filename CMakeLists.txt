@@ -38,6 +38,8 @@ add_library(bitexact_core STATIC
     src/elf.cpp
     src/hart.cpp
     src/npu/conv.cpp
+    src/npu/layers.cpp
+    src/npu/model.cpp
     src/npu/quant.cpp
     src/ram.cpp
     src/stats.cpp

@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# tests/test_npu_run.sh — bitexact npu-run 與 scripts/e2e_compare.py，用 test_golden_model.py 裡的小模型。
+#
+# 用法：tests/test_npu_run.sh <bitexact 執行檔>
+# 結束碼：0 = 全過、1 = 有情境沒過、2 = 無法測試。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[[ $# -eq 1 ]] || { echo "用法：tests/test_npu_run.sh <bitexact>" >&2; exit 2; }
+BITEXACT="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+[[ -x "$BITEXACT" ]] || { echo "無法測試：找不到 $BITEXACT" >&2; exit 2; }
+COMPARE="$ROOT/scripts/e2e_compare.py"
+
+PASSED=0
+FAILED=0
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+check() {
+    local desc="$1" want="$2" patterns="$3"
+    shift 3
+    local out rc=0 ok=1 p
+    out="$("$@" 2>&1)" || rc=$?
+    [[ "$rc" == "$want" ]] || ok=0
+    IFS='|' read -ra pats <<<"$patterns"
+    for p in "${pats[@]}"; do
+        [[ -z "$p" ]] && continue
+        grep -qE -- "$p" <<<"$out" || { ok=0; echo "  輸出缺少：$p"; }
+    done
+    if [[ "$ok" == 1 ]]; then
+        echo "PASS  $desc"; PASSED=$((PASSED + 1))
+    else
+        echo "FAIL  $desc（結束碼 $rc，期待 $want）"; sed 's/^/    | /' <<<"$out"; FAILED=$((FAILED + 1))
+    fi
+}
+
+# 小模型：輸出只有一類，預測永遠是 0；三張圖的答案是 0、0、1，所以答對 2 張。
+python3 -c "
+import sys; sys.path.insert(0, '$ROOT/tests'); sys.path.insert(0, '$ROOT/scripts/golden')
+import numpy as np, model, test_golden_model as t
+open('$WORK/tiny.bin', 'wb').write(model.pack_model(t.tiny()))
+imgs = np.array([[3, -7, 10, 2], [1, 2, 3, 4], [-100, 50, 127, -128]]).reshape(3, 2, 2, 1)
+open('$WORK/in.bin', 'wb').write(model.pack_images(imgs, [0, 0, 1]))
+open('$WORK/in_wrong_shape.bin', 'wb').write(model.pack_images(np.zeros((1, 3, 3, 1)), [0]))
+"
+printf 'XXXX' >"$WORK/junk.bin"
+
+check "沒給檔案是用法錯誤" 2 "用法" "$BITEXACT" npu-run
+check "模型檔壞掉時說出原因" 2 "魔術字" "$BITEXACT" npu-run "$WORK/junk.bin" "$WORK/in.bin"
+check "影像的形狀和模型不同" 2 "形狀" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in_wrong_shape.bin"
+check "跑三張、印出答對幾張" 0 "3 張|答對 2 張" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin"
+check "--count 只跑前幾張" 0 "2 張|答對 2 張" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --count 2
+check "--count 比張數多是用法錯誤" 2 "用法|張數" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --count 4
+check "--dump 寫出逐層傾印" 0 "" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --dump "$WORK/dump.bin"
+check "C++ 和 NumPy 每一層都相同" 0 "3 張 × 3 層|全部相同" \
+    python3 "$COMPARE" "$WORK/tiny.bin" "$WORK/in.bin" "$WORK/dump.bin"
+
+# 改掉第三張圖的最後一層（全連接）輸出：比對要指出影像 2、第 2 層、座標，並印出兩邊的值。
+python3 -c "
+b = bytearray(open('$WORK/dump.bin', 'rb').read())
+b[-5] ^= 1    # 最後一筆是全連接：…、1 個 int8 輸出、1 個 i32 累加器；倒數第 5 個位元組是輸出
+open('$WORK/dump_bad.bin', 'wb').write(bytes(b))
+"
+check "比對指出第一個不同的影像、層、座標" 1 "第一個不同|影像 2|第 2 層|fully_connected|\(0, 0, 0, 0\)" \
+    python3 "$COMPARE" "$WORK/tiny.bin" "$WORK/in.bin" "$WORK/dump_bad.bin"
+check "傾印的張數和影像檔不同是讀取錯誤" 2 "張數" \
+    python3 "$COMPARE" "$WORK/tiny.bin" "$WORK/in.bin" "$WORK/dump.bin" --count 2
+
+echo "test_npu_run: $PASSED passed, $FAILED failed"
+[[ "$FAILED" == 0 ]]

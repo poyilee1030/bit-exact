@@ -3,10 +3,16 @@
 //   bitexact --version
 //   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]
 //                                                       載入 ELF、跑到 tohost 有結果
+//   bitexact npu-run <model> <images> [--count N] [--dump FILE]
+//                                                       用 C-Model 跑量化模型（docs/model-format.md）
 //
 // --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
 // --stats：結果之後多印指令數、秒數、MIPS 與解碼快取的命中次數（stats.h；scripts/bench.sh 用它量速度）。
 // --no-decode-cache：關掉解碼快取（量「沒有快取」的速度、懷疑快取時對照用）。
+//
+// npu-run：每張影像跑完整個模型，預測 = 最後一層輸出最大的那個通道（同分取小的），印出答對幾張。
+// --dump：每張、每一層的輸出（和累加器）寫到 FILE，給 scripts/e2e_compare.py 和 NumPy 逐層比對。
+// npu-run 的結束碼：0 = 跑完；2 = 用法錯誤、檔案讀不了或格式不對。
 //
 // run 的結束碼：0 = 通過；1 = 失敗、逾時或不支援的 tohost 值；2 = 用法錯誤或載入失敗。
 // 程式寫到 console（0x10000000）的字印到 stdout；結果（PASS／FAIL…）印到 stderr。
@@ -14,11 +20,13 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
 
 #include "bitexact/elf.h"
+#include "bitexact/npu/model.h"
 #include "bitexact/stats.h"
 #include "bitexact/system.h"
 #include "bitexact/version.h"
@@ -30,7 +38,8 @@ constexpr uint64_t kDefaultMaxInsns = 1'000'000;
 int usage() {
     std::fprintf(stderr,
                  "用法：bitexact --version\n"
-                 "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n");
+                 "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n"
+                 "      bitexact npu-run <model> <images> [--count N] [--dump FILE]\n");
     return 2;
 }
 
@@ -125,6 +134,73 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
     return rc;
 }
 
+template <typename T>
+void put(std::ofstream& f, T v) {
+    f.write(reinterpret_cast<const char*>(&v), sizeof v);  // x86、RISC-V 都是小端序，和檔案格式相同
+}
+
+int npu_run(const char* model_path, const char* images_path, std::optional<uint64_t> count,
+            const char* dump_path) {
+    using namespace bitexact::npu;
+    try {
+        const Model model = Model::load(model_path);
+        const TestImages t = load_test_images(images_path);
+        const Shape& in = model.input_shape();
+        if (!(Shape{1, t.shape.h, t.shape.w, t.shape.c} == in)) {
+            std::fprintf(stderr, "npu-run：影像的形狀 %dx%dx%d 和模型的輸入 %dx%dx%d 不同\n", t.shape.h, t.shape.w,
+                         t.shape.c, in.h, in.w, in.c);
+            return 2;
+        }
+        const size_t n = count ? static_cast<size_t>(*count) : t.images.size();
+        if (n > t.images.size()) {
+            std::fprintf(stderr, "npu-run：--count %zu 比影像檔的張數 %zu 多\n", n, t.images.size());
+            return usage();
+        }
+        std::ofstream dump;
+        if (dump_path) {
+            dump.open(dump_path, std::ios::binary);
+            if (!dump) {
+                std::fprintf(stderr, "npu-run：無法寫入 %s\n", dump_path);
+                return 2;
+            }
+            dump.write("BXDP", 4);
+            put<uint32_t>(dump, 1);
+            put(dump, static_cast<uint32_t>(n));
+            put(dump, static_cast<uint32_t>(model.layers().size()));
+        }
+        size_t correct = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const std::vector<LayerOutput> outs = model.run(t.images[i]);
+            const std::vector<int8_t>& last = outs.back().out.data();
+            size_t best = 0;
+            for (size_t k = 1; k < last.size(); ++k)
+                if (last[k] > last[best]) best = k;  // 用 >：同分時留下前面（通道小）的
+            if (best == t.labels[i]) ++correct;
+            if (!dump_path) continue;
+            for (const LayerOutput& o : outs) {
+                const Shape& s = o.out.shape();
+                for (int d : {s.n, s.h, s.w, s.c}) put<int32_t>(dump, d);
+                put<uint8_t>(dump, o.acc ? 1 : 0);
+                dump.write(reinterpret_cast<const char*>(o.out.data().data()),
+                           static_cast<std::streamsize>(o.out.data().size()));
+                if (o.acc)
+                    for (int32_t a : o.acc->data()) put(dump, a);
+            }
+        }
+        if (dump_path && !dump.flush()) {
+            std::fprintf(stderr, "npu-run：寫入 %s 失敗\n", dump_path);
+            return 2;
+        }
+        std::printf("npu-run：%zu 張，答對 %zu 張（%.1f%%）\n", n, correct,
+                    n ? 100.0 * static_cast<double>(correct) / static_cast<double>(n) : 0.0);
+        return 0;
+    } catch (const std::exception& e) {
+        // ModelError（格式不對）、invalid_argument／overflow_error（參數或累加器超出規格）都到這裡。
+        std::fprintf(stderr, "npu-run：%s\n", e.what());
+        return 2;
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -165,6 +241,23 @@ int main(int argc, char** argv) {
             }
         }
         return run(argv[2], max_insns, trace_path, stats, !no_cache);
+    }
+    if (argc >= 4 && std::string_view(argv[1]) == "npu-run") {
+        std::optional<uint64_t> count;
+        const char* dump_path = nullptr;
+        for (int i = 4; i < argc; i += 2) {
+            const std::string_view opt = argv[i];
+            if (i + 1 >= argc) return usage();
+            if (opt == "--count" && !count) {
+                count = parse_count(argv[i + 1]);
+                if (!count) return usage();
+            } else if (opt == "--dump" && !dump_path && *argv[i + 1] != '\0') {
+                dump_path = argv[i + 1];
+            } else {
+                return usage();
+            }
+        }
+        return npu_run(argv[2], argv[3], count, dump_path);
     }
     return usage();
 }

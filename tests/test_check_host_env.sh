@@ -156,6 +156,12 @@ bin="$(new_fake_bin)"
 make_tool "$bin" python3 'case "$1" in --version) echo "Python 3.12.3";; -c) echo "ModuleNotFoundError: No module named numpy" >&2; exit 1;; esac'
 run_case "NumPy 不在 → FAIL" 1 "$bin" "FAIL +numpy"
 
+# 9a. scikit-learn 不在 → FAIL（重新產生入庫的模型與測試影像要用，Step 13）
+bin="$(new_fake_bin)"
+make_tool "$bin" python3 'case "$1" in --version) echo "Python 3.12.3";;
+  -c) case "$2" in *sklearn*) echo "ModuleNotFoundError: No module named sklearn" >&2; exit 1;; *) echo 1.26.4;; esac;; esac'
+run_case "scikit-learn 不在 → FAIL" 1 "$bin" "FAIL +scikit-learn" "python3-sklearn" "PASS +numpy"
+
 # 9b. clang 缺 sanitizer runtime（libclang-rt）→ FAIL，說怎麼裝
 bin="$(new_fake_bin)"
 make_tool "$bin" clang++ '
