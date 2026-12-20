@@ -163,3 +163,19 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D14 | cycle、instret（含高半部）做成 mcycle、minstret 的唯讀別名；time 先不做 | `zicntr` 只讀這兩組；time 需要計時器，等 Step 18 的 CLINT | Step 18 加 mtime 時把 time／timeh 接上 |
 | D15 | PMP 的 CSR（pmpcfg0–3、pmpaddr0–15）只儲存、不檢查權限；鎖定位元 L 固定 0；R = 0 時清掉 W | 只有 M-mode 而且沒有鎖定的項目時，PMP 不限制任何存取，存住值就符合規格；保留的 R=0／W=1 組合不能存 | 之後若加 U-mode 或要模擬鎖定，再做權限檢查 |
 | D16 | debug trigger（Sdtrig）只做最小形式：tselect 只能是 0、tdata1／tdata2 讀 0、寫入忽略 | tdata1 的 type = 0 表示「沒有 trigger」，`breakpoint` 測試看到就跳過；不需要真正的斷點 | 需要硬體斷點時再實作 mcontrol |
+
+## 2026-12-20 查證（Step 7）
+
+工具版本與前幾步相同。這一步新用到 `riscv64-unknown-elf-readelf`（讀 ELF 的入口位址）與 `timeout`（coreutils），環境檢查與回歸腳本都加上。
+
+- Spike `--log-commits` 的格式（讀 `riscv/execute.cc` 與實際輸出）：每條退休的指令一行，`core   0: <特權> 0x<pc> (0x<指令>)`，後面依序是暫存器寫入（`x%-2d 0x…`）、CSR 寫入（`c<十進位位址>_<名字> 0x…`）、記憶體（讀只印位址、寫印位址與照寬度的值）。發生例外的指令不印，寫 x0 不印。印到 stderr。
+- 讀 `riscv/csr_init.cc`：`--triggers=0` 時 tdata1、tdata2 是常數 0、沒有 tcontrol；mcountinhibit 的遮罩是 counteren 遮罩去掉 TM，沒有 Zihpm 時只剩 CY、IR；RV32 一定有 mstatush。讀 `riscv/processor.cc`、`insns/mret.h`：mret 會寫 mstatush（所以紀錄裡會印）。
+- Spike 的 marchid 是 5：RISC-V 國際組織的 marchid 登記表裡 5 是 Spike。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D17 | 和 Spike 比對時用 `--isa=rv32i_zicsr_zicntr --priv=m --triggers=0` | 和本模型實作的範圍一致：只有 M-mode、有 cycle／instret、沒有 debug trigger（D16）。Step 8 加 M 擴充時改成 `rv32im_…` | 之後要做 trigger 時拿掉 `--triggers=0`，實作 mcontrol 與 tcontrol |
+| D18 | 補上 mstatush（欄位全部固定 0）與 mcountinhibit（CY、IR；一條指令開始時取樣） | 第一次比對發現 Spike 有、我們沒有；mstatush 是 RV32 規格要求的，mcountinhibit 是特權規格的標準 CSR | — |
+| D19 | 比對時不比兩種 CSR 的讀值：計數器（cycle、instret、mcycle、minstret 與高半部）、實作的身分（mvendorid、marchid、mimpid）；寫進去的值照樣比 | 計數器差在 Spike 的開機 ROM，和指令對錯無關；ID 是各實作自己的編號，模型不能冒用 Spike 的。計數規則由單元測試負責 | 若之後要比計數器，讓本模型也從一樣的開機 ROM 開始 |
