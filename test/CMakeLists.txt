@@ -14,6 +14,7 @@ add_executable(bitexact_tests
     test_elf.cpp
     test_layers.cpp
     test_mac_array.cpp
+    test_tiling.cpp
     test_hart.cpp
     test_model_format.cpp
     test_muldiv.cpp

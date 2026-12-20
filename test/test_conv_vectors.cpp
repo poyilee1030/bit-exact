@@ -106,7 +106,7 @@ void check_file(const char* name, const char* magic, bool depthwise, bool cycle 
         Tensor<int32_t> acc(Shape{1, 1, 1, 1});
         Tensor<int8_t> out(Shape{1, 1, 1, 1});
         try {
-            const npu::NpuConfig cfg;  // N = 8；架構模型的函式本身不檢查緩衝區（那是整層的事，規格第 8 節）
+            const npu::NpuConfig cfg;  // N = 8、緩衝區 8 KiB：放不下時照規格第 8 節切塊
             if (cycle)
                 out = depthwise ? npu::cycle_depthwise_conv2d(in, w, bias, p, cfg, nullptr, &acc)
                                 : npu::cycle_conv2d(in, w, bias, p, cfg, nullptr, &acc);

@@ -58,11 +58,16 @@ struct LayerStats {
     uint64_t compute_cycles = 0;  // 陣列或 PPU 的計算週期
     uint64_t total_cycles = 0;    // C_START + 讀紀錄 + 讀輸入 + 計算 + 寫輸出
     uint64_t useful_macs = 0;     // 有用的乘加次數（池化、ReLU 是 0）
-    uint64_t ext_bytes = 0;       // 外部記憶體流量：三次 DMA 的位元組數
+    uint64_t ext_bytes = 0;       // 外部記憶體流量：所有 DMA 的位元組數
+    // Step 16：總週期 = 計算 + 搬運 + 等待（規格第 9 節）。
+    uint64_t transfer_cycles = 0;  // 每次 DMA 的 ceil(n / 8)：真的在搬資料
+    uint64_t wait_cycles = 0;      // C_START + 每次 DMA 固定的 16 週期
+    uint64_t tiles = 0;            // 切成幾塊（規格第 8 節；放得進時是 1）
 };
 
-// 每一層的架構模型。參數的檢查和功能模型共用（形狀或參數不合規格丟 invalid_argument，
-// 累加器超出 int32 丟 overflow_error）。compute_cycles 加進 stats（stats 可以是 nullptr）。
+// 每一層的架構模型（一批時一張一張啟動，統計加總）。參數的檢查和功能模型共用（形狀或參數不合規格丟 invalid_argument，
+// 累加器超出 int32 丟 overflow_error）；緩衝區放不下時照規格第 8 節切塊，連最小的塊都放不下丟 NpuError。
+// stats 不是 nullptr 時寫進這一層的統計（計算、搬運、等待、總週期、流量、塊數）。
 Tensor<int8_t> cycle_conv2d(const Tensor<int8_t>& input, const Tensor<int8_t>& filter, const std::vector<int32_t>& bias,
                             const ConvParams& p, const NpuConfig& cfg, LayerStats* stats = nullptr,
                             Tensor<int32_t>* acc = nullptr);
@@ -89,10 +94,15 @@ struct NpuError : std::runtime_error {
 uint64_t layer_record_bytes(const Layer& layer);
 
 // 規格 7.2 的第 4、5 步：先用真正的輸入檢查形狀與參數（不合丟 std::invalid_argument，和功能模型同一句話），
-// 再看放不放得進緩衝區（規格第 8 節，還沒有切塊）；放不進丟 NpuError（NPU_ERR_TOO_LARGE）。
+// 再看切到最小的塊放不放得進緩衝區（規格第 8 節）；放不進丟 NpuError（NPU_ERR_TOO_LARGE）。
 void check_fits(const Layer& layer, const Tensor<int8_t>& input, const NpuConfig& cfg);
 
-// 用架構模型跑整個模型：每一層先 check_fits，再算；stats 不是 nullptr 時每層一筆（含 DMA 與總週期）。
+// 一層照塊算（規格第 8 節）：數值、計算週期、DMA 的搬運與等待都算進 stats（總週期、流量）。
+// NPU 一次只算 1 張；輸入是一批時一張一張啟動，統計加總。
+Tensor<int8_t> run_layer_cycle(const Layer& layer, const Tensor<int8_t>& input, const NpuConfig& cfg,
+                               LayerStats* stats = nullptr, Tensor<int32_t>* acc = nullptr);
+
+// 用架構模型跑整個模型：每一層照塊算；stats 不是 nullptr 時每層一筆（含 DMA 與總週期）。
 // 一次一張影像：NPU 的暫存器只有 IN_H／W／C，沒有批次（規格第 6 節），所以 N ≠ 1 丟 std::invalid_argument；
 // 功能模型的 Model::run 可以一次跑一批，要比對時一張一張呼叫。
 std::vector<LayerOutput> run_model_cycle(const Model& model, const Tensor<int8_t>& input, const NpuConfig& cfg,

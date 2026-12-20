@@ -4,6 +4,7 @@
 //   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]
 //                                                       載入 ELF、跑到 tohost 有結果
 //   bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]
+//                    [--npu-buffers=I,W,O] [--csv FILE]
 //                                                       用 C-Model 跑量化模型（docs/model-format.md）
 //
 // --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
@@ -13,7 +14,9 @@
 // npu-run：每張影像跑完整個模型，預測 = 最後一層輸出最大的那個通道（同分取小的），印出答對幾張。
 // --dump：每張、每一層的輸出（和累加器）寫到 FILE，給 scripts/e2e_compare.py 和 NumPy 逐層比對。
 // --npu-model=cycle：改用 NPU 的架構模型（mac_array.h，docs/npu-spec.md）一個週期一個週期地算，
-//   結果要和預設的功能模型逐位元相同；另外印出每張的週期數與每一層的週期、流量、利用率。
+//   結果要和預設的功能模型逐位元相同；另外印出每張的週期數與每一層的塊數、計算、搬運、等待、流量、利用率。
+// --npu-buffers=I,W,O：IBUF、WBUF、OBUF 的位元組數（預設各 8192）；放不下的層照規格第 8 節切塊。只配 cycle。
+// --csv FILE：每一層的統計寫成 CSV（scripts/report_npu.py 讀它和規格的公式比）。只配 cycle。
 // npu-run 的結束碼：0 = 跑完；2 = 用法錯誤、檔案讀不了、格式不對、累加器超出 int32，
 //   或（--npu-model=cycle）某一層放不進 NPU 的緩衝區（NPU_ERR_TOO_LARGE，訊息附錯誤碼）。
 //
@@ -44,7 +47,8 @@ int usage() {
     std::fprintf(stderr,
                  "用法：bitexact --version\n"
                  "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n"
-                 "      bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]\n");
+                 "      bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]\n"
+                 "                       [--npu-buffers=I,W,O] [--csv FILE]\n");
     return 2;
 }
 
@@ -144,8 +148,24 @@ void put(std::ofstream& f, T v) {
     f.write(reinterpret_cast<const char*>(&v), sizeof v);  // x86、RISC-V 都是小端序，和檔案格式相同
 }
 
+// "8192,256,256" → IBUF、WBUF、OBUF。每個都要是正整數、最多 2^24。
+std::optional<bitexact::npu::NpuConfig> parse_buffers(std::string_view v) {
+    bitexact::npu::NpuConfig cfg;
+    size_t* fields[3] = {&cfg.ibuf, &cfg.wbuf, &cfg.obuf};
+    for (int k = 0; k < 3; ++k) {
+        const size_t comma = v.find(',');
+        if ((k < 2) != (comma != std::string_view::npos)) return std::nullopt;  // 剛好 3 個
+        const std::string one(v.substr(0, comma));
+        const std::optional<uint64_t> n = parse_count(one.c_str());
+        if (!n || *n > (uint64_t{1} << 24)) return std::nullopt;
+        *fields[k] = static_cast<size_t>(*n);
+        if (k < 2) v = v.substr(comma + 1);
+    }
+    return cfg;
+}
+
 int npu_run(const char* model_path, const char* images_path, std::optional<uint64_t> count,
-            const char* dump_path, bool cycle) {
+            const char* dump_path, bool cycle, const bitexact::npu::NpuConfig& cfg, const char* csv_path) {
     using namespace bitexact::npu;
     std::ofstream dump;
     try {
@@ -174,7 +194,6 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
             put(dump, static_cast<uint32_t>(model.layers().size()));
         }
         size_t correct = 0;
-        const NpuConfig cfg;
         std::vector<LayerStats> stats;  // 每一層的週期只看形狀與參數，每張都一樣：留第一張的
         for (size_t i = 0; i < n; ++i) {
             std::vector<LayerOutput> outs;
@@ -213,21 +232,27 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
         std::printf("npu-run：%zu 張，答對 %zu 張（%.1f%%）\n", n, correct,
                     n ? 100.0 * static_cast<double>(correct) / static_cast<double>(n) : 0.0);
         if (cycle && !stats.empty()) {
-            uint64_t total = 0, compute = 0, bytes = 0;
+            uint64_t total = 0, compute = 0, transfer = 0, wait = 0, bytes = 0;
             for (const LayerStats& st : stats) {
                 total += st.total_cycles;
                 compute += st.compute_cycles;
+                transfer += st.transfer_cycles;
+                wait += st.wait_cycles;
                 bytes += st.ext_bytes;
             }
             std::printf("架構模型（N = %d）：每張 %llu 週期（計算 %llu），外部記憶體 %llu 位元組\n", cfg.n,
                         static_cast<unsigned long long>(total), static_cast<unsigned long long>(compute),
                         static_cast<unsigned long long>(bytes));
-            std::printf("  層  種類              計算  總週期  流量（位元組）  整層利用率\n");
+            std::printf("  緩衝區 IBUF %zu、WBUF %zu、OBUF %zu 位元組；搬運 %llu、等待 %llu 週期\n", cfg.ibuf, cfg.wbuf,
+                        cfg.obuf, static_cast<unsigned long long>(transfer), static_cast<unsigned long long>(wait));
+            std::printf("  層  種類              塊數  計算  搬運  等待  總週期  流量（位元組）  整層利用率\n");
             const double pes = static_cast<double>(cfg.n) * static_cast<double>(cfg.n);
             for (size_t k = 0; k < stats.size(); ++k) {
                 const LayerStats& st = stats[k];
-                std::printf("  %2zu  %-16s %5llu  %6llu  %14llu  ", k, layer_name(model.layers()[k].type),
-                            static_cast<unsigned long long>(st.compute_cycles),
+                std::printf("  %2zu  %-16s %5llu %5llu %5llu %5llu  %6llu  %14llu  ", k, layer_name(model.layers()[k].type),
+                            static_cast<unsigned long long>(st.tiles), static_cast<unsigned long long>(st.compute_cycles),
+                            static_cast<unsigned long long>(st.transfer_cycles),
+                            static_cast<unsigned long long>(st.wait_cycles),
                             static_cast<unsigned long long>(st.total_cycles),
                             static_cast<unsigned long long>(st.ext_bytes));
                 if (st.useful_macs)
@@ -235,6 +260,20 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
                                                      (pes * static_cast<double>(st.total_cycles)));
                 else
                     std::printf("%9s—\n", "");  // 「—」佔 3 個位元組、1 格寬：手動補 9 格，和上面的 % 對齊
+            }
+            if (csv_path) {
+                std::ofstream csv(csv_path);
+                csv << "layer,type,tiles,compute,transfer,wait,total,bytes,useful_macs\n";
+                for (size_t k = 0; k < stats.size(); ++k) {
+                    const LayerStats& st = stats[k];
+                    csv << k << ',' << layer_name(model.layers()[k].type) << ',' << st.tiles << ',' << st.compute_cycles
+                        << ',' << st.transfer_cycles << ',' << st.wait_cycles << ',' << st.total_cycles << ','
+                        << st.ext_bytes << ',' << st.useful_macs << '\n';
+                }
+                if (!csv.flush()) {
+                    std::fprintf(stderr, "npu-run：寫入 %s 失敗\n", csv_path);
+                    return 2;
+                }
             }
         }
         return 0;
@@ -294,13 +333,21 @@ int main(int argc, char** argv) {
         std::optional<uint64_t> count;
         const char* dump_path = nullptr;
         std::optional<bool> cycle;
+        std::optional<bitexact::npu::NpuConfig> buffers;
+        const char* csv_path = nullptr;
         for (int i = 4; i < argc; i += 2) {
             const std::string_view opt = argv[i];
-            // --npu-model=…：一個參數。
+            // --npu-model=…、--npu-buffers=…：一個參數。
             if (opt.substr(0, 12) == "--npu-model=" && !cycle) {
                 const std::string_view v = opt.substr(12);
                 if (v != "functional" && v != "cycle") return usage();
                 cycle = v == "cycle";
+                --i;
+                continue;
+            }
+            if (opt.substr(0, 14) == "--npu-buffers=" && !buffers) {
+                buffers = parse_buffers(opt.substr(14));
+                if (!buffers) return usage();
                 --i;
                 continue;
             }
@@ -310,11 +357,16 @@ int main(int argc, char** argv) {
                 if (!count) return usage();
             } else if (opt == "--dump" && !dump_path && *argv[i + 1] != '\0') {
                 dump_path = argv[i + 1];
+            } else if (opt == "--csv" && !csv_path && *argv[i + 1] != '\0') {
+                csv_path = argv[i + 1];
             } else {
                 return usage();
             }
         }
-        return npu_run(argv[2], argv[3], count, dump_path, cycle.value_or(false));
+        // 緩衝區大小與 CSV 只有架構模型用得到：配功能模型是用法錯誤，不要默默忽略。
+        if ((buffers || csv_path) && !cycle.value_or(false)) return usage();
+        return npu_run(argv[2], argv[3], count, dump_path, cycle.value_or(false),
+                       buffers.value_or(bitexact::npu::NpuConfig{}), csv_path);
     }
     return usage();
 }
