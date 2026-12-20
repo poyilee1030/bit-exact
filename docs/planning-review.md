@@ -193,7 +193,7 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 
 工具版本與前幾步相同（交叉編譯器 riscv64-unknown-elf-gcc 13.2.0）。
 
-- 讀 Spike 的 `riscv/ns16550.cc` 與它產生的裝置樹：預設有一個 ns16550 UART 在 0x10000000，`reg-shift` = 0、`reg-io-width` = 1；寫 THR（位移 0）的位元組直接印到 stdout，LSR（位移 5）讀到 0x60（THRE | TEMT）。寬度不是 1 的存取回報存取錯誤。
+- 讀 Spike 的 `riscv/ns16550.cc` 與它產生的裝置樹：預設有一個 ns16550 UART 在 0x10000000，`reg-shift` = 0、`reg-io-width` = 1；寫 THR（位移 0）的位元組直接印到 stdout，LSR（位移 5）讀到 0x60（THRE | TEMT）。寬度不是 1 的存取回報存取錯誤；位址只看低 3 位元，一整頁都是這 8 個暫存器。初值：IIR 0xc1（讀值 OR 0xc0）、MCR 0x08、MSR 0xb0、DLL 0x0c。Spike 會讀 stdin 放進接收佇列。
 - 交叉編譯器沒有 C 函式庫（D4）：`-nostdlib -nostartfiles` 下 gcc 仍會為結構複製、區域陣列清零產生 memcpy／memset 呼叫，`-O2` 還會把「看起來像 memset 的迴圈」換成 memset 呼叫（tree-loop-distribute-patterns），所以函式庫自己的 memset 必須關掉這個轉換。
 - GNU ld：段定義在 MEMORY 區域裡時，段外面的 `. = ALIGN(0x1000)` 沒有讓下一段對齊（實測 `.tohost` 落在 0x800005c0）；把對齊寫在段的位址上（`.tohost ALIGN(0x1000) :`）才生效。
 - `-march=rv32im_zicsr` 編出的 6 個 ELF：靜態指令統計裡沒有壓縮指令、沒有 CSR 指令，全部在 RV32IM 之內。
@@ -202,5 +202,5 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 
 | 編號 | 決策 | 理由 | 後備 |
 |---|---|---|---|
-| D20 | console 照 Spike 的 UART：位址 0x10000000，只接受 1 位元組的存取，寫 THR 印一個字、LSR 永遠讀 0x60、其他暫存器讀 0 寫了不理；`bitexact run` 的狀態（PASS／FAIL、trap）改印到 stderr，stdout 只留程式的輸出 | 同一個 ELF 不用改就能在兩個模擬器上跑、逐指令比對連 console 的存取也一樣；stdout 只有程式的輸出，才能直接和 x86 版比 | 之後要輸入時再做 RBR 與 LSR 的 DR 位元 |
+| D20 | console 照 Spike 的 UART（`riscv/ns16550.cc`）：位址 0x10000000、佔一整頁、只看位址的低 3 位元，只接受 1 位元組的存取；8 個暫存器的讀寫與初值都照 Spike（含除數 DLL／DLM、loopback），只少了鍵盤輸入與中斷線；`bitexact run` 的狀態（PASS／FAIL、trap）改印到 stderr，stdout 只留程式的輸出 | 同一個 ELF 不用改就能在兩個模擬器上跑、逐指令比對連 console 的存取也一樣；stdout 只有程式的輸出，才能直接和 x86 版比 | 之後要輸入時，讓接收佇列也接 stdin；要中斷時接到中斷控制器 |
 | D21 | 韌體一律加 `-fno-tree-loop-distribute-patterns`，自己提供 memcpy、memmove、memset、memcmp | 不加的話函式庫自己的 memset 會被換成呼叫自己；四個函式是 gcc 文件說 freestanding 環境也必須提供的 | 改用 picolibc（D4 的後備） |

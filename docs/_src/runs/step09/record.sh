@@ -39,6 +39,12 @@ riscv64-unknown-elf-objdump -d build/dev/fw/crc32-O2.elf | sed -n '/<_start>:/,/
 save start_crc32.txt 0 $?
 
 {
+build/dev/bitexact run build/dev/test/asm/console_regs.elf &&
+scripts/diff_spike.sh --bitexact build/dev/bitexact build/dev/test/asm/console_regs.elf
+} > $OUT/console_regs.txt.tmp 2>&1
+save console_regs.txt 0 $?
+
+{
 for f in build/dev/fw/*.elf; do
     riscv64-unknown-elf-objdump -d -M no-aliases "$f" | awk '/^ *[0-9a-f]+:\t/ {print $3}'
 done | sort | uniq -c | sort -rn | awk '{printf "%s %s\n", $1, $2}'

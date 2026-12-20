@@ -80,6 +80,11 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path) {
     }
     const auto steps = static_cast<unsigned long long>(r.steps);
     std::fflush(stdout);  // 程式印的字先出去，結果那一行才接在後面（同一個終端機時順序才對）
+    // 程式印的字寫不出去（磁碟滿、/dev/full）時不能報 PASS：拿去比對的就是這些輸出。
+    if (std::ferror(stdout)) {
+        std::fprintf(stderr, "寫入程式的輸出（stdout）失敗\n");
+        return 2;
+    }
     switch (r.outcome) {
         case Outcome::Passed:
             std::fprintf(stderr, "PASS     %s（%llu 步）\n", path.c_str(), steps);

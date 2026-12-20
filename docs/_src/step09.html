@@ -99,7 +99,7 @@
 <figure class="fig" id="fig-9-2">
 <svg viewBox="0 0 1040 450" role="img" aria-label="韌體看到的記憶體：0x10000000 是 console（8 個位元組，和 Spike 的 UART 同一個位址）；0x80000000 起 16 MiB 是 RAM。RAM 從低到高依序是 .text（crt0 的 _start 在最前面，也就是入口）、.rodata、對齊 4 KiB 的 .tohost、.data、.bss（table 陣列在這裡），最上面是堆疊，從 0x81000000 往下長。gp 指在小資料區附近，讓全域變數用一條指令就能存取">
   <text class="s-lbl" x="20" y="28">位址</text>
-  <rect class="s-box model" x="160" y="40" width="300" height="44" rx="4"/><text class="s-mono" x="176" y="68">console（8 B）</text>
+  <rect class="s-box model" x="160" y="40" width="300" height="44" rx="4"/><text class="s-mono" x="176" y="68">console（一頁 4 KiB）</text>
   <text class="s-mono" x="20" y="68">0x10000000</text>
   <text class="s-sm" x="480" y="60">和 Spike 的 ns16550 UART 同一個位址：</text>
   <text class="s-sm" x="480" y="80">同一個 ELF 兩邊都印得出字（第 3 節）</text>
@@ -177,8 +177,8 @@
   <text class="s-sm" x="396" y="78">0x10000000 → Console</text>
   <rect class="s-box model" x="380" y="110" width="250" height="80" rx="6"/>
   <text class="s-lbl" x="396" y="136">Console</text>
-  <text class="s-sm" x="396" y="160">offset 0、1 位元組 → fputc</text>
-  <text class="s-sm" x="396" y="180">offset 5 → 0x60（永遠可以送）</text>
+  <text class="s-sm" x="396" y="160">THR（偏移 0）→ fputc</text>
+  <text class="s-sm" x="396" y="180">LSR（偏移 5）→ 0x60（永遠可以送）</text>
   <rect class="s-box ref" x="380" y="220" width="250" height="60" rx="6"/>
   <text class="s-lbl" x="396" y="246">Spike 的 ns16550</text>
   <text class="s-sm" x="396" y="268">同一個位址、同樣的暫存器</text>
@@ -200,18 +200,58 @@
 </svg>
 <figcaption>圖 9.4　一個字從韌體到終端機。韌體照真正的 UART 寫法先等 LSR；模擬器裡「送出」立即完成，所以 LSR 永遠說可以送。</figcaption>
 </figure>
-<!--@@excerpt {"src": "src/console.cpp", "from": "MemResult Console::write(uint32_t offset, unsigned size, uint32_t value) {", "to": "re:^}$", "hl": ["    if (offset == kThr && out_) std::fputc(static_cast<int>(value & 0xFF), out_);"], "cap": "Console::write：只有 THR 會印東西", "lang": "c++"}@@-->
+<!--@@excerpt {"src": "src/console.cpp", "from": "MemResult Console::write(uint32_t offset, unsigned size, uint32_t value) {", "to": "re:^}$", "hl": ["                std::fputc(v, out_);"], "cap": "Console::write：只有 DLAB = 0、不在 loopback 時寫 THR 才會印字；其他暫存器照 Spike 存起來", "lang": "c++"}@@-->
 <!--@@run {"file": "step09/crc32_both.txt", "cmd": "build/dev/fw/host_crc32 &&\nbuild/dev/bitexact run build/dev/fw/crc32-O2.elf", "marks": {"crc32(\"123456789\") = 0xcbf43926": 1, "PASS     build/dev/fw/crc32-O2.elf": 2}}@@-->
 <ol class="marks">
   <li data-m="①">前 3 行是 x86 版，後 3 行是模擬器。0xCBF43926 是 CRC-32 的標準檢查值：任何正確的 CRC-32 實作對 "123456789" 都算出這個數。</li>
   <li data-m="②">最後一行來自 stderr。在終端機上兩者混在一起；用 <code>2&gt;/dev/null</code> 就只剩程式的輸出，腳本就是這樣拿去比的。</li>
 </ol>
 
+<h3>照抄一個裝置，要抄到哪裡</h3>
+<p>第一版的 console 只做了兩件事：寫 THR 印字、LSR 讀 0x60，其他暫存器讀 0。三支 C 程式只用到這兩個暫存器，所以三方比對全過。自審時發現，只要韌體多做一件真的 UART 驅動會做的事，兩個模擬器就分歧了：</p>
+<figure class="fig" id="fig-9-5">
+<svg viewBox="0 0 1040 430" role="img" aria-label="ns16550 的 8 個暫存器（偏移 0 到 7），每一格寫讀的意思和 Spike 的初值：偏移 0 讀 RBR、寫 THR，LCR 的 DLAB 位元為 1 時變成除數低位元組 DLL；偏移 1 是 IER，DLAB 為 1 時變成除數高位元組 DLM；偏移 2 讀 IIR、寫 FCR；3 是 LCR；4 是 MCR，LOOP 位元讓寫出的字元回到接收端；5 是 LSR；6 是 MSR；7 是 SCR。第一版只做了 THR 和 LSR，標準的鮑率設定會在偏移 0 寫除數，第一版把它當成字元印出來">
+  <text class="s-lbl" x="20" y="28">偏移</text><text class="s-lbl" x="90" y="28">讀</text><text class="s-lbl" x="330" y="28">寫</text><text class="s-lbl" x="560" y="28">Spike 的初值</text><text class="s-lbl" x="720" y="28">第一版</text>
+  <rect class="s-box model" x="80" y="40" width="460" height="40" rx="4"/>
+  <text class="s-mono" x="30" y="65">0</text><text class="s-sm" x="90" y="65">RBR（DLAB=1：DLL）</text><text class="s-sm" x="330" y="65">THR → 印字（DLAB=1：DLL）</text>
+  <text class="s-mono" x="560" y="65">0 ／ DLL 0x0c</text><text class="s-bad" x="720" y="65">除數也被當成字元印出來</text>
+  <rect class="s-box model" x="80" y="84" width="460" height="40" rx="4"/>
+  <text class="s-mono" x="30" y="109">1</text><text class="s-sm" x="90" y="109">IER（DLAB=1：DLM）</text><text class="s-sm" x="330" y="109">IER，只留低 4 位元</text>
+  <text class="s-mono" x="560" y="109">0x00</text><text class="s-bad" x="720" y="109">讀 0</text>
+  <rect class="s-box model" x="80" y="128" width="460" height="40" rx="4"/>
+  <text class="s-mono" x="30" y="153">2</text><text class="s-sm" x="90" y="153">IIR（中斷編號）</text><text class="s-sm" x="330" y="153">FCR（清接收佇列）</text>
+  <text class="s-mono" x="560" y="153">0xc1</text><text class="s-bad" x="720" y="153">讀 0</text>
+  <rect class="s-box model" x="80" y="172" width="460" height="40" rx="4"/>
+  <text class="s-mono" x="30" y="197">3</text><text class="s-sm" x="90" y="197">LCR</text><text class="s-sm" x="330" y="197">LCR（bit 7 = DLAB）</text>
+  <text class="s-mono" x="560" y="197">0x00</text><text class="s-bad" x="720" y="197">讀 0、DLAB 沒作用</text>
+  <rect class="s-box model" x="80" y="216" width="460" height="40" rx="4"/>
+  <text class="s-mono" x="30" y="241">4</text><text class="s-sm" x="90" y="241">MCR</text><text class="s-sm" x="330" y="241">MCR（bit 4 = loopback）</text>
+  <text class="s-mono" x="560" y="241">0x08</text><text class="s-bad" x="720" y="241">讀 0、loopback 沒作用</text>
+  <rect class="s-box model" x="80" y="260" width="460" height="40" rx="4"/>
+  <text class="s-mono" x="30" y="285">5</text><text class="s-sm" x="90" y="285">LSR（可以送？有資料？）</text><text class="s-sm" x="330" y="285">（不理）</text>
+  <text class="s-mono" x="560" y="285">0x60</text><text class="s-ok" x="720" y="285">一樣</text>
+  <rect class="s-box model" x="80" y="304" width="460" height="40" rx="4"/>
+  <text class="s-mono" x="30" y="329">6</text><text class="s-sm" x="90" y="329">MSR</text><text class="s-sm" x="330" y="329">（不理）</text>
+  <text class="s-mono" x="560" y="329">0xb0</text><text class="s-bad" x="720" y="329">讀 0</text>
+  <rect class="s-box model" x="80" y="348" width="460" height="40" rx="4"/>
+  <text class="s-mono" x="30" y="373">7</text><text class="s-sm" x="90" y="373">SCR（給軟體用的一格）</text><text class="s-sm" x="330" y="373">SCR</text>
+  <text class="s-mono" x="560" y="373">0x00</text><text class="s-bad" x="720" y="373">讀 0（探測 UART 會失敗）</text>
+  <text class="s-key" x="20" y="414">Spike 只看位址的低 3 位元：這 8 格在 0x10000000 起的一整頁裡重複出現，第一版只有 8 個位元組。</text>
+</svg>
+<figcaption>圖 9.5　ns16550 的 8 個暫存器。右欄是第一版和 Spike 不同的地方；現在每一格都照 Spike 的 <code>riscv/ns16550.cc</code>，只少了鍵盤輸入和中斷線。</figcaption>
+</figure>
+<p>例如 16550 驅動設鮑率的標準寫法（STM32 的 USART 有獨立的 BRR 暫存器，16550 沒有）：先寫 LCR = 0x80（打開 DLAB），再往偏移 0、1 寫除數。第一版會把除數的低位元組當成一個字元印出來，Spike 什麼都不印。三方比對抓不到，因為三支程式沒做這件事；要讓測試走過每一個暫存器，所以多了一支組語程式 <code>test/asm/console_regs.S</code>，把 8 個暫存器各讀寫一遍，再交給逐指令比對：每一條 <code>lbu</code> 讀到的值都在紀錄裡。拿第一版的 console 跑，第 4 條指令（讀 IIR）就不同：本模型 0x00、Spike 0xc1。</p>
+<!--@@run {"file": "step09/console_regs.txt", "cmd": "build/dev/bitexact run build/dev/test/asm/console_regs.elf &&\nscripts/diff_spike.sh --bitexact build/dev/bitexact build/dev/test/asm/console_regs.elf", "marks": {"ok": 1, "65 條逐指令一致": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">程式只印 "ok"：loopback 時寫的字元回到接收端、除數寫到 DLL，都不會印出來。</li>
+  <li data-m="②">65 條指令（25 次讀、20 次寫 console）和 Spike 每一條都相同。</li>
+</ol>
+
 <!-- ============================================================ -->
 <h2 id="sec-lib">4　沒有 C 函式庫：自己寫印字，還要自己給 memcpy</h2>
 <p>印數字只依賴 <code>fw_putchar</code>，所以 <code>print.c</code> 兩邊共用；x86 版的 <code>fw_putchar</code> 是一行 <code>putchar</code>，模擬器版寫 console。不用 printf，因為沒有 C 函式庫可以靠，而且自己寫的東西小到看得懂：</p>
 <!--@@excerpt {"src": "fw/lib/print.c", "from": "void fw_print_udec(uint32_t v) {", "to": "re:^}$", "to_nth": 2, "hl": ["        fw_print_udec(0u - (uint32_t)v);"], "cap": "十進位：除以 10 取餘數（DIVU、REMU）；-2^31 取負要先轉無號", "lang": "c"}@@-->
-<figure class="fig" id="fig-9-5">
+<figure class="fig" id="fig-9-6">
 <svg viewBox="0 0 1040 330" role="img" aria-label="沒有 C 函式庫，編譯器還是會呼叫 memset 和 memcpy：matmul 的區域陣列清成 0、sort 的結構整個複製，gcc 都會產生 memset 或 memcpy 的呼叫，所以要自己提供。自己寫的 memset 是一個迴圈，但 gcc 在 -O2 會把這種迴圈認出來、換成 memset 的呼叫，結果 memset 呼叫自己、無窮遞迴；所以加 -fno-tree-loop-distribute-patterns 關掉這個轉換">
   <defs><marker id="a95" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
   <rect class="s-box guest" x="20" y="30" width="320" height="80" rx="6"/>
@@ -237,7 +277,7 @@
   <text class="s-key" x="20" y="274">所以：自己提供 memcpy／memset／memmove／memcmp，並加 -fno-tree-loop-distribute-patterns。</text>
   <text class="s-sm" x="20" y="306">-O2 的 sort 沒有呼叫 memcpy：4000 位元組的複製被直接展開成迴圈。要不要呼叫，由編譯器決定。</text>
 </svg>
-<figcaption>圖 9.5　沒有 C 函式庫時的兩個坑。左邊兩行 C 程式裡沒有寫 memset 或 memcpy，呼叫是編譯器加的（下面 objdump 的輸出）。</figcaption>
+<figcaption>圖 9.6　沒有 C 函式庫時的兩個坑。左邊兩行 C 程式裡沒有寫 memset 或 memcpy，呼叫是編譯器加的（下面 objdump 的輸出）。</figcaption>
 </figure>
 <!--@@run {"file": "step09/memcalls.txt", "cmd": "riscv64-unknown-elf-objdump -d build/dev/fw/matmul-O2.elf | grep -E 'jal.*<mem(set|cpy)>' &&\nriscv64-unknown-elf-objdump -d build/dev/fw/sort-O0.elf | grep -E 'jal.*<mem(set|cpy)>'", "marks": {"<memset>": 1, "<memcpy>": 2}}@@-->
 <ol class="marks">
@@ -254,7 +294,7 @@
   <li data-m="②">REMU、DIVU：印十進位時的「除以 10、取餘數」（第 4 節）。</li>
   <li data-m="③">MUL：matmul 的乘加。整份清單裡沒有任何 CSR 指令、沒有 RV32IM 以外的指令。</li>
 </ol>
-<figure class="fig" id="fig-9-6">
+<figure class="fig" id="fig-9-7">
 <svg viewBox="0 0 1040 400" role="img" aria-label="6 個 ELF 的靜態指令統計長條圖：addi 817、lw 464、sw 359、jal 211、lui 117、add 115、jalr 82、lbu 80、bne 70、sb 47、slli 46、beq 39；M 擴充的 remu 12、divu 12、mul 10。前五種就佔了大部分">
   <text class="s-sm" x="20" y="34">addi</text><rect class="s-box guest" x="90" y="20" width="600" height="20" rx="2"/><text class="s-mono" x="700" y="35">817</text>
   <text class="s-sm" x="20" y="60">lw</text><rect class="s-box guest" x="90" y="46" width="341" height="20" rx="2"/><text class="s-mono" x="441" y="61">464</text>
@@ -275,7 +315,7 @@
   <text class="s-key" x="20" y="360">讀寫記憶體（lw、sw、lbu、sb）和加法佔了大半：Step 10 量效能時，取指令、解碼、存取記憶體是熱點。</text>
   <text class="s-sm" x="20" y="386">長條長度照比例（addi = 600 像素）。這是指令出現在檔案裡的次數，執行次數要看 Step 10 的量測。</text>
 </svg>
-<figcaption>圖 9.6　6 個 ELF 的靜態指令統計（前 12 種與 M 擴充）。同一份函式庫被連進 6 個檔案，所以 print.c 的指令被算了 6 次。</figcaption>
+<figcaption>圖 9.7　6 個 ELF 的靜態指令統計（前 12 種與 M 擴充）。同一份函式庫被連進 6 個檔案，所以 print.c 的指令被算了 6 次。</figcaption>
 </figure>
 
 <!-- ============================================================ -->
@@ -286,28 +326,35 @@
   <li data-m="①">最長的是 -O0 的 sort：37 萬多條指令，每一條的 PC、暫存器、記憶體（包括寫 console 的那幾條 sb）都和 Spike 一樣。</li>
   <li data-m="②">回歸的 spike-diff 那一項現在包含這 6 個檔案，所以步數上限放寬到一百萬。</li>
 </ol>
-<figure class="fig" id="fig-9-7">
-<svg viewBox="0 0 1040 300" role="img" aria-label="這一步的測試：C++ 單元測試檢查 console 的暫存器、只接受 1 位元組存取，以及 System 把它掛在 0x10000000；腳本測試檢查 bitexact run 的 stdout 只有程式的字、三方比對、改壞輸出的假模擬器會被抓到、main 回傳 3 算失敗、參數錯誤回 2；回歸多 fw-apps-tests 與 fw-apps 兩項，spike-diff 加上 6 個韌體 ELF">
-  <rect class="s-box model" x="20" y="20" width="320" height="180" rx="6"/>
-  <text class="s-lbl" x="36" y="46">C++：test_console（5 項）</text>
-  <text class="s-sm" x="36" y="74">寫 THR 印字（只取低 8 位元）</text>
-  <text class="s-sm" x="36" y="98">LSR 讀到 0x60</text>
-  <text class="s-sm" x="36" y="122">其他暫存器讀 0、寫了不印</text>
-  <text class="s-sm" x="36" y="146">sh／sw／lh／lw → access fault</text>
+<figure class="fig" id="fig-9-8">
+<svg viewBox="0 0 1040 330" role="img" aria-label="這一步的測試：C++ 單元測試檢查 console 的暫存器、只接受 1 位元組存取，以及 System 把它掛在 0x10000000；腳本測試檢查 bitexact run 的 stdout 只有程式的字、三方比對、改壞輸出或當掉的假模擬器會被抓到、輸出寫不出去回 2、main 回傳 3 算失敗、參數錯誤回 2；回歸多 fw-apps-tests 與 fw-apps 兩項，spike-diff 加上 6 個韌體 ELF">
+  <rect class="s-box model" x="20" y="20" width="320" height="210" rx="6"/>
+  <text class="s-lbl" x="36" y="46">C++：test_console（10 項）</text>
+  <text class="s-sm" x="36" y="74">寫 THR 印字；初值和 Spike 相同</text>
+  <text class="s-sm" x="36" y="98">除數（DLAB）、IER、LCR、MCR、SCR 讀回</text>
+  <text class="s-sm" x="36" y="122">IIR 跟著中斷致能；loopback 不印字</text>
+  <text class="s-sm" x="36" y="146">8 個暫存器在整頁重複；只能 1 位元組</text>
   <text class="s-sm" x="36" y="170">System 把它掛在 0x10000000</text>
-  <rect class="s-box tool" x="360" y="20" width="660" height="180" rx="6"/>
-  <text class="s-lbl" x="376" y="46">腳本：tests/test_fw_apps.sh（8 個情境）</text>
+  <text class="s-sm" x="36" y="194">另有 console_regs.S 和 Spike 逐指令比</text>
+  <rect class="s-box tool" x="360" y="20" width="660" height="210" rx="6"/>
+  <text class="s-lbl" x="376" y="46">腳本：tests/test_fw_apps.sh（10 個情境）</text>
   <text class="s-sm" x="376" y="74">bitexact run：stdout 只有程式印的字、PASS 在 stderr</text>
   <text class="s-sm" x="376" y="98">3 支 × 2 種最佳化：模擬器 == x86 == Spike → 0</text>
   <text class="s-sm" x="376" y="122">假 bitexact 把輸出的一個 0 改成 9 → 1，印出 diff</text>
   <text class="s-sm" x="376" y="146">一支 main 回傳 3 的程式（測試自己編）→ 1，說出「main 回傳 3」</text>
-  <text class="s-sm" x="376" y="170">x86 版回傳非 0 → 1；沒有 --fw-dir、目錄是空的 → 2</text>
-  <text class="s-key" x="20" y="240">回歸多兩項：fw-apps-tests、fw-apps；spike-diff 加上 6 個韌體 ELF（共 16 項）。</text>
-  <text class="s-sm" x="20" y="268">韌體的 x86 版也用 GCC 和 clang 各建一次（C 編譯器跟著 C++ 編譯器換），兩種編譯器都要沒有警告。</text>
+  <text class="s-sm" x="376" y="170">假 bitexact 沒印結果就當掉 → 1，說出哪一支和錯誤訊息</text>
+  <text class="s-sm" x="376" y="194">輸出寫不出去（/dev/full）→ 2；x86 版回傳非 0 → 1</text>
+  <text class="s-sm" x="376" y="218">沒有 --fw-dir、目錄是空的 → 2</text>
+  <text class="s-key" x="20" y="270">回歸多兩項：fw-apps-tests、fw-apps；spike-diff 加上 6 個韌體 ELF 與 console_regs（共 16 項）。</text>
+  <text class="s-sm" x="20" y="298">韌體的 x86 版也用 GCC 和 clang 各建一次（C 編譯器跟著 C++ 編譯器換），兩種編譯器都要沒有警告。</text>
 </svg>
-<figcaption>圖 9.7　這一步的測試。單元測試共 140 項（新增 5 項）。</figcaption>
+<figcaption>圖 9.8　這一步的測試。單元測試共 145 項（新增 10 項）。</figcaption>
 </figure>
-<!--@@run {"file": "step09/tests_step9.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='Console*' --gtest_brief=1 &&\ntests/test_fw_apps.sh build/dev/bitexact build/dev/fw", "marks": {"PASSED": 1, "通過 8": 2}}@@-->
+<!--@@run {"file": "step09/tests_step9.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='Console*' --gtest_brief=1 &&\ntests/test_fw_apps.sh build/dev/bitexact build/dev/fw", "marks": {"PASSED": 1, "通過 10": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">console 的 10 個單元測試。</li>
+  <li data-m="②">腳本的 10 個情境：除了「對的時候說相同」，也要「錯的時候說得出錯在哪」：輸出不同、當掉、main 回傳非 0、輸出寫不出去，各有一個假的模擬器或程式來演。</li>
+</ol>
 
 <div class="box" id="what-volatile">
   <h4>從經典 C++ 接過來：<code>volatile</code></h4>
@@ -331,9 +378,12 @@
   <div><dl><dt>症狀</dt><dd>.tohost 的位址不是 4 KiB 對齊，雖然連結腳本寫了 <code>. = ALIGN(0x1000)</code></dd>
   <dt>後果</dt><dd>用了 MEMORY 區域時，寫在段外面的對齊不一定生效</dd>
   <dt>正解</dt><dd>把對齊寫在段的位址上：<code>.tohost ALIGN(0x1000) : { … }</code>；用 objdump -h 確認（本章實際踩到）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>韌體一設鮑率，模擬器就多印一個怪字元，Spike 沒有</dd>
+  <dt>後果</dt><dd>裝置只做了「用得到的」暫存器：LCR.DLAB = 1 時偏移 0 是除數，不是 THR</dd>
+  <dt>正解</dt><dd>照參考實作把每個暫存器都做齊，再用一支走過每個暫存器的程式逐指令比對（圖 9.5，本章自審時抓到）</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>連結時 <code>undefined reference to memset</code></dd>
   <dt>後果</dt><dd>程式裡沒寫 memset，但編譯器為了清陣列產生了呼叫；<code>-nostdlib</code> 下沒有人提供</dd>
-  <dt>正解</dt><dd>自己提供 memcpy、memset、memmove、memcmp（圖 9.5）</dd></dl></div>
+  <dt>正解</dt><dd>自己提供 memcpy、memset、memmove、memcmp（圖 9.6）</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>-O2 的程式一呼叫 memset 就堆疊爆掉（無窮遞迴）</dd>
   <dt>後果</dt><dd>自己寫的 memset 迴圈被 gcc 認出來、換成 memset 呼叫</dd>
   <dt>正解</dt><dd><code>-fno-tree-loop-distribute-patterns</code></dd></dl></div>
@@ -363,7 +413,7 @@
 <h2 id="sec-summary">9　小結與下一步</h2>
 <ul>
   <li>連結腳本決定每一段放哪裡；啟動碼設 sp、gp，清 .bss，呼叫 main，把回傳值寫到 tohost。和 MCU 比，少了「從 flash 搬 .data」。</li>
-  <li>console 照 Spike 的 UART 放在 0x10000000：寫 THR 印一個字、LSR 永遠可以送；程式的輸出走 stdout，模擬器的訊息走 stderr。</li>
+  <li>console 照 Spike 的 UART 放在 0x10000000：寫 THR 印一個字、LSR 永遠可以送，其他 6 個暫存器也照 Spike（第一版只做了兩個，三方比對抓不到，靠一支走過每個暫存器的組語程式和逐指令比對抓到）。程式的輸出走 stdout，模擬器的訊息走 stderr。</li>
   <li>沒有 C 函式庫時，編譯器仍會呼叫 memset／memcpy：自己提供，並關掉把迴圈換成 memset 的最佳化。</li>
   <li><strong class="ok">三支 C 程式、-O0 與 -O2：模擬器 == x86 == Spike；6 個 ELF 和 Spike 逐指令相同</strong>（本機與 CI）。</li>
 </ul>

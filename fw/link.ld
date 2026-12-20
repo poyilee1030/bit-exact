@@ -26,6 +26,7 @@ SECTIONS
     *(.sdata .sdata.*)
   } > RAM
   .bss (NOLOAD) : {
+    . = ALIGN(4);              /* crt0 一次清一個字（sw）：開頭也要對齊 */
     __bss_start = .;
     *(.bss .bss.* .sbss .sbss.* COMMON)
     . = ALIGN(4);

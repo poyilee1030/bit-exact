@@ -1,13 +1,15 @@
 Running main() from ./googletest/src/gtest_main.cc
-[==========] 5 tests from 1 test suite ran. (10 ms total)
-[  PASSED  ] 5 tests.
+[==========] 10 tests from 1 test suite ran. (10 ms total)
+[  PASSED  ] 10 tests.
 PASS  bitexact run 的 stdout 只有程式印的字
 PASS  bitexact run 的狀態印在 stderr
 PASS  三支程式 × -O0／-O2：模擬器 == x86 == Spike → 0
 PASS  模擬器的輸出和 x86 不同 → 1，印出差異
+PASS  模擬器沒印狀態就當掉 → 1，說出哪一支和錯誤訊息
+PASS  bitexact run 的輸出寫不出去 → 2
 PASS  main 回傳 3 → 1，說出回傳值
 PASS  x86 版回傳非 0 → 1
 PASS  沒有 --fw-dir → 2
 PASS  目錄裡沒有程式 → 2
 
-通過 8、失敗 0
+通過 10、失敗 0

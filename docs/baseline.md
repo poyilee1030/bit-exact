@@ -511,7 +511,7 @@ DIFF     rv32ui-p-sra
 - 6 份 ELF 都和 Spike 逐指令相同（`scripts/diff_spike.sh`），共約 117 萬條指令；最長的是 sort -O0，376708 條。
 - 步數：crc32 223636／88677、matmul 264566／76439、sort 376708／138992（-O0／-O2）。
 - 靜態指令統計：6 份 ELF 只用到 RV32IM 的指令，沒有壓縮指令、沒有 CSR 指令。
-- 單元測試 140 個全過（新增 `Console` 5 個）；`tests/test_fw_apps.sh` 8 個情境全過。回歸 16 項全過（新增 fw-apps-tests、fw-apps；spike-diff 加上 6 份韌體 ELF，步數上限改為 1000000）。
+- 單元測試 145 個全過（新增 `Console` 10 個）；`tests/test_fw_apps.sh` 10 個情境全過。回歸 16 項全過（新增 fw-apps-tests、fw-apps；spike-diff 加上 6 份韌體 ELF 與 `test/asm/console_regs.S`，步數上限改為 1000000）。
 - x86 版也用 GCC 與 clang 各建一次（Debug 建置，開 ASan／UBSan、`-Werror`）。
 
 ### 先紅的證據
@@ -526,9 +526,9 @@ DIFF     rv32ui-p-sra
 |---|---|
 | fw/crt0.S、fw/link.ld | 53 |
 | fw/lib/（fwlib.h、print.c、rv_console.c、host.c） | 65 |
-| src/console.cpp、include/bitexact/console.h | 29 |
+| src/console.cpp、include/bitexact/console.h | 29（自審後補齊暫存器：約 100） |
 | src/system.cpp、src/main.cpp 的修改 | 約 10 |
-| 合計（啟動碼、函式庫、console） | 約 157（預估約 200） |
+| 合計（啟動碼、函式庫、console） | 約 157，自審後約 230（預估約 200） |
 | fw/apps/ 三支程式（不算在預估裡） | 142 |
 
 ### 踩坑與發現
@@ -544,6 +544,18 @@ DIFF     rv32ui-p-sra
 
 ### 範圍說明
 
-- console 只有 8 個位元組（THR 到 SCR），Spike 的 UART 佔一整頁（4 KiB）：韌體存取 0x10000008 以上時，本模型是存取錯誤、Spike 讀 0 寫了不理。三支程式不會碰到。
-- console 只能輸出；沒有輸入（RBR、LSR 的 DR）、沒有中斷。
+- console 沒有鍵盤輸入（接收端只有 loopback 會放東西）、沒有中斷線（模型沒有中斷控制器；IIR 的讀值照 Spike 算）。和 Spike 比對的腳本把 Spike 的 stdin 接到 /dev/null，兩邊的接收端才都是空的。
 - 不模擬系統呼叫、不用 C 函式庫（D4）。
+
+### Step 9 自審之後（同一個 PR）
+
+`/code-review` 找到 7 個問題，全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| console 只做了 THR 和 LSR，其他暫存器讀 0；標準的鮑率設定（LCR.DLAB = 1 後寫偏移 0、1）會把除數當成字元印出來，探測 UART 的 SCR 讀回、IIR 也和 Spike 不同 | 照 Spike 的 `riscv/ns16550.cc` 補齊：DLL／DLM、IER（低 4 位元）、IIR（跟著中斷致能）、FCR 清接收佇列、LCR、MCR（含 loopback）、MSR、SCR，初值相同；佔一整頁、只看位址的低 3 位元 | 新的 `Console` 測試 7 個先紅；`test/asm/console_regs.S` 把 8 個暫存器各讀寫一遍，65 條指令和 Spike 逐指令相同；拿第一版 console 跑同一支程式，第 4 條（讀 IIR）就不同：本模型 0x00、Spike 0xc1 |
+| `run_fw_apps.sh`：bitexact 沒印結果就當掉時，`grep` 找不到讓 `set -e` 直接結束腳本，什麼都沒印 | `|| true`，並印出「bitexact 結束碼 N，沒有印出結果」與 stderr 的第一行，其他程式照跑 | 新情境（假 bitexact 印 SEGV、結束碼 139）先紅 |
+| `bitexact run` 的輸出寫不出去（磁碟滿）仍報 PASS | `fflush` 後看 `ferror(stdout)`，失敗回 2 | 新情境（`> /dev/full`）先紅：結束碼 0 |
+| 連結腳本只把 `__bss_end` 對齊 4，`__bss_start` 沒有；crt0 用 `sw` 清 .bss | `.bss` 開頭先 `ALIGN(4)` | 三支程式的位址不變（.bss 本來就從 0x80001010 開始） |
+| Spike 的 UART 會讀終端機的鍵盤：在互動終端機跑比對時打字，LSR 讀值多了 DR 位元 | `run_fw_apps.sh`、`diff_spike.sh` 跑 Spike 時 stdin 接 `/dev/null` | — |
+| `rv_console.c` 的註解說要用 `-fno-builtin` 編 | 改成實際用的 `-fno-tree-loop-distribute-patterns` | — |

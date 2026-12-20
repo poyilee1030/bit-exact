@@ -62,7 +62,8 @@ list(APPEND ASM_BINS ${ASM_OUT}/elf_sample.elf)
 # 用 elf_sample.ld 連結成 ELF、交給 System 跑到 tohost 的小程式：
 #   muldiv_sweep：M 擴充的掃描程式（Step 8），回歸裡也拿它和 Spike 逐指令比對
 #   console_hello：往 console 寫 "Hi\n"（Step 9）
-foreach(name muldiv_sweep console_hello)
+#   console_regs：console 的每一個暫存器讀寫一遍，回歸裡和 Spike 逐指令比對（Step 9）
+foreach(name muldiv_sweep console_hello console_regs)
     add_custom_command(
         OUTPUT ${ASM_OUT}/${name}.elf
         COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}

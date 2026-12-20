@@ -56,6 +56,21 @@ chmod +x "$WORK/bad_bitexact"
 check "模擬器的輸出和 x86 不同 → 1，印出差異" 1 "DIFF +crc32 -O0|^ *[-+].*crc32|不同 [1-9]" \
     bash "$SCRIPT" --bitexact "$WORK/bad_bitexact" --fw-dir "$FW" --no-spike
 
+# 假的 bitexact：沒印任何狀態就當掉（像 sanitizer 中止）。要說出是哪一支、印出它的錯誤訊息，其他程式照跑。
+cat > "$WORK/crash_bitexact" <<'SH'
+#!/usr/bin/env bash
+echo "AddressSanitizer: SEGV on unknown address" >&2
+exit 139
+SH
+chmod +x "$WORK/crash_bitexact"
+check "模擬器沒印狀態就當掉 → 1，說出哪一支和錯誤訊息" 1 \
+    "FAIL +crc32 -O0：.*139.*SEGV|FAIL +sort -O2|不同 6" \
+    bash "$SCRIPT" --bitexact "$WORK/crash_bitexact" --fw-dir "$FW" --no-spike
+
+# 程式印的字寫不出去（磁碟滿）：不能報 PASS。
+check "bitexact run 的輸出寫不出去 → 2" 2 "寫入.*失敗" \
+    bash -c "'$BITEXACT' run '$FW/crc32-O2.elf' > /dev/full"
+
 # 一支回傳 3 的程式：印的字兩邊一樣，但 main 回傳非 0 也要算失敗。
 mkdir -p "$WORK/ret3"
 cat > "$WORK/ret3.c" <<'C'

@@ -52,7 +52,13 @@ for app in "${apps[@]}"; do
         [[ -f "$elf" ]] || die2 "找不到 $elf"
         rc=0; "$BITEXACT" run "$elf" --max-insns "$MAX" > "$WORK/model.out" 2>"$WORK/model.err" || rc=$?
         [[ "$rc" != 2 ]] || die2 "$app -$opt：bitexact 沒辦法執行（$(head -1 "$WORK/model.err")）"
-        status="$(grep -E '^(PASS|FAIL|TIMEOUT)' "$WORK/model.err" | head -1)"
+        # 當掉（sanitizer 中止、segfault）時沒有狀態行：grep 找不到不能讓 set -e 結束整支腳本。
+        status="$(grep -E '^(PASS|FAIL|TIMEOUT)' "$WORK/model.err" | head -1 || true)"
+        if [[ "$rc" != 0 && -z "$status" ]]; then
+            printf 'FAIL     %s -%s：bitexact 結束碼 %s，沒有印出結果（%s）\n' "$app" "$opt" "$rc" \
+                "$(grep -m1 . "$WORK/model.err" || echo 'stderr 是空的')"
+            bad=$((bad + 1)); continue
+        fi
         if [[ "$rc" != 0 ]]; then
             # crt0 把 main 的回傳值 n 寫成 (n << 1) | 1，bitexact 報成「第 n 項」。
             n="$(sed -nE 's/.*第 ([0-9]+) 項.*/\1/p' <<<"$status")"
@@ -65,8 +71,9 @@ for app in "${apps[@]}"; do
             sed 's/^/    /' "$WORK/diff"; bad=$((bad + 1)); continue
         fi
         if [[ "$SPIKE" == 1 ]]; then
-            # Spike 的 UART 也在 0x10000000：它印的字就是 stdout。
-            rc=0; timeout 300 spike --isa="$ISA" --priv=m --triggers=0 "$elf" > "$WORK/spike.out" 2>/dev/null || rc=$?
+            # Spike 的 UART 也在 0x10000000：它印的字就是 stdout。stdin 接 /dev/null：Spike 的 UART 會讀
+            # 終端機的鍵盤，讀到字元時 LSR 多了 DR 位元，和本模型的 0x60 不同。
+            rc=0; timeout 300 spike --isa="$ISA" --priv=m --triggers=0 "$elf" < /dev/null > "$WORK/spike.out" 2>/dev/null || rc=$?
             [[ "$rc" != 124 ]] || die2 "$app -$opt：Spike 超過 300 秒沒有結束"
             if [[ "$rc" != 0 ]]; then
                 printf 'FAIL     %s -%s：Spike 的結束碼是 %s\n' "$app" "$opt" "$rc"; bad=$((bad + 1)); continue

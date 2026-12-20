@@ -147,11 +147,13 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
         item diff-trace-tests python3 "$ROOT/tests/test_diff_trace.py"
         item diff-spike-tests bash "$ROOT/tests/test_diff_spike.sh" "$BX"
         # 再加上 M 擴充的掃描程式（Step 8）：2592 個乘除法結果逐一和 Spike 比；
-        # 以及韌體的三支 C 程式（Step 9，-O0／-O2 各一份，最長約 38 萬條指令，所以上限放寬到一百萬）。
+        # console 的每一個暫存器（Step 9，console_regs）；以及韌體的三支 C 程式
+        # （Step 9，-O0／-O2 各一份，最長約 38 萬條指令，所以上限放寬到一百萬）。
         FW="$ROOT/build/regress-$first_cc/fw"
         item spike-diff bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" --max-insns 1000000 \
             --from-list "$ROOT/build/riscv-tests/tests.list" \
-            "$ROOT/build/regress-$first_cc/test/asm/muldiv_sweep.elf" "$FW"/*.elf
+            "$ROOT/build/regress-$first_cc/test/asm/muldiv_sweep.elf" \
+            "$ROOT/build/regress-$first_cc/test/asm/console_regs.elf" "$FW"/*.elf
         # 韌體的 C 程式：模擬器的輸出 == x86 版 == Spike（Step 9），與跑它的腳本本身的測試。
         item fw-apps-tests bash "$ROOT/tests/test_fw_apps.sh" "$BX" "$FW"
         item fw-apps bash "$ROOT/scripts/run_fw_apps.sh" --bitexact "$BX" --fw-dir "$FW"

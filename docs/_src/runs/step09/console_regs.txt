@@ -1,0 +1,5 @@
+ok
+PASS     build/dev/test/asm/console_regs.elf（65 步）
+SAME     console_regs.elf：65 條逐指令一致
+
+相同 1、不同 0（共 1）

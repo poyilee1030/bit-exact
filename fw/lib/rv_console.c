@@ -22,7 +22,8 @@ void fw_putchar(char c) {
 
 /* 沒有 C 函式庫，但 gcc 在 -O2 下會把「清一塊陣列」「複製一個結構」換成 memset／memcpy 的呼叫
  * （C 標準允許編譯器這樣做），所以要自己提供。寫成最直接的迴圈：
- * 這幾個函式本身要用 -fno-builtin 編，免得 gcc 又把迴圈換回 memset，變成自己呼叫自己。 */
+ * 整個韌體用 -fno-tree-loop-distribute-patterns 編（fw/CMakeLists.txt），免得 gcc 把這些迴圈
+ * 認成 memset／memcpy 再換回呼叫，變成自己呼叫自己。 */
 void* memcpy(void* dst, const void* src, size_t n) {
     uint8_t* d = dst;
     const uint8_t* s = src;

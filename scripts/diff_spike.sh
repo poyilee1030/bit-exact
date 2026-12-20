@@ -69,8 +69,9 @@ for elf in "${ELFS[@]}"; do
     # 只有「跑不起來」（載入失敗、用法錯誤）才停下來。
     rc=0; "$BITEXACT" run "$elf" --max-insns "$MAX" --trace "$ours" >/dev/null 2>"$WORK/err" || rc=$?
     [[ "$rc" != 2 ]] || die2 "$name：bitexact 沒辦法執行（$(head -1 "$WORK/err")）"
+    # stdin 接 /dev/null：Spike 的 UART 會讀終端機的鍵盤，讀到字元時 LSR 的讀值就和本模型不同。
     rc=0; timeout 120 spike --isa="$ISA" --priv=m --triggers=0 --log-commits --instructions="$MAX" "$elf" \
-        >/dev/null 2>"$ref" || rc=$?
+        </dev/null >/dev/null 2>"$ref" || rc=$?
     [[ "$rc" != 124 ]] || die2 "$name：Spike 超過 120 秒沒有結束"
     [[ -z "$KEEP" ]] || cp "$ours" "$ref" "$KEEP/"
 
