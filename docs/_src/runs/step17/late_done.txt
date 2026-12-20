@@ -1,0 +1,13 @@
+== 組語程式：store 之後第 59 條指令讀 STATUS
+  sys.hart().reg(12)
+    Which is: 1
+  0x00000002u
+    Which is: 2
+== 裝置的單元測試
+[  FAILED  ] NpuDevice.RunsALayerThroughRegisters (11 ms)
+[  FAILED  ] NpuDevice.ReadsAtStartAndWritesAtCompletion (9 ms)
+[  FAILED  ] NpuDevice.FunctionalModeTakes16Cycles (8 ms)
+[  FAILED  ] NpuDevice.StartChecksInTheSpecOrder (5 ms)
+[  FAILED  ] NpuDevice.OverflowReportsAfterTheFullTime (0 ms)
+[  FAILED  ] NpuDevice.StartWhileBusyIsAnErrorButTheLayerFinishes (9 ms)
+[  PASSED  ] 7 tests.

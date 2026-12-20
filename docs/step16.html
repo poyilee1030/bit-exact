@@ -168,7 +168,7 @@ details summary { cursor: pointer; color: var(--head); }
 <body>
 <div class="wrap">
 
-<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step15.html">← Step 15：MAC 陣列的週期模型</a><span class="off">Step 17：NPU 接上匯流排（尚未寫成）→</span></nav>
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step15.html">← Step 15：MAC 陣列的週期模型</a><a href="step17.html">Step 17：NPU 接上匯流排 →</a></nav>
 
 <header class="chapter-head" id="top">
   <span class="badge">STEP 16</span>
@@ -535,7 +535,7 @@ python3 tests/test_report_npu.py 2&gt;&amp;1 | tail -1</code></pre></div>
 <details><summary>5. 緩衝區 256 位元組時，全連接為什麼從 531 變成 1001 週期？</summary>
 <p>一個輸出通道的參數是 64 ＋ 12 = 76 位元組，256 只放得下 3 個，所以 10 個通道分成 3、3、3、1 四組。每組 M ≤ 8，都要付一整輪 G(1, 64, M) = 8 × 23 ＋ 1 = 185 週期，4 組 740；不切時 10 個通道只要 2 輪（370）。再加上多 3 次讀權重的等待。</p></details>
 
-<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step15.html">← Step 15：MAC 陣列的週期模型</a><span class="off">Step 17：NPU 接上匯流排（尚未寫成）→</span></nav>
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step15.html">← Step 15：MAC 陣列的週期模型</a><a href="step17.html">Step 17：NPU 接上匯流排 →</a></nav>
 </div>
 <script>
 // bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。

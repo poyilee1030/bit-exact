@@ -56,7 +56,7 @@ Step 編號跨 Phase 連續。
 - [x] Step 14 — NPU 規格
 - [x] Step 15 — MAC 陣列的週期模型
 - [x] Step 16 — 切塊、緩衝區與 DMA
-- [ ] Step 17 — NPU 接上匯流排
+- [x] Step 17 — NPU 接上匯流排
 - [ ] Step 18 — 韌體驅動與中斷
 - [ ] Step 19 — 一鍵回歸與問題定位
 
