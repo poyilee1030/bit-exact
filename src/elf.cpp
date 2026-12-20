@@ -15,9 +15,11 @@ constexpr uint16_t kTypeExec = 2;     // e_type = ET_EXEC
 constexpr uint16_t kMachineRiscv = 243;
 constexpr uint32_t kPtLoad = 1;     // p_type
 constexpr uint32_t kShtSymtab = 2;  // sh_type
+constexpr uint32_t kShtStrtab = 3;
 constexpr size_t kEhdrSize = 52, kPhdrSize = 32, kShdrSize = 40, kSymSize = 16;
 
 // 從檔案讀小端序的整數；超出檔案就丟例外。所有讀取都經過這裡，所以壞掉的檔案不會讀到陣列外面。
+// 每張表在讀之前都先用 need() 整段檢查過（訊息寫出是哪張表），所以這裡的「ELF 標頭」只會出現在標頭。
 class Reader {
   public:
     explicit Reader(const std::vector<uint8_t>& f) : f_(f) {}
@@ -58,6 +60,7 @@ std::optional<uint32_t> find_symbol(const Reader& r, std::string_view name) {
         const uint32_t symoff = r.u32(sh + 16), symsize = r.u32(sh + 20), link = r.u32(sh + 24);
         if (link >= shnum) throw ElfError("符號表連到不存在的字串表");
         const uint64_t str = shoff + uint64_t{link} * kShdrSize;
+        if (r.u32(str + 4) != kShtStrtab) throw ElfError("符號表連到的段不是字串表");
         const uint32_t stroff = r.u32(str + 16), strsize = r.u32(str + 20);
         r.need(symoff, symsize, "符號表");
         r.need(stroff, strsize, "字串表");
@@ -88,13 +91,15 @@ ElfImage load_elf(const std::vector<uint8_t>& file) {
     if (r.u16(16) != kTypeExec) throw ElfError("不是可執行檔（e_type 不是 ET_EXEC；.o 要先連結）");
     if (r.u16(18) != kMachineRiscv)
         throw ElfError("不是 RISC-V 的 ELF（e_machine = " + std::to_string(r.u16(18)) + "）");
+    // 不看 e_flags 的 RVC 位元：它只表示檔案裡「可能」有壓縮指令。官方的 rv32mi-p-ma_fetch 就有
+    // 這個位元，程式先讀 misa 確認沒有 C 擴充再決定怎麼測；真的遇到壓縮指令時是非法指令例外。
 
     ElfImage img;
     img.entry = r.u32(24);
     const uint32_t phoff = r.u32(28);
     const uint16_t phentsize = r.u16(42), phnum = r.u16(44);
     if (phnum > 0 && phentsize != kPhdrSize) throw ElfError("program header 的大小不是 32 位元組");
-    r.need(phoff, uint64_t{phnum} * kPhdrSize, "program header 表");
+    if (phnum > 0) r.need(phoff, uint64_t{phnum} * kPhdrSize, "program header 表");
     for (uint16_t i = 0; i < phnum; ++i) {
         const uint64_t ph = phoff + uint64_t{i} * kPhdrSize;
         if (r.u32(ph) != kPtLoad) continue;  // 只有 PT_LOAD 要放進記憶體

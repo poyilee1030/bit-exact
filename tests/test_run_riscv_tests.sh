@@ -89,6 +89,14 @@ run_case "bitexact 不存在 → 結束碼 2" 2 "找不到可執行" --bitexact 
 run_case "--max-insns 不是正整數 → 結束碼 2" 2 "正整數" \
     --bitexact "$BITEXACT" --elf-dir "$MIX" --max-insns 0
 run_case "不認得的參數 → 結束碼 2" 2 "不認得的參數" --bogus
+rc=0
+"$BITEXACT" run "$MIX/pass" --max-insns -1 >/dev/null 2>&1 || rc=$?
+if [[ "$rc" == 2 ]]; then
+    echo "PASS  bitexact run --max-insns -1 → 結束碼 2"; PASSED=$((PASSED + 1))
+else
+    echo "FAIL  bitexact run --max-insns -1 → 結束碼 $rc，期待 2（strtoull 會把 -1 變成 2^64 - 1）"
+    FAILED=$((FAILED + 1))
+fi
 
 # bitexact run 本身：失敗時印出第一次 trap（loop 在開機時會 trap 過一次：mnstatus 不存在）。
 rc=0

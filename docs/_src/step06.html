@@ -237,13 +237,13 @@
 
 <h3 id="sec-runloop">3.1　跑到有結果，或跑滿上限</h3>
 <figure class="fig" id="fig-6-6">
-<svg viewBox="0 0 1040 290" role="img" aria-label="System::run 的迴圈：每一步執行一條指令，第一次 trap 時記下 pc、mcause、mtval；tohost 有值或步數到上限就停。結果有四種：通過、失敗於第 n 項、不支援的 tohost 值、逾時；bitexact run 的結束碼分別是 0、1、1、1，載入失敗或用法錯誤是 2">
+<svg viewBox="0 0 1040 290" role="img" aria-label="System::run 的迴圈：每一步執行一條指令，遇到 trap 就記下 pc、mcause、mtval（保留第一次和最後一次）；tohost 有值或步數到上限就停。結果有四種：通過、失敗於第 n 項、不支援的 tohost 值、逾時；bitexact run 的結束碼分別是 0、1、1、1，載入失敗或用法錯誤是 2">
   <defs><marker id="a66" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
   <rect class="s-box model" x="20" y="40" width="300" height="150" rx="6"/>
   <text class="s-lbl" x="36" y="66">while 沒結果 且 步數 &lt; 上限</text>
   <text class="s-mono" x="36" y="96">hart.step()</text>
   <text class="s-mono" x="36" y="120">++steps</text>
-  <text class="s-mono" x="36" y="144">第一次 trap？記下來</text>
+  <text class="s-mono" x="36" y="144">trap？記第一次與最後一次</text>
   <text class="s-sm" x="36" y="174">上限預設一百萬步（腳本用十萬）</text>
   <line class="s-arrow" x1="320" y1="70" x2="478" y2="44" marker-end="url(#a66)"/>
   <line class="s-arrow" x1="320" y1="100" x2="478" y2="100" marker-end="url(#a66)"/>
@@ -253,20 +253,21 @@
   <text class="s-bad" x="480" y="104">tohost = (n&lt;&lt;1)|1 → FAIL 第 n 項</text><text class="s-mono" x="880" y="104">結束碼 1</text>
   <text class="s-bad" x="480" y="160">tohost 偶數 → FAIL 不支援</text><text class="s-mono" x="880" y="160">結束碼 1</text>
   <text class="s-bad" x="480" y="216">跑滿上限 → TIMEOUT</text><text class="s-mono" x="880" y="216">結束碼 1</text>
-  <text class="s-sm" x="20" y="250">失敗和逾時都另外印出「第一次 trap」：程式在設好 mtvec 之前出事時，之後的 trap 會一直蓋掉 mcause（第 5 章自審的發現）。</text>
+  <text class="s-sm" x="20" y="250">失敗和逾時另外印出第一次與最後一次 trap：第一次抓「mtvec 還沒設好就出事」（第 5 章自審），最後一次抓測試自己的處理程式接手後的事。</text>
   <text class="s-sm" x="20" y="274">載入失敗（不是 ELF、沒有 tohost、段不在 RAM 裡）與用法錯誤是結束碼 2：「沒辦法測」和「測了沒過」分開。</text>
 </svg>
 <figcaption>圖 6.6　執行迴圈與結果。沒有上限的話，一個跑進無窮迴圈的測試會卡住整個回歸。</figcaption>
 </figure>
-<!--@@excerpt {"src": "src/system.cpp", "from": "RunResult System::run(uint64_t max_steps) {", "to": "    r.tohost_value = tohost_.value();", "hl": ["while (!tohost_.done() && r.steps < max_steps) {", "if (s.trapped && !r.first_trap) {"], "cap": "執行迴圈：tohost 有結果或跑滿上限就停；記下第一次 trap", "lang": "c++"}@@-->
+<!--@@excerpt {"src": "src/system.cpp", "from": "RunResult System::run(uint64_t max_steps) {", "to": "    r.tohost_value = tohost_.value();", "hl": ["while (!tohost_.done() && r.steps < max_steps) {", "if (!r.first_trap) {"], "cap": "執行迴圈：tohost 有結果或跑滿上限就停；記下第一次與最後一次 trap", "lang": "c++"}@@-->
 
 <h3 id="sec-run-cmd">3.2　命令列：<code>bitexact run</code></h3>
 <p>用 riscv-tests 的巨集寫一個故意在第 3 項失敗的測試，看命令列怎麼回報：</p>
 <!--@@excerpt {"src": "docs/examples/step06/fail_at_3.S", "from": "RVTEST_RV32U", "to": "TEST_PASSFAIL", "hl": ["TEST_CASE(3, x1, 6, li x1, 7)       # 第 3 項：故意寫錯（期待 6，實際 7）"], "cap": "TEST_CASE(編號, 暫存器, 期待值, 指令)", "lang": "asm"}@@-->
-<!--@@run {"file": "step06/fail_at_3.txt", "cmd": "mkdir -p /tmp/step06 &&\nriscv64-unknown-elf-gcc -march=rv32i_zicsr -mabi=ilp32 -static -mcmodel=medany -nostdlib \\\n    -nostartfiles -Ithird_party/riscv-tests/env/p -Ithird_party/riscv-tests/isa/macros/scalar \\\n    -Tthird_party/riscv-tests/env/p/link.ld docs/examples/step06/fail_at_3.S -o /tmp/step06/fail_at_3 &&\nbuild/dev/bitexact run /tmp/step06/fail_at_3", "marks": {"第 3 項": 1, "第一次 trap": 2}}@@-->
+<!--@@run {"file": "step06/fail_at_3.txt", "cmd": "mkdir -p /tmp/step06 &&\nriscv64-unknown-elf-gcc -march=rv32i_zicsr -mabi=ilp32 -static -mcmodel=medany -nostdlib \\\n    -nostartfiles -Ithird_party/riscv-tests/env/p -Ithird_party/riscv-tests/isa/macros/scalar \\\n    -Tthird_party/riscv-tests/env/p/link.ld docs/examples/step06/fail_at_3.S -o /tmp/step06/fail_at_3 &&\nbuild/dev/bitexact run /tmp/step06/fail_at_3", "marks": {"第 3 項": 1, "第一次 trap": 2, "最後一次 trap": 3}}@@-->
 <ol class="marks">
   <li data-m="①">tohost = 7 = (3 &lt;&lt; 1) | 1：失敗於第 3 項。Step 7 會把「第 3 項」再往下追到是哪一條指令。</li>
-  <li data-m="②">這次的第一次 trap 是開機程式試探 <code>mnstatus</code>（<code>0x74445073</code> 就是 <code>csrwi mnstatus, 8</code>）：CSR 不存在、trap、跳過（第 5 章圖 5.4），不是失敗的原因。所以它只是線索，不是結論。</li>
+  <li data-m="②">這次的第一次 trap 是開機程式試探 <code>mnstatus</code>（<code>0x74445073</code> 就是 <code>csrwi mnstatus, 8</code>）：CSR 不存在、trap、跳過（第 5 章圖 5.4），不是失敗的原因。所以只看第一次會被帶錯方向。</li>
+  <li data-m="③">最後一次 trap 是 <code>mcause=11</code>（M-mode 的 <code>ecall</code>）：riscv-tests 的 <code>RVTEST_FAIL</code> 用 <code>ecall</code> 跳到寫 tohost 的程式，所以「失敗」本身就是一次 trap。如果測試是因為讀寫出錯而失敗，這一行會是那次讀寫的 pc 和 mcause。兩行一起看才完整。</li>
 </ol>
 
 <!-- ============================================================ -->
@@ -370,23 +371,23 @@
   <line class="s-arrow" x1="220" y1="60" x2="268" y2="82" marker-end="url(#a610)"/>
   <line class="s-arrow" x1="220" y1="60" x2="268" y2="126" marker-end="url(#a610)"/>
   <rect class="s-box model" x="560" y="20" width="460" height="124" rx="6"/>
-  <text class="s-lbl" x="576" y="44">test_elf（7 項）</text>
+  <text class="s-lbl" x="576" y="44">test_elf（9 項）</text>
   <text class="s-sm" x="576" y="68">攤平的段 = objcopy 的內容；entry、tohost = nm</text>
   <text class="s-sm" x="576" y="90">.bss：memsz &gt; filesz、段尾 = _end；strip 過 → 沒有 tohost</text>
-  <text class="s-sm" x="576" y="112">拒收：不是 ELF、64 位元、大端序、.o、x86、截斷、檔案不在</text>
+  <text class="s-sm" x="576" y="112">拒收：不是 ELF、64 位元、大端序、.o、x86、截斷、檔案不在、符號表沒連到字串表</text>
   <line class="s-arrow" x1="500" y1="82" x2="558" y2="82" marker-end="url(#a610)"/>
   <rect class="s-box model" x="20" y="170" width="490" height="110" rx="6"/>
-  <text class="s-lbl" x="36" y="196">test_system（5 項）、test_csr 新增（3 項）</text>
-  <text class="s-sm" x="36" y="220">跑到通過、.data／.bss 正確；tohost 前後的 RAM；逾時；第一次 trap</text>
-  <text class="s-sm" x="36" y="242">拒收：沒有 tohost、段在 RAM 外、tohost 在 RAM 外</text>
+  <text class="s-lbl" x="36" y="196">test_system（6 項）、test_csr 新增（3 項）</text>
+  <text class="s-sm" x="36" y="220">跑到通過、.data／.bss 正確；tohost 前後的 RAM；逾時；第一次與最後一次 trap</text>
+  <text class="s-sm" x="36" y="242">拒收：沒有 tohost、段在 RAM 外、tohost 在 RAM 外；拒收時 RAM 不動</text>
   <text class="s-sm" x="36" y="264">cycle／instret 別名、PMP 的 WARL、沒有 trigger</text>
   <rect class="s-box tool" x="530" y="170" width="490" height="110" rx="6"/>
-  <text class="s-lbl" x="546" y="196">tests/test_run_riscv_tests.sh（9 個情境）</text>
+  <text class="s-lbl" x="546" y="196">tests/test_run_riscv_tests.sh（10 個情境）</text>
   <text class="s-sm" x="546" y="220">用 riscv-tests 的巨集寫：一過、第 3 項失敗、永不寫 tohost</text>
   <text class="s-sm" x="546" y="242">結束碼 1 並指出名字與項目；逾時；不是 ELF → 2；用法錯誤 → 2</text>
-  <text class="s-sm" x="546" y="264">bitexact run 逾時時印出第一次 trap、少了檔名 → 2</text>
+  <text class="s-sm" x="546" y="264">bitexact run 逾時時印出 trap、少了檔名或 --max-insns -1 → 2</text>
 </svg>
-<figcaption>圖 6.10　這一步的測試。單元測試共 103 項（新增 15 項）；腳本的行為測試 9 個情境；回歸多兩項：runner-tests、riscv-tests。</figcaption>
+<figcaption>圖 6.10　這一步的測試。單元測試共 106 項（新增 18 項）；腳本的行為測試 10 個情境；回歸多兩項：runner-tests、riscv-tests。</figcaption>
 </figure>
 <!--@@excerpt {"src": "test/test_elf.cpp", "from": "TEST(Elf, LoadsWhatObjcopySees) {", "to": "re:^}$", "cap": "載入的結果和 objcopy 產生的純二進位逐位元組比較", "lang": "c++"}@@-->
 <!--@@run {"file": "step06/gtest_step6.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='Elf*:System*:CsrFile.User*:CsrFile.Pmp*:CsrFile.Trigger*' \\\n    --gtest_brief=1", "marks": {"PASSED": 1}}@@-->

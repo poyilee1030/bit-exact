@@ -366,3 +366,15 @@ PASS  regress-self-test        26s
 - 只建 `-p-` 的測試；`-v-`（虛擬記憶體）版不在範圍內。
 - 沒有 tohost 符號的 ELF 載入器照常載入，但 `bitexact run` 拒絕執行（結束碼 2），因為沒辦法知道結果。
 - time CSR（0xC01）讀取仍是非法指令，Step 18 加計時器時一起做（D14）。
+
+### Step 6 自審之後（同一個 PR）
+
+- 單元測試從 103 個增為 106 個（上面「新增 15 個」「103 個全過」是自審之前的數字；現在新增 18 個）：
+  `Elf.SymbolTableMustLinkToAStringTable`（符號表的 sh_link 必須連到 SHT_STRTAB）、`Elf.NoProgramHeadersIgnoresTheirOffset`（e_phnum = 0 時不檢查 e_phoff）、`System.FailedLoadLeavesRamUntouched`（全部檢查完才寫 RAM）；`System.RecordsTheFirstTrap` 加上最後一次 trap 的檢查。四個在修正前都失敗。
+- `bitexact run` 失敗或逾時時，除了第一次 trap，也印出最後一次 trap（兩者不同時）。riscv-tests 的第一次 trap 幾乎都是開機時試探 mnstatus，最後一次才是測試自己的處理程式接手之後的事。
+- `--max-insns` 只收十進位數字：`strtoull` 會接受 `-1` 並變成 2^64 − 1。`tests/test_run_riscv_tests.sh` 加一個情境（共 10 個），修正前結束碼是 0。
+- `scripts/regress.sh` 在子模組沒有初始化時回 2（量不到）並提示 `git submodule update --init --recursive`，原本會照常建置、最後把兩項記成失敗（回 1）。`tests/test_regress.sh` 加一個情境（共 7 個）；修正前的腳本沒有提早結束。
+- `run_riscv_tests.sh` 替換路徑時把路徑加引號，避免 `[`、`*` 被當成萬用字元。
+- 沒有採納：
+  - 用 e_flags 拒收有 RVC 位元的 ELF。試做之後官方的 `rv32mi-p-ma_fetch` 被拒收：它的 e_flags 就有 RVC，程式先讀 misa 確認沒有 C 擴充再決定怎麼測。所以不看這個位元，遇到壓縮指令時照樣是非法指令例外。
+  - 「超出檔案」的訊息一律寫 ELF 標頭：每張表在讀之前都先用 `need()` 整段檢查、訊息寫出是哪張表，所以讀單一整數時只有標頭可能超出。在 `Reader` 的註解寫明。

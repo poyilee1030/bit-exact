@@ -29,7 +29,7 @@ struct ElfImage {
 // 不是我們能載入的檔案（不是 ELF、不是 32 位元小端序 RISC-V 執行檔、內容超出檔案）。
 // what() 是給人看的中文說明。
 class ElfError : public std::runtime_error {
-public:
+  public:
     using std::runtime_error::runtime_error;
 };
 

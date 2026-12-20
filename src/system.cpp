@@ -37,18 +37,19 @@ System::~System() = default;
 void System::load(const ElfImage& image) {
     if (loaded_) throw ElfError("System::load 只能呼叫一次");
     const uint64_t ram_end = uint64_t{kRamBase} + ram_.size();
-    for (const ElfSegment& seg : image.segments) {
+    // 先全部檢查完才寫 RAM：載入失敗時 RAM 保持原樣，不會留下半個程式。
+    for (const ElfSegment& seg : image.segments)
         if (seg.addr < kRamBase || uint64_t{seg.addr} + seg.memsz > ram_end)
             throw ElfError("段 " + hex(seg.addr) + "（" + std::to_string(seg.memsz) +
                            " 位元組）不在 RAM [" + hex(kRamBase) + ", " +
                            hex(static_cast<uint32_t>(ram_end - 1)) + "] 裡");
-        // 直接寫進 RAM 本體：tohost 那 8 個位元組也寫（是 0），但之後被 ToHost 裝置蓋住，看不到。
-        ram_.load(seg.addr - kRamBase, seg.bytes);  // .bss：Ram 一開始就是 0，不用另外補
-    }
     if (!image.tohost) throw ElfError("找不到 tohost 符號：程式沒辦法回報結果");
     const uint32_t t = *image.tohost;
     if (t < kRamBase || uint64_t{t} + tohost_.size() > ram_end || t % 8 != 0)
         throw ElfError("tohost 不在 RAM 裡，或沒有對齊 8 位元組");
+    // 直接寫進 RAM 本體：tohost 那 8 個位元組也寫（是 0），但之後被 ToHost 裝置蓋住，看不到。
+    for (const ElfSegment& seg : image.segments)
+        ram_.load(seg.addr - kRamBase, seg.bytes);  // .bss：Ram 一開始就是 0，不用另外補
 
     const uint32_t lo = t - kRamBase;
     const uint32_t hi = lo + tohost_.size();
@@ -71,9 +72,13 @@ RunResult System::run(uint64_t max_steps) {
         const uint32_t pc = hart_.pc();
         const StepResult s = hart_.step();
         ++r.steps;
-        if (s.trapped && !r.first_trap) {
-            r.first_trap = s;
-            r.first_trap_pc = pc;
+        if (s.trapped) {
+            if (!r.first_trap) {
+                r.first_trap = s;
+                r.first_trap_pc = pc;
+            }
+            r.last_trap = s;
+            r.last_trap_pc = pc;
         }
     }
     r.tohost_value = tohost_.value();

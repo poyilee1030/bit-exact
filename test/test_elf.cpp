@@ -33,7 +33,8 @@ std::map<std::string, uint32_t> read_nm(const std::string& path) {
     while (std::getline(f, line)) {
         std::istringstream in(line);
         std::string addr, type, name;
-        if (in >> addr >> type >> name) syms[name] = static_cast<uint32_t>(std::stoul(addr, nullptr, 16));
+        if (in >> addr >> type >> name)
+            syms[name] = static_cast<uint32_t>(std::stoul(addr, nullptr, 16));
     }
     return syms;
 }
@@ -82,7 +83,7 @@ TEST(Elf, SegmentsCarryBssAsMemszBeyondFileBytes) {
     ASSERT_EQ(img.segments.size(), 2u);  // .text；.tohost + .data + .bss
     EXPECT_EQ(img.segments[0].addr, 0x80000000u);
     const auto& data = img.segments[1];
-    EXPECT_GT(data.memsz, data.bytes.size());  // .bss 在檔案裡沒有內容
+    EXPECT_GT(data.memsz, data.bytes.size());            // .bss 在檔案裡沒有內容
     EXPECT_EQ(data.addr + data.memsz, syms.at("_end"));  // 段的終點就是連結腳本的 _end
 }
 
@@ -123,6 +124,42 @@ TEST(Elf, RejectsContentOutsideTheFile) {
     // 只有 20 個位元組：連 ELF 標頭都不完整。
     const std::vector<uint8_t> tiny(good.begin(), good.begin() + 20);
     EXPECT_NE(reject_reason(tiny).find("超出檔案"), std::string::npos);
+}
+
+uint32_t get32(const std::vector<uint8_t>& f, size_t off) {
+    return uint32_t{f[off]} | uint32_t{f[off + 1]} << 8 | uint32_t{f[off + 2]} << 16 |
+           uint32_t{f[off + 3]} << 24;
+}
+void put32(std::vector<uint8_t>& f, size_t off, uint32_t v) {
+    for (size_t i = 0; i < 4; ++i) f[off + i] = static_cast<uint8_t>(v >> (8 * i));
+}
+
+TEST(Elf, SymbolTableMustLinkToAStringTable) {
+    // 把 .symtab 的 sh_link 指向它自己：連到的段不是字串表，名字會從亂七八糟的位元組讀出來。
+    auto bad = read_file(kDir + "/elf_sample.elf");
+    const uint32_t shoff = get32(bad, 32);
+    const uint16_t shnum = static_cast<uint16_t>(bad[48] | bad[49] << 8);
+    bool patched = false;
+    for (uint32_t i = 0; i < shnum; ++i) {
+        const size_t sh = shoff + size_t{i} * 40;
+        if (get32(bad, sh + 4) == 2) {  // SHT_SYMTAB
+            put32(bad, sh + 24, i);
+            patched = true;
+        }
+    }
+    ASSERT_TRUE(patched);
+    EXPECT_NE(reject_reason(bad).find("不是字串表"), std::string::npos);
+}
+
+TEST(Elf, NoProgramHeadersIgnoresTheirOffset) {
+    // e_phnum = 0：program header 表是空的，e_phoff 指到哪裡都不該檢查。
+    auto f = read_file(kDir + "/elf_sample.elf");
+    f[44] = 0;
+    f[45] = 0;
+    put32(f, 28, 0xFFFF0000u);
+    const ElfImage img = load_elf(f);
+    EXPECT_TRUE(img.segments.empty());
+    EXPECT_TRUE(img.tohost.has_value());
 }
 
 TEST(Elf, MissingFileIsAnElfError) {

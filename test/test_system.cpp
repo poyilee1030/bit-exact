@@ -16,7 +16,9 @@ using bitexact::System;
 
 namespace {
 
-ElfImage sample() { return bitexact::load_elf_file(std::string(BITEXACT_ASM_DIR) + "/elf_sample.elf"); }
+ElfImage sample() {
+    return bitexact::load_elf_file(std::string(BITEXACT_ASM_DIR) + "/elf_sample.elf");
+}
 
 TEST(System, RunsTheSampleToPass) {
     System sys;
@@ -69,6 +71,23 @@ TEST(System, RecordsTheFirstTrap) {
     ASSERT_TRUE(r.first_trap.has_value());
     EXPECT_EQ(r.first_trap->cause, bitexact::cause::kInstrAccessFault);
     EXPECT_EQ(r.first_trap_pc, System::kRamBase + (16u << 20));
+    // 最後一次：跳到 mtvec = 0 之後，一直在位址 0 取指令錯誤。
+    ASSERT_TRUE(r.last_trap.has_value());
+    EXPECT_EQ(r.last_trap->cause, bitexact::cause::kInstrAccessFault);
+    EXPECT_EQ(r.last_trap_pc, 0u);
+}
+
+TEST(System, FailedLoadLeavesRamUntouched) {
+    // 被拒絕的映像（沒有 tohost）不能已經把段寫進 RAM：同一台機器之後載入別的程式時會看到殘留。
+    ElfImage rejected = sample();
+    rejected.tohost.reset();
+    rejected.segments[0].addr += 0x8000;  // 放到樣本用不到的地方：0x80008000
+    System sys;
+    EXPECT_THROW(sys.load(rejected), ElfError);
+    sys.load(sample());
+    uint32_t v = 0xDEADBEEF;
+    ASSERT_EQ(sys.bus().read(System::kRamBase + 0x8000, 4, v), MemResult::Ok);
+    EXPECT_EQ(v, 0u);
 }
 
 TEST(System, RejectsImagesItCannotPlace) {

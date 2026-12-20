@@ -74,6 +74,10 @@ expect "沒有任何測試 → 結束碼 1" 1 "$d" "^FAIL +unit-gcc"
 d="$(fresh_copy no_cmake)"
 expect "找不到 cmake → 結束碼 2" 2 "$d" "cmake" REGRESS_CMAKE=/nonexistent/cmake
 
+# 6. 子模組沒有初始化（副本裡本來就是空的）→ 2，提示 git submodule update
+d="$(fresh_copy no_submodule)"
+expect "子模組沒有初始化 → 結束碼 2" 2 "$d" "git submodule update" REGRESS_INNER=0
+
 echo
 echo "通過 $PASSED、失敗 $FAILED"
 [[ "$FAILED" -eq 0 ]]

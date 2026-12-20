@@ -332,7 +332,7 @@ scripts/run_riscv_tests.sh --bitexact build/dev/bitexact</code></pre></div>
 </svg>
 <figcaption>圖 6.3　filesz 與 memsz。<code>filesz &gt; memsz</code> 的段不合法，載入器拒收。</figcaption>
 </figure>
-<figure class="code" data-src="src/elf.cpp" data-start="98" data-end="110" data-rev="WORKTREE"><figcaption><span class="src">src/elf.cpp:98–110</span> — 逐項讀 program header，只收 PT_LOAD；段的內容先確認在檔案裡<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="98">    for (uint16_t i = 0; i &lt; phnum; ++i) {</span><span class="ln" data-n="99">        const uint64_t ph = phoff + uint64_t{i} * kPhdrSize;</span><span class="ln hl" data-n="100">        if (r.u32(ph) != kPtLoad) continue;  // 只有 PT_LOAD 要放進記憶體</span><span class="ln" data-n="101">        const uint32_t offset = r.u32(ph + 4), paddr = r.u32(ph + 12);</span><span class="ln" data-n="102">        const uint32_t filesz = r.u32(ph + 16), memsz = r.u32(ph + 20);</span><span class="ln" data-n="103">        if (filesz &gt; memsz) throw ElfError(&quot;段的檔案大小比記憶體大小還大&quot;);</span><span class="ln hl" data-n="104">        r.need(offset, filesz, &quot;段的內容&quot;);</span><span class="ln" data-n="105">        // 沒有 MMU：用實體位址 p_paddr（riscv-tests 的虛擬、實體位址相同）。</span><span class="ln" data-n="106">        ElfSegment seg;</span><span class="ln" data-n="107">        seg.addr = paddr;</span><span class="ln" data-n="108">        seg.memsz = memsz;</span><span class="ln" data-n="109">        seg.bytes.assign(file.begin() + offset, file.begin() + offset + filesz);</span><span class="ln" data-n="110">        img.segments.push_back(std::move(seg));</span></code></pre></figure>
+<figure class="code" data-src="src/elf.cpp" data-start="103" data-end="115" data-rev="WORKTREE"><figcaption><span class="src">src/elf.cpp:103–115</span> — 逐項讀 program header，只收 PT_LOAD；段的內容先確認在檔案裡<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="103">    for (uint16_t i = 0; i &lt; phnum; ++i) {</span><span class="ln" data-n="104">        const uint64_t ph = phoff + uint64_t{i} * kPhdrSize;</span><span class="ln hl" data-n="105">        if (r.u32(ph) != kPtLoad) continue;  // 只有 PT_LOAD 要放進記憶體</span><span class="ln" data-n="106">        const uint32_t offset = r.u32(ph + 4), paddr = r.u32(ph + 12);</span><span class="ln" data-n="107">        const uint32_t filesz = r.u32(ph + 16), memsz = r.u32(ph + 20);</span><span class="ln" data-n="108">        if (filesz &gt; memsz) throw ElfError(&quot;段的檔案大小比記憶體大小還大&quot;);</span><span class="ln hl" data-n="109">        r.need(offset, filesz, &quot;段的內容&quot;);</span><span class="ln" data-n="110">        // 沒有 MMU：用實體位址 p_paddr（riscv-tests 的虛擬、實體位址相同）。</span><span class="ln" data-n="111">        ElfSegment seg;</span><span class="ln" data-n="112">        seg.addr = paddr;</span><span class="ln" data-n="113">        seg.memsz = memsz;</span><span class="ln" data-n="114">        seg.bytes.assign(file.begin() + offset, file.begin() + offset + filesz);</span><span class="ln" data-n="115">        img.segments.push_back(std::move(seg));</span></code></pre></figure>
 
 <h3 id="sec-symtab">2.2　在符號表裡找 tohost</h3>
 <figure class="fig" id="fig-6-4">
@@ -354,7 +354,7 @@ scripts/run_riscv_tests.sh --bitexact build/dev/bitexact</code></pre></div>
 
 <h3 id="sec-bounds">2.3　不相信檔案：每次讀取都檢查範圍</h3>
 <p>ELF 裡的位移和大小都是「檔案說的」。一個被截斷或被改壞的檔案，<code>phoff</code> 可能指到檔案外面；照著讀就是讀到陣列外面（未定義行為，sanitizer 會抓到，正式建置就是讀到垃圾或當掉）。所有讀取都經過一個會檢查範圍的小類別：</p>
-<figure class="code" data-src="src/elf.cpp" data-start="21" data-end="46" data-rev="WORKTREE"><figcaption><span class="src">src/elf.cpp:21–46</span> — Reader：讀小端序整數前先檢查位移與長度（用 64 位元算，不會繞回）<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="21">class Reader {</span><span class="ln" data-n="22">  public:</span><span class="ln" data-n="23">    explicit Reader(const std::vector&lt;uint8_t&gt;&amp; f) : f_(f) {}</span><span class="ln" data-n="24">    void need(uint64_t off, uint64_t len, const char* what) const {</span><span class="ln hl" data-n="25">        if (off + len &gt; f_.size())</span><span class="ln" data-n="26">            throw ElfError(std::string(what) + &quot;超出檔案（檔案只有 &quot; + std::to_string(f_.size()) +</span><span class="ln" data-n="27">                           &quot; 位元組）&quot;);</span><span class="ln" data-n="28">    }</span><span class="ln" data-n="29">    uint8_t u8(uint64_t off) const {</span><span class="ln" data-n="30">        need(off, 1, &quot;ELF 標頭&quot;);</span><span class="ln" data-n="31">        return f_[off];</span><span class="ln" data-n="32">    }</span><span class="ln" data-n="33">    uint16_t u16(uint64_t off) const {</span><span class="ln" data-n="34">        need(off, 2, &quot;ELF 標頭&quot;);</span><span class="ln" data-n="35">        return static_cast&lt;uint16_t&gt;(f_[off] | f_[off + 1] &lt;&lt; 8);</span><span class="ln" data-n="36">    }</span><span class="ln" data-n="37">    uint32_t u32(uint64_t off) const {</span><span class="ln" data-n="38">        need(off, 4, &quot;ELF 標頭&quot;);</span><span class="ln" data-n="39">        return uint32_t{f_[off]} | uint32_t{f_[off + 1]} &lt;&lt; 8 | uint32_t{f_[off + 2]} &lt;&lt; 16 |</span><span class="ln" data-n="40">               uint32_t{f_[off + 3]} &lt;&lt; 24;</span><span class="ln" data-n="41">    }</span><span class="ln" data-n="42">    const std::vector&lt;uint8_t&gt;&amp; bytes() const { return f_; }</span><span class="ln" data-n="43"></span><span class="ln" data-n="44">  private:</span><span class="ln" data-n="45">    const std::vector&lt;uint8_t&gt;&amp; f_;</span><span class="ln" data-n="46">};</span></code></pre></figure>
+<figure class="code" data-src="src/elf.cpp" data-start="23" data-end="48" data-rev="WORKTREE"><figcaption><span class="src">src/elf.cpp:23–48</span> — Reader：讀小端序整數前先檢查位移與長度（用 64 位元算，不會繞回）<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="23">class Reader {</span><span class="ln" data-n="24">  public:</span><span class="ln" data-n="25">    explicit Reader(const std::vector&lt;uint8_t&gt;&amp; f) : f_(f) {}</span><span class="ln" data-n="26">    void need(uint64_t off, uint64_t len, const char* what) const {</span><span class="ln hl" data-n="27">        if (off + len &gt; f_.size())</span><span class="ln" data-n="28">            throw ElfError(std::string(what) + &quot;超出檔案（檔案只有 &quot; + std::to_string(f_.size()) +</span><span class="ln" data-n="29">                           &quot; 位元組）&quot;);</span><span class="ln" data-n="30">    }</span><span class="ln" data-n="31">    uint8_t u8(uint64_t off) const {</span><span class="ln" data-n="32">        need(off, 1, &quot;ELF 標頭&quot;);</span><span class="ln" data-n="33">        return f_[off];</span><span class="ln" data-n="34">    }</span><span class="ln" data-n="35">    uint16_t u16(uint64_t off) const {</span><span class="ln" data-n="36">        need(off, 2, &quot;ELF 標頭&quot;);</span><span class="ln" data-n="37">        return static_cast&lt;uint16_t&gt;(f_[off] | f_[off + 1] &lt;&lt; 8);</span><span class="ln" data-n="38">    }</span><span class="ln" data-n="39">    uint32_t u32(uint64_t off) const {</span><span class="ln" data-n="40">        need(off, 4, &quot;ELF 標頭&quot;);</span><span class="ln" data-n="41">        return uint32_t{f_[off]} | uint32_t{f_[off + 1]} &lt;&lt; 8 | uint32_t{f_[off + 2]} &lt;&lt; 16 |</span><span class="ln" data-n="42">               uint32_t{f_[off + 3]} &lt;&lt; 24;</span><span class="ln" data-n="43">    }</span><span class="ln" data-n="44">    const std::vector&lt;uint8_t&gt;&amp; bytes() const { return f_; }</span><span class="ln" data-n="45"></span><span class="ln" data-n="46">  private:</span><span class="ln" data-n="47">    const std::vector&lt;uint8_t&gt;&amp; f_;</span><span class="ln" data-n="48">};</span></code></pre></figure>
 
 <div class="box" id="what-exception">
   <h4>從經典 C++ 接過來：自訂例外 <code>class ElfError : public std::runtime_error</code></h4>
@@ -399,13 +399,13 @@ scripts/run_riscv_tests.sh --bitexact build/dev/bitexact</code></pre></div>
 
 <h3 id="sec-runloop">3.1　跑到有結果，或跑滿上限</h3>
 <figure class="fig" id="fig-6-6">
-<svg viewBox="0 0 1040 290" role="img" aria-label="System::run 的迴圈：每一步執行一條指令，第一次 trap 時記下 pc、mcause、mtval；tohost 有值或步數到上限就停。結果有四種：通過、失敗於第 n 項、不支援的 tohost 值、逾時；bitexact run 的結束碼分別是 0、1、1、1，載入失敗或用法錯誤是 2">
+<svg viewBox="0 0 1040 290" role="img" aria-label="System::run 的迴圈：每一步執行一條指令，遇到 trap 就記下 pc、mcause、mtval（保留第一次和最後一次）；tohost 有值或步數到上限就停。結果有四種：通過、失敗於第 n 項、不支援的 tohost 值、逾時；bitexact run 的結束碼分別是 0、1、1、1，載入失敗或用法錯誤是 2">
   <defs><marker id="a66" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
   <rect class="s-box model" x="20" y="40" width="300" height="150" rx="6"/>
   <text class="s-lbl" x="36" y="66">while 沒結果 且 步數 &lt; 上限</text>
   <text class="s-mono" x="36" y="96">hart.step()</text>
   <text class="s-mono" x="36" y="120">++steps</text>
-  <text class="s-mono" x="36" y="144">第一次 trap？記下來</text>
+  <text class="s-mono" x="36" y="144">trap？記第一次與最後一次</text>
   <text class="s-sm" x="36" y="174">上限預設一百萬步（腳本用十萬）</text>
   <line class="s-arrow" x1="320" y1="70" x2="478" y2="44" marker-end="url(#a66)"/>
   <line class="s-arrow" x1="320" y1="100" x2="478" y2="100" marker-end="url(#a66)"/>
@@ -415,12 +415,12 @@ scripts/run_riscv_tests.sh --bitexact build/dev/bitexact</code></pre></div>
   <text class="s-bad" x="480" y="104">tohost = (n&lt;&lt;1)|1 → FAIL 第 n 項</text><text class="s-mono" x="880" y="104">結束碼 1</text>
   <text class="s-bad" x="480" y="160">tohost 偶數 → FAIL 不支援</text><text class="s-mono" x="880" y="160">結束碼 1</text>
   <text class="s-bad" x="480" y="216">跑滿上限 → TIMEOUT</text><text class="s-mono" x="880" y="216">結束碼 1</text>
-  <text class="s-sm" x="20" y="250">失敗和逾時都另外印出「第一次 trap」：程式在設好 mtvec 之前出事時，之後的 trap 會一直蓋掉 mcause（第 5 章自審的發現）。</text>
+  <text class="s-sm" x="20" y="250">失敗和逾時另外印出第一次與最後一次 trap：第一次抓「mtvec 還沒設好就出事」（第 5 章自審），最後一次抓測試自己的處理程式接手後的事。</text>
   <text class="s-sm" x="20" y="274">載入失敗（不是 ELF、沒有 tohost、段不在 RAM 裡）與用法錯誤是結束碼 2：「沒辦法測」和「測了沒過」分開。</text>
 </svg>
 <figcaption>圖 6.6　執行迴圈與結果。沒有上限的話，一個跑進無窮迴圈的測試會卡住整個回歸。</figcaption>
 </figure>
-<figure class="code" data-src="src/system.cpp" data-start="68" data-end="79" data-rev="WORKTREE"><figcaption><span class="src">src/system.cpp:68–79</span> — 執行迴圈：tohost 有結果或跑滿上限就停；記下第一次 trap<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="68">RunResult System::run(uint64_t max_steps) {</span><span class="ln" data-n="69">    RunResult r;</span><span class="ln hl" data-n="70">    while (!tohost_.done() &amp;&amp; r.steps &lt; max_steps) {</span><span class="ln" data-n="71">        const uint32_t pc = hart_.pc();</span><span class="ln" data-n="72">        const StepResult s = hart_.step();</span><span class="ln" data-n="73">        ++r.steps;</span><span class="ln hl" data-n="74">        if (s.trapped &amp;&amp; !r.first_trap) {</span><span class="ln" data-n="75">            r.first_trap = s;</span><span class="ln" data-n="76">            r.first_trap_pc = pc;</span><span class="ln" data-n="77">        }</span><span class="ln" data-n="78">    }</span><span class="ln" data-n="79">    r.tohost_value = tohost_.value();</span></code></pre></figure>
+<figure class="code" data-src="src/system.cpp" data-start="69" data-end="84" data-rev="WORKTREE"><figcaption><span class="src">src/system.cpp:69–84</span> — 執行迴圈：tohost 有結果或跑滿上限就停；記下第一次與最後一次 trap<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="69">RunResult System::run(uint64_t max_steps) {</span><span class="ln" data-n="70">    RunResult r;</span><span class="ln hl" data-n="71">    while (!tohost_.done() &amp;&amp; r.steps &lt; max_steps) {</span><span class="ln" data-n="72">        const uint32_t pc = hart_.pc();</span><span class="ln" data-n="73">        const StepResult s = hart_.step();</span><span class="ln" data-n="74">        ++r.steps;</span><span class="ln" data-n="75">        if (s.trapped) {</span><span class="ln hl" data-n="76">            if (!r.first_trap) {</span><span class="ln" data-n="77">                r.first_trap = s;</span><span class="ln" data-n="78">                r.first_trap_pc = pc;</span><span class="ln" data-n="79">            }</span><span class="ln" data-n="80">            r.last_trap = s;</span><span class="ln" data-n="81">            r.last_trap_pc = pc;</span><span class="ln" data-n="82">        }</span><span class="ln" data-n="83">    }</span><span class="ln" data-n="84">    r.tohost_value = tohost_.value();</span></code></pre></figure>
 
 <h3 id="sec-run-cmd">3.2　命令列：<code>bitexact run</code></h3>
 <p>用 riscv-tests 的巨集寫一個故意在第 3 項失敗的測試，看命令列怎麼回報：</p>
@@ -430,10 +430,11 @@ riscv64-unknown-elf-gcc -march=rv32i_zicsr -mabi=ilp32 -static -mcmodel=medany -
     -nostartfiles -Ithird_party/riscv-tests/env/p -Ithird_party/riscv-tests/isa/macros/scalar \
     -Tthird_party/riscv-tests/env/p/link.ld docs/examples/step06/fail_at_3.S -o /tmp/step06/fail_at_3 &amp;&amp;
 build/dev/bitexact run /tmp/step06/fail_at_3</code></pre></div>
-<div class="out" data-run="step06/fail_at_3.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">FAIL     /tmp/step06/fail_at_3：第 3 項（tohost = 7，94 步）<span class="mark">①</span></span><span class="ol">  第一次 trap：pc=0x800000e0 mcause=2 mtval=0x74445073<span class="mark">②</span></span></code></pre></div>
+<div class="out" data-run="step06/fail_at_3.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">FAIL     /tmp/step06/fail_at_3：第 3 項（tohost = 7，94 步）<span class="mark">①</span></span><span class="ol">  第一次 trap：pc=0x800000e0 mcause=2 mtval=0x74445073<span class="mark">②</span></span><span class="ol">  最後一次 trap：pc=0x800001c8 mcause=11 mtval=0x00000000<span class="mark">③</span></span></code></pre></div>
 <ol class="marks">
   <li data-m="①">tohost = 7 = (3 &lt;&lt; 1) | 1：失敗於第 3 項。Step 7 會把「第 3 項」再往下追到是哪一條指令。</li>
-  <li data-m="②">這次的第一次 trap 是開機程式試探 <code>mnstatus</code>（<code>0x74445073</code> 就是 <code>csrwi mnstatus, 8</code>）：CSR 不存在、trap、跳過（第 5 章圖 5.4），不是失敗的原因。所以它只是線索，不是結論。</li>
+  <li data-m="②">這次的第一次 trap 是開機程式試探 <code>mnstatus</code>（<code>0x74445073</code> 就是 <code>csrwi mnstatus, 8</code>）：CSR 不存在、trap、跳過（第 5 章圖 5.4），不是失敗的原因。所以只看第一次會被帶錯方向。</li>
+  <li data-m="③">最後一次 trap 是 <code>mcause=11</code>（M-mode 的 <code>ecall</code>）：riscv-tests 的 <code>RVTEST_FAIL</code> 用 <code>ecall</code> 跳到寫 tohost 的程式，所以「失敗」本身就是一次 trap。如果測試是因為讀寫出錯而失敗，這一行會是那次讀寫的 pc 和 mcause。兩行一起看才完整。</li>
 </ol>
 
 <!-- ============================================================ -->
@@ -541,28 +542,28 @@ echo &quot;結束碼 $?&quot;</code></pre></div>
   <line class="s-arrow" x1="220" y1="60" x2="268" y2="82" marker-end="url(#a610)"/>
   <line class="s-arrow" x1="220" y1="60" x2="268" y2="126" marker-end="url(#a610)"/>
   <rect class="s-box model" x="560" y="20" width="460" height="124" rx="6"/>
-  <text class="s-lbl" x="576" y="44">test_elf（7 項）</text>
+  <text class="s-lbl" x="576" y="44">test_elf（9 項）</text>
   <text class="s-sm" x="576" y="68">攤平的段 = objcopy 的內容；entry、tohost = nm</text>
   <text class="s-sm" x="576" y="90">.bss：memsz &gt; filesz、段尾 = _end；strip 過 → 沒有 tohost</text>
-  <text class="s-sm" x="576" y="112">拒收：不是 ELF、64 位元、大端序、.o、x86、截斷、檔案不在</text>
+  <text class="s-sm" x="576" y="112">拒收：不是 ELF、64 位元、大端序、.o、x86、截斷、檔案不在、符號表沒連到字串表</text>
   <line class="s-arrow" x1="500" y1="82" x2="558" y2="82" marker-end="url(#a610)"/>
   <rect class="s-box model" x="20" y="170" width="490" height="110" rx="6"/>
-  <text class="s-lbl" x="36" y="196">test_system（5 項）、test_csr 新增（3 項）</text>
-  <text class="s-sm" x="36" y="220">跑到通過、.data／.bss 正確；tohost 前後的 RAM；逾時；第一次 trap</text>
-  <text class="s-sm" x="36" y="242">拒收：沒有 tohost、段在 RAM 外、tohost 在 RAM 外</text>
+  <text class="s-lbl" x="36" y="196">test_system（6 項）、test_csr 新增（3 項）</text>
+  <text class="s-sm" x="36" y="220">跑到通過、.data／.bss 正確；tohost 前後的 RAM；逾時；第一次與最後一次 trap</text>
+  <text class="s-sm" x="36" y="242">拒收：沒有 tohost、段在 RAM 外、tohost 在 RAM 外；拒收時 RAM 不動</text>
   <text class="s-sm" x="36" y="264">cycle／instret 別名、PMP 的 WARL、沒有 trigger</text>
   <rect class="s-box tool" x="530" y="170" width="490" height="110" rx="6"/>
-  <text class="s-lbl" x="546" y="196">tests/test_run_riscv_tests.sh（9 個情境）</text>
+  <text class="s-lbl" x="546" y="196">tests/test_run_riscv_tests.sh（10 個情境）</text>
   <text class="s-sm" x="546" y="220">用 riscv-tests 的巨集寫：一過、第 3 項失敗、永不寫 tohost</text>
   <text class="s-sm" x="546" y="242">結束碼 1 並指出名字與項目；逾時；不是 ELF → 2；用法錯誤 → 2</text>
-  <text class="s-sm" x="546" y="264">bitexact run 逾時時印出第一次 trap、少了檔名 → 2</text>
+  <text class="s-sm" x="546" y="264">bitexact run 逾時時印出 trap、少了檔名或 --max-insns -1 → 2</text>
 </svg>
-<figcaption>圖 6.10　這一步的測試。單元測試共 103 項（新增 15 項）；腳本的行為測試 9 個情境；回歸多兩項：runner-tests、riscv-tests。</figcaption>
+<figcaption>圖 6.10　這一步的測試。單元測試共 106 項（新增 18 項）；腳本的行為測試 10 個情境；回歸多兩項：runner-tests、riscv-tests。</figcaption>
 </figure>
-<figure class="code" data-src="test/test_elf.cpp" data-start="63" data-end="68" data-rev="WORKTREE"><figcaption><span class="src">test/test_elf.cpp:63–68</span> — 載入的結果和 objcopy 產生的純二進位逐位元組比較<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="63">TEST(Elf, LoadsWhatObjcopySees) {</span><span class="ln" data-n="64">    const ElfImage img = load_elf(read_file(kDir + &quot;/elf_sample.elf&quot;));</span><span class="ln" data-n="65">    const auto bin = read_file(kDir + &quot;/elf_sample.bin&quot;);</span><span class="ln" data-n="66">    ASSERT_FALSE(bin.empty());</span><span class="ln" data-n="67">    EXPECT_EQ(flatten(img, 0x80000000u, bin.size()), bin);</span><span class="ln" data-n="68">}</span></code></pre></figure>
+<figure class="code" data-src="test/test_elf.cpp" data-start="64" data-end="69" data-rev="WORKTREE"><figcaption><span class="src">test/test_elf.cpp:64–69</span> — 載入的結果和 objcopy 產生的純二進位逐位元組比較<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="64">TEST(Elf, LoadsWhatObjcopySees) {</span><span class="ln" data-n="65">    const ElfImage img = load_elf(read_file(kDir + &quot;/elf_sample.elf&quot;));</span><span class="ln" data-n="66">    const auto bin = read_file(kDir + &quot;/elf_sample.bin&quot;);</span><span class="ln" data-n="67">    ASSERT_FALSE(bin.empty());</span><span class="ln" data-n="68">    EXPECT_EQ(flatten(img, 0x80000000u, bin.size()), bin);</span><span class="ln" data-n="69">}</span></code></pre></figure>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>./build/dev/test/bitexact_tests --gtest_filter=&#x27;Elf*:System*:CsrFile.User*:CsrFile.Pmp*:CsrFile.Trigger*&#x27; \
     --gtest_brief=1</code></pre></div>
-<div class="out" data-run="step06/gtest_step6.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 20 tests from 4 test suites ran. (100 ms total)</span><span class="ol">[  PASSED  ] 20 tests.<span class="mark">①</span></span></code></pre></div>
+<div class="out" data-run="step06/gtest_step6.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 23 tests from 4 test suites ran. (124 ms total)</span><span class="ol">[  PASSED  ] 23 tests.<span class="mark">①</span></span></code></pre></div>
 
 <div class="box" id="what-optional">
   <h4>從經典 C++ 接過來：<code>std::optional&lt;uint32_t&gt;</code></h4>

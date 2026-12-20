@@ -79,7 +79,7 @@ for t in "${TESTS[@]}"; do
     rc=0
     out="$("$BITEXACT" run "$t" --max-insns "$MAX" 2>&1)" || rc=$?
     # 輸出裡的路徑換成測試名，比較好讀。
-    echo "${out//$t/$name}"
+    echo "${out//"$t"/$name}"
     case "$rc" in
         0) n_pass=$((n_pass + 1)) ;;
         1) n_fail=$((n_fail + 1)); failed+=("$name") ;;

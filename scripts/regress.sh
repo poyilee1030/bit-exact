@@ -35,6 +35,16 @@ for t in "${NEED[@]}"; do
         exit 2
     fi
 done
+# 官方測試在子模組裡；clone 時沒加 --recursive 就是空目錄，那是「量不到」，不是模型壞了。
+if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
+    for f in isa/Makefile env/p/riscv_test.h; do
+        if [[ ! -f "$ROOT/third_party/riscv-tests/$f" ]]; then
+            echo "無法量測：子模組沒有初始化（缺 third_party/riscv-tests/$f）；" \
+                 "先跑 git submodule update --init --recursive" >&2
+            exit 2
+        fi
+    done
+fi
 
 mkdir -p "$LOGS"
 N_PASS=0

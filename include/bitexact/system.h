@@ -25,10 +25,13 @@ struct RunResult {
     // 第一次 trap：程式在設定 mtvec 之前出事時，之後的 trap 會蓋掉 mcause，所以另外記下第一次的。
     std::optional<StepResult> first_trap;
     uint32_t first_trap_pc = 0;
+    // 最後一次 trap：程式自己的 mtvec 設好之後才出的事（例如 riscv-tests 開機時的 CSR 試探之後）。
+    std::optional<StepResult> last_trap;
+    uint32_t last_trap_pc = 0;
 };
 
 class System {
-public:
+  public:
     static constexpr uint32_t kRamBase = 0x80000000u;
     explicit System(uint32_t ram_size = 16u << 20);
     ~System();
@@ -45,7 +48,7 @@ public:
     Hart& hart() { return hart_; }
     SystemBus& bus() { return bus_; }
 
-private:
+  private:
     class RamView;  // RAM 的一段視窗（定義在 system.cpp）
     Ram ram_;
     ToHost tohost_;

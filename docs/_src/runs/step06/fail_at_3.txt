@@ -1,2 +1,3 @@
 FAIL     /tmp/step06/fail_at_3：第 3 項（tohost = 7，94 步）
   第一次 trap：pc=0x800000e0 mcause=2 mtval=0x74445073
+  最後一次 trap：pc=0x800001c8 mcause=11 mtval=0x00000000
