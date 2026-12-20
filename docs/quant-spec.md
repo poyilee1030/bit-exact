@@ -109,6 +109,8 @@ QuantizeMultiplier(M)：                                   M 是有限的 double
 |---|---|---|
 | `test/vectors/requant.bin` | 100000 組 (acc, m, s, output_zero_point) 與 MBQM、最後的 int8 | 1500016 位元組 |
 | `test/vectors/qmult.bin` | 10000 個浮點比例與它的 (m, s) | 160016 位元組 |
+| `test/vectors/conv.bin` | 1000 組卷積：形狀、參數、輸入、濾波器、累加器、輸出（Step 12，`scripts/gen_conv_vectors.py`） | 428205 位元組 |
+| `test/vectors/dwconv.bin` | 1000 組 depthwise 卷積，同上 | 610643 位元組 |
 
 格式見 `scripts/gen_quant_vectors.py` 開頭。回歸會重新產生一次，和入庫的檔案逐位元組比較。
 

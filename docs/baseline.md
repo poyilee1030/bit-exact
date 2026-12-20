@@ -692,3 +692,46 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | `is_valid_weight({}, 0)` 回傳 true | 要至少一個通道、至少一個 scale | 新斷言先紅 |
 
 單元測試 175 個（Step 11 新增 22 個）；`tests/test_golden_quant.py` 18 個；`qmult.bin` 重新產生（大小不變，`requant.bin` 不變）。
+
+## Step 12 — 卷積與 depthwise 卷積（2026-12-20）
+
+### 驗收
+
+- 規格補上第 7 節：形狀、輸出大小與 padding、累加（padding 等於填輸入的 zero point）、累加器不會溢位的條件（每項最多 32385；bias = 0 時 K ≤ 66311）（D27）。
+- C++（`src/npu/conv.cpp`）與 NumPy 參考實作（`scripts/golden/conv.py`，做法刻意不同，D28）：卷積 1000 組、depthwise 1000 組隨機形狀與參數，每一個輸出的累加器與 int8 都相同（`ConvVectors` 2 個測試）。輸出共 100238 個值，11.2 % 飽和。
+- `scripts/compare_tensors.py`：比較兩份 .npz 傾印，指出第一個不同的 (n, y, x, c)、兩邊的輸出與累加器。
+- 單元測試 188 個全過（新增 13 個：`Conv2d` 7、`Depthwise` 4、`ConvVectors` 2）；`tests/test_golden_conv.py` 9 個、`tests/test_compare_tensors.py` 5 個全過。回歸 20 項全過（新增 golden-conv、compare-tensors-tests）。
+
+### 先紅的證據
+
+- C++ 的 11 個手算測試對著空殼（輸出永遠是 1×1×1×1 的 0、尺寸公式回傳常數）全部失敗；向量的 2 個測試對著空殼失敗（第 0 組：輸出形狀不同）。
+- NumPy 參考實作的 8 個手算測試對著空殼 7 個失敗；剩下的 `Depthwise.test_padding_contributes_the_zero_point`（期待全是 0）在空殼下剛好會過，用突變證明會紅：padding 改填 0 時它和卷積的 padding 測試、向量是最新的測試都失敗。
+- `tests/test_compare_tensors.py` 5 個對著空殼（結束碼 3）全部失敗。
+- **突變實驗**（`docs/examples/step12/pad_zero.sh`，只改 /tmp 的副本）：padding 改成填 0。卷積：第一個不同是第 0 組的 (n=0, y=3, x=0, c=0)（輸入 7×2×6、濾波器 2×1、stride 2×3、SAME、輸入 zero point −55），累加器 C++ −28881、NumPy −39551，輸出 −56 對 −70；430 組不同。depthwise：第 0 組 (0, 0, 0, 0)，累加器 4632 對 12367；422 組不同。第一個不同都在邊緣，而且累加器就不同：一看就知道是累加錯、不是再量化錯。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| src/npu/conv.cpp、include/bitexact/npu/conv.h | 106 |
+| scripts/golden/conv.py（參考實作） | 61 |
+| scripts/gen_conv_vectors.py（向量產生器） | 109 |
+| scripts/compare_tensors.py（比對工具） | 48 |
+| 合計 | 324（預估約 250） |
+
+比預估多：預估沒算向量產生器；產品程式碼（C++）只有 106 行，卷積與 depthwise 共用一份迴圈與參數檢查。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| zero point 是 0 的測試也能抓到 padding 的錯 | zero point = 0 時填 0 和填 zero point 一樣：測試照樣過 | 手算例子與向量都用非 0 的 zero point；章裡寫成常見錯誤 |
+| 突變後 430／1000 組不同，「少了一半」是向量不夠 | VALID 的組沒有 padding（約一半），這些組本來就不受影響 | 記在章裡；真的有 padding 的組幾乎都抓到 |
+| 隨便選比例就好 | 比例要照累加器的大小（√K × 10^4）選，否則大多飽和 | 產生器照 K 選比例；11.2 % 飽和 |
+| splitmix64 放在各自的產生器裡就好 | 第二支產生器也要用；複製一份會分岔 | 抽成 `scripts/golden/rng.py`；量化向量重新產生，逐位元組相同 |
+| 錄書的 `python3 -c` 可以在 f-string 裡用 `\"` | Python 3.13 之前的 f-string 不能有反斜線，錄製失敗 | 先算好變數再 print |
+
+### 範圍說明
+
+- 不做 dilation、group convolution（depthwise 以外）；不做效能優化。
+- 只收 NHWC；濾波器是 OHWI（卷積）與 [1, FH, FW, C_in × M]（depthwise），和 TFLite 相同。

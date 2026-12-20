@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 12 — 卷積與 depthwise 卷積：滑動的窗口、填上的零點 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step11.html">← Step 11：張量與量化</a><span class="off">Step 13：其他層與一個小 CNN 端到端（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 12</span>
+  <h1>卷積與 depthwise 卷積：滑動的窗口、填上的零點</h1>
+  <p class="lede">卷積是 CNN 裡算最多次的運算，也是 NPU 的 MAC 陣列（Phase 4）要加速的對象。這一章做逐位元正確的 int8 卷積：一個小窗口在輸入上滑動，每個位置做一次「int8 × int8 加總成 int32」，再用上一章的 requantize 轉回 int8。
+  最容易錯的是邊緣：<strong class="key">padding 填的不是 0，而是輸入的 zero point</strong>（量化之後的「實數 0」）。C++ 和 NumPy 各寫一份，卷積與 depthwise 各比 <strong class="key">1000 組隨機形狀</strong>；分歧時指出輸出座標和累加器的值。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-conv">2</a></td><td>docs/quant-spec.md（第 7 節）</td><td>形狀、輸出大小、padding、累加、累加器不會溢位的條件</td></tr>
+  <tr><td><a href="#sec-conv">2</a></td><td class="new">include/bitexact/npu/conv.h、src/npu/conv.cpp</td><td>conv2d、depthwise_conv2d：照定義的迴圈，可以一併輸出累加器</td></tr>
+  <tr><td><a href="#sec-golden">5</a></td><td class="new">scripts/golden/conv.py、scripts/golden/rng.py</td><td>NumPy 參考實作：刻意用另一種做法（四周填 zero point 再取窗口）</td></tr>
+  <tr><td><a href="#sec-vectors">6</a></td><td class="new">scripts/gen_conv_vectors.py、test/vectors/{conv,dwconv}.bin、test/test_conv_vectors.cpp</td><td>各 1000 組隨機形狀與參數；不同時指出座標與累加器</td></tr>
+  <tr><td><a href="#sec-vectors">6</a></td><td class="new">scripts/compare_tensors.py</td><td>比較兩份張量傾印（.npz），Step 13 逐層比對會用到</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>卷積與 depthwise 各 1000 組，C++ 與 NumPy 逐位元相同；把 padding 改成填 0，430 與 422 組不同，第一個都在邊緣，而且累加器就不同。</div>
+  <div><h4>這一章的互動雙方</h4>規格第 7 節 ⇄ C++ 功能模型（跳過圖外的點）與 NumPy 參考實作（四周填 zero point）；向量檔是裁判。</div>
+  <div><h4>這一步不做</h4>不做 dilation、不做 group convolution（depthwise 以外）、不做任何效能優化：功能模型以清楚為先。</div>
+</div>
+
+<div class="legend"><span class="model">我們寫的模型（C++）</span><span class="guest">資料（張量、向量檔）</span><span class="tool">工具鏈／測試輔助</span><span class="ref">參考：規格、NumPy 參考實作</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：各 1000 組，逐位元相同</h2>
+<!--@@run {"file": "step12/run_vectors.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/bitexact_tests --gtest_filter='ConvVectors*' --gtest_brief=1 &&\npython3 scripts/gen_conv_vectors.py --check test/vectors", "marks": {"[  PASSED  ] 2 tests.": 1, "SAME  conv.bin": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">卷積 1000 組、depthwise 1000 組：每一組的每一個輸出，累加器（int32）和最後的 int8 都和 NumPy 相同。共約 10 萬個輸出值。</li>
+  <li data-m="②">向量檔重新產生一次，和入庫的逐位元組相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-conv">2　卷積：一個窗口在輸入上滑動</h2>
+<figure class="fig" id="fig-12-1">
+<svg viewBox="0 0 1040 360" role="img" aria-label="卷積的一個輸出：3×3 的窗口蓋在輸入的一塊上，輸入的每個值先減掉輸入零點，乘上濾波器同位置的權重，9 個乘積加起來，再加 bias，得到 int32 的累加器；requantize 轉成 int8，放在輸出的對應位置。窗口往右移 stride 格，算下一個輸出">
+  <defs><marker id="a121" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">輸入（int8）</text>
+  <g>
+    <rect class="s-box guest" x="20" y="44" width="40" height="40"/><rect class="s-box guest" x="60" y="44" width="40" height="40"/><rect class="s-box guest" x="100" y="44" width="40" height="40"/><rect class="s-box guest" x="140" y="44" width="40" height="40"/><rect class="s-box guest" x="180" y="44" width="40" height="40"/>
+    <rect class="s-box guest" x="20" y="84" width="40" height="40"/><rect class="s-box guest" x="60" y="84" width="40" height="40"/><rect class="s-box guest" x="100" y="84" width="40" height="40"/><rect class="s-box guest" x="140" y="84" width="40" height="40"/><rect class="s-box guest" x="180" y="84" width="40" height="40"/>
+    <rect class="s-box guest" x="20" y="124" width="40" height="40"/><rect class="s-box guest" x="60" y="124" width="40" height="40"/><rect class="s-box guest" x="100" y="124" width="40" height="40"/><rect class="s-box guest" x="140" y="124" width="40" height="40"/><rect class="s-box guest" x="180" y="124" width="40" height="40"/>
+    <rect class="s-box guest" x="20" y="164" width="40" height="40"/><rect class="s-box guest" x="60" y="164" width="40" height="40"/><rect class="s-box guest" x="100" y="164" width="40" height="40"/><rect class="s-box guest" x="140" y="164" width="40" height="40"/><rect class="s-box guest" x="180" y="164" width="40" height="40"/>
+  </g>
+  <rect class="s-box model" x="60" y="44" width="120" height="120" style="stroke-width:3;fill:none"/>
+  <text class="s-sm" x="20" y="226">粗框：3×3 的窗口</text>
+  <text class="s-sm" x="20" y="248">（每個值先減掉輸入零點）</text>
+  <rect class="s-box ref" x="270" y="64" width="120" height="120" rx="4"/>
+  <text class="s-lbl" x="282" y="54">濾波器（int8）</text>
+  <text class="s-mono" x="284" y="104">w00 w01 w02</text><text class="s-mono" x="284" y="130">w10 w11 w12</text><text class="s-mono" x="284" y="156">w20 w21 w22</text>
+  <text class="s-lbl" x="226" y="124">×</text>
+  <rect class="s-box model" x="440" y="64" width="260" height="120" rx="6"/>
+  <text class="s-lbl" x="456" y="92">累加（int32）</text>
+  <text class="s-mono" x="456" y="122">Σ w × (x − zp) + bias</text>
+  <text class="s-sm" x="456" y="150">9 個乘積（每個輸入通道各 9 個）</text>
+  <text class="s-sm" x="456" y="172">加起來，再加這個通道的 bias</text>
+  <rect class="s-box model" x="750" y="64" width="130" height="120" rx="6"/>
+  <text class="s-lbl" x="766" y="92">requantize</text>
+  <text class="s-sm" x="766" y="122">第 11 章</text>
+  <text class="s-sm" x="766" y="146">這個輸出通道的</text>
+  <text class="s-sm" x="766" y="168">(m, s)</text>
+  <line class="s-arrow" x1="390" y1="124" x2="438" y2="124" marker-end="url(#a121)"/>
+  <line class="s-arrow" x1="700" y1="124" x2="748" y2="124" marker-end="url(#a121)"/>
+  <text class="s-lbl" x="910" y="30">輸出（int8）</text>
+  <rect class="s-box guest" x="910" y="44" width="40" height="40"/><rect class="s-box guest" x="950" y="44" width="40" height="40" style="stroke-width:3"/><rect class="s-box guest" x="990" y="44" width="40" height="40"/>
+  <rect class="s-box guest" x="910" y="84" width="40" height="40"/><rect class="s-box guest" x="950" y="84" width="40" height="40"/><rect class="s-box guest" x="990" y="84" width="40" height="40"/>
+  <line class="s-arrow" x1="880" y1="110" x2="955" y2="72" marker-end="url(#a121)"/>
+  <text class="s-key" x="20" y="300">輸出的每一個 (y, x, 輸出通道) 都重複一次這整件事；窗口每次往右（往下）移 stride 格。</text>
+  <text class="s-sm" x="20" y="326">一般卷積：每個輸出通道有自己的濾波器 [FH, FW, C_in]，看所有輸入通道。濾波器整組的形狀是 [C_out, FH, FW, C_in]。</text>
+  <text class="s-sm" x="20" y="348">這是 VALID（不補邊）的情形：5×4 的輸入、3×3 的窗口、stride 1 → 3×2 的輸出。粗框是第一列第二個輸出。</text>
+</svg>
+<figcaption>圖 12.1　卷積的一個輸出。乘積的個數 = FH × FW × C_in；這個數量決定累加器要多大（第 4 節）。</figcaption>
+</figure>
+<p>你在 Qt 裡可能做過影像的模糊或銳化：一個 3×3 的「kernel」在圖上滑動，每個位置算加權平均。CNN 的卷積就是這件事，只是權重是訓練出來的，而且輸出不只一張圖：每個輸出通道各有一組權重，看所有輸入通道。</p>
+<!--@@excerpt {"src": "src/npu/conv.cpp", "from": "                    int64_t acc = 0;", "to": "                    if (!bias.empty()) acc += bias[static_cast<size_t>(oc)];", "hl": ["                            if (iy < 0 || iy >= is.h || ix < 0 || ix >= is.w) continue;"], "cap": "C++ 的累加：圖外的點直接跳過（照 TFLite 的參考實作）", "lang": "c++"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pad">3　邊緣：輸出大小與 padding</h2>
+<figure class="fig" id="fig-12-2">
+<svg viewBox="0 0 1040 320" role="img" aria-label="同樣 5 格寬的輸入、3 格寬的濾波器、stride 1：VALID 不補邊，窗口只能放在完全落在圖裡的位置，輸出 3 格；SAME 在兩邊各補 1 格，輸出 5 格和輸入一樣寬。stride 2 時 SAME 的輸出是 ceil(5/2) = 3 格，總共要補 2 格，前面 1 格、後面 1 格；補的格數是奇數時多的一格放在後面">
+  <text class="s-lbl" x="20" y="30">VALID：不補邊</text>
+  <rect class="s-box guest" x="20" y="44" width="44" height="40"/><rect class="s-box guest" x="64" y="44" width="44" height="40"/><rect class="s-box guest" x="108" y="44" width="44" height="40"/><rect class="s-box guest" x="152" y="44" width="44" height="40"/><rect class="s-box guest" x="196" y="44" width="44" height="40"/>
+  <rect class="s-box model" x="20" y="96" width="132" height="14" rx="3"/><rect class="s-box model" x="64" y="114" width="132" height="14" rx="3"/><rect class="s-box model" x="108" y="132" width="132" height="14" rx="3"/>
+  <text class="s-sm" x="20" y="172">窗口只能放 3 個位置 → 輸出 3 格</text>
+  <text class="s-mono" x="20" y="196">OW = (W + stride − FW) ÷ stride</text>
+  <text class="s-lbl" x="320" y="30">SAME：補邊，stride 1 時輸出和輸入一樣大</text>
+  <rect class="s-box" x="320" y="44" width="44" height="40" style="stroke-dasharray:4 3"/><text class="s-mono" x="330" y="70">zp</text>
+  <rect class="s-box guest" x="364" y="44" width="44" height="40"/><rect class="s-box guest" x="408" y="44" width="44" height="40"/><rect class="s-box guest" x="452" y="44" width="44" height="40"/><rect class="s-box guest" x="496" y="44" width="44" height="40"/><rect class="s-box guest" x="540" y="44" width="44" height="40"/>
+  <rect class="s-box" x="584" y="44" width="44" height="40" style="stroke-dasharray:4 3"/><text class="s-mono" x="594" y="70">zp</text>
+  <rect class="s-box model" x="320" y="96" width="132" height="12" rx="3"/><rect class="s-box model" x="364" y="111" width="132" height="12" rx="3"/><rect class="s-box model" x="408" y="126" width="132" height="12" rx="3"/><rect class="s-box model" x="452" y="141" width="132" height="12" rx="3"/><rect class="s-box model" x="496" y="156" width="132" height="12" rx="3"/>
+  <text class="s-sm" x="320" y="194">虛線格是補的：值是輸入的 zero point（見下一張圖）</text>
+  <text class="s-mono" x="320" y="218">OW = (W + stride − 1) ÷ stride</text>
+  <rect class="s-box tool" x="690" y="40" width="330" height="190" rx="6"/>
+  <text class="s-lbl" x="706" y="66">SAME 要補幾格？</text>
+  <text class="s-mono" x="706" y="96">total = (OW − 1) × stride + FW − W</text>
+  <text class="s-mono" x="706" y="122">前面 = total ÷ 2（向下）</text>
+  <text class="s-mono" x="706" y="148">後面 = total − 前面</text>
+  <text class="s-sm" x="706" y="178">奇數時多的一格放在後面（右邊、下面）：</text>
+  <text class="s-sm" x="706" y="200">TFLite 的規定。換一個框架可能放前面，</text>
+  <text class="s-sm" x="706" y="222">結果就整張圖錯開一格。</text>
+  <text class="s-key" x="20" y="264">輸出大小只看 W、FW、stride 與 padding 的種類；四種組合的實際數字在下面的實跑。</text>
+  <text class="s-sm" x="20" y="292">÷ 是整數除法（向下）。VALID 時濾波器比輸入大，輸出是 0 格：規格把這種情形當成錯誤。</text>
+</svg>
+<figcaption>圖 12.2　輸出大小與 padding。圖裡是一列 5 格的輸入、3 格的濾波器；長條是窗口能放的位置。</figcaption>
+</figure>
+<!--@@run {"file": "step12/sizes.txt", "cmd": "python3 -c '\nimport sys; sys.path.insert(0, \"scripts/golden\"); import conv\nfor n, f, s in ((7, 3, 1), (7, 3, 2), (6, 3, 2), (4, 5, 1)):\n    v = conv.output_size(n, f, s, \"valid\")\n    o, p = conv.output_size(n, f, s, \"same\"), conv.padding_before(n, f, s, \"same\")\n    print(f\"輸入 {n}、濾波器 {f}、stride {s}：VALID 輸出 {v}；SAME 輸出 {o}、前面補 {p}\")'", "marks": {"輸入 6、濾波器 3、stride 2": 1, "輸入 4、濾波器 5": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">SAME 輸出 3 格：total = 2 × 2 + 3 − 6 = 1，前面補 0、後面補 1。這就是「多的一格放後面」。</li>
+  <li data-m="②">濾波器比輸入大：VALID 是 0 格（錯誤），SAME 照樣有 4 格，前面補 2。</li>
+</ol>
+
+<h3>padding 填的是 zero point，不是 0</h3>
+<figure class="fig" id="fig-12-3">
+<svg viewBox="0 0 1040 330" role="img" aria-label="輸入 3×3 全是 10、zero point 5，所以每一格的實數都一樣（0.5 × scale）。3×3 全 1 的濾波器、SAME。對的做法：補的格子填 zero point 5，減掉之後是 0，角落的累加器是 4 個圖裡的點 × 5 = 20。錯的做法：補的格子填 0，減掉 zero point 變成 −5，角落多加了 5 個 −5，變成 −5。輸入是一片均勻的圖，對的輸出邊緣只少了圖外的部分；錯的輸出在邊緣出現一圈假的暗邊">
+  <rect class="s-box ref" x="20" y="40" width="300" height="110" rx="6"/>
+  <text class="s-lbl" x="36" y="66">量化後的 0 ≠ 實數的 0</text>
+  <text class="s-mono" x="36" y="94">r = scale × (q − zp)</text>
+  <text class="s-sm" x="36" y="120">q = 0 代表 scale × (0 − 5) = −5 × scale</text>
+  <text class="s-sm" x="36" y="142">q = zp = 5 才代表實數 0</text>
+  <text class="s-lbl" x="370" y="30">填 zero point（對）</text>
+  <rect class="s-box" x="370" y="44" width="44" height="44" style="stroke-dasharray:4 3"/><text class="s-mono" x="382" y="72">+0</text>
+  <rect class="s-box" x="414" y="44" width="44" height="44" style="stroke-dasharray:4 3"/><text class="s-mono" x="426" y="72">+0</text>
+  <rect class="s-box" x="370" y="88" width="44" height="44" style="stroke-dasharray:4 3"/><text class="s-mono" x="382" y="116">+0</text>
+  <rect class="s-box guest" x="414" y="88" width="44" height="44" style="stroke-width:3"/><text class="s-mono" x="426" y="116">+5</text>
+  <text class="s-sm" x="370" y="156">角落：4 個圖裡的點 × 5 + 5 個補的 × 0 = 20</text>
+  <text class="s-lbl" x="700" y="30">填 0（錯）</text>
+  <rect class="s-box" x="700" y="44" width="44" height="44" style="stroke-dasharray:4 3"/><text class="s-bad" x="710" y="72">−5</text>
+  <rect class="s-box" x="744" y="44" width="44" height="44" style="stroke-dasharray:4 3"/><text class="s-bad" x="754" y="72">−5</text>
+  <rect class="s-box" x="700" y="88" width="44" height="44" style="stroke-dasharray:4 3"/><text class="s-bad" x="710" y="116">−5</text>
+  <rect class="s-box guest" x="744" y="88" width="44" height="44" style="stroke-width:3"/><text class="s-mono" x="756" y="116">+5</text>
+  <text class="s-sm" x="700" y="156">角落：20 + 5 × (0 − 5) = −5</text>
+  <text class="s-sm" x="370" y="196">圖裡是 3×3 的窗口蓋在左上角時，左上那 2×2 的格子（其他格類推）；</text>
+  <text class="s-sm" x="370" y="218">格子裡的數字是這一格對累加器的貢獻 w × (x − zp)，w = 1。</text>
+  <text class="s-key" x="20" y="266">輸入是一片均勻的圖，填 0 卻在邊緣算出一圈「暗邊」：模型在訓練時沒看過這種東西，準確度會下降，而且很難查。</text>
+  <text class="s-sm" x="20" y="294">TFLite 的參考實作不真的填值，而是跳過圖外的點（C++ 照這樣做）；NumPy 參考實作真的填 zero point（第 5 節）。兩者等價。</text>
+  <text class="s-sm" x="20" y="316">zero point 剛好是 0 時兩種做法沒有差別：這個錯只在 zero point ≠ 0 時出現，所以測試要刻意用非 0 的 zero point。</text>
+</svg>
+<figcaption>圖 12.3　padding 的值。同一個輸入，只差補的格子填什麼。</figcaption>
+</figure>
+<!--@@run {"file": "step12/padding_acc.txt", "cmd": "python3 -c '\nimport sys; sys.path.insert(0, \"scripts/golden\"); import conv, numpy as np\nx = np.full((1, 3, 3, 1), 10); w = np.ones((1, 3, 3, 1)); zp = 5\n_, good = conv.conv2d(x, w, None, 1, 1, \"same\", zp, 0, [2**30], [0])\nx0 = np.pad(x, ((0, 0), (1, 1), (1, 1), (0, 0)), constant_values=0)  # 錯的：四周填 0\n_, bad = conv.conv2d(x0, w, None, 1, 1, \"valid\", zp, 0, [2**30], [0])\nprint(\"填 zero point（對）：\", good[0, :, :, 0].tolist())\nprint(\"填 0（錯）：        \", bad[0, :, :, 0].tolist())'", "marks": {"填 zero point（對）": 1, "填 0（錯）": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">中間 9 個點 × 5 = 45、邊 6 個 = 30、角 4 個 = 20：只少了圖外的部分。</li>
+  <li data-m="②">邊和角各多了好幾個 −5：角落變成 −5，邊變成 15，正中間照樣 45（窗口沒碰到邊）。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-depthwise">4　depthwise 卷積與累加器的大小</h2>
+<figure class="fig" id="fig-12-4">
+<svg viewBox="0 0 1040 330" role="img" aria-label="一般卷積與 depthwise 卷積的比較：一般卷積每個輸出通道看所有輸入通道，乘積個數是 FH × FW × C_in；depthwise 每個輸入通道各自卷積，depth multiplier M 讓一個輸入通道產生 M 個輸出通道，輸出通道 oc = ic × M + j，乘積個數只有 FH × FW。MobileNet 用 depthwise 加 1×1 卷積取代一般卷積，計算量少很多">
+  <defs><marker id="a124" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">一般卷積：每個輸出看所有輸入通道</text>
+  <rect class="s-box guest" x="20" y="50" width="70" height="36"/><text class="s-mono" x="34" y="73">in 0</text>
+  <rect class="s-box guest" x="20" y="96" width="70" height="36"/><text class="s-mono" x="34" y="119">in 1</text>
+  <rect class="s-box guest" x="20" y="142" width="70" height="36"/><text class="s-mono" x="34" y="165">in 2</text>
+  <rect class="s-box model" x="260" y="72" width="80" height="36"/><text class="s-mono" x="272" y="95">out 0</text>
+  <rect class="s-box model" x="260" y="120" width="80" height="36"/><text class="s-mono" x="272" y="143">out 1</text>
+  <line class="s-arrow" x1="90" y1="68" x2="258" y2="90"/><line class="s-arrow" x1="90" y1="114" x2="258" y2="90"/><line class="s-arrow" x1="90" y1="160" x2="258" y2="90"/>
+  <line class="s-arrow" x1="90" y1="68" x2="258" y2="138"/><line class="s-arrow" x1="90" y1="114" x2="258" y2="138"/><line class="s-arrow" x1="90" y1="160" x2="258" y2="138"/>
+  <text class="s-sm" x="20" y="210">濾波器 [C_out, FH, FW, C_in]</text>
+  <text class="s-sm" x="20" y="232">一個輸出 = FH × FW × C_in 個乘積</text>
+  <text class="s-lbl" x="540" y="30">depthwise（M = 2）：每個輸入通道各自卷積</text>
+  <rect class="s-box guest" x="540" y="50" width="70" height="36"/><text class="s-mono" x="554" y="73">in 0</text>
+  <rect class="s-box guest" x="540" y="120" width="70" height="36"/><text class="s-mono" x="554" y="143">in 1</text>
+  <rect class="s-box model" x="780" y="40" width="80" height="30"/><text class="s-mono" x="792" y="60">out 0</text>
+  <rect class="s-box model" x="780" y="74" width="80" height="30"/><text class="s-mono" x="792" y="94">out 1</text>
+  <rect class="s-box model" x="780" y="112" width="80" height="30"/><text class="s-mono" x="792" y="132">out 2</text>
+  <rect class="s-box model" x="780" y="146" width="80" height="30"/><text class="s-mono" x="792" y="166">out 3</text>
+  <line class="s-arrow" x1="610" y1="68" x2="778" y2="55" marker-end="url(#a124)"/><line class="s-arrow" x1="610" y1="68" x2="778" y2="89" marker-end="url(#a124)"/>
+  <line class="s-arrow" x1="610" y1="138" x2="778" y2="127" marker-end="url(#a124)"/><line class="s-arrow" x1="610" y1="138" x2="778" y2="161" marker-end="url(#a124)"/>
+  <text class="s-mono" x="880" y="100">oc = ic × M + j</text>
+  <text class="s-sm" x="540" y="210">濾波器 [1, FH, FW, C_in × M]</text>
+  <text class="s-sm" x="540" y="232">一個輸出 = FH × FW 個乘積</text>
+  <rect class="s-box tool" x="20" y="252" width="1000" height="66" rx="6"/>
+  <text class="s-lbl" x="36" y="278">累加器夠不夠大（規格 7.4）</text>
+  <text class="s-sm" x="36" y="302">每項最多 127 × 255 = 32385；K 項加起來再加 bias 要 ≤ 2^31 − 1 → bias = 0 時 K ≤ 66311（例如 3×3 × 7368 個輸入通道）。超出就是錯誤，不讓它悄悄溢位。</text>
+</svg>
+<figcaption>圖 12.4　一般卷積與 depthwise。MobileNet 用「depthwise 3×3 + 1×1 卷積」取代 3×3 的一般卷積，乘法的數量少了將近 9 倍。</figcaption>
+</figure>
+<p>為什麼每項最多 32385：權重是對稱的 int8，範圍 [−127, 127]；<code>x − zp</code> 的兩個數都在 [−128, 127]，相減最多 ±255。TFLite 用 int32 累加、不檢查（它的註解說「看過的模型都沒超過 2^16 項」）；本 repo 的功能模型用 int64 累加，最後超出 int32 就丟 <code>std::overflow_error</code>，NumPy 一樣丟 <code>OverflowError</code>。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-golden">5　NumPy 參考實作：故意用另一種寫法</h2>
+<figure class="fig" id="fig-12-5">
+<svg viewBox="0 0 1040 300" role="img" aria-label="兩份實作走不同的路：C++ 照 TFLite 的參考實作，四層迴圈裡遇到圖外的點就跳過；NumPy 先用 np.pad 把輸入四周填上 zero point，減掉 zero point，再對每個輸出位置取一整塊窗口，用 einsum 一次乘加。兩者在規格上等價，同一組向量的累加器與輸出都要相同">
+  <defs><marker id="a125" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="380" y="20" width="280" height="56" rx="6"/><text class="s-lbl" x="396" y="44">規格第 7 節</text><text class="s-sm" x="396" y="66">padding 等於填 zero point</text>
+  <rect class="s-box model" x="20" y="110" width="440" height="110" rx="6"/>
+  <text class="s-lbl" x="36" y="136">C++（src/npu/conv.cpp）</text>
+  <text class="s-sm" x="36" y="162">照 TFLite：n、y、x、輸出通道、fy、fx 六層迴圈</text>
+  <text class="s-mono" x="36" y="188">if (圖外) continue;</text>
+  <text class="s-sm" x="36" y="210">一次一個乘積，int64 累加</text>
+  <rect class="s-box ref" x="580" y="110" width="440" height="110" rx="6"/>
+  <text class="s-lbl" x="596" y="136">NumPy（scripts/golden/conv.py）</text>
+  <text class="s-mono" x="596" y="162">np.pad(x, …, constant_values=zp)</text>
+  <text class="s-sm" x="596" y="188">減掉 zp → 每個輸出位置取一整塊窗口</text>
+  <text class="s-mono" x="596" y="210">einsum("nhwc,ohwc->no", 窗口, w)</text>
+  <line class="s-arrow" x1="460" y1="76" x2="300" y2="108" marker-end="url(#a125)"/>
+  <line class="s-arrow" x1="580" y1="76" x2="760" y2="108" marker-end="url(#a125)"/>
+  <text class="s-key" x="20" y="258">做法不同、結果相同，才證明兩邊都照規格；做法一樣的話，同一個誤解會在兩邊同時出現。</text>
+  <text class="s-sm" x="20" y="284">depthwise 也一樣：NumPy 用 np.repeat 把每個輸入通道複製 M 份，排成 ic × M + j 的順序，再和濾波器逐元素相乘。</text>
+</svg>
+<figcaption>圖 12.5　兩條不同的路。真的填值與跳過不算，在規格上是同一件事。</figcaption>
+</figure>
+<!--@@excerpt {"src": "scripts/golden/conv.py", "from": "def conv2d(x, w, bias, stride_h, stride_w, padding, in_zp, out_zp, m, s, act_min=-128, act_max=127):", "to": "    return _finish(acc, bias, out_zp, m, s, act_min, act_max)", "hl": ["    xc = xp - in_zp  # 填的 zero point 在這裡變成 0"], "cap": "NumPy 的卷積：填好、減掉、取窗口、einsum", "lang": "python"}@@-->
+<div class="box" id="what-einsum">
+  <h4>給沒用過 NumPy 的人：einsum 怎麼讀</h4>
+  <p><code>np.einsum("nhwc,ohwc-&gt;no", win, w)</code>：箭頭左邊是兩個輸入的維度名稱，右邊是輸出要留下的維度。h、w、c 在右邊沒有出現，就是「對這三個維度相乘再加總」。寫成 C++ 是三層迴圈：<code>for h, w, c: out[n][o] += win[n][h][w][c] * w[o][h][w][c]</code>。它把「窗口裡所有乘積加起來」寫成一行，正好是卷積的定義。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-vectors">6　各 1000 組隨機形狀，分歧時指出座標</h2>
+<figure class="fig" id="fig-12-6">
+<svg viewBox="0 0 1040 300" role="img" aria-label="向量的隨機範圍：N 是 1 或 2，H、W 從 1 到 9，C_in 從 1 到 6，濾波器 1 到 4，stride 1 到 3，VALID 與 SAME 各半，輸入 zero point 從 −128 到 127，兩成是 ReLU；depthwise 的 M 從 1 到 3。每個輸出通道的比例照累加器的大小選，結果約 89 % 沒有飽和。每一組存形狀、參數、輸入、濾波器，以及 NumPy 算的累加器與輸出">
+  <rect class="s-box guest" x="20" y="30" width="480" height="180" rx="6"/>
+  <text class="s-lbl" x="36" y="56">每一組隨機選</text>
+  <text class="s-sm" x="36" y="84">N：1（一成是 2）；H、W：1–9；C_in：1–6；C_out：1–6</text>
+  <text class="s-sm" x="36" y="108">濾波器 FH、FW：1–4（VALID 時不超過輸入）</text>
+  <text class="s-sm" x="36" y="132">stride：1–3（高、寬分開選）；VALID／SAME 各半</text>
+  <text class="s-sm" x="36" y="156">輸入 zero point：−128–127；兩成是 ReLU（下限 = 輸出零點）</text>
+  <text class="s-sm" x="36" y="180">depthwise：M = 1–3；權重 −127–127；bias ±2^15</text>
+  <rect class="s-box ref" x="540" y="30" width="480" height="180" rx="6"/>
+  <text class="s-lbl" x="556" y="56">每一組存下</text>
+  <text class="s-sm" x="556" y="84">形狀與參數（15 個 int32）</text>
+  <text class="s-sm" x="556" y="108">每個輸出通道的 (m, s, bias)</text>
+  <text class="s-sm" x="556" y="132">輸入、濾波器（int8）</text>
+  <text class="s-sm" x="556" y="156">NumPy 算的累加器（int32）與輸出（int8）</text>
+  <text class="s-sm" x="556" y="180">conv.bin 428205、dwconv.bin 610643 位元組</text>
+  <text class="s-key" x="20" y="248">比例照「√K × 10^4」選，讓輸出大多落在 int8 裡面（約 89 % 沒有飽和），捨入的錯才不會被飽和蓋掉。</text>
+  <text class="s-sm" x="20" y="276">存累加器的原因：輸出不同時，看累加器就知道錯在累加（形狀、padding、通道對應）還是再量化。</text>
+</svg>
+<figcaption>圖 12.6　向量的組成。隨機數用和上一章同一支 splitmix64（scripts/golden/rng.py）。</figcaption>
+</figure>
+<p>向量有沒有用，看它抓不抓得到錯。<code>docs/examples/step12/pad_zero.sh</code> 在 /tmp 的副本裡把 padding 改成填 0：</p>
+<!--@@run {"file": "step12/pad_zero.txt", "cmd": "bash docs/examples/step12/pad_zero.sh", "marks": {"conv.bin 第一個不同": 1, "累加器：C++ -28881，NumPy -39551": 2, "conv.bin：430 組有不同": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">座標 (y=3, x=0)：最左邊那一行。輸入只有 2 格寬，SAME 在左邊補了格子。depthwise 那一筆是 (y=0, x=0)，左上角。</li>
+  <li data-m="②"><strong>累加器就不同</strong>：錯在累加（padding），不是再量化。輸入 zero point −55，每個補的格子多算了 w × (0 − (−55))。</li>
+  <li data-m="③">1000 組裡 430 組不同：VALID 的組（沒有 padding）和輸入 zero point 剛好讓差值被蓋掉的組照樣相同，所以不是全部。</li>
+</ol>
+<p>Step 13 要逐層比對整個 CNN，每一層的輸出都傾印成 .npz，用 <code>scripts/compare_tensors.py</code> 比：同樣印出第一個不同的座標、輸出，有累加器時也印累加器。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">7　測試</h2>
+<figure class="fig" id="fig-12-7">
+<svg viewBox="0 0 1040 250" role="img" aria-label="這一步的測試：C++ 卷積 7 項（手算 3×3、padding 用 zero point、輸出大小、stride 2、per-channel、參數錯誤、累加器溢位）、depthwise 4 項（通道分開、depth multiplier 的順序、padding、參數錯誤）、向量 2 項；NumPy 參考實作 9 項；比對工具 5 項。回歸多兩項：golden-conv、compare-tensors-tests">
+  <rect class="s-box model" x="20" y="20" width="320" height="170" rx="6"/>
+  <text class="s-lbl" x="36" y="46">C++：Conv2d（7 項）</text>
+  <text class="s-sm" x="36" y="74">手算 3×3：累加器 100、輸出 53</text>
+  <text class="s-sm" x="36" y="98">padding 用 zero point：角 20、邊 30</text>
+  <text class="s-sm" x="36" y="122">輸出大小、stride 2、per-channel</text>
+  <text class="s-sm" x="36" y="146">形狀與參數不對 → invalid_argument</text>
+  <text class="s-sm" x="36" y="170">累加器超出 int32 → overflow_error</text>
+  <rect class="s-box model" x="360" y="20" width="320" height="170" rx="6"/>
+  <text class="s-lbl" x="376" y="46">C++：Depthwise（4 項）＋向量（2 項）</text>
+  <text class="s-sm" x="376" y="74">通道彼此分開</text>
+  <text class="s-sm" x="376" y="98">oc = ic × M + j 的順序</text>
+  <text class="s-sm" x="376" y="122">padding 用 zero point：實數全 0 → 全 0</text>
+  <text class="s-sm" x="376" y="146">濾波器的形狀、M ≥ 1</text>
+  <text class="s-sm" x="376" y="170">卷積、depthwise 各 1000 組</text>
+  <rect class="s-box ref" x="700" y="20" width="320" height="170" rx="6"/>
+  <text class="s-lbl" x="716" y="46">Python（9 + 5 項）</text>
+  <text class="s-sm" x="716" y="74">參考實作：同樣的手算例子</text>
+  <text class="s-sm" x="716" y="98">向量檔是最新的（重新產生比較）</text>
+  <text class="s-sm" x="716" y="122">compare_tensors：相同、第一個不同的</text>
+  <text class="s-sm" x="716" y="146">座標與累加器、形狀不同、用法錯誤</text>
+  <text class="s-key" x="20" y="226">回歸多兩項：golden-conv、compare-tensors-tests（共 20 項）。單元測試共 188 項（新增 13 項）。</text>
+</svg>
+<figcaption>圖 12.7　這一步的測試。每一項都先紅過。</figcaption>
+</figure>
+<!--@@run {"file": "step12/tests_step12.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='Conv2d*:Depthwise*:ConvVectors*' --gtest_brief=1 &&\npython3 tests/test_golden_conv.py 2>&1 | tail -3 &&\npython3 tests/test_compare_tensors.py 2>&1 | tail -3", "marks": {"13 tests from 3 test suites": 1, "Ran 9 tests": 2, "Ran 5 tests": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">C++ 13 項，對著空殼（輸出永遠是 1×1×1×1 的 0）全部先紅。</li>
+  <li data-m="②">NumPy 參考實作 9 項：手算的 8 項對著空殼 7 項先紅；剩下的「depthwise 的 padding」在空殼（全是 0）下剛好會過，用突變證明會紅：padding 改填 0 就失敗。「向量檔是最新的」是後加的。</li>
+  <li data-m="③">比對工具 5 項，對著空殼（結束碼 3）全部先紅。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過（含 Python 與 NumPy）</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄</td></tr>
+</table>
+<!--@@cmd {"cmd": "bash docs/_src/runs/step12/record.sh"}@@-->
+<p>除了 gtest 與 unittest 印的毫秒數、秒數，輸出應該逐字相同。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>輸出的邊緣有一圈奇怪的值，中間都對</dd>
+  <dt>後果</dt><dd>padding 填了 0；zero point 不是 0 時，0 不代表實數 0</dd>
+  <dt>正解</dt><dd>填 zero point，或跳過圖外的點（圖 12.3）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試全過，換一個模型邊緣就錯</dd>
+  <dt>後果</dt><dd>測試的 zero point 剛好都是 0，兩種 padding 沒有差別</dd>
+  <dt>正解</dt><dd>手算例子與向量都用非 0 的 zero point</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>SAME 的輸出整張圖錯開一格</dd>
+  <dt>後果</dt><dd>補的格數是奇數時，多的一格放錯邊</dd>
+  <dt>正解</dt><dd>TFLite：前面 = total ÷ 2，多的放後面（圖 12.2）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>depthwise 在 M &gt; 1 時通道對錯</dd>
+  <dt>後果</dt><dd>把輸出通道排成 j × C_in + ic</dd>
+  <dt>正解</dt><dd>TFLite 是 oc = ic × M + j：同一個輸入通道的 M 個輸出相鄰</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>很深的層結果亂掉，淺的層都對</dd>
+  <dt>後果</dt><dd>int32 累加器溢位（K × 32385 超過 2^31）</dd>
+  <dt>正解</dt><dd>算出最壞情況寫進規格；功能模型用 int64 累加並檢查</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>輸出不同，但不知道是哪一步錯</dd>
+  <dt>後果</dt><dd>只比最後的 int8</dd>
+  <dt>正解</dt><dd>同時比累加器：累加器就不同是累加錯，相同是再量化錯</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：量化卷積的 padding 為什麼要填 zero point？</p>
+  <p>結論：<strong>padding 的意思是「實數 0」，量化之後實數 0 是 zero point，不是整數 0</strong>。理由：r = scale × (q − zp)，q = 0 代表 −zp × scale。填 0 會讓每個補的格子貢獻 w × (−zp)，在輸出邊緣產生一圈原本不存在的值；zero point 是 0 時看不出來，所以這種錯常常等到換模型才出現。實作上可以真的填 zp，也可以像 TFLite 一樣跳過圖外的點，兩者等價。驗證時要刻意用非 0 的 zero point，我的向量比對也會指出第一個不同的邊緣座標，而且累加器就不同，看得出是累加錯。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：int8 卷積用 int32 累加器，什麼時候會溢位？</p>
+  <p>結論：<strong>乘積的項數 K 乘上每項的最大值超過 2^31 時</strong>。理由：權重在 [−127, 127]，x − zp 在 [−255, 255]，每項最多 32385；K × 32385 + |bias| ≤ 2^31 − 1，bias 為 0 時 K 最多約 66311。一般卷積的 K = FH × FW × C_in，3×3 的濾波器配 7000 多個輸入通道才會碰到，所以實務上很少發生，但功能模型要把條件寫進規格並檢查，而不是讓溢位悄悄發生；硬體設計（Phase 4）也要根據這個上限決定累加器的位元寬度。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>卷積：窗口滑動，每個位置 Σ w × (x − zp) + bias 成 int32，再 requantize 成 int8；每個輸出通道有自己的 (m, s)。</li>
+  <li>邊緣：VALID 不補、SAME 補到輸出 = ceil(輸入 ÷ stride)，多的一格放後面；<strong>補的值是 zero point</strong>。</li>
+  <li>depthwise：每個輸入通道各自卷積，oc = ic × M + j；乘積只有 FH × FW 個。</li>
+  <li>累加器：每項最多 32385；超出 int32 是錯誤，功能模型會檢查。</li>
+  <li><strong class="ok">卷積與 depthwise 各 1000 組，C++ 與做法不同的 NumPy 參考實作逐位元相同；padding 填 0 的突變被指到邊緣座標，累加器就不同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 13 補上其他層（全連接、池化、ReLU 等），把幾層接成一個小 CNN，從輸入一路跑到輸出；C++ 與 NumPy 每一層都傾印出來，用這一章的比對工具指出第一個分歧的層與座標。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 輸入寬 7、濾波器 3、stride 2，VALID 和 SAME 各輸出幾格？SAME 前面補幾格？</summary>
+<p>VALID：(7 + 2 − 3) ÷ 2 = 3。SAME：(7 + 2 − 1) ÷ 2 = 4；total = 3 × 2 + 3 − 7 = 2，前面補 1、後面補 1。</p></details>
+<details><summary>2. 輸入 zero point 是 −55，padding 誤填成 0，每個補的格子多算了多少？</summary>
+<p>填 0 的格子貢獻 w × (0 − (−55)) = 55w；正確是 w × (zp − zp) = 0。所以每格多了 55w，累加器就不同。</p></details>
+<details><summary>3. depthwise 有 3 個輸入通道、M = 2，輸出通道 3 看的是哪個輸入通道？</summary>
+<p>oc = ic × 2 + j，3 = 1 × 2 + 1，所以是輸入通道 1（它的第二個輸出）。</p></details>
+<details><summary>4. 為什麼 NumPy 參考實作要用和 C++ 不同的寫法？</summary>
+<p>寫法一樣的話，同一個誤解（例如 padding 該填什麼）會在兩邊同時出現，比對照樣相同。真的填值和跳過不算，規格上等價；用不同的路得到相同的結果，才證明兩邊都照規格。</p></details>
+<details><summary>5. 比對失敗時，累加器相同、輸出不同，代表什麼？</summary>
+<p>累加（形狀、padding、通道對應、bias）都對，錯在再量化：(m, s) 用錯通道、零點、活化範圍，或 requantize 本身。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step11.html">← Step 11：張量與量化</a><span class="off">Step 13：其他層與一個小 CNN 端到端（尚未寫成）→</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

@@ -1,0 +1,10 @@
+conv.bin 第一個不同：第 0 組、輸出座標 (n=0, y=3, x=0, c=0)
+  形狀：輸入 7×2×6、濾波器 2×1、stride 2×3、SAME、輸入 zero point -55
+  累加器：C++ -28881，NumPy -39551
+  輸出：  C++ -56，NumPy -70
+conv.bin：430 組有不同（共 1000 組）
+dwconv.bin 第一個不同：第 0 組、輸出座標 (n=0, y=0, x=0, c=0)
+  形狀：輸入 4×9×4、濾波器 4×1、stride 2×2、SAME、輸入 zero point -85
+  累加器：C++ 4632，NumPy 12367
+  輸出：  C++ 35，NumPy 47
+dwconv.bin：422 組有不同（共 1000 組）

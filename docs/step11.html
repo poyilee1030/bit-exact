@@ -168,7 +168,7 @@ details summary { cursor: pointer; color: var(--head); }
 <body>
 <div class="wrap">
 
-<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step10.html">← Step 10：效能基線與優化</a><span class="off">Step 12：卷積與 depthwise 卷積（尚未寫成）→</span></nav>
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step10.html">← Step 10：效能基線與優化</a><a href="step12.html">Step 12：卷積與 depthwise 卷積 →</a></nav>
 
 <header class="chapter-head" id="top">
   <span class="badge">STEP 11</span>
@@ -581,7 +581,7 @@ python3 tests/test_golden_quant.py 2&gt;&amp;1 | tail -3</code></pre></div>
 <details><summary>5. 向量檔為什麼要存 MBQM 的中間結果，不只存最後的 int8？</summary>
 <p>最後的 int8 可能被飽和蓋掉錯誤，而且只看最後的值看不出錯在哪一步。存中間值，不同時可以分辨是乘法、右移，還是加零點與飽和錯了。</p></details>
 
-<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step10.html">← Step 10：效能基線與優化</a><span class="off">Step 12：卷積與 depthwise 卷積（尚未寫成）→</span></nav>
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step10.html">← Step 10：效能基線與優化</a><a href="step12.html">Step 12：卷積與 depthwise 卷積 →</a></nav>
 </div>
 <script>
 // bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。

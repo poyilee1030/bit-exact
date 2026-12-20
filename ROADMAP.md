@@ -51,7 +51,7 @@ Step 編號跨 Phase 連續。
 - [x] Step 9 — 跑真正的 C 程式
 - [x] Step 10 — 效能基線與優化
 - [x] Step 11 — 張量與量化
-- [ ] Step 12 — 卷積與 depthwise 卷積
+- [x] Step 12 — 卷積與 depthwise 卷積
 - [ ] Step 13 — 其他層與一個小 CNN 端到端
 - [ ] Step 14 — NPU 規格
 - [ ] Step 15 — MAC 陣列的週期模型

@@ -1,0 +1,5 @@
+Running main() from ./googletest/src/gtest_main.cc
+[==========] 2 tests from 1 test suite ran. (366 ms total)
+[  PASSED  ] 2 tests.
+SAME  conv.bin：428205 位元組相同
+SAME  dwconv.bin：610643 位元組相同
