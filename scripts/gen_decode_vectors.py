@@ -98,7 +98,7 @@ def asm_source() -> str:
         for imm in U_IMM:
             lines.append(f"{op} x16, {imm:#x}")
         lines.append(f"{op} x0, 0x1")
-    lines += ["fence", "fence rw, w", "fence i, o", "fence iorw, iorw", "fence.i", "ecall", "ebreak", "mret"]
+    lines += ["fence", "fence rw, w", "fence i, o", "fence iorw, iorw", "fence.i", "ecall", "ebreak", "mret", "wfi"]
     for op in CSR_REG:
         for csr in CSRS:
             lines.append(f"{op} x17, {csr:#x}, x18")
@@ -163,7 +163,7 @@ def parse(pc: int, word: int, mnem: str, ops: str) -> dict:
     elif mnem == "fence":
         pred, succ = (a if a else ["iorw", "iorw"])
         f.update(imm=(fence_bits(pred) << 4) | fence_bits(succ))
-    elif mnem in ("fence.i", "ecall", "ebreak", "mret"):
+    elif mnem in ("fence.i", "ecall", "ebreak", "mret", "wfi"):
         pass
     elif mnem in CSR_REG:
         f.update(rd=reg(a[0]), csr=csr_value(a[1]), rs1=reg(a[2]))

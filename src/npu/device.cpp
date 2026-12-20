@@ -104,6 +104,12 @@ MemResult NpuDevice::write(uint32_t offset, unsigned size, uint32_t value) {
     return MemResult::Ok;
 }
 
+bool NpuDevice::irq() const {
+    const uint32_t ctrl = regs_.at(NPU_CTRL_OFFSET / 4);
+    const uint32_t status = regs_.at(NPU_STATUS_OFFSET / 4);
+    return (ctrl & NPU_CTRL_IRQ_EN_MASK) && (status & (NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK));
+}
+
 void NpuDevice::tick() {
     if (!job_) return;
     if (--job_->remaining > 0) return;

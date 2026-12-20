@@ -38,6 +38,8 @@ class Hart {
     CsrFile& csrs() { return csrs_; }
     const CsrFile& csrs() const { return csrs_; }
     void set_pc(uint32_t pc) { pc_ = pc; }
+    // 外部中斷線（mip.MEIP）。位準訊號：裝置拉住就一直在，直到裝置放開。
+    void set_external_interrupt(bool on) { csrs_.set_meip(on); }
     // 上一次 step() 退休的指令改了什麼（逐指令紀錄用）。上一步發生例外時內容沒有意義。
     const Commit& last_commit() const { return commit_; }
 

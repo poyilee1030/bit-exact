@@ -90,6 +90,10 @@ StepResult Hart::step() {
     commit_ = Commit{};
     commit_.pc = pc_;
 
+    // 0. 中斷（特權規格）：MEIP、MEIE、MIE 都是 1 就在這條指令之前進 trap，mepc 是還沒執行的這一條。
+    if ((csrs_.mstatus() & mstatus::kMie) && (csrs_.mie() & csrs_.mip() & mip::kMeip))
+        return raise(cause::kMachineExternalInterrupt, 0);
+
     // 1. 取指令。沒有 C 擴充，指令一定 4 位元組對齊。
     if (pc_ % 4 != 0) return raise(cause::kInstrAddrMisaligned, pc_);
     uint32_t insn = 0;
@@ -216,6 +220,8 @@ StepResult Hart::step() {
             record_csr(csr::kMstatus);
             record_csr(csr::kMstatush);  // Spike 在 mret 時也印 mstatush（RV32 的 mstatus 高半部）
             break;
+
+        case Op::WFI: break;  // 等中斷：規格允許當成 nop（中斷照樣在下一條之前進來）
 
         case Op::CSRRW:
         case Op::CSRRS:

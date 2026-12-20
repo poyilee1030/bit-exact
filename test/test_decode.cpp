@@ -243,7 +243,6 @@ TEST(DecodeIllegal, ReservedEncodings) {
         {0x00002063, "BRANCH 的 funct3 = 010：保留"},
         {0x00001067, "JALR 的 funct3 = 001：保留"},
         {0x00004073, "SYSTEM 的 funct3 = 100：保留"},
-        {0x10500073, "WFI：等待中斷（Step 18 才支援）"},
     }};
     for (const auto& c : cases) {
         Decoded d = decode(c.insn);
@@ -269,6 +268,14 @@ TEST(DecodeSystem, MretAndItsReservedNeighbours) {
     EXPECT_EQ(decode(0x30208073).op, Op::ILLEGAL);  // rs1 = 1
     EXPECT_EQ(decode(0x10200073).op, Op::ILLEGAL);  // SRET：沒有 S-mode
     EXPECT_EQ(op_name(Op::MRET), "mret");
+}
+
+TEST(DecodeSystem, WfiAndItsReservedNeighbours) {
+    // WFI（特權規格）：0001000 00101 00000 000 00000 1110011。rd、rs1 也必須是 0。
+    EXPECT_EQ(decode(0x10500073).op, Op::WFI);
+    EXPECT_EQ(decode(0x105000F3).op, Op::ILLEGAL);  // rd = 1
+    EXPECT_EQ(decode(0x10508073).op, Op::ILLEGAL);  // rs1 = 1
+    EXPECT_EQ(op_name(Op::WFI), "wfi");
 }
 
 TEST(DecodeName, IllegalHasAName) {

@@ -62,6 +62,7 @@ enum class Op : uint8_t {
     ECALL,
     EBREAK,
     MRET,  // 特權規格：從 M-mode 的 trap 返回（Step 5）
+    WFI,   // 特權規格：等中斷（Step 18）。這個模型當成 nop
     // Zicsr
     CSRRW,
     CSRRS,

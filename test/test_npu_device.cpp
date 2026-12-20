@@ -516,3 +516,44 @@ TEST(NpuDevice, DmaRangeMustBeReachable) {
 
 }  // namespace
 
+
+// ---------- 中斷線（規格 7.4，Step 18） ----------
+
+namespace {
+
+TEST(NpuDevice, IrqIsALevelOfIrqEnAndDoneOrError) {
+    const auto model = npu::Model::load(kModel);
+    const auto recs = records(kModel);
+    const auto img = images().images[0];
+    Fixture f({}, NpuDevice::Mode::Functional);
+    f.put(kIn, img.data());
+    f.setup(recs[0], img.shape(), model.input_zero_point());
+    EXPECT_FALSE(f.dev.irq());
+    f.wr(NPU_CTRL_OFFSET, NPU_CTRL_IRQ_EN_MASK | NPU_CTRL_START_MASK);
+    EXPECT_EQ(f.rd(NPU_CTRL_OFFSET), NPU_CTRL_IRQ_EN_MASK) << "START 讀回 0、IRQ_EN 留著";
+    f.ticks(15);
+    EXPECT_FALSE(f.dev.irq()) << "BUSY 時沒有中斷";
+    f.ticks(1);
+    EXPECT_TRUE(f.dev.irq()) << "DONE 拉起中斷線";
+    f.ticks(5);
+    EXPECT_TRUE(f.dev.irq()) << "位準：沒清就一直在";
+    f.wr(NPU_CTRL_OFFSET, 0);
+    EXPECT_FALSE(f.dev.irq()) << "IRQ_EN = 0 遮住";
+    f.wr(NPU_CTRL_OFFSET, NPU_CTRL_IRQ_EN_MASK);
+    EXPECT_TRUE(f.dev.irq());
+    f.wr(NPU_STATUS_OFFSET, NPU_STATUS_DONE_MASK);
+    EXPECT_FALSE(f.dev.irq()) << "寫 1 清 DONE 之後放開";
+}
+
+TEST(NpuDevice, ErrorAlsoRaisesTheIrqAndSoftResetDropsIt) {
+    Fixture f({}, NpuDevice::Mode::Functional);
+    f.setup(conv_record(3, 3, 1, 8, 1), Shape{1, 8, 8, 2}, 0);  // C_in 不符：ERR_SHAPE
+    f.wr(NPU_CTRL_OFFSET, NPU_CTRL_IRQ_EN_MASK | NPU_CTRL_START_MASK);
+    f.ticks(npu::kNpuStartCycles);
+    EXPECT_EQ(f.status(), NPU_STATUS_ERROR_MASK);
+    EXPECT_TRUE(f.dev.irq()) << "ERROR 也拉起中斷線";
+    f.wr(NPU_CTRL_OFFSET, NPU_CTRL_SOFT_RESET_MASK);
+    EXPECT_FALSE(f.dev.irq()) << "SOFT_RESET 清掉 IRQ_EN 與狀態";
+}
+
+}  // namespace

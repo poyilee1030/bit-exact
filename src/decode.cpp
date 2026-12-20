@@ -154,10 +154,11 @@ Decoded decode(uint32_t insn) {
             switch (funct3) {
                 case 0:
                     // ECALL、EBREAK、MRET 只差在 [31:20]；rd、rs1 必須是 0，其他值保留。
-                    // 同一個 funct3 裡的 WFI 到 Step 18 才支援；SRET 等 S-mode 指令不支援。
+                    // 同一個 funct3 裡的 WFI 從 Step 18 起支援；SRET 等 S-mode 指令不支援。
                     if (rd == 0 && rs1 == 0 && csr == 0x000) d.op = Op::ECALL;
                     if (rd == 0 && rs1 == 0 && csr == 0x001) d.op = Op::EBREAK;
                     if (rd == 0 && rs1 == 0 && csr == 0x302) d.op = Op::MRET;
+                    if (rd == 0 && rs1 == 0 && csr == 0x105) d.op = Op::WFI;
                     break;
                 case 1: d = {Op::CSRRW, rd, rs1, 0, 0, csr}; break;
                 case 2: d = {Op::CSRRS, rd, rs1, 0, 0, csr}; break;
@@ -178,14 +179,14 @@ Decoded decode(uint32_t insn) {
 
 std::string_view op_name(Op op) {
     // 順序必須和 enum class Op 一模一樣；static_assert 確認數目對得上。
-    static constexpr std::array<std::string_view, 57> names = {
-        "illegal", "lui",    "auipc",  "jal",     "jalr",  "lb",     "lh",     "lw",    "lbu",
-        "lhu",     "beq",    "bne",    "blt",     "bge",   "bltu",   "bgeu",   "sb",    "sh",
-        "sw",      "addi",   "slti",   "sltiu",   "xori",  "ori",    "andi",   "slli",  "srli",
-        "srai",    "add",    "sub",    "sll",     "slt",   "sltu",   "xor",    "srl",   "sra",
-        "or",      "and",    "fence",  "fence.i", "ecall", "ebreak", "mret",   "csrrw", "csrrs",
-        "csrrc",   "csrrwi", "csrrsi", "csrrci",  "mul",   "mulh",   "mulhsu", "mulhu", "div",
-        "divu",    "rem",    "remu",
+    static constexpr std::array<std::string_view, 58> names = {
+        "illegal", "lui",   "auipc",  "jal",     "jalr",   "lb",     "lh",   "lw",     "lbu",
+        "lhu",     "beq",   "bne",    "blt",     "bge",    "bltu",   "bgeu", "sb",     "sh",
+        "sw",      "addi",  "slti",   "sltiu",   "xori",   "ori",    "andi", "slli",   "srli",
+        "srai",    "add",   "sub",    "sll",     "slt",    "sltu",   "xor",  "srl",    "sra",
+        "or",      "and",   "fence",  "fence.i", "ecall",  "ebreak", "mret", "wfi",    "csrrw",
+        "csrrs",   "csrrc", "csrrwi", "csrrsi",  "csrrci", "mul",    "mulh", "mulhsu", "mulhu",
+        "div",     "divu",  "rem",    "remu",
     };
     static_assert(names.size() == static_cast<std::size_t>(Op::REMU) + 1, "名稱表和 Op 的數目不同");
     return names[static_cast<std::size_t>(op)];

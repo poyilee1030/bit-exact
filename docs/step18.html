@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 18 — 韌體驅動與中斷：C 寫的驅動在 RV32 上跑完小 CNN · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step17.html">← Step 17：NPU 接上匯流排</a><span class="off">Step 19：一鍵回歸與錯誤定位（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 18</span>
+  <h1>韌體驅動與中斷：C 寫的驅動在 RV32 上跑完小 CNN</h1>
+  <p class="lede">上一章用組語寫了 7 個暫存器、量出第 59 條指令看到完成。這一章換成你熟悉的那一邊：<strong class="key">用 C 寫 NPU 的驅動</strong>，交叉編譯成 RV32，讓韌體在模擬器上逐層跑完小 CNN 的 100 張影像。
+  先用輪詢（一直讀 STATUS），再改成<strong class="key">中斷</strong>：NPU 做完拉起中斷線，核心在下一條指令之前跳進處理程式。模擬器這一側要補上 RISC-V 的機器模式外部中斷。
+  驗收：<strong class="key">每一層的檢查碼與 100 張的預測都和功能模型相同</strong>，輪詢版與中斷版相同；拿掉 NPU 之後剩下的純 CPU 部分，和 Spike 逐指令相同。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-irq">3</a></td><td>src/hart.cpp、src/csr.cpp、src/decode.cpp、include/bitexact/csr.h、trap.h</td><td>機器模式外部中斷：<code>mip.MEIP</code>、下一條指令之前進 trap；<code>wfi</code> 當成 nop</td></tr>
+  <tr><td><a href="#sec-irq">3</a></td><td>src/npu/device.cpp、src/system.cpp</td><td>NPU 的中斷線 = IRQ_EN && (DONE || ERROR)；每一步之後交給核心</td></tr>
+  <tr><td><a href="#sec-driver">4</a></td><td class="new">fw/drivers/npu.c、npu.h、npu_trap.S</td><td>驅動：設定一層、啟動、輪詢或等中斷、檢查錯誤；trap 的入口</td></tr>
+  <tr><td><a href="#sec-demo">5</a></td><td class="new">fw/apps/npu_demo.c、npu_blobs.S</td><td>示範程式：模型與影像放進 ELF，逐層呼叫驅動，每層算檢查碼</td></tr>
+  <tr><td><a href="#sec-test">6</a></td><td class="new">test/test_interrupt.cpp、test/asm/npu_irq.S、tests/test_npu_fw.sh、scripts/npu_fw_reference.py</td><td>中斷時機的單元測試；韌體和功能模型逐行比對</td></tr>
+  <tr><td><a href="#sec-irq">3</a></td><td>docs/npu-spec.md</td><td>7.4 補上核心那一側：何時進 trap、<code>wfi</code></td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>韌體寫暫存器、啟動一層、<code>wfi</code> 等著；NPU 做完拉起 MEIP，核心跳進處理程式清掉 DONE、設旗標，<code>mret</code> 回來接著下一層。</div>
+  <div><h4>這一章的互動雙方</h4>韌體（核心）⇄ NPU 的暫存器；NPU ⇄ 中斷線 ⇄ 核心的 trap；韌體的輸出 ⇄ 功能模型的傾印。</div>
+  <div><h4>這一步不做</h4>不做中斷控制器（PLIC）：NPU 是唯一的外部中斷來源；不做多個 NPU 工作的排隊；<code>wfi</code> 不真的讓核心睡。</div>
+</div>
+
+<div class="legend"><span class="host">核心、韌體（這一章寫的）</span><span class="npu">NPU 裝置</span><span class="guest">RAM、資料</span><span class="tool">工具、測試</span><span class="ref">規格、對照</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：韌體用中斷跑完 100 張</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null &amp;&amp;
+cmake --build build/dev &gt; /dev/null &amp;&amp;
+./build/dev/bitexact run build/dev/fw/npu_demo_irq.elf --max-insns 30000000</code></pre></div>
+<div class="out" data-run="step18/run_demo.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">npu_demo: irq<span class="mark">①</span></span><span class="ol">layer 0 8x8x8 crc 0x0ab89b27</span><span class="ol">layer 1 4x4x8 crc 0x837fdf58</span><span class="ol">layer 2 4x4x8 crc 0x55c31b06</span><span class="ol">layer 3 4x4x8 crc 0xb410fdb2<span class="mark">②</span></span><span class="ol">layer 4 4x4x16 crc 0xb7897cfd</span><span class="ol">layer 5 2x2x16 crc 0x5ee66642</span><span class="ol">layer 6 1x1x10 crc 0x49ed89a0</span><span class="ol">pred 2214753679167149335771295120041653167475960498256866287647977467027121488431488006552207932081468667</span><span class="ol">correct 96/100<span class="mark">③</span></span><span class="ol">stats npu_cycles 245300<span class="mark">④</span></span><span class="ol">stats irqs 700<span class="mark">⑤</span></span><span class="ol">stats core_instret 7871141<span class="mark">⑥</span></span><span class="ol">PASS     build/dev/fw/npu_demo_irq.elf（7903848 步）</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">這是 RV32 核心上跑的 C 程式印的（console，第 9 章）。<code>irq</code> 版：每一層啟動之後用 <code>wfi</code> 等 NPU 的中斷。</li>
+  <li data-m="②">每一層一行：輸出形狀，和這一層 100 張輸出接續算的 CRC-32。這 7 行和功能模型算的逐字相同（第 6 節），哪一層開始錯一眼就看得出來。</li>
+  <li data-m="③">100 張答對 96 張，和第 13 章 <code>npu-run --count 100</code> 一樣。上面那一長串數字是每一張的預測。</li>
+  <li data-m="④">韌體每層讀 CYCLES 加起來：245300 = 2453 × 100，正是第 15 章算的每張週期數。這次 NPU 是被韌體一層一層啟動的。</li>
+  <li data-m="⑤">處理程式跑了 700 次 = 100 張 × 7 層：每一層的完成都是一次中斷。</li>
+  <li data-m="⑥">核心退休了約 787 萬條指令。大部分不是推論本身，而是那個檢查碼：第 7 節拆開來看。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　全貌：一條往下的路、一條往上的線</h2>
+<figure class="fig" id="fig-18-1">
+<svg viewBox="0 0 1040 400" role="img" aria-label="韌體和 NPU 的兩條路。往下的路（啟動）：npu_demo.c 逐層呼叫驅動 npu_run，驅動用 regs.h 的位址寫 7 個設定暫存器與 CTRL（START 加 IRQ_EN），經匯流排到 NPU 的暫存器，NPU 的 DMA 讀層紀錄與輸入。往上的線（完成）：NPU 做完，DONE 設起，中斷線等於 IRQ_EN 且 DONE 或 ERROR；System 每一步之後把中斷線交給核心的 mip.MEIP；mstatus.MIE 與 mie.MEIE 也開著時，核心在下一條指令之前跳到 mtvec，也就是 npu_trap.S；它存好暫存器、呼叫 C 的 npu_trap_handler，處理程式讀 STATUS、寫 1 清除、設旗標，mret 回到被打斷的那條指令。右邊對照 STM32：NVIC 的 IRQn 致能、向量表裡的 xxx_IRQHandler、在 handler 裡清旗標、volatile 的旗標">
+  <defs><marker id="a181" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">往下：啟動一層（輪詢版與中斷版都一樣）</text>
+  <rect class="s-box host" x="20" y="40" width="170" height="70" rx="6"/>
+  <text class="s-lbl" x="34" y="66">npu_demo.c</text>
+  <text class="s-sm" x="34" y="90">逐層、逐張呼叫</text>
+  <rect class="s-box host" x="220" y="40" width="190" height="70" rx="6"/>
+  <text class="s-lbl" x="234" y="66">npu.c：npu_run()</text>
+  <text class="s-sm" x="234" y="90">位址全用 regs.h</text>
+  <rect class="s-box npu" x="440" y="40" width="200" height="70" rx="6"/>
+  <text class="s-lbl" x="454" y="66">NPU 的暫存器</text>
+  <text class="s-sm" x="454" y="90">CTRL = IRQ_EN | START</text>
+  <rect class="s-box guest" x="670" y="40" width="130" height="70" rx="6"/>
+  <text class="s-lbl" x="684" y="66">RAM</text>
+  <text class="s-sm" x="684" y="90">DMA 讀寫</text>
+  <line class="s-arrow" x1="190" y1="75" x2="218" y2="75" marker-end="url(#a181)"/>
+  <line class="s-arrow" x1="410" y1="75" x2="438" y2="75" marker-end="url(#a181)"/>
+  <line class="s-arrow" x1="640" y1="75" x2="668" y2="75" marker-end="url(#a181)"/>
+  <text class="s-lbl" x="20" y="148">往上：做完了（只有中斷版）</text>
+  <rect class="s-box npu" x="20" y="162" width="230" height="86" rx="6"/>
+  <text class="s-lbl" x="34" y="188">NPU：DONE = 1</text>
+  <text class="s-mono" x="34" y="212">irq = IRQ_EN &amp;&amp;</text>
+  <text class="s-mono" xml:space="preserve" x="34" y="232">      (DONE || ERROR)</text>
+  <rect class="s-box tool" x="280" y="162" width="170" height="86" rx="6"/>
+  <text class="s-lbl" x="294" y="188">System 主迴圈</text>
+  <text class="s-sm" x="294" y="212">每一步之後把線</text>
+  <text class="s-sm" x="294" y="232">交給 mip.MEIP</text>
+  <rect class="s-box host" x="480" y="162" width="320" height="86" rx="6"/>
+  <text class="s-lbl" x="494" y="188">核心：MIE、MEIE、MEIP 都是 1</text>
+  <text class="s-sm" x="494" y="212">下一條指令不做，直接進 trap</text>
+  <text class="s-sm" x="494" y="232">mcause = 0x8000000B、pc ← mtvec</text>
+  <line class="s-arrow" x1="250" y1="205" x2="278" y2="205" marker-end="url(#a181)"/>
+  <line class="s-arrow" x1="450" y1="205" x2="478" y2="205" marker-end="url(#a181)"/>
+  <rect class="s-box host" x="480" y="272" width="320" height="110" rx="6"/>
+  <text class="s-lbl" x="494" y="298">npu_trap.S → npu_trap_handler()</text>
+  <text class="s-sm" x="494" y="322">存 16 個暫存器、呼叫 C</text>
+  <text class="s-sm" x="494" y="344">讀 STATUS、寫 1 清除（線放開）、設旗標</text>
+  <text class="s-sm" x="494" y="366">mret：回到被打斷的那條指令</text>
+  <line class="s-arrow" x1="640" y1="248" x2="640" y2="270" marker-end="url(#a181)"/>
+  <path class="s-dash" d="M480,327 L135,327 L135,250"/>
+  <text class="s-sm" x="150" y="318">寫 1 清 DONE → 中斷線放開</text>
+  <rect class="s-box ref" x="830" y="40" width="190" height="342" rx="6"/>
+  <text class="s-lbl" x="844" y="66">STM32 上的同一件事</text>
+  <text class="s-sm" x="844" y="96">NVIC_EnableIRQ(…)</text>
+  <text class="s-sm" x="844" y="116">　≈ mie.MEIE</text>
+  <text class="s-sm" x="844" y="146">__enable_irq()</text>
+  <text class="s-sm" x="844" y="166">　≈ mstatus.MIE</text>
+  <text class="s-sm" x="844" y="196">周邊的 xxIE 位元</text>
+  <text class="s-sm" x="844" y="216">　≈ CTRL.IRQ_EN</text>
+  <text class="s-sm" x="844" y="246">向量表的 Handler</text>
+  <text class="s-sm" x="844" y="266">　≈ mtvec（只有一個入口）</text>
+  <text class="s-sm" x="844" y="296">Cortex-M 硬體自動存</text>
+  <text class="s-sm" x="844" y="316">8 個暫存器；RISC-V</text>
+  <text class="s-sm" x="844" y="336">要軟體自己存</text>
+  <text class="s-sm" x="844" y="366">handler 裡清旗標：一樣</text>
+</svg>
+<figcaption>圖 18.1　啟動是一條往下的路（韌體 → 驅動 → 暫存器），完成是一條往上的線（NPU → mip.MEIP → trap → 處理程式）。三道門（IRQ_EN、MEIE、MIE）少開一道，中斷就不會來。</figcaption>
+</figure>
+<p>韌體與模擬器的 NPU 用<strong class="key">同一份</strong> <code>regs.h</code>（第 14 章從 <code>spec/npu_regs.toml</code> 產生，C 與 C++ 都能用）。驅動裡沒有任何手抄的位址：規格改了，兩邊一起重新編譯。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-irq">3　模擬器這一側：中斷在「下一條指令之前」</h2>
+<figure class="fig" id="fig-18-2">
+<svg viewBox="0 0 1040 360" role="img" aria-label="核心每一步的流程。第 0 步（Step 18 新增）：檢查 mstatus.MIE、mie.MEIE、mip.MEIP 三個位元，三個都是 1 就不取這條指令，直接進 trap。進 trap 時硬體做四件事：mepc 等於這條還沒執行的指令的位址；mcause 等於 0x8000000B，最高位元 1 表示中斷、低位元 11 表示機器模式外部中斷；mstatus 的 MPIE 等於原本的 MIE，MIE 清成 0，所以處理程式裡不會被同一個中斷再打斷；pc 等於 mtvec。沒有指令退休，minstret 不加。否則照常：取指令、解碼、執行、退休。mret 反過來：MIE 等於 MPIE，pc 等於 mepc，回去執行剛才沒做的那條。對照 ecall：例外的 mepc 是出事的那條指令本身，處理程式要加 4 才不會重做；中斷的 mepc 是還沒做的那條，不能加 4">
+  <defs><marker id="a182" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">Hart::step()，每一步</text>
+  <rect class="s-box host" x="20" y="40" width="130" height="36" rx="4"/><text class="s-mono" x="34" y="63">mstatus.MIE</text>
+  <rect class="s-box host" x="20" y="86" width="130" height="36" rx="4"/><text class="s-mono" x="34" y="109">mie.MEIE</text>
+  <rect class="s-box npu" x="20" y="132" width="130" height="36" rx="4"/><text class="s-mono" x="34" y="155">mip.MEIP</text>
+  <line class="s-arrow" x1="150" y1="58" x2="198" y2="96"/>
+  <line class="s-arrow" x1="150" y1="104" x2="198" y2="104"/>
+  <line class="s-arrow" x1="150" y1="150" x2="198" y2="112"/>
+  <path class="s-box host" d="M200,76 L240,76 A28,28 0 0 1 240,132 L200,132 Z"/>
+  <text class="s-lbl" x="208" y="109">AND</text>
+  <line class="s-arrow" x1="268" y1="104" x2="318" y2="104" marker-end="url(#a182)"/>
+  <text class="s-sm" x="276" y="94">1</text>
+  <rect class="s-box host" x="320" y="40" width="380" height="150" rx="6"/>
+  <text class="s-key" x="336" y="66">進 trap（這條指令不做）</text>
+  <text class="s-mono" x="336" y="94">mepc   ← pc（還沒執行的這一條）</text>
+  <text class="s-mono" x="336" y="118">mcause ← 0x8000000B</text>
+  <text class="s-mono" x="336" y="142">MPIE ← MIE；MIE ← 0</text>
+  <text class="s-mono" x="336" y="166">pc     ← mtvec；minstret 不加</text>
+  <line class="s-arrow" x1="234" y1="132" x2="234" y2="228" marker-end="url(#a182)"/>
+  <text class="s-sm" x="244" y="214">0</text>
+  <rect class="s-box tool" x="120" y="230" width="580" height="44" rx="6"/>
+  <text class="s-sm" x="136" y="258">照常：1 取指令 → 2 解碼 → 3 執行 → 4 退休（mcycle、minstret 加 1）、更新 pc</text>
+  <rect class="s-box tool" x="120" y="290" width="580" height="54" rx="6"/>
+  <text class="s-lbl" x="136" y="314">mret（處理程式的最後一條）</text>
+  <text class="s-mono" x="136" y="334">MIE ← MPIE；pc ← mepc：回去做剛才沒做的那條</text>
+  <rect class="s-box ref" x="730" y="40" width="290" height="304" rx="6"/>
+  <text class="s-lbl" x="746" y="66">mcause 的兩半</text>
+  <text class="s-mono" x="746" y="94">bit 31 = 1：中斷</text>
+  <text class="s-mono" x="746" y="116">bit 31 = 0：例外</text>
+  <text class="s-sm" x="746" y="140">低位元：編號（11 = 外部）</text>
+  <text class="s-lbl" x="746" y="182">mepc 的差別（常考）</text>
+  <text class="s-sm" x="746" y="208">例外（ecall、非法指令）：</text>
+  <text class="s-sm" x="746" y="230">mepc = 出事的那條本身</text>
+  <text class="s-sm" x="746" y="252">→ 處理程式要 +4 才不會重做</text>
+  <text class="s-sm" x="746" y="282">中斷：mepc = 還沒做的那條</text>
+  <text class="s-bad" x="746" y="304">→ 不能 +4，否則跳過一條</text>
+  <text class="s-sm" x="746" y="330">（第 5 章的 trap 原封不動重用）</text>
+</svg>
+<figcaption>圖 18.2　中斷就是「在取指令之前多看一眼」。三個位元都是 1，這一步就變成一次 trap，原本要執行的指令留給 mret 之後。</figcaption>
+</figure>
+<p>程式只多了兩行：每一步的最前面看三個位元。進 trap 本身完全重用第 5 章的 <code>raise()</code>（存 mepc、mcause、關 MIE、跳 mtvec）：</p>
+<figure class="code" data-src="src/hart.cpp" data-start="93" data-end="95" data-rev="WORKTREE"><figcaption><span class="src">src/hart.cpp:93–95</span> — 中斷的檢查放在取指令之前<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="93">    // 0. 中斷（特權規格）：MEIP、MEIE、MIE 都是 1 就在這條指令之前進 trap，mepc 是還沒執行的這一條。</span><span class="ln hl" data-n="94">    if ((csrs_.mstatus() &amp; mstatus::kMie) &amp;&amp; (csrs_.mie() &amp; csrs_.mip() &amp; mip::kMeip))</span><span class="ln" data-n="95">        return raise(cause::kMachineExternalInterrupt, 0);</span></code></pre></figure>
+<p>MEIP 從哪裡來？NPU 算出自己的中斷線，主迴圈在 NPU 走完這一個週期之後交給核心。它是<strong class="key">位準</strong>訊號：只要 DONE 還在、IRQ_EN 還開著，線就一直拉著。</p>
+<figure class="code" data-src="src/npu/device.cpp" data-start="107" data-end="110" data-rev="WORKTREE"><figcaption><span class="src">src/npu/device.cpp:107–110</span> — 規格 7.4 的公式，逐字<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="107">bool NpuDevice::irq() const {</span><span class="ln" data-n="108">    const uint32_t ctrl = regs_.at(NPU_CTRL_OFFSET / 4);</span><span class="ln" data-n="109">    const uint32_t status = regs_.at(NPU_STATUS_OFFSET / 4);</span><span class="ln" data-n="110">    return (ctrl &amp; NPU_CTRL_IRQ_EN_MASK) &amp;&amp; (status &amp; (NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK));</span></code></pre></figure>
+<figure class="code" data-src="src/system.cpp" data-start="83" data-end="84" data-rev="WORKTREE"><figcaption><span class="src">src/system.cpp:83–84</span> — 主迴圈多一行：NPU 走完一個週期，把中斷線交給核心<span class="lang">c++</span></figcaption><pre><code><span class="ln" data-n="83">        npu_.tick();  // 這一步（退休一條指令或一次 trap）NPU 走一個週期：寫 START 的那一步就是第 1 個週期</span><span class="ln hl" data-n="84">        hart_.set_external_interrupt(npu_.irq());  // 中斷線是位準：下一步開始時核心看到的是這一步走完的狀態</span></code></pre></figure>
+
+<h3>從逐指令紀錄看「下一條指令之前」</h3>
+<p>組語程式 <code>test/asm/npu_irq.S</code> 用上一章那一層 ReLU（59 週期），這次寫 START 時連 IRQ_EN 一起寫，後面接 100 個 <code>addi a4, a4, 1</code>。照上一章的規則，第 59 個週期在「START 之後第 58 個 addi」那一步走完，所以第 59 個 addi 應該被打斷：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>mkdir -p build/step18 &amp;&amp;
+./build/dev/bitexact run build/dev/test/asm/npu_irq.elf --trace build/step18/npu_irq.log &amp;&amp;
+grep -n -A8 &#x27;x14 0x0000003a&#x27; build/step18/npu_irq.log</code></pre></div>
+<div class="out" data-run="step18/irq_trace.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS     build/dev/test/asm/npu_irq.elf（141 步）</span><span class="ol">85:core   0: 3 0x80000150 (0x00170713) x14 0x0000003a<span class="mark">①</span></span><span class="ol">86-core   0: 3 0x80000218 (0x341027f3) x15 0x80000154<span class="mark">②</span></span><span class="ol">87-core   0: 3 0x8000021c (0x34202873) x16 0x8000000b<span class="mark">③</span></span><span class="ol">88-core   0: 3 0x80000220 (0x00070893) x17 0x0000003a</span><span class="ol">89-core   0: 3 0x80000224 (0x00200313) x6  0x00000002</span><span class="ol">90-core   0: 3 0x80000228 (0x0062aa23) mem 0x10010014 0x00000002<span class="mark">④</span></span><span class="ol">91-core   0: 3 0x8000022c (0x01c2a683) x13 0x0000003b mem 0x1001001c</span><span class="ol">92-core   0: 3 0x80000230 (0x30200073) c768_mstatus 0x00001888 c784_mstatush 0x00000000<span class="mark">⑤</span></span><span class="ol">93-core   0: 3 0x80000154 (0x00170713) x14 0x0000003b<span class="mark">⑥</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">第 85 行：第 58 個 addi（位址 0x8000_0150），a4 = 0x3a = 58。第 27 行是寫 START 的 <code>sw</code>，中間正好 58 條。</li>
+  <li data-m="②">下一行的位址跳到 0x8000_0218：處理程式。第 59 個 addi（0x8000_0154）沒有出現，因為那一步變成了 trap（逐指令紀錄只記退休的指令，和 Spike 一樣）。處理程式第一條讀 mepc = 0x8000_0154：就是沒做的那一條。</li>
+  <li data-m="③">mcause = 0x8000000B：最高位元 1（中斷），11（機器模式外部中斷）。</li>
+  <li data-m="④">處理程式寫 2 到 STATUS（0x1001_0014）：DONE 寫 1 清除，中斷線放開。不清的話 <code>mret</code> 回去馬上又進 trap。</li>
+  <li data-m="⑤"><code>mret</code>：mstatus 從 0x1880 回到 0x1888，MIE（bit 3）重新打開。</li>
+  <li data-m="⑥">回到 0x8000_0154，第 59 個 addi 終於做了：a4 = 0x3b。程式最後 a4 = 100，一個都沒少、一個都沒多做。</li>
+</ol>
+<figure class="fig" id="fig-18-3">
+<svg viewBox="0 0 1040 250" role="img" aria-label="npu_irq.S 的時間軸。第 27 步寫 START 與 IRQ_EN，是 NPU 的第 1 個週期。接著 58 個 addi，第 85 步走完時 NPU 走完第 59 個週期，DONE 設起，中斷線拉起，System 把它交給 mip.MEIP。第 86 步本來要做第 59 個 addi，但 MIE、MEIE、MEIP 都是 1，這一步變成 trap，沒有退休，NPU 照樣走一個週期。接著處理程式 7 條指令：讀 mepc、mcause、記下 a4、寫 1 清 DONE（中斷線在這一步之後放開）、讀 CYCLES、mret。mret 之後回到第 59 個 addi，做完剩下的 42 個">
+  <rect class="s-box host" x="20" y="40" width="120" height="56" rx="3"/>
+  <text class="s-sm" x="30" y="62">第 27 步</text>
+  <text class="s-mono" x="30" y="84">sw CTRL=3</text>
+  <text class="s-lbl" x="160" y="74">58 個 addi</text>
+  <rect class="s-box host" x="270" y="40" width="130" height="56" rx="3"/>
+  <text class="s-sm" x="280" y="62">第 85 步</text>
+  <text class="s-mono" x="280" y="84">addi #58</text>
+  <rect class="s-box npu" x="420" y="40" width="150" height="56" rx="3"/>
+  <text class="s-sm" x="430" y="62">第 86 步：trap</text>
+  <text class="s-mono" x="430" y="84">（addi #59 不做）</text>
+  <rect class="s-box host" x="590" y="40" width="250" height="56" rx="3"/>
+  <text class="s-sm" x="600" y="62">處理程式 7 條</text>
+  <text class="s-mono" x="600" y="84">mepc mcause … sw STATUS mret</text>
+  <rect class="s-box host" x="860" y="40" width="160" height="56" rx="3"/>
+  <text class="s-sm" x="870" y="62">回來</text>
+  <text class="s-mono" x="870" y="84">addi #59 … #100</text>
+  <rect class="s-box npu" x="20" y="110" width="120" height="34" rx="3"/>
+  <text class="s-sm" x="30" y="132">NPU 週期 1</text>
+  <rect class="s-box npu" x="270" y="110" width="130" height="34" rx="3"/>
+  <text class="s-key" x="280" y="132">週期 59：DONE</text>
+  <rect class="s-box tool" x="270" y="154" width="300" height="34" rx="3"/>
+  <text class="s-sm" x="280" y="176">中斷線 1 → mip.MEIP = 1（第 86 步開始時看到）</text>
+  <rect class="s-box tool" x="590" y="154" width="250" height="34" rx="3"/>
+  <text class="s-sm" x="600" y="176">寫 1 清 DONE 之後：線 = 0</text>
+  <text class="s-sm" x="20" y="222">和上一章同一套規則：寫 START 的那一步是第 1 個週期，所以 START 之後的第 T 條指令看到完成。上一章是「讀到 DONE」，這一章是「被打斷」。</text>
+  <text class="s-sm" x="20" y="242">進 trap 的那一步也算一步（規格第 10 節），NPU 照樣走一個週期，時間不會因為中斷而停住。</text>
+</svg>
+<figcaption>圖 18.3　第 59 個 addi 被推遲到處理程式之後。測試 <code>System.NpuInterruptIsTakenBeforeTheNextInstruction</code> 檢查的就是這張圖：mepc、mcause、那時的 a4 = 58、最後的 a4 = 100、只進一次 trap。</figcaption>
+</figure>
+<p>還有一條指令要決定：<code>wfi</code>（Wait For Interrupt）。特權規格允許把它當成 nop，這個模型就這樣做：真的讓核心「睡」，就得定義「沒有退休指令、NPU 照走」的另一種步，時間對齊的規則跟著變（後備方案寫在決策 D66）。代價第 4 節會看到。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-driver">4　驅動：同一個 npu_run()，兩種等法</h2>
+<figure class="fig" id="fig-18-4">
+<svg viewBox="0 0 1040 340" role="img" aria-label="輪詢與中斷兩種等法的對照。兩種都先寫 7 個設定暫存器再寫 CTRL。輪詢版：寫 START 之後一直讀 STATUS，迴圈是 lw、andi、bnez 三條，NPU 忙的每一步都是一條迴圈的指令；BUSY 清除後，自己寫 1 清 DONE、ERROR。中斷版：寫 IRQ_EN 加 START，然後迴圈是查旗標 lw、beqz、wfi 三條；這個模型的 wfi 是 nop，所以每一步也是一條迴圈的指令；NPU 做完，中斷進來，處理程式讀 STATUS、寫 1 清除、把 STATUS 存進旗標；回到迴圈，旗標不是 0，離開。最後兩種都一樣：讀 CYCLES，ERROR 就回傳 ERR_CODE，否則讀 OUT_H、W、C。100 張的核心指令數：輪詢 7836041，中斷 7871141，多 35100 條等於 700 次乘約 50 條，是進出 trap 的成本。在真的晶片上 wfi 讓核心停時脈，等待的那 245300 條就省下來">
+  <rect class="s-box host" x="20" y="20" width="1000" height="50" rx="6"/>
+  <text class="s-sm" x="36" y="50">共同：寫 LAYER_ADDR、IN_ADDR、OUT_ADDR、IN_H、IN_W、IN_C、IN_ZP（7 個 sw）→ 寫 CTRL</text>
+  <rect class="s-box host" x="20" y="86" width="480" height="164" rx="6"/>
+  <text class="s-lbl" x="36" y="112">輪詢：CTRL = START</text>
+  <text class="s-mono" x="36" y="140">1: lw   a5, STATUS</text>
+  <text class="s-mono" xml:space="preserve" x="36" y="162">   andi a4, a5, BUSY</text>
+  <text class="s-mono" xml:space="preserve" x="36" y="184">   bnez a4, 1b</text>
+  <text class="s-sm" x="36" y="212">NPU 忙的每一步 = 迴圈的一條指令</text>
+  <text class="s-sm" x="36" y="234">做完：自己寫 1 清 DONE、ERROR</text>
+  <rect class="s-box host" x="540" y="86" width="480" height="164" rx="6"/>
+  <text class="s-lbl" x="556" y="112">中斷：CTRL = IRQ_EN | START</text>
+  <text class="s-mono" x="556" y="140">1: wfi                （nop）</text>
+  <text class="s-mono" xml:space="preserve" x="556" y="162">   lw   a5, g_irq_status</text>
+  <text class="s-mono" xml:space="preserve" x="556" y="184">   beqz a5, 1b</text>
+  <text class="s-sm" x="556" y="212">中斷 → 處理程式清 DONE、存 STATUS 進旗標</text>
+  <text class="s-sm" x="556" y="234">回到迴圈：旗標不是 0，離開</text>
+  <rect class="s-box host" x="20" y="262" width="1000" height="34" rx="6"/>
+  <text class="s-sm" x="36" y="284">共同：讀 CYCLES；STATUS.ERROR → 回傳 ERR_CODE；否則讀 OUT_H、OUT_W、OUT_C</text>
+  <text class="s-sm" x="20" y="324">100 張的核心指令數：輪詢 7836041、中斷 7871141。多的 35100 = 700 次 × 約 50 條（進 trap、存還原 16 個暫存器、呼叫 C、mret）。</text>
+</svg>
+<figcaption>圖 18.4　兩種等法。這個模型的 <code>wfi</code> 是 nop，所以中斷版沒有少跑指令，反而每次多約 50 條。真的晶片上 <code>wfi</code> 會停掉核心的時脈，那 245300 條等待才省得下來：中斷省的是電，不是這裡的指令數。</figcaption>
+</figure>
+<figure class="code" data-src="fw/drivers/npu.c" data-start="55" data-end="67" data-rev="WORKTREE"><figcaption><span class="src">fw/drivers/npu.c:55–67</span> — 兩種等法。g_irq_status 是 volatile：處理程式會在迴圈「背後」改它<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="55">static uint32_t wait_done(void) {</span><span class="ln" data-n="56">    if (g_wait == NPU_WAIT_POLL) {</span><span class="ln" data-n="57">        uint32_t s;</span><span class="ln" data-n="58">        do {</span><span class="ln" data-n="59">            s = NPU_REG(NPU_STATUS_OFFSET);</span><span class="ln" data-n="60">        } while (s &amp; NPU_STATUS_BUSY_MASK);</span><span class="ln" data-n="61">        NPU_REG(NPU_STATUS_OFFSET) = s &amp; (NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK);</span><span class="ln" data-n="62">        return s;</span><span class="ln" data-n="63">    }</span><span class="ln" data-n="64">    /* 等中斷。查旗標和 wfi 之間來了中斷也沒關係：中斷線是位準，wfi 看到待決的中斷不會睡</span><span class="ln" data-n="65">     * （這個模型的 wfi 本來就是 nop，見 docs/npu-spec.md 7.4）。 */</span><span class="ln hl" data-n="66">    while (g_irq_status == 0) __asm__ volatile(&quot;wfi&quot;);</span><span class="ln" data-n="67">    return g_irq_status;</span></code></pre></figure>
+<p>處理程式只做三件事：讀 STATUS、寫 1 清除（中斷線放開）、記下來。其他事（讀 OUT_*、印字、算檢查碼）全部回到一般程式做：處理程式越短，被它延後的那條指令等得越少。</p>
+<figure class="code" data-src="fw/drivers/npu.c" data-start="47" data-end="50" data-rev="WORKTREE"><figcaption><span class="src">fw/drivers/npu.c:47–50</span> — npu_trap_handler 的 NPU 部分（前面還有一段：不是 NPU 的中斷就印出來、以失敗結束）<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="47">    const uint32_t s = NPU_REG(NPU_STATUS_OFFSET);</span><span class="ln hl" data-n="48">    NPU_REG(NPU_STATUS_OFFSET) = s &amp; (NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK); /* 寫 1 清除：中斷線放開 */</span><span class="ln" data-n="49">    g_irq_status = s;</span><span class="ln" data-n="50">    g_irq_count = g_irq_count + 1;</span></code></pre></figure>
+
+<h3>trap 的入口：為什麼要存 16 個暫存器</h3>
+<figure class="fig" id="fig-18-5">
+<svg viewBox="0 0 1040 300" role="img" aria-label="npu_trap.S 的堆疊。進 trap 時硬體只改 pc、mepc、mcause、mstatus，其他暫存器都還是被打斷的程式的值。RISC-V 的呼叫慣例 psABI 把暫存器分兩種：呼叫端保存的 ra、t0 到 t6、a0 到 a7 共 16 個，被呼叫的 C 函式可以隨便改；被呼叫端保存的 s0 到 s11，C 函式要用就自己先存起來再還原。被打斷的程式沒有呼叫任何函式，它不知道 t0 會被改，所以入口要替它把 16 個呼叫端保存的暫存器存在堆疊上（64 位元組，保持 16 位元組對齊），讀 mcause 與 mepc 當參數呼叫 npu_trap_handler，回來後還原，mret。s0 到 s11 不用存：C 函式自己會負責。對照 Cortex-M：硬體在進中斷時自動把 r0 到 r3、r12、lr、pc、xPSR 共 8 個推進堆疊，所以 STM32 的 IRQHandler 可以直接寫成 C 函式">
+  <rect class="s-box tool" x="20" y="20" width="260" height="264" rx="6"/>
+  <text class="s-lbl" x="36" y="46">堆疊（sp − 64 起）</text>
+  <text class="s-mono" xml:space="preserve" x="36" y="74"> 0  ra</text>
+  <text class="s-mono" xml:space="preserve" x="36" y="96"> 4  t0   8  t1  12  t2</text>
+  <text class="s-mono" xml:space="preserve" x="36" y="118">16  a0  20  a1  24  a2</text>
+  <text class="s-mono" xml:space="preserve" x="36" y="140">28  a3  32  a4  36  a5</text>
+  <text class="s-mono" xml:space="preserve" x="36" y="162">40  a6  44  a7</text>
+  <text class="s-mono" xml:space="preserve" x="36" y="184">48  t3  52  t4  56  t5</text>
+  <text class="s-mono" xml:space="preserve" x="36" y="206">60  t6</text>
+  <text class="s-sm" x="36" y="238">共 16 × 4 = 64 位元組</text>
+  <text class="s-sm" x="36" y="260">sp 保持 16 位元組對齊（psABI）</text>
+  <rect class="s-box host" x="310" y="20" width="370" height="124" rx="6"/>
+  <text class="s-lbl" x="326" y="46">呼叫端保存（16 個）：入口要存</text>
+  <text class="s-mono" x="326" y="72">ra、t0–t6、a0–a7</text>
+  <text class="s-sm" x="326" y="98">C 函式可以隨便改它們；被打斷的程式</text>
+  <text class="s-sm" x="326" y="120">沒有「呼叫」任何人，不知道它們會變</text>
+  <rect class="s-box guest" x="310" y="160" width="370" height="124" rx="6"/>
+  <text class="s-lbl" x="326" y="186">被呼叫端保存（12 個）：不用存</text>
+  <text class="s-mono" x="326" y="212">s0–s11</text>
+  <text class="s-sm" x="326" y="238">npu_trap_handler 要用，它自己會</text>
+  <text class="s-sm" x="326" y="260">存起來再還原（編譯器產生）</text>
+  <rect class="s-box ref" x="710" y="20" width="310" height="264" rx="6"/>
+  <text class="s-lbl" x="726" y="46">對照 Cortex-M（STM32）</text>
+  <text class="s-sm" x="726" y="74">硬體進中斷時自動推 8 個：</text>
+  <text class="s-mono" x="726" y="98">r0–r3、r12、lr、pc、xPSR</text>
+  <text class="s-sm" x="726" y="126">所以 IRQHandler 可以直接</text>
+  <text class="s-sm" x="726" y="148">是一個普通的 C 函式</text>
+  <text class="s-sm" x="726" y="182">RISC-V 的硬體什麼都不推：</text>
+  <text class="s-sm" x="726" y="204">一小段組語負責存、呼叫 C、</text>
+  <text class="s-sm" x="726" y="226">還原、mret</text>
+  <text class="s-bad" x="726" y="262">少存一個：主程式的值莫名其妙變了</text>
+</svg>
+<figcaption>圖 18.5　trap 的入口替被打斷的程式存好「C 函式可以亂改」的那 16 個暫存器。這是 RISC-V 和 Cortex-M 最大的不同：存暫存器是軟體的事。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-demo">5　示範程式：模型放進 ELF，zero point 沿著層傳</h2>
+<figure class="fig" id="fig-18-6">
+<svg viewBox="0 0 1040 380" role="img" aria-label="npu_demo 的資料流。ELF 的 rodata 裡用 incbin 原封不動放進模型檔 tiny_cnn.bin（1716 位元組）與測試影像 test_inputs.bin。啟動時把 7 筆層紀錄搬到 4 位元組對齊的 record_arena（NPU 要求 LAYER_ADDR 對齊，檔案裡的長度 B 不一定是 4 的倍數），同時記下每一層輸出的 zero point：conv2d、depthwise 在內容的第 10 個 i32，全連接在第 5 個，池化與 ReLU 不變。每張影像：複製到 buf0，逐層用兩塊緩衝區輪流當輸入與輸出，每層的輸出接續算進那一層的 CRC-32，最後一層取最大的通道當預測。下方的表：每一層的輸入與輸出 zero point，第 0 層 conv2d 從 −128 到 −128，第 1 層 max_pool −128，第 2 層 depthwise 從 −128 到 −35，第 3 層 relu 輸入 −35（ReLU 夾在這個值），第 4 層 conv2d 從 −35 到 −128，第 5 層 avg_pool −128，第 6 層全連接從 −128 到 58">
+  <defs><marker id="a186" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="20" width="240" height="150" rx="6"/>
+  <text class="s-lbl" x="36" y="46">ELF 的 .rodata</text>
+  <text class="s-mono" x="36" y="74">.incbin "tiny_cnn.bin"</text>
+  <text class="s-mono" x="36" y="96">.incbin "test_inputs.bin"</text>
+  <text class="s-sm" x="36" y="128">沒有檔案系統：</text>
+  <text class="s-sm" x="36" y="150">檔案原封不動連結進來</text>
+  <rect class="s-box host" x="300" y="20" width="300" height="150" rx="6"/>
+  <text class="s-lbl" x="316" y="46">啟動時：逐筆層紀錄</text>
+  <text class="s-sm" x="316" y="74">搬到 4 位元組對齊的 record_arena</text>
+  <text class="s-sm" x="316" y="96">（NPU 要求 LAYER_ADDR 對齊）</text>
+  <text class="s-sm" x="316" y="128">記下輸出的 zero point：</text>
+  <text class="s-sm" x="316" y="150">卷積第 10 個 i32、全連接第 5 個</text>
+  <rect class="s-box host" x="640" y="20" width="380" height="150" rx="6"/>
+  <text class="s-lbl" x="656" y="46">每張影像、每一層</text>
+  <text class="s-mono" x="656" y="74">npu_run(rec[k], buf[cur], buf[cur^1],</text>
+  <text class="s-mono" xml:space="preserve" x="656" y="96">        h, w, c, zin)</text>
+  <text class="s-sm" x="656" y="124">兩塊緩衝區輪流當輸入、輸出</text>
+  <text class="s-sm" x="656" y="146">輸出接續算進第 k 層的 CRC-32</text>
+  <line class="s-arrow" x1="260" y1="95" x2="298" y2="95" marker-end="url(#a186)"/>
+  <line class="s-arrow" x1="600" y1="95" x2="638" y2="95" marker-end="url(#a186)"/>
+  <text class="s-lbl" x="20" y="208">zero point 沿著層傳（IN_ZP 要韌體自己填）</text>
+  <rect class="s-box npu" x="20" y="222" width="136" height="70" rx="4"/>
+  <text class="s-sm" x="30" y="244">0 conv2d</text><text class="s-mono" x="30" y="270">−128→−128</text>
+  <rect class="s-box npu" x="164" y="222" width="136" height="70" rx="4"/>
+  <text class="s-sm" x="174" y="244">1 max_pool</text><text class="s-mono" x="174" y="270">−128</text>
+  <rect class="s-box npu" x="308" y="222" width="136" height="70" rx="4"/>
+  <text class="s-sm" x="318" y="244">2 depthwise</text><text class="s-mono" x="318" y="270">−128→−35</text>
+  <rect class="s-box npu" x="452" y="222" width="136" height="70" rx="4"/>
+  <text class="s-key" x="462" y="244">3 relu</text><text class="s-mono" x="462" y="270">夾在 −35</text>
+  <rect class="s-box npu" x="596" y="222" width="136" height="70" rx="4"/>
+  <text class="s-sm" x="606" y="244">4 conv2d</text><text class="s-mono" x="606" y="270">−35→−128</text>
+  <rect class="s-box npu" x="740" y="222" width="136" height="70" rx="4"/>
+  <text class="s-sm" x="750" y="244">5 avg_pool</text><text class="s-mono" x="750" y="270">−128</text>
+  <rect class="s-box npu" x="884" y="222" width="136" height="70" rx="4"/>
+  <text class="s-sm" x="894" y="244">6 全連接</text><text class="s-mono" x="894" y="270">−128→58</text>
+  <text class="s-sm" x="20" y="320">ReLU 的層紀錄是空的（B = 0）：它「夾在目前的 zero point」，而目前的 zero point 只有韌體知道（IN_ZP）。</text>
+  <text class="s-sm" x="20" y="342">池化與 ReLU 不改 zero point，所以韌體只要從卷積與全連接的紀錄讀出新的值，一路傳下去。</text>
+  <text class="s-sm" x="20" y="364">傳錯會怎樣？第 6 節的突變：第 3 層的 ReLU 變成什麼都沒做。</text>
+</svg>
+<figcaption>圖 18.6　示範程式的資料流。驅動只負責「一層」，「一層接一層」的知識（形狀、zero point）在應用程式裡。</figcaption>
+</figure>
+<figure class="code" data-src="fw/apps/npu_demo.c" data-start="113" data-end="136" data-rev="WORKTREE"><figcaption><span class="src">fw/apps/npu_demo.c:113–136</span> — 一層：啟動、檢查錯誤、換緩衝區、傳 zero point、算檢查碼<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="113">            npu_job_t job = {layer_rec[k], buf[cur], buf[cur ^ 1u], h, w, c, zin};</span><span class="ln" data-n="114">#ifdef NPU_DEMO_BAD</span><span class="ln" data-n="115">            if (n == 0 &amp;&amp; k == 0) job.c = c + 1; /* 和層紀錄的 C_in 對不上：ERR_SHAPE */</span><span class="ln" data-n="116">#endif</span><span class="ln" data-n="117">            npu_result_t r;</span><span class="ln" data-n="118">            const int err = npu_run(&amp;job, &amp;r);</span><span class="ln" data-n="119">            npu_cycles += r.cycles;</span><span class="ln" data-n="120">            if (err) {</span><span class="ln" data-n="121">                fw_puts(&quot;npu error &quot;);</span><span class="ln" data-n="122">                fw_print_udec((uint32_t)err);</span><span class="ln" data-n="123">                fw_puts(&quot; (&quot;);</span><span class="ln" data-n="124">                fw_puts(npu_error_name(err));</span><span class="ln" data-n="125">                fw_puts(&quot;) at image &quot;);</span><span class="ln" data-n="126">                fw_print_udec(n);</span><span class="ln" data-n="127">                fw_puts(&quot; layer &quot;);</span><span class="ln" data-n="128">                fw_print_udec(k);</span><span class="ln" data-n="129">                fw_putchar(&#x27;\n&#x27;);</span><span class="ln" data-n="130">                return err;</span><span class="ln" data-n="131">            }</span><span class="ln" data-n="132">            h = r.h, w = r.w, c = r.c;</span><span class="ln" data-n="133">            if (h * w * c &gt; MAX_TENSOR) return fail(&quot;tensor too large&quot;);</span><span class="ln" data-n="134">            cur ^= 1u;</span><span class="ln hl" data-n="135">            zin = layer_out_zp[k];</span><span class="ln" data-n="136">            crc[k] = crc32_update(crc[k], (const uint8_t*)buf[cur], h * w * c);</span></code></pre></figure>
+<p>同一份 <code>npu_demo.c</code> 用 <code>-D</code> 建成四個 ELF（<code>fw/CMakeLists.txt</code>）：輪詢版、中斷版（<code>-DNPU_DEMO_WAIT_IRQ</code>）、錯的參數版（<code>-DNPU_DEMO_BAD</code>，第 0 層的 IN_C 故意多 1）、純 CPU 版（<code>-DNPU_DEMO_CPU_ONLY</code>，不碰 NPU，給 Spike 比）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">6　驗證：韌體的每一行輸出都有標準答案</h2>
+<figure class="fig" id="fig-18-7">
+<svg viewBox="0 0 1040 310" role="img" aria-label="韌體的驗收。標準答案來自另一條路：scripts/npu_fw_reference.py 呼叫 bitexact npu-run 的功能模型，讀逐層傾印，用 Python 的 zlib.crc32 照韌體的格式算出每層檢查碼、每張預測、答對張數。韌體那一邊有四種組合：輪詢或中斷，乘上匯流排上的 NPU 用功能模型或架構模型；四種的 layer、pred、correct 行都要和標準答案逐行相同。另外：中斷版 700 次中斷、輪詢版 0 次；韌體加總的 CYCLES 等於 2453 乘 100；功能模型時每層 16 週期共 11200；錯的參數時韌體印出 npu error 4 (SHAPE) 並以非 0 結束；純 CPU 版和 Spike 逐指令相同。單元測試另有 11 個：中斷的時機 7 個、NPU 中斷線 2 個、wfi 解碼 1 個、組語程式 1 個">
+  <defs><marker id="a187" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box tool" x="20" y="20" width="300" height="140" rx="6"/>
+  <text class="s-lbl" x="36" y="46">標準答案（另一條路）</text>
+  <text class="s-sm" x="36" y="74">npu-run 的功能模型 → 逐層傾印</text>
+  <text class="s-sm" x="36" y="98">Python zlib.crc32 照同樣格式算</text>
+  <text class="s-mono" x="36" y="128">npu_fw_reference.py</text>
+  <rect class="s-box host" x="380" y="20" width="300" height="140" rx="6"/>
+  <text class="s-lbl" x="396" y="46">韌體：2 × 2 種組合</text>
+  <text class="s-sm" x="396" y="74">輪詢、中斷</text>
+  <text class="s-sm" x="396" y="98">× NPU 功能模型、架構模型</text>
+  <text class="s-sm" x="396" y="128">layer／pred／correct 逐行相同</text>
+  <line class="s-arrow" x1="378" y1="90" x2="322" y2="90" marker-end="url(#a187)"/>
+  <rect class="s-box ref" x="740" y="20" width="280" height="140" rx="6"/>
+  <text class="s-lbl" x="756" y="46">Spike（沒有這顆 NPU）</text>
+  <text class="s-sm" x="756" y="74">純 CPU 版：解析、搬移、CRC、</text>
+  <text class="s-sm" x="756" y="98">argmax、印字</text>
+  <text class="s-sm" x="756" y="128">約 285 萬條逐指令相同</text>
+  <rect class="s-box tool" x="20" y="180" width="1000" height="114" rx="6"/>
+  <text class="s-lbl" x="36" y="206">其他情境</text>
+  <text class="s-sm" x="36" y="232">中斷版處理 700 次中斷、輪詢版 0 次（中斷版真的靠中斷）</text>
+  <text class="s-sm" x="36" y="256">韌體加總的 CYCLES = 2453 × 100；功能模型時 16 × 700 = 11200（兩種 NPU 模型的時間都對得上）</text>
+  <text class="s-sm" x="36" y="280">錯的 IN_C：NPU 回報 ERR_SHAPE，韌體印出 npu error 4 (SHAPE) at image 0 layer 0，以非 0 結束</text>
+</svg>
+<figcaption>圖 18.7　韌體的輸出有兩份獨立算的對照：功能模型（另一種語言、另一條路）與 Spike（另一個模擬器）。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash tests/test_npu_fw.sh build/dev/bitexact build/dev/fw</code></pre></div>
+<div class="out" data-run="step18/npu_fw.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS  poll 版（NPU functional 模型）：每層檢查碼、100 張的預測都和功能模型相同</span><span class="ol">PASS  irq 版（NPU functional 模型）：每層檢查碼、100 張的預測都和功能模型相同</span><span class="ol">PASS  poll 版（NPU cycle 模型）：每層檢查碼、100 張的預測都和功能模型相同</span><span class="ol">PASS  irq 版（NPU cycle 模型）：每層檢查碼、100 張的預測都和功能模型相同<span class="mark">①</span></span><span class="ol">PASS  中斷版處理了 700 次中斷（100 張 × 7 層），輪詢版 0 次<span class="mark">②</span></span><span class="ol">PASS  韌體加總的 NPU 週期 = 2453 × 100 = 245300（輪詢版與中斷版相同）</span><span class="ol">PASS  NPU 功能模型時每層 16 週期：加總 11200</span><span class="ol">PASS  錯的 IN_C：韌體印出 npu error 4 (SHAPE)，以非 0 結束<span class="mark">③</span></span><span class="ol">PASS  拿掉 NPU 的韌體（純 CPU）和 Spike 逐指令相同<span class="mark">④</span></span><span class="ol">test_npu_fw：9 過、0 沒過</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">四種組合都和功能模型逐行相同。架構模型時每一層要等幾百個週期，韌體照樣一層一層等到；功能模型時固定 16 個週期。韌體不知道（也不該知道）NPU 背後是哪一個模型。</li>
+  <li data-m="②">700 次中斷：如果中斷沒有接上，中斷版會永遠等在 <code>wfi</code> 迴圈（下面的突變就是這樣），這一項和中斷版的兩項會失敗，輪詢版照樣通過。</li>
+  <li data-m="③">錯誤路徑也要測：驅動看到 STATUS.ERROR 就回傳 ERR_CODE，應用程式印出來、以非 0 結束（<code>main</code> 的回傳值經 tohost 變成 <code>bitexact run</code> 的結束碼 1）。</li>
+  <li data-m="④">Spike 沒有這顆 NPU，但韌體的純 CPU 部分（約 285 萬條）可以比：和中斷、MMIO 無關的那一大塊，逐指令和參考模擬器相同。</li>
+</ol>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>./build/dev/test/bitexact_tests --gtest_filter=&#x27;InterruptTest.*:DecodeSystem.Wfi*:NpuDevice.Irq*:NpuDevice.ErrorAlso*:System.NpuInterrupt*&#x27; --gtest_brief=1</code></pre></div>
+<div class="out" data-run="step18/tests_step18.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">Running main() from ./googletest/src/gtest_main.cc</span><span class="ol">[==========] 11 tests from 4 test suites ran. (21 ms total)<span class="mark">①</span></span><span class="ol">[  PASSED  ] 11 tests.</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">中斷時機 7 個（三缺一不進、下一條之前進、mret 回去、位準沒清再進一次、處理程式裡不再被打斷、mip 唯讀、wfi 是 nop）、wfi 的解碼 1 個、NPU 中斷線 2 個、組語程式 1 個。對著空殼有 9 個先紅；「三缺一不進」與「處理程式裡不再被打斷」空殼本來就成立，改用突變確認：拿掉 MIE 的檢查，這兩個與「位準沒清再進一次」一起失敗。</li>
+</ol>
+
+<h3>突變實驗：zero point 沒有沿著層傳</h3>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step18/wrong_zp.sh</code></pre></div>
+<div class="out" data-run="step18/wrong_zp.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== 左：標準答案　右：忘了傳 zero point 的韌體</span><span class="ol">layer 0 8x8x8 crc 0x0ab89b27         == layer 0 8x8x8 crc 0x0ab89b27</span><span class="ol">layer 1 4x4x8 crc 0x837fdf58         == layer 1 4x4x8 crc 0x837fdf58</span><span class="ol">layer 2 4x4x8 crc 0x55c31b06         == layer 2 4x4x8 crc 0x55c31b06<span class="mark">①</span></span><span class="ol">layer 3 4x4x8 crc 0xb410fdb2         != layer 3 4x4x8 crc 0x55c31b06<span class="mark">②</span></span><span class="ol">layer 4 4x4x16 crc 0xb7897cfd        != layer 4 4x4x16 crc 0xb45ff48e</span><span class="ol">layer 5 2x2x16 crc 0x5ee66642        != layer 5 2x2x16 crc 0x9a56faa9</span><span class="ol">layer 6 1x1x10 crc 0x49ed89a0        != layer 6 1x1x10 crc 0xc56b27fe</span><span class="ol">correct 96/100                       != correct 12/100<span class="mark">③</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">韌體每一層都填模型輸入的 zero point（−128）。前三層照樣相同：第 0、1 層本來就是 −128；第 2 層（depthwise）的輸入也是 −128。錯誤躲在「剛好相等」後面。</li>
+  <li data-m="②">第 3 層開始不同，而且右邊的檢查碼 0x55c31b06 <strong>等於第 2 層的</strong>：ReLU 夾在 −128，int8 沒有比 −128 小的值，所以它什麼都沒做，輸出等於輸入。檢查碼直接告訴你是哪一層、甚至是什麼錯。</li>
+  <li data-m="③">答對從 96 掉到 12 張。只看準確率也看得出「錯了」，但看不出錯在哪裡；一層一行的檢查碼把搜尋範圍縮到一層。</li>
+</ol>
+<p>另外三個突變（細節在 <code>docs/baseline.md</code>）：主迴圈不把中斷線交給核心 → 中斷版在 3000 萬步內等不到完成，四項失敗；驅動不看 STATUS.ERROR → 錯的參數那一項失敗（韌體以 0 結束）；不檢查 <code>mie.MEIE</code> → 「三缺一不進」失敗。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-cost">7　787 萬條指令花在哪裡</h2>
+<figure class="fig" id="fig-18-8">
+<svg viewBox="0 0 1040 300" role="img" aria-label="100 張、NPU 用架構模型時，核心指令數的組成。中斷版共 7871141 條。其中一位元一位元算的 CRC-32 約 7487000 條，佔約 95%；拿掉 CRC 只剩 384343 條：等 NPU 的迴圈約 245300 條（NPU 忙的每一步一條），進出中斷 35100 條（700 次乘約 50 條），驅動、搬資料、argmax、印字約 104000 條（每層約 150 條）。結論：推論本身的核心工作很少，大部分時間 NPU 在算、核心在等；驗證用的檢查碼比推論本身貴 20 倍，真的產品不會每層算它，但做驗證時這種代價是值得的">
+  <text class="s-lbl" x="20" y="28">中斷版、100 張：7871141 條指令</text>
+  <rect class="s-box tool" x="20" y="44" width="950" height="44" rx="3"/>
+  <text class="s-lbl" x="36" y="72">CRC-32（一位元一位元）：約 749 萬條，95%</text>
+  <rect class="s-box npu" x="970" y="44" width="30" height="44" rx="3"/>
+  <text class="s-sm" x="904" y="110">↑ 其餘 5%</text>
+  <text class="s-lbl" x="20" y="148">拿掉 CRC：384343 條（同一支程式去掉 crc32_update 量的）</text>
+  <rect class="s-box npu" x="20" y="164" width="606" height="44" rx="3"/>
+  <text class="s-sm" x="36" y="192">等 NPU 的迴圈：245300（每一步一條）</text>
+  <rect class="s-box host" x="626" y="164" width="87" height="44" rx="3"/>
+  <text class="s-sm" x="632" y="192">中斷 35100</text>
+  <rect class="s-box guest" x="713" y="164" width="257" height="44" rx="3"/>
+  <text class="s-sm" x="723" y="192">驅動、搬移、argmax：約 10.4 萬</text>
+  <text class="s-sm" x="20" y="238">推論本身每層只要約 150 條核心指令（寫 7 個暫存器、等、讀結果）；其餘時間核心都在等 NPU。這正是加速器的意義。</text>
+  <text class="s-sm" x="20" y="262">檢查碼比推論貴 20 倍：真的產品不會每層算 CRC，但做驗證時，這是讓「錯在哪一層」一眼看出來的代價。</text>
+  <text class="s-sm" x="20" y="286">中斷每次約 50 條：如果一層只要幾十個週期，輪詢反而比較快。這是驅動設計時真實的取捨。</text>
+</svg>
+<figcaption>圖 18.8　拆開來看指令數（數字記在 <code>docs/baseline.md</code>）。驗證本身要花多少成本，是做 C-Model 與晶片驗證時天天要算的帳。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過（RISC-V 交叉編譯器；比對純 CPU 版要有 Spike：<code>export PATH=$HOME/.local/spike/bin:$PATH</code>）</td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄</td></tr>
+</table>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/_src/runs/step18/record.sh</code></pre></div>
+<p>除了 gtest 印的毫秒數，輸出應該逐字相同。想自己改韌體試試：改 <code>fw/apps/npu_demo.c</code>，<code>cmake --build build/dev</code> 會重新交叉編譯四個 ELF，再跑 <code>tests/test_npu_fw.sh</code>。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>mret 回去之後立刻又進 trap，程式卡住</dd>
+  <dt>後果</dt><dd>處理程式沒有清 DONE：中斷線是位準，沒清就一直拉著</dd>
+  <dt>正解</dt><dd>處理程式裡寫 1 清除 DONE／ERROR，線才放開</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>中斷版永遠等在 wfi 迴圈</dd>
+  <dt>後果</dt><dd>三道門少開一道：CTRL.IRQ_EN、mie.MEIE、mstatus.MIE</dd>
+  <dt>正解</dt><dd>初始化一次開齊 MEIE、MIE；啟動時連 IRQ_EN 一起寫；測試放「三缺一」</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>-O2 編出來的韌體等不到旗標，-O0 卻正常</dd>
+  <dt>後果</dt><dd>旗標沒有 volatile：編譯器把迴圈裡的讀提到迴圈外</dd>
+  <dt>正解</dt><dd>處理程式與主程式共用的變數一律 volatile</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>中斷之後主程式的某個變數莫名其妙變了</dd>
+  <dt>後果</dt><dd>trap 入口少存了呼叫端保存的暫存器（t、a、ra）</dd>
+  <dt>正解</dt><dd>存齊 16 個；RISC-V 的硬體什麼都不幫你推</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>每次中斷之後就少做一條指令</dd>
+  <dt>後果</dt><dd>把中斷當成 ecall 處理，mepc 加了 4</dd>
+  <dt>正解</dt><dd>看 mcause 的最高位元：中斷的 mepc 是還沒做的那條，不能加 4</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>前幾層對、ReLU 那層之後全錯</dd>
+  <dt>後果</dt><dd>IN_ZP 沒有沿著層傳（ReLU 夾在目前的 zero point）</dd>
+  <dt>正解</dt><dd>從卷積、全連接的紀錄讀輸出的 zero point，一路傳下去</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：寫中斷處理程式要注意什麼？</p>
+  <p>結論：<strong>短、先清來源、共享變數 volatile、暫存器存齊、分清楚位準與邊緣</strong>。理由：處理程式執行時其他程式全部被延後，所以只做最少的事（讀狀態、清旗標、記下來），其他回到主程式做；位準觸發的中斷不清來源，回去就再進一次。我做過的例子：一顆 NPU 的驅動，處理程式只讀 STATUS、寫 1 清 DONE、存進 volatile 的旗標；RISC-V 的硬體不幫忙存暫存器，所以入口用一小段組語存 16 個呼叫端保存的暫存器再呼叫 C。另外要記得中斷的 mepc 是還沒執行的那條，和 ecall 不同，不能加 4。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：韌體驅動和硬體模型一起驗證，怎麼證明驅動是對的？</p>
+  <p>結論：<strong>拿另一條路算的標準答案逐行比，而且每一層都比，正常路徑、錯誤路徑、兩種等法都要跑</strong>。理由：只比最後的分類結果，錯了也不知道錯在哪裡。我的做法：韌體每層輸出算 CRC-32，標準答案由 Python 從功能模型的逐層傾印算；輪詢版、中斷版各跑在功能模型與架構模型上，四種都要逐行相同；故意給錯的參數，確認韌體讀到錯誤碼、以非 0 結束；拿掉 NPU 的純 CPU 部分和 Spike 逐指令比。故意讓 zero point 沒有傳下去時，檢查碼在第 3 層開始不同，而且等於第 2 層的，一眼看出是 ReLU 沒作用。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>模擬器支援機器模式外部中斷：每一步開始時 MIE、MEIE、MEIP 都是 1 就進 trap，mepc 是還沒執行的那條；<code>wfi</code> 當成 nop。</li>
+  <li>NPU 的中斷線是位準：IRQ_EN && (DONE || ERROR)，每一步之後交給核心；寫 1 清除 DONE 才放開。</li>
+  <li>C 的驅動用同一份產生的 <code>regs.h</code>；處理程式只讀狀態、清旗標、記下來；trap 入口存 16 個呼叫端保存的暫存器。</li>
+  <li><strong class="ok">結果：韌體在模擬器上跑完 100 張，每層檢查碼與預測都和功能模型相同；輪詢版與中斷版相同；NPU 加總 245300 週期；純 CPU 部分和 Spike 逐指令相同</strong>。</li>
+  <li><code>wfi</code> 是 nop，所以中斷沒有省下指令，每次反而多約 50 條；驗證用的檢查碼佔了 95% 的指令。</li>
+</ul>
+<p><strong>下一步</strong>：Step 19 把這一路的檢查收成「一鍵回歸」：一個指令跑完全部（官方測試、Spike 比對、NPU 逐位元、韌體），失敗時自動指出第一個分歧的地方（哪一條指令、哪一層、哪一個座標），而不是只說「不一樣」。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 處理程式忘了寫 1 清 DONE，會發生什麼？</summary>
+<p>中斷線是位準，DONE 還在、IRQ_EN 還開著，線就一直拉著。<code>mret</code> 把 MIE 打開，下一步一開始又進 trap，程式永遠在處理程式裡打轉。單元測試 <code>LevelSignalTrapsAgainIfNotCleared</code> 檢查的就是這件事。</p></details>
+<details><summary>2. 中斷時 mepc 指向哪一條？處理程式要不要加 4？</summary>
+<p>指向還沒執行的那條（被打斷的那一條），不能加 4：<code>mret</code> 回去正好把它做完。例外（ecall、非法指令）的 mepc 是出事的那條本身，要跳過它才加 4。用 mcause 的最高位元分辨。</p></details>
+<details><summary>3. NPU 做完時 mstatus.MIE 還關著，過了 100 條指令才打開，會怎樣？</summary>
+<p>不會遺失：DONE 一直在，中斷線一直拉著（位準）。打開 MIE 的那條指令退休之後，下一步一開始就進 trap。如果是「邊緣觸發」的中斷，就要靠中斷控制器記住待決狀態，否則會漏掉。</p></details>
+<details><summary>4. trap 入口為什麼要存 a0–a7、t0–t6、ra，卻不存 s0–s11？</summary>
+<p>psABI 規定 C 函式可以隨便改呼叫端保存的暫存器（a、t、ra），被打斷的程式沒有呼叫任何人，所以入口要替它存。s0–s11 是被呼叫端保存：<code>npu_trap_handler</code> 要用的話，編譯器產生的程式碼會自己存起來再還原。</p></details>
+<details><summary>5. 為什麼這裡的中斷版沒有比輪詢版少跑指令？在真的晶片上呢？</summary>
+<p>這個模型的 <code>wfi</code> 是 nop，等待迴圈照樣每一步一條指令，再加上每次進出 trap 約 50 條。真的晶片上 <code>wfi</code> 會停掉核心的時脈，等待的那些週期核心不跑指令、不耗電，同時也能去做別的工作：中斷省的是電和 CPU 時間，不是這個模型裡的指令數。</p></details>
+<details><summary>6. 某一層的檢查碼剛好等於上一層的，最可能是什麼錯？</summary>
+<p>這一層什麼都沒做，輸出等於輸入。例如 ReLU 的下限填成 −128（int8 最小值）：本章的突變就是韌體沒把 zero point（−35）傳給第 3 層。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step17.html">← Step 17：NPU 接上匯流排</a><span class="off">Step 19：一鍵回歸與錯誤定位（尚未寫成）→</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

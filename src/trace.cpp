@@ -23,6 +23,7 @@ const char* csr_name(uint16_t addr) {
         case csr::kMcountinhibit: return "mcountinhibit";
         case csr::kMisa: return "misa";
         case csr::kMie: return "mie";
+        case csr::kMip: return "mip";
         case csr::kMtvec: return "mtvec";
         case csr::kMscratch: return "mscratch";
         case csr::kMepc: return "mepc";

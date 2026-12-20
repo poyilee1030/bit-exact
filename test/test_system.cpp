@@ -167,5 +167,25 @@ TEST(System, NpuOnTheBusCountsOneCyclePerStep) {
     EXPECT_EQ(v, 0xFB0AFB03u);  // 位元組 3、−5、10、−5（小端序）
 }
 
+// Step 18：NPU 完成時拉起中斷線（規格 7.4），核心在下一條指令之前進 trap（特權規格）。
+// 第 59 步走完時 DONE 設起，所以 START 之後的第 59 個 addi 被打斷：mepc 指向它、那時 a4 = 58。
+TEST(System, NpuInterruptIsTakenBeforeTheNextInstruction) {
+    System sys;
+    const ElfImage img = bitexact::load_elf_file(std::string(BITEXACT_ASM_DIR) + "/npu_irq.elf");
+    sys.load(img);
+    const RunResult r = sys.run(1000);
+    ASSERT_EQ(r.outcome, RunResult::Outcome::Passed);
+    ASSERT_TRUE(r.first_trap.has_value());
+    EXPECT_EQ(r.first_trap->cause, 0x8000000Bu);
+    EXPECT_EQ(r.last_trap->cause, 0x8000000Bu) << "只進一次 trap：處理程式清了 DONE";
+    const uint32_t start_store = sys.hart().reg(10);  // a0
+    EXPECT_EQ(sys.hart().reg(15), start_store + 4 * 59) << "mepc = 第 59 個 addi";
+    EXPECT_EQ(sys.hart().reg(16), 0x8000000Bu);       // a6 = mcause
+    EXPECT_EQ(sys.hart().reg(17), 58u) << "進 trap 時做完了 58 個 addi";
+    EXPECT_EQ(sys.hart().reg(14), 100u) << "mret 回去把剩下的做完";
+    EXPECT_EQ(sys.hart().reg(13), 59u);  // CYCLES
+    EXPECT_FALSE(sys.npu().irq());
+}
+
 }  // namespace
 
