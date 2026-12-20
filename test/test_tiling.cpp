@@ -303,6 +303,30 @@ TEST(Tiling, SameResultsAndFormulaForManyBufferSizes) {
     EXPECT_GT(rejected, 20);
 }
 
+// 規格 8.3：只有 conv2d、全連接、而且只有一段列帶時才不重搬輸入。圖比濾波器矮時，
+// 相鄰兩段要的輸入列會一樣（都被夾到圖裡），照樣要各搬一次。
+TEST(Tiling, InputReloadFollowsTheSpecRule) {
+    Tensor<int8_t> in(Shape{1, 2, 2, 1});
+    in.data() = {10, -20, 30, -40};
+    Tensor<int8_t> f(Shape{8, 3, 3, 1});
+    for (size_t i = 0; i < f.data().size(); ++i) f.data()[i] = static_cast<int8_t>(static_cast<int>(i % 11) - 5);
+    npu::ConvParams p;
+    p.padding = npu::Padding::Same;
+    p.output_multiplier.assign(8, 1 << 30);
+    p.output_shift.assign(8, -4);
+    const std::vector<int32_t> bias(8, 7);
+    npu::NpuConfig cfg;
+    cfg.obuf = 16;  // 1 列 × 2 × 8 = 16：r = 1，兩段；兩段要的輸入列都是 [0, 2)
+    const Geo g{LayerType::Conv2d, 2, 2, 1, 2, 2, 8, 3, 3, 1, 1, 1};
+    const auto [c, r] = choose(g, cfg);
+    ASSERT_EQ(c, 8);
+    ASSERT_EQ(r, 1);
+    npu::LayerStats st;
+    const auto got = npu::cycle_conv2d(in, f, bias, p, cfg, &st);
+    EXPECT_EQ(got.data(), npu::conv2d(in, f, bias, p).data());
+    check_stats(st, expect(g, c, r, cfg), "圖比濾波器矮的 conv2d");
+}
+
 // 整層放得進時只有一塊，和 Step 15（規格 9.1 的表）完全相同。
 TEST(Tiling, OneTileWhenTheLayerFits) {
     const auto model = tiny_cnn();

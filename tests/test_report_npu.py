@@ -4,6 +4,7 @@
 C++ 和這份公式各自照規格寫；這裡先確定公式本身和規格的手算例子相同，tests/test_e2e_cycle.sh 再拿它和 C++ 比。
 結束碼：0 = 全過、1 = 有失敗。
 """
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -38,6 +39,17 @@ class SpecExamples(unittest.TestCase):
         totals = [sum(c["total"] for _, c in report_npu.model_costs(TINY, (s, s, s, 256), 8)) for s in (8192, 256, 128)]
         self.assertEqual(totals, sorted(totals))
         self.assertLess(totals[0], totals[-1])
+
+
+class Usage(unittest.TestCase):
+    def test_bitexact_only_with_default_hardware(self):
+        # bitexact 的 N 與累加器列數是固定的（8、256）；公式用別的值去比，只會報出假的不同。
+        for extra in (["--n", "4"], ["--acc-rows", "64"]):
+            r = subprocess.run([sys.executable, str(ROOT / "scripts" / "report_npu.py"), str(ROOT / "models" / "tiny_cnn.bin"),
+                                "--bitexact", "/nonexistent/bitexact", "--images", "x.bin", *extra],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("只能用預設", r.stderr)
 
 
 if __name__ == "__main__":

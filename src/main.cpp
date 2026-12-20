@@ -261,19 +261,20 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
                 else
                     std::printf("%9s—\n", "");  // 「—」佔 3 個位元組、1 格寬：手動補 9 格，和上面的 % 對齊
             }
-            if (csv_path) {
-                std::ofstream csv(csv_path);
-                csv << "layer,type,tiles,compute,transfer,wait,total,bytes,useful_macs\n";
-                for (size_t k = 0; k < stats.size(); ++k) {
-                    const LayerStats& st = stats[k];
-                    csv << k << ',' << layer_name(model.layers()[k].type) << ',' << st.tiles << ',' << st.compute_cycles
-                        << ',' << st.transfer_cycles << ',' << st.wait_cycles << ',' << st.total_cycles << ','
-                        << st.ext_bytes << ',' << st.useful_macs << '\n';
-                }
-                if (!csv.flush()) {
-                    std::fprintf(stderr, "npu-run：寫入 %s 失敗\n", csv_path);
-                    return 2;
-                }
+        }
+        // --csv：沒有跑任何一張（影像檔是空的）時也寫出標頭，讀的人不會找不到檔案。
+        if (csv_path) {
+            std::ofstream csv(csv_path);
+            csv << "layer,type,tiles,compute,transfer,wait,total,bytes,useful_macs\n";
+            for (size_t k = 0; k < stats.size(); ++k) {
+                const LayerStats& st = stats[k];
+                csv << k << ',' << layer_name(model.layers()[k].type) << ',' << st.tiles << ',' << st.compute_cycles
+                    << ',' << st.transfer_cycles << ',' << st.wait_cycles << ',' << st.total_cycles << ','
+                    << st.ext_bytes << ',' << st.useful_macs << '\n';
+            }
+            if (!csv.flush()) {
+                std::fprintf(stderr, "npu-run：寫入 %s 失敗\n", csv_path);
+                return 2;
             }
         }
         return 0;

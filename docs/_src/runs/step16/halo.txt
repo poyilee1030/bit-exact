@@ -21,4 +21,4 @@
   第 4 層 conv2d            5/5
   第 5 層 avg_pool          5/5
   第 6 層 fully_connected   5/5
-分類：C++ 答對 0/5，NumPy 答對 5/5
+分類：C++ 答對 1/5，NumPy 答對 5/5

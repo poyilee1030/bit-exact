@@ -175,12 +175,12 @@
 <p>「第幾列輸出要哪幾列輸入」整個專案只在一個函式裡算，選塊的大小與真的搬輸入都用它的規則：</p>
 <!--@@excerpt {"src": "src/npu/tiling.cpp", "from": "void input_rows(const LayerGeometry& g, int y0, int y1, int* iy0, int* iy1) {", "to": "    *iy1 = std::max(*iy0, std::min(g.h, (y1 - 1) * g.stride_h - g.pad_top + g.fh));", "hl": ["    *iy1 = std::max(*iy0, std::min(g.h, (y1 - 1) * g.stride_h - g.pad_top + g.fh));"], "cap": "halo：最後一列輸出的窗口從 (y1 − 1) × stride − pad_top 開始，往下 FH 列；圖外的列不搬", "lang": "c++"}@@-->
 <h3>突變實驗：每一段少搬一列</h3>
-<!--@@run {"file": "step16/halo.txt", "cmd": "bash docs/examples/step16/halo.sh", "marks": {"  plan.tiles[0].iy1": 1, "    Which is: 465": 2, "座標 (0, 3, 0, 0)：C++ 輸出 -97、累加器 18556；NumPy 輸出 -117、累加器 6268": 3, "分類：C++ 答對 0/5，NumPy 答對 5/5": 4}}@@-->
+<!--@@run {"file": "step16/halo.txt", "cmd": "bash docs/examples/step16/halo.sh", "marks": {"  plan.tiles[0].iy1": 1, "    Which is: 465": 2, "座標 (0, 3, 0, 0)：C++ 輸出 -97、累加器 18556；NumPy 輸出 -117、累加器 6268": 3, "分類：C++ 答對 1/5，NumPy 答對 5/5": 4}}@@-->
 <ol class="marks">
   <li data-m="①">把 <code>+ g.fh</code> 改成 <code>+ g.fh - 1</code>：第 0 段的輸入只到第 4 列之前（iy1 = 4），規格要 5。</li>
   <li data-m="②">週期與流量也跟著少了一點：少搬一列 8 位元組，少 1 拍。只看「總週期大概對」是抓不到的。</li>
   <li data-m="③">第一個錯的就在圖 16.3 推出來的位置：第 0 層、第 3 列（第 0 段的最後一列），累加器就不同。</li>
-  <li data-m="④">程式沒有當掉，只是讀到了 IBUF 裡沒搬進來的位置。模型刻意讓 IBUF 在塊之間不清掉，就是為了讓這種錯「安靜地錯」，跟真的硬體一樣。</li>
+  <li data-m="④">5 張的每一層都不同，只剩 1 張碰巧答對。程式沒有當掉，只是讀到了 IBUF 裡沒搬進來的位置。模型刻意讓 IBUF 在塊之間不清掉，就是為了讓這種錯「安靜地錯」，跟真的硬體一樣。</li>
 </ol>
 
 <!-- ============================================================ -->
@@ -224,8 +224,8 @@
 <figcaption>圖 16.4　例子 D 的時間軸（規格 9.2）。所有事情排成一列、彼此不重疊：這是最慢、也最容易驗證的基線。</figcaption>
 </figure>
 <p>模型的主迴圈照圖 16.4 走：換一組通道就搬那組的權重（第一組和層紀錄的標頭一起搬），IBUF 裡不是這塊要的輸入就搬輸入，算完寫出輸出。每次搬運都交給 <code>Dma</code> 記帳，報告的搬運與等待就從它來：</p>
-<!--@@excerpt {"src": "src/npu/mac_array.cpp", "from": "        for (const Tile& t : plan_.tiles) {", "to": "            dma_.move(DmaKind::Output, static_cast<uint64_t>(rows) * static_cast<uint64_t>(g_.ow) * static_cast<uint64_t>(c));", "hl": ["            if (!loaded || t.iy0 != in_buf.iy0 || t.iy1 != in_buf.iy1 || t.ic0 != in_buf.ic0 || t.ic1 != in_buf.ic1) {"], "cap": "規格 8.3 的順序：權重（換組時）、輸入（IBUF 裡不是這塊要的才搬）、計算、輸出", "lang": "c++"}@@-->
-<p>標出來的那一行是唯一的「省」：conv2d 與全連接每一組都用全部的輸入通道，只有一段列帶時，IBUF 裡的輸入對下一組照樣能用，就不再搬。計算時輸入一律經過 <code>ibuf_at</code> 從 IBUF 讀，從不直接讀原始的張量，所以搬錯的東西一定會反映在結果上：</p>
+<!--@@excerpt {"src": "src/npu/mac_array.cpp", "from": "        const bool reuse_input =", "to": "            dma_.move(DmaKind::Output, static_cast<uint64_t>(rows) * static_cast<uint64_t>(g_.ow) * static_cast<uint64_t>(c));", "hl": ["            (L_.type == LayerType::Conv2d || L_.type == LayerType::FullyConnected) && plan_.bands == 1;"], "cap": "規格 8.3 的順序：權重（換組時）、輸入（除了下面標出的情況，每一塊都搬）、計算、輸出", "lang": "c++"}@@-->
+<p>標出來的那一行是唯一的「省」：conv2d 與全連接每一組都用全部的輸入通道，只有一段列帶時，IBUF 裡的輸入對下一組照樣能用，就不再搬。規則寫成「哪種層、幾段」而不是「IBUF 裡剛好是同樣的列就不搬」，是為了讓規格和公式好寫、好驗：自審時就抓到一個圖比濾波器矮的例子，兩段被夾成同樣的輸入列，後一種寫法會少算一次搬運，和規格的公式對不上。計算時輸入一律經過 <code>ibuf_at</code> 從 IBUF 讀，從不直接讀原始的張量，所以搬錯的東西一定會反映在結果上：</p>
 <!--@@excerpt {"src": "src/npu/mac_array.cpp", "from": "    int32_t ibuf_at(const Tile& t, int iy, int ix, int ic) const {", "to": "        return idx >= 0 && idx < static_cast<int64_t>(ibuf_.size()) ? ibuf_[static_cast<size_t>(idx)] : 0;", "hl": [], "cap": "輸入偏移單元讀的是 IBUF：位置 = (列 − 這段的第一列) × W ＋ x，再乘上這組的通道數", "lang": "c++"}@@-->
 
 <!-- ============================================================ -->
@@ -287,7 +287,7 @@
   <text class="s-lbl" x="546" y="182">④ report_npu.py（Python 的公式）</text>
   <text class="s-sm" x="546" y="208">8192、256、128 三種大小</text>
   <text class="s-sm" x="546" y="230">每一層的六個數字 == C++</text>
-  <text class="s-sm" x="546" y="252">它自己先通過規格的手算例子 C、D（4 個測試）</text>
+  <text class="s-sm" x="546" y="252">它自己先通過規格的手算例子 C、D</text>
 </svg>
 <figcaption>圖 16.6　四道檢查。上面兩道查「怎麼切」與公式，下面兩道查整個模型。</figcaption>
 </figure>
@@ -297,10 +297,10 @@
   <li data-m="②">就是第 6 節的 <code>report_npu.py</code>，結束碼 0 才算過。</li>
   <li data-m="③">放不下時拒收，訊息說出第幾層與錯誤碼 7，不是當掉或算出亂碼。</li>
 </ol>
-<!--@@run {"file": "step16/tests_step16.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='Dma*:Tiling*' --gtest_brief=1 &&\npython3 tests/test_report_npu.py 2>&1 | tail -1", "marks": {"6 tests from 2 test suites": 1, "OK": 2}}@@-->
+<!--@@run {"file": "step16/tests_step16.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='Dma*:Tiling*' --gtest_brief=1 &&\npython3 tests/test_report_npu.py 2>&1 | tail -1", "marks": {"7 tests from 2 test suites": 1, "OK": 2}}@@-->
 <ol class="marks">
-  <li data-m="①">C++ 6 項：DMA 記帳、例子 D、隨機 150 組、放得進時只有一塊（2453）、小 CNN 20 張、放不下時拒收。前 5 項對著空殼先紅；「拒收」那一項在 Step 15 的程式就已經會過。</li>
-  <li data-m="②">Python 公式的 4 個測試（例子 C、例子 D、拒收、緩衝區越小越慢），對著空殼全部先紅。</li>
+  <li data-m="①">C++ 7 項：DMA 記帳、例子 D、隨機 150 組、圖比濾波器矮時照規格重搬輸入、放得進時只有一塊（2453）、小 CNN 20 張、放不下時拒收。「拒收」那一項在 Step 15 的程式就已經會過，其他都先紅過（「重搬輸入」是自審時補的）。</li>
+  <li data-m="②">Python 的 5 個測試（例子 C、例子 D、拒收、緩衝區越小越慢、配 bitexact 時硬體參數只能用預設），都先紅過。</li>
 </ol>
 
 <!-- ============================================================ -->

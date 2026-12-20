@@ -114,13 +114,16 @@ class TiledLayer {
   public:
     TiledLayer(const Layer& L, const Tensor<int8_t>& input, const NpuConfig& cfg)
         : L_(L), input_(input), cfg_(cfg), g_(layer_geometry(L, input)), plan_(plan_tiles(g_, cfg)),
-          array_(cfg.n), ibuf_(cfg.ibuf, 0),
+          array_(cfg.n), ibuf_(largest_tile_input(), 0),
           out_(L.type == LayerType::FullyConnected ? Shape{1, 1, 1, g_.cout} : Shape{1, g_.oh, g_.ow, g_.cout}),
           acc_(out_.shape()) {}
 
     Tensor<int8_t> run(LayerStats* stats, Tensor<int32_t>* acc_out) {
         bool first = true, loaded = false;
-        Tile in_buf{};  // IBUF 裡現在是哪一段、哪些輸入通道
+        // 規格 8.3：只有 conv2d 與全連接（每組都用全部的輸入通道）而且只有一段列帶時，輸入只搬一次。
+        // 其他情況每一塊都搬，即使兩段要的輸入列剛好一樣（圖比濾波器矮時會夾成同一段）。
+        const bool reuse_input =
+            (L_.type == LayerType::Conv2d || L_.type == LayerType::FullyConnected) && plan_.bands == 1;
         int group = -1;
         for (const Tile& t : plan_.tiles) {
             const int c = t.c1 - t.c0;
@@ -129,9 +132,8 @@ class TiledLayer {
                 group = t.c0;
                 first = false;
             }
-            if (!loaded || t.iy0 != in_buf.iy0 || t.iy1 != in_buf.iy1 || t.ic0 != in_buf.ic0 || t.ic1 != in_buf.ic1) {
+            if (!loaded || !reuse_input) {
                 load(t);
-                in_buf = t;
                 loaded = true;
             }
             compute(t);
@@ -153,25 +155,31 @@ class TiledLayer {
     }
 
   private:
+    // IBUF 只配置最大的一塊要的大小（不超過 cfg.ibuf）：--npu-buffers 給到 16 MiB 時，不必每層都配置那麼大。
+    size_t largest_tile_input() const {
+        size_t most = 0;
+        for (const Tile& t : plan_.tiles)
+            most = std::max(most, static_cast<size_t>(t.iy1 - t.iy0) * static_cast<size_t>(g_.w) *
+                                      static_cast<size_t>(t.ic1 - t.ic0));
+        return std::min(most, cfg_.ibuf);
+    }
+
     bool mac() const {
         return L_.type == LayerType::Conv2d || L_.type == LayerType::Depthwise || L_.type == LayerType::FullyConnected;
     }
 
     // DMA：把這塊要的輸入列（只有這組的輸入通道）搬進 IBUF 的開頭，排成 [列][x][通道]。
     void load(const Tile& t) {
-        const int cin_t = t.ic1 - t.ic0;
+        const bool fc = L_.type == LayerType::FullyConnected;  // 全連接：輸入攤平成 1 × 1 × K（NHWC 的順序）
         size_t k = 0;
-        if (L_.type == LayerType::FullyConnected) {  // 攤平的 K 個值，NHWC 的順序
-            for (int8_t v : input_.data()) ibuf_[k++] = v;
-        } else {
-            for (int iy = t.iy0; iy < t.iy1; ++iy)
-                for (int ix = 0; ix < g_.w; ++ix)
-                    for (int ic = t.ic0; ic < t.ic0 + cin_t; ++ic) ibuf_[k++] = input_.at(0, iy, ix, ic);
-        }
+        for (int iy = t.iy0; iy < t.iy1; ++iy)
+            for (int ix = 0; ix < g_.w; ++ix)
+                for (int ic = t.ic0; ic < t.ic1; ++ic, ++k)
+                    ibuf_.at(k) = fc ? input_.data()[static_cast<size_t>(ic)] : input_.at(0, iy, ix, ic);
         dma_.move(DmaKind::Input, k);
     }
 
-    // 從 IBUF 讀圖裡的 (iy, ix, ic)。超出 IBUF 的位址讀到 0。
+    // 從 IBUF 讀圖裡的 (iy, ix, ic)。超出配置範圍的位址讀到 0。
     int32_t ibuf_at(const Tile& t, int iy, int ix, int ic) const {
         const int64_t idx = (static_cast<int64_t>(iy - t.iy0) * g_.w + ix) * (t.ic1 - t.ic0) + (ic - t.ic0);
         return idx >= 0 && idx < static_cast<int64_t>(ibuf_.size()) ? ibuf_[static_cast<size_t>(idx)] : 0;

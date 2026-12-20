@@ -164,6 +164,9 @@ def main():
     a = ap.parse_args()
     if bool(a.bitexact) != bool(a.images):
         ap.error("--bitexact 與 --images 要一起給")
+    if a.bitexact and (a.n, a.acc_rows) != (8, 256):
+        # bitexact 的 N 與累加器列數固定是 8、256（規格第 2 節）：用別的值去比只會報出假的不同。
+        ap.error("配 --bitexact 時，--n 與 --acc-rows 只能用預設的 8、256")
     try:
         m = golden.parse_model(Path(a.model).read_bytes())
         sizes = []
