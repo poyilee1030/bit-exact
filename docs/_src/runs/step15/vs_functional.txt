@@ -1,0 +1,4 @@
+PASS  卷積向量：架構模型 == NumPy（各 1000 組）
+PASS  小 CNN 300 張：架構模型跑完，每張 2453 週期
+PASS  小 CNN 300 張 × 7 層：架構模型 == NumPy
+test_cycle_vs_functional: 3 passed, 0 failed

@@ -1,0 +1,4 @@
+Running main() from ./googletest/src/gtest_main.cc
+[==========] 9 tests from 4 test suites ran. (922 ms total)
+[  PASSED  ] 9 tests.
+test_npu_run: 17 passed, 0 failed
