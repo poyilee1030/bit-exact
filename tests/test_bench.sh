@@ -40,11 +40,14 @@ ELF="$ROOT/build/dev/test/asm/console_hello.elf"
 [[ -f "$ELF" ]] || ELF="$(dirname "$FW")/test/asm/console_hello.elf"
 
 # --stats：狀態行之後多一行 STATS，指令數和 PASS 那一行的步數相同；選項順序不拘、不能給兩次。
-check "--stats 印出指令數、秒數、MIPS" 0 "^PASS .*（12 步）|^STATS +12 條指令、[0-9]+\.[0-9]{3} 秒、" \
+check "--stats 印出指令數、秒數、MIPS 與解碼快取" 0 "^PASS .*（12 步）|^STATS +12 條指令、[0-9]+\.[0-9]{3} 秒、|^STATS +解碼快取命中 [0-9]+ 次、沒命中 [0-9]+ 次" \
     "$BITEXACT" run "$ELF" --stats
 check "--stats 可以放在其他選項前後" 0 "^STATS +12 條指令" \
     "$BITEXACT" run "$ELF" --stats --max-insns 100
 check "--stats 給兩次 → 2" 2 "用法" "$BITEXACT" run "$ELF" --stats --stats
+check "--no-decode-cache：結果一樣、快取沒有命中" 0 "^PASS .*（12 步）|快取命中 0 次、沒命中 0 次（快取關著" \
+    "$BITEXACT" run "$ELF" --no-decode-cache --stats
+check "--no-decode-cache 給兩次 → 2" 2 "用法" "$BITEXACT" run "$ELF" --no-decode-cache --no-decode-cache
 check "沒有 --stats 就不印" 0 "^PASS" bash -c "! '$BITEXACT' run '$ELF' 2>&1 | grep -q STATS && '$BITEXACT' run '$ELF'"
 
 # 假的 bitexact：照常印出 bench 的輸出，STATS 的 MIPS 依序取自 mips.txt 的每一行。
@@ -79,10 +82,26 @@ exit 1
 SH
 chmod +x "$WORK/failing"
 check "程式沒有通過 → 1" 1 "TIMEOUT" bash "$SCRIPT" --bitexact "$WORK/failing" --fw-dir "$FW" --runs 1
+# 真的 bitexact 跑 4800 萬條指令在 Debug（sanitizer）建置下要二十秒：腳本本身的測試改用一個
+# 小的「假 fw 目錄」，把 crc32 當成 bench（bench.sh 只認檔名）。
+mkdir -p "$WORK/smallfw"
+cp "$FW/crc32-O2.elf" "$WORK/smallfw/bench-O2.elf"
+ln -s "$FW/host_crc32" "$WORK/smallfw/host_bench"
+
+# bench.sh --no-decode-cache：原樣交給 bitexact run（量「沒有快取」的基線用）。
+cat > "$WORK/argspy" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$WORK/argspy.log"
+"$BITEXACT" "\$@"
+SH
+chmod +x "$WORK/argspy"
+check "bench.sh --no-decode-cache 交給 bitexact run" 0 "中位數" \
+    bash "$SCRIPT" --bitexact "$WORK/argspy" --fw-dir "$WORK/smallfw" --runs 1 --no-decode-cache
+check "（上一個情境）bitexact 收到 --no-decode-cache" 0 "" grep -q -- "--stats --no-decode-cache" "$WORK/argspy.log"
 check "沒有 --fw-dir → 2" 2 "用法" bash "$SCRIPT" --bitexact "$BITEXACT"
 check "--runs 不是正整數 → 2" 2 "用法" bash "$SCRIPT" --bitexact "$BITEXACT" --fw-dir "$FW" --runs 0
 check "真的 bitexact 跑一次 → 0" 0 "第 1 次：[0-9]+\.[0-9]{2} MIPS|中位數" \
-    bash "$SCRIPT" --bitexact "$BITEXACT" --fw-dir "$FW" --runs 1
+    bash "$SCRIPT" --bitexact "$BITEXACT" --fw-dir "$WORK/smallfw" --runs 1
 
 echo
 echo "通過 $PASSED、失敗 $FAILED"

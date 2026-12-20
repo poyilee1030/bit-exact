@@ -23,4 +23,9 @@ TEST(Stats, ZeroTimeDoesNotDivide) {
     EXPECT_EQ(format_stats(RunStats{1234, 0.0}), "STATS    1234 條指令、0.000 秒、MIPS 無法計算（時間太短）");
 }
 
+TEST(Stats, FormatsDecodeCacheHitRate) {
+    EXPECT_EQ(bitexact::format_cache_stats(990, 10), "STATS    解碼快取命中 990 次、沒命中 10 次（命中率 99.00 %）");
+    EXPECT_EQ(bitexact::format_cache_stats(0, 0), "STATS    解碼快取命中 0 次、沒命中 0 次（快取關著或沒有執行）");
+}
+
 }  // namespace

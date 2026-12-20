@@ -204,3 +204,18 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 |---|---|---|---|
 | D20 | console 照 Spike 的 UART（`riscv/ns16550.cc`）：位址 0x10000000、佔一整頁、只看位址的低 3 位元，只接受 1 位元組的存取；8 個暫存器的讀寫與初值都照 Spike（含除數 DLL／DLM、loopback），只少了鍵盤輸入與中斷線；`bitexact run` 的狀態（PASS／FAIL、trap）改印到 stderr，stdout 只留程式的輸出 | 同一個 ELF 不用改就能在兩個模擬器上跑、逐指令比對連 console 的存取也一樣；stdout 只有程式的輸出，才能直接和 x86 版比 | 之後要輸入時，讓接收佇列也接 stdin；要中斷時接到中斷控制器 |
 | D21 | 韌體一律加 `-fno-tree-loop-distribute-patterns`，自己提供 memcpy、memmove、memset、memcmp | 不加的話函式庫自己的 memset 會被換成呼叫自己；四個函式是 gcc 文件說 freestanding 環境也必須提供的 | 改用 picolibc（D4 的後備） |
+
+## 2026-12-20 查證（Step 10）
+
+工具版本與前幾步相同。新裝 perf：Ubuntu 的 `linux-tools-generic`（perf 6.8.12）。
+
+- 雲端開發機的核心是 6.18，套件的 perf 是 6.8：`/usr/bin/perf` 是一支檢查核心版本的包裝程式，版本對不上就拒絕執行；直接執行 `/usr/lib/linux-tools/<版本>/perf` 可以用。`perf_event_paranoid` = 2，可以取樣自己的程式；虛擬機沒有硬體計數器，用軟體事件 `cpu-clock`。
+- 量測的雜訊（RelWithDebInfo、本機）：同一組 5 次的最快與最慢差 1–4 %，組與組之間的中位數差約 1 %。
+- RISC-V 非特權規格 Zifencei 一章：FENCE.I 讓之後的取指令看到之前對指令記憶體的寫入；沒有 FENCE.I 時看到新的或舊的都算對。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D22 | 第一項優化是解碼快取：4096 格、用 PC 找格子、用指令字判斷命中；每一步照樣取指令；預設開著，`--no-decode-cache` 可關 | perf 顯示解碼佔 28 %，是最大的熱點；用指令字判斷命中，程式改寫自己（之後的 DMA 也一樣）不必另外作廢，行為和沒有快取時完全相同 | 想連取指令一起省掉時，改成寫入時作廢：RAM 的每一次寫入都要通知快取（包括 DMA） |
+| D23 | 速度只在 Release（RelWithDebInfo）建置、本機量；回歸與 CI 只測量測工具本身，不設速度門檻 | Debug 開了 sanitizer，慢約 30 倍；CI 的機器不固定，速度門檻會隨機失敗 | 之後若要防止速度倒退，在固定的機器上定期跑 bench.sh 並記錄 |

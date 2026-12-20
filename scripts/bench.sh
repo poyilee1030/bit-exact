@@ -1,26 +1,28 @@
 #!/usr/bin/env bash
 # scripts/bench.sh — 量模擬器的速度（Step 10）：固定的程式、固定的次數、取中位數。
 #
-# 用法：scripts/bench.sh --bitexact <路徑> --fw-dir <fw 建置目錄> [--runs N]
+# 用法：scripts/bench.sh --bitexact <路徑> --fw-dir <fw 建置目錄> [--runs N] [--no-decode-cache]
 #
 #   程式：fw/bench/bench.c 的 bench-O2.elf（約 4800 萬條指令）；--runs 預設 5。
 #   每跑一次都把程式的輸出和 x86 版（host_bench）比：變快但算錯不算數。
 #   速度只有在 Release 建置（-O2）下才有意義；Debug 開了 sanitizer，慢十倍以上。
+#   --no-decode-cache 原樣交給 bitexact run：同一個執行檔量「沒有解碼快取」的基線。
 #
 # 結束碼：0 = 量完；1 = 有一次沒通過或輸出不對；2 = 用法錯誤、找不到檔案。
 set -euo pipefail
 
 usage() {
-    echo "用法：scripts/bench.sh --bitexact <路徑> --fw-dir <fw 建置目錄> [--runs N]" >&2
+    echo "用法：scripts/bench.sh --bitexact <路徑> --fw-dir <fw 建置目錄> [--runs N] [--no-decode-cache]" >&2
     exit 2
 }
 
-BITEXACT=""; FW=""; RUNS=5
+BITEXACT=""; FW=""; RUNS=5; EXTRA=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --bitexact) [[ $# -ge 2 ]] || usage; BITEXACT="$2"; shift 2 ;;
         --fw-dir)   [[ $# -ge 2 ]] || usage; FW="$2"; shift 2 ;;
         --runs)     [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || usage; RUNS="$2"; shift 2 ;;
+        --no-decode-cache) EXTRA=(--no-decode-cache); shift ;;
         *) usage ;;
     esac
 done
@@ -35,7 +37,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 mips=()
 for ((i = 1; i <= RUNS; i++)); do
-    rc=0; "$BITEXACT" run "$ELF" --max-insns 1000000000 --stats > "$WORK/out" 2> "$WORK/err" || rc=$?
+    rc=0; "$BITEXACT" run "$ELF" --max-insns 1000000000 --stats "${EXTRA[@]}" > "$WORK/out" 2> "$WORK/err" || rc=$?
     if [[ "$rc" != 0 ]]; then
         echo "第 $i 次沒有通過（結束碼 $rc）：$(grep -m1 . "$WORK/err" || echo 'stderr 是空的')"
         exit 1

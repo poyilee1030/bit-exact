@@ -74,3 +74,14 @@ scripts/check_host_env.sh
 ```bash
 sudo apt-get install -y librsvg2-bin fonts-noto-cjk
 ```
+
+## 7. 效能量測工具（選用，Step 10）
+
+`scripts/bench.sh` 只需要 Release 建置；找熱點要 perf：
+
+```bash
+sudo apt-get install -y linux-tools-generic
+ls /usr/lib/linux-tools/*/perf    # 執行檔在這裡；/usr/bin/perf 會因為核心版本不同而拒絕執行
+```
+
+雲端或容器的核心版本常和套件不同，所以直接用上面那個路徑。`/proc/sys/kernel/perf_event_paranoid` 是 2 時，只能量自己的程式（夠用）。

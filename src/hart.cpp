@@ -63,6 +63,26 @@ void Hart::record_csr(uint16_t addr) {
     csrs_.read(addr, w.value);  // 寫完之後讀回來的值：紀錄的是 CSR 現在的狀態
 }
 
+void Hart::set_decode_cache(bool on) {
+    dcache_on_ = on;
+    for (DecodeCacheEntry& e : dcache_) e.valid = false;
+}
+
+// 解碼結果只由指令字決定，所以快取的鍵是「指令字」本身，不是 PC：
+// 用 PC 找格子（迴圈裡的指令會落在不同格子），但只有格子裡存的指令字和這次取到的相同才算命中。
+// 程式改寫了自己（或之後 DMA 寫進新程式），取到的字變了就不會命中：不需要另外作廢，
+// 也不依賴程式有沒有執行 fence.i。代價是每一步照樣取指令；省下的是解碼。
+const Decoded& Hart::cached_decode(uint32_t insn) {
+    DecodeCacheEntry& e = dcache_[(pc_ >> 2) & (kDecodeCacheEntries - 1)];
+    if (e.valid && e.key == insn) {
+        ++dcache_hits_;
+        return e.d;
+    }
+    ++dcache_misses_;
+    e = {insn, true, decode(insn)};
+    return e.d;
+}
+
 StepResult Hart::step() {
     csrs_.begin_instruction();
     commit_ = Commit{};
@@ -76,7 +96,7 @@ StepResult Hart::step() {
     // 2. 解碼，讀出來源暫存器。之後的運算都用 uint32_t：加減在無號數上定義好了（繞回），
     // 移位只要移位量在 0..31 也定義好了。
     commit_.insn = insn;
-    const Decoded d = decode(insn);
+    const Decoded d = dcache_on_ ? cached_decode(insn) : decode(insn);
     const uint32_t a = x_[d.rs1];
     const uint32_t b = x_[d.rs2];
     const uint32_t imm = static_cast<uint32_t>(d.imm);

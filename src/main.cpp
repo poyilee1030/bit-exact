@@ -1,10 +1,12 @@
 // bitexact 命令列。
 //
 //   bitexact --version
-//   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats]    載入 ELF、跑到 tohost 有結果
+//   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]
+//                                                       載入 ELF、跑到 tohost 有結果
 //
 // --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
-// --stats：結果之後多印一行指令數、秒數、MIPS（stats.h；scripts/bench.sh 用它量速度）。
+// --stats：結果之後多印指令數、秒數、MIPS 與解碼快取的命中次數（stats.h；scripts/bench.sh 用它量速度）。
+// --no-decode-cache：關掉解碼快取（量「沒有快取」的速度、懷疑快取時對照用）。
 //
 // run 的結束碼：0 = 通過；1 = 失敗、逾時或不支援的 tohost 值；2 = 用法錯誤或載入失敗。
 // 程式寫到 console（0x10000000）的字印到 stdout；結果（PASS／FAIL…）印到 stderr。
@@ -28,7 +30,7 @@ constexpr uint64_t kDefaultMaxInsns = 1'000'000;
 int usage() {
     std::fprintf(stderr,
                  "用法：bitexact --version\n"
-                 "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats]\n");
+                 "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n");
     return 2;
 }
 
@@ -56,10 +58,12 @@ std::optional<uint64_t> parse_count(const char* s) {
     return v;
 }
 
-int run(const std::string& path, uint64_t max_insns, const char* trace_path, bool stats) {
+int run(const std::string& path, uint64_t max_insns, const char* trace_path, bool stats,
+        bool decode_cache) {
     using Outcome = bitexact::RunResult::Outcome;
     // console 的輸出（程式印的字）走 stdout；PASS／FAIL 這些狀態走 stderr，兩者不混（D20）。
     bitexact::System sys(16u << 20, stdout);
+    sys.hart().set_decode_cache(decode_cache);
     try {
         sys.load(bitexact::load_elf_file(path));
     } catch (const bitexact::ElfError& e) {
@@ -110,7 +114,12 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
             break;
     }
     if (rc != 0) print_traps(r);
-    if (stats) std::fprintf(stderr, "%s\n", bitexact::format_stats({r.steps, elapsed.count()}).c_str());
+    if (stats) {
+        std::fprintf(stderr, "%s\n", bitexact::format_stats({r.steps, elapsed.count()}).c_str());
+        const bitexact::Hart& h = sys.hart();
+        std::fprintf(stderr, "%s\n",
+                     bitexact::format_cache_stats(h.decode_cache_hits(), h.decode_cache_misses()).c_str());
+    }
     return rc;
 }
 
@@ -128,13 +137,16 @@ int main(int argc, char** argv) {
     if (argc >= 3 && std::string_view(argv[1]) == "run") {
         uint64_t max_insns = kDefaultMaxInsns;
         const char* trace_path = nullptr;
-        // 選項是「名字 值」兩個一組（--stats 只有名字），順序不拘；同一個選項給兩次算用法錯誤。
+        // 選項是「名字 值」兩個一組（--stats、--no-decode-cache 只有名字），順序不拘；
+        // 同一個選項給兩次算用法錯誤。
         bool seen_max = false;
         bool stats = false;
+        bool no_cache = false;
         for (int i = 3; i < argc; i += 2) {
             const std::string_view opt = argv[i];
-            if (opt == "--stats" && !stats) {  // 唯一不帶值的選項
-                stats = true;
+            // 不帶值的選項：只吃一個參數。
+            if ((opt == "--stats" && !stats) || (opt == "--no-decode-cache" && !no_cache)) {
+                (opt == "--stats" ? stats : no_cache) = true;
                 --i;
                 continue;
             }
@@ -150,7 +162,7 @@ int main(int argc, char** argv) {
                 return usage();
             }
         }
-        return run(argv[2], max_insns, trace_path, stats);
+        return run(argv[2], max_insns, trace_path, stats, !no_cache);
     }
     return usage();
 }

@@ -19,4 +19,19 @@ std::string format_stats(const RunStats& s) {
     return line;
 }
 
+std::string format_cache_stats(uint64_t hits, uint64_t misses) {
+    char line[160];
+    const uint64_t total = hits + misses;
+    if (total == 0) {
+        std::snprintf(line, sizeof line,
+                      "STATS    解碼快取命中 %" PRIu64 " 次、沒命中 %" PRIu64 " 次（快取關著或沒有執行）",
+                      hits, misses);
+    } else {
+        std::snprintf(line, sizeof line,
+                      "STATS    解碼快取命中 %" PRIu64 " 次、沒命中 %" PRIu64 " 次（命中率 %.2f %%）", hits,
+                      misses, 100.0 * static_cast<double>(hits) / static_cast<double>(total));
+    }
+    return line;
+}
+
 }  // namespace bitexact

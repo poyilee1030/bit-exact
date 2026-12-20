@@ -15,4 +15,8 @@ struct RunStats {
 //   STATS    48000000 條指令、1.000 秒、48.00 MIPS
 std::string format_stats(const RunStats& s);
 
+// 解碼快取的命中次數（Step 10）：
+//   STATS    解碼快取命中 990 次、沒命中 10 次（命中率 99.00 %）
+std::string format_cache_stats(uint64_t hits, uint64_t misses);
+
 }  // namespace bitexact

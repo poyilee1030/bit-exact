@@ -168,7 +168,7 @@ details summary { cursor: pointer; color: var(--head); }
 <body>
 <div class="wrap">
 
-<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step08.html">← Step 8：RV32M 乘除法</a><span class="off">Step 10：效能基線與優化（尚未寫成）→</span></nav>
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step08.html">← Step 8：RV32M 乘除法</a><a href="step10.html">Step 10：效能基線與優化 →</a></nav>
 
 <header class="chapter-head" id="top">
   <span class="badge">STEP 9</span>
@@ -605,7 +605,7 @@ tests/test_fw_apps.sh build/dev/bitexact build/dev/fw</code></pre></div>
 <details><summary>5. -O2 的 sort 沒有呼叫 memcpy，那還需要提供 memcpy 嗎？</summary>
 <p>這一次不需要，但要不要呼叫是編譯器決定的，換版本、換參數、換程式都可能不同（-O0 的 sort 就呼叫了）。函式庫裡提供它，連結器只在有人用到時才會真的需要它。</p></details>
 
-<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step08.html">← Step 8：RV32M 乘除法</a><span class="off">Step 10：效能基線與優化（尚未寫成）→</span></nav>
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step08.html">← Step 8：RV32M 乘除法</a><a href="step10.html">Step 10：效能基線與優化 →</a></nav>
 </div>
 <script>
 // bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。

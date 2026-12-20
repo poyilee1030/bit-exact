@@ -2,7 +2,7 @@
 # scripts/run_fw_apps.sh — 韌體的 C 程式：模擬器的輸出要和 x86 版一樣（預設也和 Spike 一樣）。
 #
 # 用法：scripts/run_fw_apps.sh --bitexact <路徑> --fw-dir <目錄> [--no-spike] [--max-insns N]
-#   --fw-dir     韌體的建置目錄：每支程式 X 有 host_X（x86 版）與 X-O0.elf、X-O2.elf（RV32IM 版）
+#   --fw-dir     韌體的建置目錄：每支程式 X 有 X-O0.elf、X-O2.elf（RV32IM 版）與 host_X（x86 版）
 #   --no-spike   不跑 Spike（預設要跑：三方的輸出都要相同）
 #   --max-insns  模擬器的步數上限，預設 10000000
 #
@@ -34,9 +34,15 @@ done
 [[ "$MAX" =~ ^[1-9][0-9]*$ ]] || die2 "--max-insns 要是正整數"
 if [[ "$SPIKE" == 1 ]]; then command -v spike >/dev/null 2>&1 || die2 "找不到 spike（或加 --no-spike）"; fi
 
+# 程式清單從 X-O0.elf 來（不從 host_* 來：量速度用的 bench 只有 -O2，不在三方比對裡）。
 apps=()
-for h in "$FW"/host_*; do [[ -x "$h" ]] && apps+=("${h##*/host_}"); done
-[[ ${#apps[@]} -gt 0 ]] || die2 "$FW 裡沒有任何 host_* 程式（先建置）"
+for e in "$FW"/*-O0.elf; do
+    [[ -f "$e" ]] || continue
+    app="${e##*/}"; app="${app%-O0.elf}"
+    [[ -x "$FW/host_$app" ]] || die2 "有 $app-O0.elf 卻沒有 host_$app（先建置）"
+    apps+=("$app")
+done
+[[ ${#apps[@]} -gt 0 ]] || die2 "$FW 裡沒有任何 *-O0.elf 程式（先建置）"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

@@ -6,6 +6,7 @@ add_executable(bitexact_tests
     test_bus.cpp
     test_console.cpp
     test_csr.cpp
+    test_decode_cache.cpp
     test_decode.cpp
     test_elf.cpp
     test_hart.cpp
@@ -64,11 +65,12 @@ list(APPEND ASM_BINS ${ASM_OUT}/elf_sample.elf)
 #   muldiv_sweep：M 擴充的掃描程式（Step 8），回歸裡也拿它和 Spike 逐指令比對
 #   console_hello：往 console 寫 "Hi\n"（Step 9）
 #   console_regs：console 的每一個暫存器讀寫一遍，回歸裡和 Spike 逐指令比對（Step 9）
-foreach(name muldiv_sweep console_hello console_regs)
+#   selfmod：自己改寫自己的程式，解碼快取要看到新的指令（Step 10），回歸裡也和 Spike 比
+foreach(name muldiv_sweep console_hello console_regs selfmod)
     add_custom_command(
         OUTPUT ${ASM_OUT}/${name}.elf
         COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}
-        COMMAND ${RV_GCC} -march=rv32im_zicsr -mabi=ilp32 -nostdlib
+        COMMAND ${RV_GCC} -march=rv32im_zicsr_zifencei -mabi=ilp32 -nostdlib
                 -T ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
                 -o ${ASM_OUT}/${name}.elf ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld

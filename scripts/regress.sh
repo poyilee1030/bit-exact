@@ -135,7 +135,7 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
     first_cc="${COMPILERS%% *}"
     BX="$ROOT/build/regress-$first_cc/bitexact"
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$first_cc "* ]]; then
-        for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps; do
+        for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests; do
             printf 'FAIL  %-24s 建置失敗，沒有 bitexact 可跑\n' "$name"
             N_FAIL=$((N_FAIL + 1))
             FAILED_ITEMS+=("$name")
@@ -148,15 +148,22 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
         item diff-spike-tests bash "$ROOT/tests/test_diff_spike.sh" "$BX"
         # 再加上 M 擴充的掃描程式（Step 8）：2592 個乘除法結果逐一和 Spike 比；
         # console 的每一個暫存器（Step 9，console_regs）；以及韌體的三支 C 程式
-        # （Step 9，-O0／-O2 各一份，最長約 38 萬條指令，所以上限放寬到一百萬）。
+        # （Step 9，-O0／-O2 各一份，最長約 38 萬條指令，所以上限放寬到一百萬）；
+        # 自己改寫自己的程式（Step 10，selfmod：解碼快取要看到新的指令）。
+        # 量速度的 bench-O2.elf（約 4800 萬條）不放進來：Spike 逐指令紀錄太久。
         FW="$ROOT/build/regress-$first_cc/fw"
         item spike-diff bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" --max-insns 1000000 \
             --from-list "$ROOT/build/riscv-tests/tests.list" \
             "$ROOT/build/regress-$first_cc/test/asm/muldiv_sweep.elf" \
-            "$ROOT/build/regress-$first_cc/test/asm/console_regs.elf" "$FW"/*.elf
+            "$ROOT/build/regress-$first_cc/test/asm/console_regs.elf" \
+            "$ROOT/build/regress-$first_cc/test/asm/selfmod.elf" \
+            "$FW"/{crc32,sort,matmul}-O{0,2}.elf
         # 韌體的 C 程式：模擬器的輸出 == x86 版 == Spike（Step 9），與跑它的腳本本身的測試。
         item fw-apps-tests bash "$ROOT/tests/test_fw_apps.sh" "$BX" "$FW"
         item fw-apps bash "$ROOT/scripts/run_fw_apps.sh" --bitexact "$BX" --fw-dir "$FW"
+        # 量速度的工具（Step 10）：--stats 與 scripts/bench.sh 本身的測試。只測工具，不量速度：
+        # 這裡是 Debug（sanitizer）建置，CI 的機器也不固定，速度沒有比較的意義。
+        item bench-tests bash "$ROOT/tests/test_bench.sh" "$BX" "$FW"
     fi
     item regress-self-test bash "$ROOT/tests/test_regress.sh"
 fi
