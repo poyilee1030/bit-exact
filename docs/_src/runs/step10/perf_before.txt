@@ -1,0 +1,6 @@
+    47.72%  [.] bitexact::Hart::step()
+    27.52%  [.] bitexact::decode(unsigned int)
+     9.63%  [.] bitexact::Ram::read(unsigned int, unsigned int, unsigned int&)
+     6.73%  [.] bitexact::SystemBus::read(unsigned int, unsigned int, unsigned int&)
+     3.41%  [.] bitexact::CsrFile::retire()
+     1.75%  [.] bitexact::System::run(unsigned long, _IO_FILE*)

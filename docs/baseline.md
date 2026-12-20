@@ -559,3 +559,81 @@ DIFF     rv32ui-p-sra
 | 連結腳本只把 `__bss_end` 對齊 4，`__bss_start` 沒有；crt0 用 `sw` 清 .bss | `.bss` 開頭先 `ALIGN(4)` | 三支程式的位址不變（.bss 本來就從 0x80001010 開始） |
 | Spike 的 UART 會讀終端機的鍵盤：在互動終端機跑比對時打字，LSR 讀值多了 DR 位元 | `run_fw_apps.sh`、`diff_spike.sh` 跑 Spike 時 stdin 接 `/dev/null` | — |
 | `rv_console.c` 的註解說要用 `-fno-builtin` 編 | 改成實際用的 `-fno-tree-loop-distribute-patterns` | — |
+
+## Step 10 — 效能基線與優化（2026-12-20）
+
+### 量測方法
+
+- 程式：`fw/bench/bench.c`（查表 CRC、插入排序、12×12 矩陣乘法各 300 輪），-O2，47860413 條指令；輸出 `bench: 0x89479ce9`，和 x86 版相同。
+- 建置：`build/rel`（RelWithDebInfo，`-O2 -g`，沒有 sanitizer）。機器：Claude 的雲端開發機（4 核心的虛擬機）。
+- `scripts/bench.sh`：跑 5 次，取中位數；差距 = (最快 − 最慢) ÷ 中位數。計時只算 `System::run`（`steady_clock`）。
+- 熱點：perf 6.8（`-e cpu-clock -F 2000`），只取樣使用者空間的函式名字。
+
+### 基線（優化前）
+
+| 量測 | 中位數 | 5 次的差距 |
+|---|---|---|
+| 第 1 組（開工前） | 44.30 MIPS | 3.3 % |
+| 第 2 組 | 43.83 MIPS | 2.9 % |
+| 第 3 組 | 43.57 MIPS | 3.9 % |
+| 同一個執行檔加 `--no-decode-cache`（第 10 章錄下的那一次） | 42.26 MIPS | 2.6 % |
+
+雜訊：同一組 5 次差 1–4 %；組與組之間中位數差約 1–2 %。門檻定為「改善要大於 5 %」。
+Debug 建置（`build/dev`，ASan + UBSan）同一個程式只有 2.36 MIPS：量速度不能用 Debug。
+
+perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::read` 9.6 %、`SystemBus::read` 6.7 %、`CsrFile::retire` 3.4 %。
+
+### 優化：解碼快取
+
+- 4096 格，用 PC 的第 2–13 位元找格子，格子裡的指令字和這次取到的相同才算命中（D22）。
+- 結果：中位數 70.26 MIPS（5 次差 3.3 %），比 42.26 快 66 %，遠大於 5 % 的門檻。另外三組量測：70.83、70.29、69.99 MIPS。
+- 命中率：bench 4786 萬次取指令只有 277 次沒命中；三支韌體程式（-O2）99.67–99.78 %。
+- perf 前五名（優化後）：`Hart::step` 55.0 %、`Ram::read` 15.7 %、`SystemBus::read` 10.1 %、`CsrFile::retire` 5.2 %、`cached_decode` 4.3 %。解碼約從 0.31 秒降到 0.03 秒。
+- 行為：回歸 17 項全過（官方測試、韌體、console_regs、muldiv_sweep、selfmod 都和 Spike 逐指令相同）；單元測試讓 3 支程式快取開與關各跑一次，逐指令紀錄逐位元組相同。
+
+### 先紅的證據
+
+- `Stats` 3 個測試對著回傳空字串的空殼全部失敗；命中率的測試後加，同樣先對空殼失敗。
+- `tests/test_bench.sh` 對著空殼 bench.sh（結束碼 3）與還沒有 `--stats` 的 bitexact：11 個情境 9 個失敗。在空殼下會過的「--stats 給兩次 → 2」「沒有 --stats 就不印」「--no-decode-cache 給兩次 → 2」（任何不認得的選項本來就是用法錯誤）用突變證明會紅：允許選項重複、永遠印 STATS，三個都失敗。
+- **快取第一版故意用 PC 當鍵**：`DecodeCache.SelfModifyingCodeRunsTheNewInstruction`（a0 = 2，期待 101）與 `OnAndOffGiveTheSameTrace`（selfmod 的紀錄多一步、寫 tohost = 3）失敗；改成用指令字判斷命中後全過。`docs/examples/step10/pc_keyed_cache.sh` 重現：和 Spike 比，第 12 條就不同（本模型 x10 = 2，Spike 0x65）。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| src/stats.cpp、include/bitexact/stats.h | 36 |
+| src/hart.cpp、include/bitexact/hart.h、src/main.cpp 的修改（快取、選項） | 約 58 |
+| scripts/bench.sh | 46 |
+| 合計 | 約 140（預估約 150） |
+| fw/bench/bench.c（量測程式，不算在預估裡） | 61 |
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| `apt install linux-tools-generic` 之後就有 perf | `/usr/bin/perf` 檢查核心版本，雲端機器的核心（6.18）和套件（6.8）不同就拒絕執行 | 直接執行 `/usr/lib/linux-tools/*/perf`（setup.md 第 7 節） |
+| 三方比對的腳本可以用 `host_*` 找出所有程式 | 量測程式只有 -O2，`run_fw_apps.sh` 找不到 bench-O0.elf 就停下來 | 程式清單改從 `*-O0.elf` 來 |
+| 回歸的 spike-diff 用 `fw/*.elf` 就好 | 會把 4800 萬條指令的 bench 也拿去逐指令比 | 明列三支程式 |
+| 量測工具的測試可以跑真的 bench | Debug 建置下 4800 萬條指令要 20 秒（測試總共 43 秒） | 測試改用「把 crc32 當成 bench」的小目錄，0.7 秒 |
+| perf 的百分比變大就是變慢 | 百分比是佔比；Ram::read 9.6 % × 1.13 秒 ≈ 15.7 % × 0.68 秒 | 第 10 章圖 10.3 與自我測驗 |
+
+### 範圍說明
+
+- 只做了一項優化。下一個熱點是取指令與讀寫資料（`Ram::read` + `SystemBus::read` 約 26 %）：每一步經過虛擬函式與位址比對。
+- 速度數字只代表這台機器；CI 不量速度（D23）。
+
+### Step 10 自審之後（同一個 PR）
+
+`/code-review` 找到 7 個問題，全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| 回歸的 spike-diff 把韌體寫死成三支程式的名字，之後新增的程式會被漏掉 | 清單和 `run_fw_apps.sh` 一樣從 `*-O0.elf` 來（bench 只有 -O2，不在內） | 回歸照樣比 6 個韌體 ELF |
+| `set_decode_cache` 沒有把命中、沒命中次數歸零 | 開或關時歸零 | 新測試 `DecodeCache.TurningItOffOrOnResetsTheCounters` 先紅 |
+| `--stats` 和 `--trace` 一起用時，時間包含寫紀錄 | 多印一行提醒「不代表模擬速度」 | 新情境先紅；第 10 章常見錯誤多一格 |
+| `bench.sh` 在 `set -u` 下展開空陣列，bash 4.4 以前會報錯 | 改寫成 `${EXTRA[@]+"${EXTRA[@]}"}`；regress.sh 的新清單也一樣 | — |
+| `pc_keyed_cache.sh` 用行數判斷「兩處都改到」，只改到一處也會過 | 兩行各自 grep | 腳本照樣在第 12 條和 Spike 分歧 |
+| `record.sh` 的 perf 段落以 `head` 的結束碼為準，perf 失敗也算錄好；後面幾段用 build/dev 卻沒有建置 | 開頭先確認 perf 在、建好 build/dev；perf 的輸出要剛好 6 行 | — |
+| `test_bench.sh` 優先用 build/dev 的 ELF，回歸跑 build/regress-<cc> 時可能用到舊的 | 改用受測建置裡的 ELF | — |
+
+單元測試 153 個（Step 10 新增 8 個），`tests/test_bench.sh` 16 個情境。

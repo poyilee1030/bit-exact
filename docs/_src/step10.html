@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 10 — 效能基線與優化：先量再改，改完證明沒變 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step09.html">← Step 9：跑真正的 C 程式</a><span class="off">Step 11：張量與量化（尚未寫成）→</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 10</span>
+  <h1>效能基線與優化：先量再改，改完證明沒變</h1>
+  <p class="lede">之後的 CNN 要跑幾億條指令，模擬器的速度開始有意義。這一章做三件事：做一把<strong class="key">尺</strong>（每秒跑幾百萬條指令，MIPS，以及量測本身的誤差）、用 <strong class="key">perf</strong> 找出時間花在哪裡、只改最大的那一塊。
+  改的是<strong class="key">解碼快取</strong>：同一個指令字只解碼一次。結果從約 42 MIPS 到約 70 MIPS，而且所有回歸照樣全過、和 Spike 逐指令相同：C-Model 的優化，第一條規則是不能改變任何一個位元。</p>
+</header>
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-ruler">2</a></td><td class="new">src/stats.cpp、include/bitexact/stats.h</td><td><code>--stats</code>：指令數、秒數、MIPS、解碼快取的命中次數</td></tr>
+  <tr><td><a href="#sec-ruler">2</a></td><td class="new">fw/bench/bench.c、scripts/bench.sh</td><td>固定的量測程式（約 4800 萬條指令）；跑 5 次取中位數，每次都和 x86 版比輸出</td></tr>
+  <tr><td><a href="#sec-hot">3</a></td><td>（量測，不改程式）</td><td>perf：解碼佔 28 %，是最大的一塊</td></tr>
+  <tr><td><a href="#sec-cache">4</a></td><td>src/hart.cpp、include/bitexact/hart.h</td><td>解碼快取：用 PC 找格子、用指令字判斷命中；<code>--no-decode-cache</code> 可以關掉</td></tr>
+  <tr><td><a href="#sec-selfmod">5</a></td><td class="new">test/asm/selfmod.S、test/test_decode_cache.cpp</td><td>自己改寫自己的程式；快取開與關，逐指令紀錄要完全相同</td></tr>
+  <tr><td><a href="#sec-test">6</a></td><td class="new">tests/test_bench.sh、test/test_stats.cpp</td><td>量測工具本身的測試；回歸多 bench-tests 一項</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>基線 42 MIPS（5 次差 2.6 %）→ 解碼快取 → 70 MIPS（5 次差 3.3 %）：改善 66 %，遠大於量測的誤差；回歸 17 項全過。</div>
+  <div><h4>這一章的互動雙方</h4>量測的人（bench.sh、perf）⇄ 模擬器（Release 建置）；Spike 與快取關掉的模擬器是「沒有改變行為」的裁判。</div>
+  <div><h4>這一步不做</h4>不做 JIT（把 RISC-V 指令翻成 x86 指令）、不做多執行緒；只做一項優化，由量測決定。</div>
+</div>
+
+<div class="legend"><span class="model">我們寫的模型（C++）</span><span class="guest">在模型上跑的 RISC-V 程式（韌體）</span><span class="tool">工具鏈／測試輔助</span><span class="ref">參考：Spike、x86 版、規格</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：同一個程式，快取關與開</h2>
+<!--@@run {"file": "step10/stats_bench.txt", "cmd": "cmake -S . -B build/rel -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo > /dev/null &&\ncmake --build build/rel > /dev/null &&\nbuild/rel/bitexact run build/rel/fw/bench-O2.elf --max-insns 1000000000 --stats", "marks": {"bench: 0x89479ce9": 1, "條指令、": 2, "解碼快取命中": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">量測程式自己的輸出：x86 版印的也是這個數。變快的模擬器如果算錯，這一行就會不同。</li>
+  <li data-m="②">4786 萬條指令花不到 0.7 秒。只計 <code>System::run</code>，不計載入 ELF。</li>
+  <li data-m="③">4786 萬次取指令，只有 277 次要真的解碼：程式裡不同的指令字就那麼多（命中率顯示到小數兩位，四捨五入成 100.00）。</li>
+</ol>
+<p>同一個執行檔加 <code>--no-decode-cache</code> 就是優化前的樣子。<code>scripts/bench.sh</code> 各跑 5 次：</p>
+<!--@@run {"file": "step10/bench_before.txt", "cmd": "scripts/bench.sh --bitexact build/rel/bitexact --fw-dir build/rel/fw --no-decode-cache", "marks": {"中位數": 1}}@@-->
+<!--@@run {"file": "step10/bench_after.txt", "cmd": "scripts/bench.sh --bitexact build/rel/bitexact --fw-dir build/rel/fw", "marks": {"中位數": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">沒有快取：中位數約 42 MIPS。同一組 5 次，最快與最慢差 2.6 %：這就是這台機器上量測的雜訊。</li>
+  <li data-m="②">有快取：約 70 MIPS，快了約 66 %。66 % 遠大於 3 % 的雜訊，所以「變快了」這句話成立。數字每台機器都不同，比例大致一樣。</li>
+</ol>
+<figure class="fig" id="fig-10-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="兩組各 5 次的量測結果畫成點：沒有快取的 5 個點落在 41 到 43 MIPS 之間，中位數 42.26；有快取的 5 個點落在 69 到 71 MIPS 之間，中位數 70.26。每一組的點之間的距離（約 3 %）是雜訊，兩組之間的距離（66 %）遠大於雜訊">
+  <text class="s-sm" x="20" y="34">MIPS</text>
+  <line class="s-arrow" x1="90" y1="250" x2="1000" y2="250"/>
+  <text class="s-mono" x="84" y="276">0</text>
+  <text class="s-mono" x="300" y="276">20</text>
+  <text class="s-mono" x="510" y="276">40</text>
+  <text class="s-mono" x="720" y="276">60</text>
+  <text class="s-mono" x="930" y="276">80</text>
+  <rect class="s-box ref" x="520" y="90" width="38" height="120" rx="4"/>
+  <text class="s-lbl" x="430" y="70">沒有快取</text>
+  <text class="s-mono" x="420" y="234">中位數 42.26</text>
+  <circle cx="527" cy="120" r="5" class="s-box ref"/><circle cx="533" cy="140" r="5" class="s-box ref"/><circle cx="538" cy="160" r="5" class="s-box ref"/><circle cx="545" cy="180" r="5" class="s-box ref"/><circle cx="550" cy="200" r="5" class="s-box ref"/>
+  <rect class="s-box model" x="812" y="90" width="40" height="120" rx="4"/>
+  <text class="s-lbl" x="800" y="70">解碼快取</text>
+  <text class="s-mono" x="760" y="234">中位數 70.26</text>
+  <circle cx="818" cy="120" r="5" class="s-box model"/><circle cx="828" cy="140" r="5" class="s-box model"/><circle cx="834" cy="160" r="5" class="s-box model"/><circle cx="840" cy="180" r="5" class="s-box model"/><circle cx="846" cy="200" r="5" class="s-box model"/>
+  <line class="s-arrow" x1="562" y1="150" x2="806" y2="150"/>
+  <text class="s-key" x="610" y="140">+66 %：遠大於雜訊</text>
+  <text class="s-sm" x="90" y="120">框的寬度 = 同一組 5 次</text>
+  <text class="s-sm" x="90" y="142">的最快與最慢（約 3 %）</text>
+  <text class="s-key" x="20" y="310">「改善」要比「同一組裡的差距」大很多才算數；差不多大時，換一次量測結果就可能反過來。</text>
+</svg>
+<figcaption>圖 10.1　兩組量測。點的位置照比例（10 MIPS = 105 像素）；框是同一組的範圍。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-ruler">2　做一把尺：固定的程式、固定的次數、取中位數</h2>
+<figure class="fig" id="fig-10-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="優化的流程：先用 bench.sh 量出基線（中位數與雜訊），用 perf 找出最大的熱點，只改那一塊，接著跑回歸與 Spike 逐指令比對證明行為沒變，再用同一把尺量一次，改善要大於雜訊才算數；任何一步不過就退回去">
+  <defs><marker id="a101" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box tool" x="20" y="40" width="180" height="90" rx="6"/>
+  <text class="s-lbl" x="36" y="68">1　量基線</text>
+  <text class="s-sm" x="36" y="94">bench.sh：5 次</text>
+  <text class="s-sm" x="36" y="116">中位數、差距</text>
+  <rect class="s-box tool" x="230" y="40" width="180" height="90" rx="6"/>
+  <text class="s-lbl" x="246" y="68">2　找熱點</text>
+  <text class="s-sm" x="246" y="94">perf：時間花在</text>
+  <text class="s-sm" x="246" y="116">哪個函式</text>
+  <rect class="s-box model" x="440" y="40" width="180" height="90" rx="6"/>
+  <text class="s-lbl" x="456" y="68">3　只改一塊</text>
+  <text class="s-sm" x="456" y="94">最大的那一塊</text>
+  <text class="s-sm" x="456" y="116">（解碼 28 %）</text>
+  <rect class="s-box ref" x="650" y="40" width="180" height="90" rx="6"/>
+  <text class="s-lbl" x="666" y="68">4　證明沒變</text>
+  <text class="s-sm" x="666" y="94">回歸全過、Spike</text>
+  <text class="s-sm" x="666" y="116">逐指令相同</text>
+  <rect class="s-box tool" x="860" y="40" width="160" height="90" rx="6"/>
+  <text class="s-lbl" x="876" y="68">5　再量</text>
+  <text class="s-sm" x="876" y="94">同一把尺</text>
+  <text class="s-sm" x="876" y="116">改善 &gt; 雜訊？</text>
+  <line class="s-arrow" x1="200" y1="85" x2="228" y2="85" marker-end="url(#a101)"/>
+  <line class="s-arrow" x1="410" y1="85" x2="438" y2="85" marker-end="url(#a101)"/>
+  <line class="s-arrow" x1="620" y1="85" x2="648" y2="85" marker-end="url(#a101)"/>
+  <line class="s-arrow" x1="830" y1="85" x2="858" y2="85" marker-end="url(#a101)"/>
+  <path class="s-arrow" d="M740,130 L740,180 L530,180 L530,134" fill="none" marker-end="url(#a101)"/>
+  <text class="s-bad" x="560" y="200">不過：改錯了，退回去</text>
+  <path class="s-arrow" d="M940,130 L940,230 L530,230" fill="none"/>
+  <text class="s-bad" x="700" y="250">沒有大於雜訊：不值得留下這段複雜度</text>
+  <text class="s-key" x="20" y="300">第 4 步是 C-Model 的特色：優化前後，每一條指令的 PC、暫存器、記憶體都要和 Spike 一樣，一個位元都不能差。</text>
+</svg>
+<figcaption>圖 10.2　先量再改。第 1 步和第 5 步用同一把尺、同一台機器、同一種建置。</figcaption>
+</figure>
+<p>尺有三個部分。<strong>量什麼</strong>：<code>bitexact run --stats</code> 用 <code>std::chrono::steady_clock</code>（不會因為校時跳動的時鐘）只計 <code>System::run</code>。<strong>跑什麼</strong>：<code>fw/bench/bench.c</code>，把查表 CRC、插入排序、矩陣乘法各做 300 輪，約 4800 萬條指令；夠長，程式啟動的幾毫秒可以忽略。<strong>跑幾次</strong>：5 次取中位數。</p>
+<!--@@excerpt {"src": "scripts/bench.sh", "from": "# 中位數：排序後取中間那一個", "to": "    }'", "hl": ["        med = (NR % 2) ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2"], "cap": "bench.sh 的最後：中位數與差距", "lang": "bash"}@@-->
+<p>用中位數不用平均：電腦偶爾被別的程式打斷，一次特別慢的量測會把平均拉下來，中位數不受影響。每一次 <code>bench.sh</code> 都把模擬器的輸出和 <code>host_bench</code>（x86 版）比：輸出不同就結束碼 1，「變快但算錯」不會被當成成績。</p>
+<div class="box" id="what-release">
+  <h4>從經典 C++ 接過來：為什麼一定要量 Release</h4>
+  <p>平常的 <code>build/dev</code> 是 Debug：沒有最佳化（<code>-O0</code>），還開了 AddressSanitizer 與 UBSan，每一次讀寫記憶體都多做檢查。同一個程式在這裡只有約 2 MIPS。量速度用 <code>-DCMAKE_BUILD_TYPE=RelWithDebInfo</code>（<code>-O2 -g</code>）：有最佳化，又保留除錯資訊，perf 才認得函式名字。在 Qt Creator 裡切 Debug／Release 是同一件事。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-hot">3　找熱點：時間花在哪裡</h2>
+<p>perf 每秒中斷程式 2000 次，記下當時在執行哪個函式；最後統計每個函式佔了幾成的樣本。這個方法叫<strong>取樣</strong>：不用改程式，也幾乎不拖慢程式。</p>
+<!--@@run {"file": "step10/perf_before.txt", "cmd": "PERF=\"$(ls /usr/lib/linux-tools/*/perf | head -1)\"\n\"$PERF\" record -q -e cpu-clock -F 2000 -o /tmp/before.data \\\n    build/rel/bitexact run build/rel/fw/bench-O2.elf --max-insns 1000000000 --no-decode-cache > /dev/null 2>&1\n\"$PERF\" report -i /tmp/before.data --stdio --fields overhead,sym 2>/dev/null | grep -E '^ +[0-9]' | head -6", "marks": {"Hart::step": 1, "decode(unsigned int)": 2, "Ram::read": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">step 本身：讀暫存器、執行（那個大 switch）、寫回、算下一個 PC。這是模擬器的本業，很難整塊省掉。</li>
+  <li data-m="②"><strong>解碼佔 28 %</strong>：每一步都從 32 個位元重新拆出 op、rd、rs1、rs2、立即數。可是程式在迴圈裡，同一條指令被解碼了幾百萬次，答案每次都一樣。</li>
+  <li data-m="③">取指令與讀寫資料：Ram::read、SystemBus::read 加起來約 16 %。下一個優化的候選，這一章不做。</li>
+</ol>
+<figure class="fig" id="fig-10-3">
+<svg viewBox="0 0 1040 360" role="img" aria-label="perf 的結果畫成長條：優化前 step 48 %、decode 28 %、Ram::read 10 %、SystemBus::read 7 %、CsrFile::retire 3 %；優化後 step 55 %、Ram::read 16 %、SystemBus::read 10 %、retire 5 %、cached_decode 4 %。優化後總時間只有原來的 60 %，所以百分比是佔比，不是絕對時間">
+  <text class="s-lbl" x="20" y="28">優化前（總共約 1.13 秒）</text>
+  <text class="s-lbl" x="540" y="28">優化後（總共約 0.68 秒）</text>
+  <text class="s-sm" x="20" y="60">step</text><rect class="s-box model" x="130" y="46" width="215" height="20" rx="2"/><text class="s-mono" x="352" y="61">47.7 %</text>
+  <text class="s-sm" x="20" y="90">decode</text><rect class="s-box model" x="130" y="76" width="124" height="20" rx="2" style="stroke-width:3"/><text class="s-mono" x="262" y="91">27.5 %</text>
+  <text class="s-sm" x="20" y="120">Ram::read</text><rect class="s-box model" x="130" y="106" width="43" height="20" rx="2"/><text class="s-mono" x="181" y="121">9.6 %</text>
+  <text class="s-sm" x="20" y="150">Bus::read</text><rect class="s-box model" x="130" y="136" width="30" height="20" rx="2"/><text class="s-mono" x="168" y="151">6.7 %</text>
+  <text class="s-sm" x="20" y="180">retire</text><rect class="s-box model" x="130" y="166" width="15" height="20" rx="2"/><text class="s-mono" x="153" y="181">3.4 %</text>
+  <text class="s-sm" x="540" y="60">step</text><rect class="s-box model" x="680" y="46" width="248" height="20" rx="2"/><text class="s-mono" x="935" y="61">55.0 %</text>
+  <text class="s-sm" x="540" y="90">Ram::read</text><rect class="s-box model" x="680" y="76" width="70" height="20" rx="2"/><text class="s-mono" x="758" y="91">15.7 %</text>
+  <text class="s-sm" x="540" y="120">Bus::read</text><rect class="s-box model" x="680" y="106" width="45" height="20" rx="2"/><text class="s-mono" x="733" y="121">10.1 %</text>
+  <text class="s-sm" x="540" y="150">retire</text><rect class="s-box model" x="680" y="136" width="23" height="20" rx="2"/><text class="s-mono" x="711" y="151">5.2 %</text>
+  <text class="s-sm" x="540" y="180">cached_decode</text><rect class="s-box model" x="680" y="166" width="19" height="20" rx="2" style="stroke-width:3"/><text class="s-mono" x="707" y="181">4.3 %</text>
+  <text class="s-key" x="20" y="230">解碼：27.5 % × 1.13 秒 ≈ 0.31 秒 → 4.3 % × 0.68 秒 ≈ 0.03 秒。</text>
+  <text class="s-sm" x="20" y="256">百分比是「佔這次執行的幾成」：總時間變短，其他函式的百分比就跟著變大，不代表它們變慢了。</text>
+  <text class="s-sm" x="20" y="280">下一個熱點是取指令與讀寫資料（Ram::read + Bus::read ≈ 26 %）：每一步都經過虛擬函式和位址比對。</text>
+  <text class="s-sm" x="20" y="304">perf 的百分比每次跑都會差一兩個百分點：取樣本來就有誤差，看大小順序，不看小數點。</text>
+  <text class="s-key" x="20" y="340">長條長度照比例（10 % = 45 像素）。數字來自本節與第 4 節的 perf 輸出。</text>
+</svg>
+<figcaption>圖 10.3　perf 的前五名，優化前與優化後。粗框是解碼。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-cache">4　解碼快取：同一個指令字只解碼一次</h2>
+<figure class="fig" id="fig-10-4">
+<svg viewBox="0 0 1040 400" role="img" aria-label="解碼快取的結構：4096 個格子的陣列，用 PC 的第 2 到第 13 位元當索引；每一格存一個指令字和它解碼的結果。step 取到指令字之後到對應的格子看：格子裡的指令字和取到的相同就命中，直接用存好的解碼結果；不同就呼叫 decode，把結果存回這一格">
+  <defs><marker id="a104" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box model" x="20" y="40" width="240" height="70" rx="6"/>
+  <text class="s-lbl" x="36" y="66">1　取指令（照舊）</text>
+  <text class="s-mono" x="36" y="92">insn = bus.read(pc)</text>
+  <rect class="s-box model" x="20" y="150" width="240" height="70" rx="6"/>
+  <text class="s-lbl" x="36" y="176">2　找格子</text>
+  <text class="s-mono" x="36" y="202">i = (pc &gt;&gt; 2) &amp; 4095</text>
+  <line class="s-arrow" x1="140" y1="110" x2="140" y2="148" marker-end="url(#a104)"/>
+  <text class="s-lbl" x="330" y="30">dcache_：4096 格</text>
+  <rect class="s-box tool" x="330" y="40" width="370" height="36" rx="4"/><text xml:space="preserve" class="s-mono" x="344" y="63">[0]    insn 0x00000513 → li a0, 0</text>
+  <rect class="s-box tool" x="330" y="80" width="370" height="36" rx="4"/><text xml:space="preserve" class="s-mono" x="344" y="103">[1]    insn 0x00200493 → li s1, 2</text>
+  <text class="s-sm" x="344" y="136">⋮</text>
+  <rect class="s-box model" x="330" y="150" width="370" height="70" rx="4" style="stroke-width:3"/>
+  <text xml:space="preserve" class="s-mono" x="344" y="176">[i]    key  = 0x00150513</text>
+  <text xml:space="preserve" class="s-mono" x="344" y="202">       d    = {ADDI, rd 10, rs1 10, imm 1}</text>
+  <text class="s-sm" x="344" y="246">⋮</text>
+  <rect class="s-box tool" x="330" y="260" width="370" height="36" rx="4"/><text class="s-mono" x="344" y="283">[4095]</text>
+  <line class="s-arrow" x1="260" y1="185" x2="328" y2="185" marker-end="url(#a104)"/>
+  <rect class="s-box model" x="760" y="110" width="260" height="70" rx="6"/>
+  <text class="s-ok" x="776" y="136">key == insn：命中</text>
+  <text class="s-sm" x="776" y="162">直接用 d（99.7 % 以上）</text>
+  <rect class="s-box" x="760" y="200" width="260" height="90" rx="6"/>
+  <text class="s-bad" x="776" y="226">不同或空的：沒命中</text>
+  <text class="s-sm" x="776" y="252">d = decode(insn)</text>
+  <text class="s-sm" x="776" y="274">把 {insn, d} 存回這一格</text>
+  <line class="s-arrow" x1="700" y1="175" x2="758" y2="150" marker-end="url(#a104)"/>
+  <line class="s-arrow" x1="700" y1="195" x2="758" y2="240" marker-end="url(#a104)"/>
+  <text class="s-key" x="20" y="340">PC 只負責「找格子」；判斷命中的是指令字本身。解碼的結果只由指令字決定，所以這樣一定對。</text>
+  <text class="s-sm" x="20" y="366">PC 的最低 2 位元永遠是 0（指令 4 位元組對齊），所以先右移 2；4096 是 2 的次方，&amp; 4095 就是取餘數。</text>
+  <text class="s-sm" x="20" y="390">兩個 PC 落在同一格（相差 16 KiB 的整數倍）時互相擠掉，只是少命中一次，結果照樣對。</text>
+</svg>
+<figcaption>圖 10.4　解碼快取。每一步照樣取指令；省下的是解碼。</figcaption>
+</figure>
+<!--@@excerpt {"src": "src/hart.cpp", "from": "// 解碼結果只由指令字決定", "to": "re:^}$", "hl": ["    if (e.valid && e.key == insn) {"], "cap": "Hart::cached_decode：命中的條件是指令字相同", "lang": "c++"}@@-->
+<!--@@excerpt {"src": "src/hart.cpp", "from": "    commit_.insn = insn;", "to": "    const Decoded d = dcache_on_ ? cached_decode(insn) : decode(insn);", "hl": ["    const Decoded d = dcache_on_ ? cached_decode(insn) : decode(insn);"], "cap": "step 裡只改了一行", "lang": "c++"}@@-->
+<p>這一行的 <code>d</code> 是複本，不是參考：條件運算子兩邊一個是參考、一個是新的值，結果是新的值。<code>Decoded</code> 只有 12 個位元組，複製一份很便宜，而且之後的程式不必擔心格子被改寫。</p>
+
+<p>改完再量一次熱點：解碼從 28 % 降到 4 %（查格子、比對指令字的成本），最大的一塊回到 step 本身與讀記憶體。</p>
+<!--@@run {"file": "step10/perf_after.txt", "cmd": "PERF=\"$(ls /usr/lib/linux-tools/*/perf | head -1)\"\n\"$PERF\" record -q -e cpu-clock -F 2000 -o /tmp/after.data \\\n    build/rel/bitexact run build/rel/fw/bench-O2.elf --max-insns 1000000000 > /dev/null 2>&1\n\"$PERF\" report -i /tmp/after.data --stdio --fields overhead,sym 2>/dev/null | grep -E '^ +[0-9]' | head -6", "marks": {"cached_decode": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">原本的 decode 不見了：它只在 277 次沒命中時被呼叫，少到排不進前六名。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-selfmod">5　為什麼不用 PC 當鍵：自己改寫自己的程式</h2>
+<p>直覺的寫法是「同一個位址就是同一條指令」，用 PC 當鍵：連取指令都可以省掉。但程式可以改寫自己：JIT、開機程式把韌體搬到 RAM、之後 Phase 5 的 DMA 寫進新的程式。<code>test/asm/selfmod.S</code> 就做這件事：</p>
+<!--@@excerpt {"src": "test/asm/selfmod.S", "from": "loop:", "to": "    bnez  s1, loop", "hl": ["    sw    t0, 0(s2)            # 改寫 patch 那一條"], "cap": "selfmod.S：迴圈第一次執行 a0 += 1，然後把那一條改成 a0 += 100", "lang": "asm"}@@-->
+<figure class="fig" id="fig-10-5">
+<svg viewBox="0 0 1040 340" role="img" aria-label="selfmod 的時間軸：第一次經過 0x80000010 執行 addi a0, a0, 1，快取存下來；接著 sw 把記憶體裡的那一條改成 addi a0, a0, 100；第二次經過 0x80000010。用 PC 當鍵的快取看到同一個 PC 就命中，拿出舊的解碼結果，a0 變成 2；用指令字當鍵的快取發現取到的字不同，重新解碼，a0 變成 101，和 Spike 一樣">
+  <defs><marker id="a105" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="40" width="240" height="70" rx="6"/>
+  <text class="s-lbl" x="36" y="66">第一次 0x80000010</text>
+  <text class="s-mono" x="36" y="92">addi a0, a0, 1 → a0 = 1</text>
+  <rect class="s-box guest" x="300" y="40" width="240" height="70" rx="6"/>
+  <text class="s-lbl" x="316" y="66">sw + fence.i</text>
+  <text class="s-mono" x="316" y="92">記憶體改成 addi …, 100</text>
+  <rect class="s-box guest" x="580" y="40" width="240" height="70" rx="6"/>
+  <text class="s-lbl" x="596" y="66">第二次 0x80000010</text>
+  <text class="s-mono" x="596" y="92">取到 0x06450513</text>
+  <line class="s-arrow" x1="260" y1="75" x2="298" y2="75" marker-end="url(#a105)"/>
+  <line class="s-arrow" x1="540" y1="75" x2="578" y2="75" marker-end="url(#a105)"/>
+  <rect class="s-box" x="460" y="160" width="560" height="70" rx="6"/>
+  <text class="s-bad" x="476" y="186">用 PC 當鍵：同一個 PC → 命中</text>
+  <text class="s-sm" x="476" y="212">拿出舊的「a0 += 1」→ a0 = 2　（紀錄裡的指令字卻是新的）</text>
+  <rect class="s-box model" x="460" y="250" width="560" height="70" rx="6"/>
+  <text class="s-ok" x="476" y="276">用指令字當鍵：0x06450513 ≠ 0x00150513 → 沒命中</text>
+  <text class="s-sm" x="476" y="302">重新解碼「a0 += 100」→ a0 = 101，和 Spike 一樣</text>
+  <line class="s-arrow" x1="700" y1="110" x2="700" y2="158" marker-end="url(#a105)"/>
+  <text class="s-key" x="20" y="186">指令字當鍵：不必另外作廢，</text>
+  <text class="s-key" x="20" y="210">也不依賴程式有沒有 fence.i；</text>
+  <text class="s-key" x="20" y="234">代價是每一步照樣要取指令。</text>
+</svg>
+<figcaption>圖 10.5　同一個位址，第二次是不同的指令。用 PC 當鍵的快取只看位址，拿到的是舊的解碼結果。</figcaption>
+</figure>
+<p>不必用想的：<code>docs/examples/step10/pc_keyed_cache.sh</code> 在 /tmp 複製一份原始碼，把鍵改成 PC，建好之後和 Spike 逐指令比：</p>
+<!--@@run {"file": "step10/pc_keyed.txt", "cmd": "bash docs/examples/step10/pc_keyed_cache.sh", "marks": {"不同：第 12 條": 1, "x10：本模型 0x00000002，Spike 0x00000065": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">第 12 條：迴圈第二次經過 0x80000010。前 11 條完全相同。</li>
+  <li data-m="②">指令字（括號裡）兩邊都是新的 0x06450513，但本模型算出 2（舊的 +1），Spike 算出 0x65 = 101。單元測試 <code>DecodeCache.SelfModifyingCodeRunsTheNewInstruction</code> 就是這樣先紅的。</li>
+</ol>
+<p>正確的版本，同一支程式和 Spike 逐指令相同（回歸的 spike-diff 也包含它）：</p>
+<!--@@run {"file": "step10/selfmod_spike.txt", "cmd": "scripts/diff_spike.sh --bitexact build/dev/bitexact build/dev/test/asm/selfmod.elf", "marks": {"24 條逐指令一致": 1}}@@-->
+
+<div class="box" id="what-fencei">
+  <h4>規格怎麼說：FENCE.I</h4>
+  <p>RISC-V 規格說：程式改寫了指令之後要執行 <code>fence.i</code>，之後的取指令才<strong>保證</strong>看到新的內容；沒有 fence.i 時，看到新的或舊的都算對。真的 CPU 有指令快取，fence.i 是「清掉指令快取」的時機。我們的快取每一步都拿取到的字比對，等於永遠看得到新的：比規格要求的嚴格，而且和快取關掉時的行為完全相同。後者才是重點：快取開與關，逐指令紀錄一個位元組都不差。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">6　測試：快取開與關，紀錄要完全相同</h2>
+<figure class="fig" id="fig-10-6">
+<svg viewBox="0 0 1040 320" role="img" aria-label="這一步的測試：DecodeCache 測試四項（改寫自己的程式執行新指令、快取開與關三支程式的逐指令紀錄完全相同、迴圈第二次會命中、開關時計數歸零）；Stats 測試四項（格式、四捨五入、時間為 0 不除、快取命中率）；test_bench.sh 16 個情境（--stats、--no-decode-cache、中位數、輸出不同算失敗、程式沒通過、參數錯誤）；回歸多 bench-tests，spike-diff 加上 selfmod">
+  <rect class="s-box model" x="20" y="20" width="490" height="130" rx="6"/>
+  <text class="s-lbl" x="36" y="46">C++：DecodeCache（4 項）</text>
+  <text class="s-sm" x="36" y="74">selfmod：改寫之後執行新指令（a0 = 101）</text>
+  <text class="s-sm" x="36" y="98">selfmod、muldiv_sweep、console_regs：快取開與關的紀錄逐位元組相同</text>
+  <text class="s-sm" x="36" y="122">命中 + 沒命中 = 步數；迴圈第二次會命中；開關時計數歸零</text>
+  <rect class="s-box model" x="530" y="20" width="490" height="130" rx="6"/>
+  <text class="s-lbl" x="546" y="46">C++：Stats（4 項）</text>
+  <text class="s-sm" x="546" y="74">STATS 那一行的格式（bench.sh 靠它解析）</text>
+  <text class="s-sm" x="546" y="98">四捨五入到顯示的位數；量到 0 秒不能除</text>
+  <text class="s-sm" x="546" y="122">命中率；快取關著時說「快取關著」</text>
+  <rect class="s-box tool" x="20" y="170" width="1000" height="80" rx="6"/>
+  <text class="s-lbl" x="36" y="196">腳本：tests/test_bench.sh（16 個情境）</text>
+  <text class="s-sm" x="36" y="222">--stats、--no-decode-cache 的輸出與重複時回 2；和 --trace 一起用要提醒；假的 bitexact 給定 MIPS → 中位數與差距算對；輸出和 x86 不同 → 1；</text>
+  <text class="s-sm" x="36" y="242">程式沒通過 → 1；bench.sh 把 --no-decode-cache 交給 bitexact；參數錯誤 → 2；真的 bitexact 跑一次 → 0</text>
+  <text class="s-key" x="20" y="286">回歸多 bench-tests 一項（共 17 項）；spike-diff 加上 selfmod。回歸只測工具、不量速度：Debug 建置、CI 的機器也不固定。</text>
+</svg>
+<figcaption>圖 10.6　這一步的測試。單元測試共 153 項（新增 8 項）。</figcaption>
+</figure>
+<!--@@run {"file": "step10/tests_step10.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='DecodeCache*:Stats*' --gtest_brief=1 &&\ntests/test_bench.sh build/dev/bitexact build/dev/fw", "marks": {"PASSED": 1, "通過 16": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">DecodeCache 4 項與 Stats 4 項。</li>
+  <li data-m="②">量測工具本身也要測：一把算錯中位數的尺，量出來的「改善」沒有意義。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<table>
+  <tr><th style="width:12rem">起點狀態</th><th>內容</th></tr>
+  <tr><td>程式碼版本</td><td>這一章釘住的 commit（節錄的 <code>data-rev</code>）</td></tr>
+  <tr><td>環境</td><td>第一章的環境檢查全過；另外裝 perf：<code>sudo apt install linux-tools-generic</code></td></tr>
+  <tr><td>在哪裡跑</td><td>repo 根目錄；速度用 <code>build/rel</code>（RelWithDebInfo），測試用 <code>build/dev</code></td></tr>
+</table>
+<!--@@cmd {"cmd": "bash docs/_src/runs/step10/record.sh"}@@-->
+<p>指令數、命中次數、測試結果應該逐字相同；MIPS、秒數、perf 的百分比每台機器、每次都不同。比的是比例：快取大約快了六成，解碼從最大的熱點變成很小的一塊。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>量出來只有 2 MIPS</dd>
+  <dt>後果</dt><dd>量的是 Debug 建置：-O0 加上 sanitizer</dd>
+  <dt>正解</dt><dd>用 RelWithDebInfo 或 Release 量；bench.sh 的說明寫在開頭</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了之後「快了 2 %」</dd>
+  <dt>後果</dt><dd>同一組量測裡本來就差 2–4 %：這 2 % 可能只是雜訊</dd>
+  <dt>正解</dt><dd>先量雜訊；改善要遠大於它才算數（圖 10.1）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改寫自己的程式，第二次執行的還是舊指令</dd>
+  <dt>後果</dt><dd>快取用 PC 當鍵：同一個位址就當成同一條指令</dd>
+  <dt>正解</dt><dd>用指令字判斷命中（本章先紅的那一版就是這樣）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>優化後 perf 裡 Ram::read 從 10 % 變 16 %，以為它變慢了</dd>
+  <dt>後果</dt><dd>百分比是佔比：總時間變短，沒動的函式佔比就變大</dd>
+  <dt>正解</dt><dd>乘上總時間再比（圖 10.3）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>模擬器變快，但量測程式印的總和變了</dd>
+  <dt>後果</dt><dd>優化改壞了行為；只看 MIPS 的話看不出來</dd>
+  <dt>正解</dt><dd>bench.sh 每一次都和 x86 版比輸出；回歸再和 Spike 逐指令比</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>加了 --trace 量出來只有幾 MIPS</dd>
+  <dt>後果</dt><dd>寫逐指令紀錄（每條指令一行文字）比模擬本身慢得多，時間被寫檔吃掉</dd>
+  <dt>正解</dt><dd>量速度不要同時寫紀錄；同時給兩個選項時 --stats 會多印一行提醒</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>計時把載入 ELF、配置 16 MiB RAM 也算進去</dd>
+  <dt>後果</dt><dd>短程式的 MIPS 被啟動時間拉低，長短程式沒辦法比</dd>
+  <dt>正解</dt><dd>只計 System::run；量測程式也要夠長</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼證明一個效能優化沒有改變模型的行為？</p>
+  <p>結論：<strong>用逐指令紀錄比對，不只比最後的結果</strong>。理由：最後的結果相同，中間可能有錯誤互相抵消，或某條路徑剛好沒走到。我的做法有三層：優化可以在執行時關掉，單元測試讓同一支程式開與關各跑一次，逐指令紀錄要逐位元組相同；整套官方測試與韌體程式和參考模擬器 Spike 逐指令比對；再刻意寫一支會打到優化弱點的程式（這裡是自己改寫自己的程式），先證明錯誤的版本會被抓到。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：指令集模擬器的解碼快取，遇到自我修改程式（self-modifying code）怎麼辦？</p>
+  <p>結論：<strong>快取的有效性要綁在指令的內容上，不能只綁在位址上</strong>。理由：位址相同不代表內容相同。做法有兩種：一是寫入記憶體時，把對應位址的快取作廢（要攔截所有寫入，包括 DMA）；二是每一步照樣取指令，用指令字比對（這裡的做法：簡單、不會漏，代價是省不掉取指令）。規格層面，RISC-V 要求程式改寫指令之後執行 FENCE.I；模擬器至少要在 FENCE.I 之後看到新指令，我們的做法任何時候都看得到。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>先做尺：固定的程式（約 4800 萬條指令）、Release 建置、跑 5 次取中位數、記下雜訊（2–4 %），每次都檢查輸出。</li>
+  <li>perf 取樣找熱點：解碼佔 28 %，因為迴圈裡同一條指令被解碼了幾百萬次。</li>
+  <li>解碼快取：PC 找格子、指令字判斷命中；只改 step 裡的一行。</li>
+  <li><strong class="ok">約 42 → 約 70 MIPS（+66 %），回歸全過、和 Spike 逐指令相同；快取開與關，逐指令紀錄逐位元組相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Phase 3 開始做 NPU 的功能模型。Step 11 先定義 int8 張量與量化參數，實作再量化（requantize：定點乘法、捨入、飽和），並寫下採用哪一份公開的量化規格；NumPy 依同一份規格獨立寫一份當標準答案，C++ 要逐位元相同。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 同一組 5 次量測差 3 %，優化後中位數快了 4 %，可以說變快了嗎？</summary>
+<p>還不能有把握。4 % 和雜訊差不多大，再量一次可能就反過來。要多量幾組、確定每組的中位數都快，或者找改善更大的優化。這一章的 66 % 才是遠大於雜訊。</p></details>
+<details><summary>2. 為什麼用中位數，不用平均？</summary>
+<p>電腦偶爾被別的程式打斷，某一次會特別慢。平均會被那一次拉下來，中位數只看排在中間的那一次，不受一兩個極端值影響。</p></details>
+<details><summary>3. 快取用 PC 找格子、用指令字判斷命中。如果反過來，用指令字找格子會怎樣？</summary>
+<p>也對（命中仍然看指令字），但兩條不同位址、相同內容的指令會共用一格，反而是好事；問題是要先把指令字雜湊成索引，多一點計算。用 PC 找格子，迴圈裡相鄰的指令自然落在相鄰的格子，簡單而且很少互相擠掉。</p></details>
+<details><summary>4. 為什麼 <code>Decoded d</code> 是複本、不是 <code>const Decoded&amp;</code>？</summary>
+<p><code>c ? 參考 : 新的值</code> 的結果是新的值，所以 d 本來就是複本。就算寫成參考，這一步執行完之前也不會有人改那一格；但複本只有 12 個位元組，省掉這層顧慮很划算。</p></details>
+<details><summary>5. perf 顯示優化後 Ram::read 從 9.6 % 變成 15.7 %，它變慢了嗎？</summary>
+<p>沒有。9.6 % × 1.13 秒 ≈ 0.11 秒，15.7 % × 0.68 秒 ≈ 0.11 秒：花的時間差不多，只是總時間變短，佔比變大。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step09.html">← Step 9：跑真正的 C 程式</a><span class="off">Step 11：張量與量化（尚未寫成）→</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

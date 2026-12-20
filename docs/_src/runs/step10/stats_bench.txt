@@ -1,0 +1,4 @@
+bench: 0x89479ce9
+PASS     build/rel/fw/bench-O2.elf（47860413 步）
+STATS    47860413 條指令、0.680 秒、70.42 MIPS
+STATS    解碼快取命中 47860136 次、沒命中 277 次（命中率 100.00 %）

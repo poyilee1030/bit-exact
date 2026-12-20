@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "bitexact/bus.h"
 #include "bitexact/csr.h"
@@ -40,6 +41,12 @@ class Hart {
     // 上一次 step() 退休的指令改了什麼（逐指令紀錄用）。上一步發生例外時內容沒有意義。
     const Commit& last_commit() const { return commit_; }
 
+    // 解碼快取（Step 10）：預設開著。關掉只是為了測試「開與關結果完全相同」。
+    void set_decode_cache(bool on);
+    uint64_t decode_cache_hits() const { return dcache_hits_; }
+    uint64_t decode_cache_misses() const { return dcache_misses_; }
+    static constexpr uint32_t kDecodeCacheEntries = 4096;  // 2 的次方：用 PC 的位元直接當索引
+
   private:
     void write_rd(uint8_t rd, uint32_t value);  // 全模擬器唯一丟掉 x0 寫入的地方
     // 把 CSR addr 寫完之後的值記進這條指令的紀錄。
@@ -54,6 +61,17 @@ class Hart {
     std::array<uint32_t, 32> x_{};  // {} 讓 32 個暫存器都從 0 開始
     uint32_t pc_;
     Commit commit_;
+
+    struct DecodeCacheEntry {
+        uint32_t key = 0;  // 指令字
+        bool valid = false;
+        Decoded d;
+    };
+    const Decoded& cached_decode(uint32_t insn);
+    bool dcache_on_ = true;
+    std::vector<DecodeCacheEntry> dcache_ = std::vector<DecodeCacheEntry>(kDecodeCacheEntries);
+    uint64_t dcache_hits_ = 0;
+    uint64_t dcache_misses_ = 0;
 };
 
 }  // namespace bitexact
