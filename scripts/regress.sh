@@ -118,6 +118,8 @@ item env-check-tests bash "$ROOT/tests/test_check_host_env.sh"
 item line-endings bash "$ROOT/tests/test_line_endings.sh" "$ROOT"
 item book python3 "$ROOT/scripts/check_book.py" "$ROOT/docs"
 item decode-vectors vectors_fresh
+# 量化的 NumPy 參考實作本身的測試（Step 11），含「入庫的 10 萬組向量和重新產生的逐位元組相同」。
+item golden-quant python3 "$ROOT/tests/test_golden_quant.py"
 for cc in $COMPILERS; do
     item "build-$cc" build "$cc"
     # 建置失敗時單元測試不跑，但要明確記成 FAIL（不是略過）：總數裡看得到它沒過。

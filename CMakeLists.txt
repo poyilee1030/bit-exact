@@ -37,6 +37,7 @@ add_library(bitexact_core STATIC
     src/decode.cpp
     src/elf.cpp
     src/hart.cpp
+    src/npu/quant.cpp
     src/ram.cpp
     src/stats.cpp
     src/system.cpp
