@@ -41,12 +41,12 @@ start_store:
 1:  j     1b
 
     .align 2
-handler:
+handler:                    # 只用主程式碰不到的 t5、a3、a5–a7（中斷可能打斷任何一條指令，所以不存也不能動別的）
     csrr  a5, mepc
     csrr  a6, mcause
     mv    a7, a4
-    li    t1, 2
-    sw    t1, 0x14(t0)      # STATUS.DONE 寫 1 清除：中斷線放開
+    li    t5, 2
+    sw    t5, 0x14(t0)      # STATUS.DONE 寫 1 清除：中斷線放開
     lw    a3, 0x1C(t0)      # CYCLES
     mret
 

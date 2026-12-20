@@ -59,6 +59,15 @@ TEST_F(InterruptTest, MeipShowsInMipAndSoftwareCannotChangeIt) {
     EXPECT_EQ(get(csr::kMip), 0u);
 }
 
+TEST_F(InterruptTest, WritingMipIsLoggedLikeSpike) {
+    // Spike 的逐指令紀錄印出對 mip 的寫入（寫完讀回的值），所以這裡也要印，比對時才不會少一項。
+    // （值本身不能和 Spike 比：Spike 有計時器，mtimecmp 預設 0，MTIP 一直是 1；本模型沒有計時器。）
+    ASSERT_FALSE(exec(csrrw(0, csr::kMip, t0)).trapped);
+    ASSERT_EQ(hart.last_commit().csr_count, 1);
+    EXPECT_EQ(hart.last_commit().csr[0].addr, csr::kMip);
+    EXPECT_EQ(hart.last_commit().csr[0].value, 0u);
+}
+
 TEST_F(InterruptTest, NothingHappensUnlessAllThreeAreOn) {
     hart.set_external_interrupt(true);
     for (const auto& [mie, meie] :

@@ -91,6 +91,14 @@ else
     fail "錯的參數：結束碼 $(cat "$WORK/bad.rc")"; { sed 's/^/    | /' "$WORK/bad.out" | tail -5; } || true
 fi
 
+# 逾時的時候：bitexact run 另外印出進了幾次中斷，不把中斷當成「出錯的那一次 trap」。
+rc=0; "$BX" run "$FW/npu_demo_irq.elf" --max-insns 100000 > /dev/null 2> "$WORK/short.err" || rc=$?
+if [[ "$rc" == 1 ]] && grep -qE '^  中斷 [1-9][0-9]* 次' "$WORK/short.err" && ! grep -q 'trap：' "$WORK/short.err"; then
+    pass "逾時時印出中斷次數，沒有把中斷當成出錯的 trap"
+else
+    fail "逾時時的診斷（結束碼 $rc）："; { sed 's/^/    | /' "$WORK/short.err"; } || true
+fi
+
 # 純 CPU 的部分（拿掉 NPU）：和 Spike 逐指令相同。
 if [[ "$SPIKE" == 1 ]]; then
     if bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" --max-insns 5000000 "$FW/npu_demo_cpu.elf" > "$WORK/spike.out" 2>&1; then

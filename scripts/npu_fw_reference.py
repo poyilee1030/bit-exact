@@ -81,6 +81,8 @@ def main():
             crc = zlib.crc32(row[k][1], crc)
         h, w, c = images[0][k][0]
         print(f"layer {k} {h}x{w}x{c} crc 0x{crc:08x}")
+    if len(images[0][-1][1]) > 10:
+        die("最後一層超過 10 類：預測一張印一個數字，和韌體的格式對不上")
     preds = []
     for row in images:
         last = [x - 256 if x > 127 else x for x in row[-1][1]]

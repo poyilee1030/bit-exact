@@ -175,9 +175,8 @@ TEST(System, NpuInterruptIsTakenBeforeTheNextInstruction) {
     sys.load(img);
     const RunResult r = sys.run(1000);
     ASSERT_EQ(r.outcome, RunResult::Outcome::Passed);
-    ASSERT_TRUE(r.first_trap.has_value());
-    EXPECT_EQ(r.first_trap->cause, 0x8000000Bu);
-    EXPECT_EQ(r.last_trap->cause, 0x8000000Bu) << "只進一次 trap：處理程式清了 DONE";
+    EXPECT_EQ(r.interrupts, 1u) << "只進一次 trap：處理程式清了 DONE";
+    EXPECT_FALSE(r.first_trap.has_value()) << "first_trap／last_trap 只記例外：中斷是正常的事，不該蓋掉真正出錯的那一次";
     const uint32_t start_store = sys.hart().reg(10);  // a0
     EXPECT_EQ(sys.hart().reg(15), start_store + 4 * 59) << "mepc = 第 59 個 addi";
     EXPECT_EQ(sys.hart().reg(16), 0x8000000Bu);       // a6 = mcause

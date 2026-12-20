@@ -46,6 +46,19 @@ static uint32_t crc32_update(uint32_t c, const uint8_t* p, uint32_t n) {
     return ~c;
 }
 
+#ifndef NPU_DEMO_CPU_ONLY
+/* 這一層輸出最多幾個位元組（stride ≥ 1，輸出的高、寬不會超過輸入）：啟動之前先確認放得進緩衝區，
+ * 因為 NPU 的 DMA 在完成時才寫輸出，那時再檢查就已經蓋過頭了。 */
+static uint64_t out_bound(const uint8_t* rec, uint32_t h, uint32_t w, uint32_t c) {
+    const uint32_t type = rd32(rec);
+    const uint8_t* body = rec + 8;
+    if (type == 1) return (uint64_t)h * w * rd32(body + 12);     /* conv2d：C_out */
+    if (type == 2) return (uint64_t)h * w * c * rd32(body + 12); /* depthwise：C_in × M */
+    if (type == 6) return rd32(body + 4);                        /* 全連接：C_out */
+    return (uint64_t)h * w * c;                                  /* 池化、ReLU */
+}
+#endif
+
 static int fail(const char* why) {
     fw_puts("npu_demo: ");
     fw_puts(why);
@@ -55,7 +68,8 @@ static int fail(const char* why) {
 
 int main(void) {
     const uint8_t* m = model_blob;
-    if (rd32(m) != 0x4E4E5842u) return fail("bad model magic"); /* "BXNN" */
+    const uint32_t model_size = (uint32_t)(model_blob_end - model_blob);
+    if (model_size < 32 || rd32(m) != 0x4E4E5842u) return fail("bad model magic"); /* "BXNN" */
     const uint32_t layers = rd32(m + 8);
     const uint32_t in_h = rd32(m + 12), in_w = rd32(m + 16), in_c = rd32(m + 20);
     const int32_t in_zp = (int32_t)rd32(m + 28);
@@ -67,7 +81,9 @@ int main(void) {
     uint32_t used = 0, pos = 32;
     int32_t zp = in_zp;
     for (uint32_t k = 0; k < layers; ++k) {
+        if (pos + 8 > model_size) return fail("model truncated");
         const uint32_t type = rd32(m + pos), size = 8 + rd32(m + pos + 4);
+        if (size > model_size - pos) return fail("model truncated");
         if (used + size > MAX_RECORDS) return fail("records too large");
         for (uint32_t i = 0; i < size; ++i) arena[used + i] = m[pos + i];
         layer_rec[k] = arena + used;
@@ -88,9 +104,16 @@ int main(void) {
     npu_init(NPU_WAIT_POLL);
 #endif
 
+    /* 影像檔的形狀要和模型的輸入相同；張數與長度都要夠。 */
     const uint32_t img_bytes = in_h * in_w * in_c;
-    const uint32_t n_images = rd32(images_blob + 8);
-    if (n_images < NPU_DEMO_IMAGES) return fail("not enough images");
+    const uint32_t images_size = (uint32_t)(images_blob_end - images_blob);
+    if (images_size < 24 || rd32(images_blob) != 0x4E495842u) return fail("bad images magic"); /* "BXIN" */
+    if (rd32(images_blob + 12) != in_h || rd32(images_blob + 16) != in_w || rd32(images_blob + 20) != in_c)
+        return fail("image shape differs from the model input");
+    if (img_bytes > MAX_TENSOR) return fail("input too large");
+    if (rd32(images_blob + 8) < NPU_DEMO_IMAGES ||
+        (uint64_t)NPU_DEMO_IMAGES * (1 + img_bytes) > images_size - 24)
+        return fail("not enough images");
     char pred[NPU_DEMO_IMAGES + 1];
     uint32_t correct = 0, npu_cycles = 0;
     uint32_t instret0;
@@ -114,6 +137,7 @@ int main(void) {
 #ifdef NPU_DEMO_BAD
             if (n == 0 && k == 0) job.c = c + 1; /* 和層紀錄的 C_in 對不上：ERR_SHAPE */
 #endif
+            if (out_bound(layer_rec[k], h, w, c) > MAX_TENSOR) return fail("tensor too large");
             npu_result_t r;
             const int err = npu_run(&job, &r);
             npu_cycles += r.cycles;
@@ -130,14 +154,17 @@ int main(void) {
                 return err;
             }
             h = r.h, w = r.w, c = r.c;
-            if (h * w * c > MAX_TENSOR) return fail("tensor too large");
             cur ^= 1u;
             zin = layer_out_zp[k];
             crc[k] = crc32_update(crc[k], (const uint8_t*)buf[cur], h * w * c);
             out_shape[k][0] = h, out_shape[k][1] = w, out_shape[k][2] = c;
         }
 #endif
-        /* 預測：最後的輸出裡最大的通道，同分取小的。 */
+        /* 預測：最後的輸出裡最大的通道，同分取小的。一張印一個數字，所以最多 10 類
+         * （純 CPU 版拿輸入當「最後的輸出」，不檢查）。 */
+#ifndef NPU_DEMO_CPU_ONLY
+        if (h * w * c > 10) return fail("more than 10 classes");
+#endif
         const int8_t* last = buf[cur];
         uint32_t best = 0;
         for (uint32_t i = 1; i < h * w * c; ++i)

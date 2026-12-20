@@ -62,11 +62,15 @@ void print_trap(const char* label, uint32_t pc, const bitexact::StepResult& t) {
 
 // 失敗、逾時時印出第一次與最後一次 trap。第一次：程式在設好 mtvec 之前出事，之後的 trap 會蓋掉
 // 原因。最後一次：程式自己的處理程式接手之後的事（riscv-tests 的第一次多半是開機時的 CSR 試探）。
+// 這兩個只算例外；中斷（Step 18）是正常的事，另外印次數。
 void print_traps(const bitexact::RunResult& r) {
-    if (!r.first_trap) return;
-    print_trap("第一次", r.first_trap_pc, *r.first_trap);
-    if (r.last_trap_pc != r.first_trap_pc || r.last_trap->cause != r.first_trap->cause)
-        print_trap("最後一次", r.last_trap_pc, *r.last_trap);
+    if (r.first_trap) {
+        print_trap("第一次", r.first_trap_pc, *r.first_trap);
+        if (r.last_trap_pc != r.first_trap_pc || r.last_trap->cause != r.first_trap->cause)
+            print_trap("最後一次", r.last_trap_pc, *r.last_trap);
+    }
+    if (r.interrupts)
+        std::fprintf(stderr, "  中斷 %llu 次（不算在 trap 裡）\n", static_cast<unsigned long long>(r.interrupts));
 }
 
 // 只收十進位數字：strtoull 會接受前面的空白、'+'、'-'（"-1" 變成 2^64 - 1），所以先自己檢查。

@@ -43,14 +43,14 @@
 
 <!-- ============================================================ -->
 <h2 id="sec-run">1　先跑一次：韌體用中斷跑完 100 張</h2>
-<!--@@run {"file": "step18/run_demo.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/bitexact run build/dev/fw/npu_demo_irq.elf --max-insns 30000000", "marks": {"npu_demo: irq": 1, "layer 3 4x4x8 crc 0xb410fdb2": 2, "correct 96/100": 3, "stats npu_cycles 245300": 4, "stats irqs 700": 5, "stats core_instret 7871141": 6}}@@-->
+<!--@@run {"file": "step18/run_demo.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/bitexact run build/dev/fw/npu_demo_irq.elf --max-insns 30000000", "marks": {"npu_demo: irq": 1, "layer 3 4x4x8 crc 0xb410fdb2": 2, "correct 96/100": 3, "stats npu_cycles 245300": 4, "stats irqs 700": 5, "stats core_instret 8283542": 6}}@@-->
 <ol class="marks">
   <li data-m="①">這是 RV32 核心上跑的 C 程式印的（console，第 9 章）。<code>irq</code> 版：每一層啟動之後用 <code>wfi</code> 等 NPU 的中斷。</li>
   <li data-m="②">每一層一行：輸出形狀，和這一層 100 張輸出接續算的 CRC-32。這 7 行和功能模型算的逐字相同（第 6 節），哪一層開始錯一眼就看得出來。</li>
   <li data-m="③">100 張答對 96 張，和第 13 章 <code>npu-run --count 100</code> 一樣。上面那一長串數字是每一張的預測。</li>
   <li data-m="④">韌體每層讀 CYCLES 加起來：245300 = 2453 × 100，正是第 15 章算的每張週期數。這次 NPU 是被韌體一層一層啟動的。</li>
   <li data-m="⑤">處理程式跑了 700 次 = 100 張 × 7 層：每一層的完成都是一次中斷。</li>
-  <li data-m="⑥">核心退休了約 787 萬條指令。大部分不是推論本身，而是那個檢查碼：第 7 節拆開來看。</li>
+  <li data-m="⑥">核心退休了約 828 萬條指令。大部分不是推論本身，而是那個檢查碼：第 7 節拆開來看。</li>
 </ol>
 
 <!-- ============================================================ -->
@@ -168,7 +168,7 @@
 
 <h3>從逐指令紀錄看「下一條指令之前」</h3>
 <p>組語程式 <code>test/asm/npu_irq.S</code> 用上一章那一層 ReLU（59 週期），這次寫 START 時連 IRQ_EN 一起寫，後面接 100 個 <code>addi a4, a4, 1</code>。照上一章的規則，第 59 個週期在「START 之後第 58 個 addi」那一步走完，所以第 59 個 addi 應該被打斷：</p>
-<!--@@run {"file": "step18/irq_trace.txt", "cmd": "mkdir -p build/step18 &&\n./build/dev/bitexact run build/dev/test/asm/npu_irq.elf --trace build/step18/npu_irq.log &&\ngrep -n -A8 'x14 0x0000003a' build/step18/npu_irq.log", "marks": {"85:core   0: 3 0x80000150 (0x00170713) x14 0x0000003a": 1, "86-core   0: 3 0x80000218 (0x341027f3) x15 0x80000154": 2, "87-core   0: 3 0x8000021c (0x34202873) x16 0x8000000b": 3, "90-core   0: 3 0x80000228 (0x0062aa23) mem 0x10010014 0x00000002": 4, "92-core   0: 3 0x80000230 (0x30200073) c768_mstatus 0x00001888 c784_mstatush 0x00000000": 5, "93-core   0: 3 0x80000154 (0x00170713) x14 0x0000003b": 6}}@@-->
+<!--@@run {"file": "step18/irq_trace.txt", "cmd": "mkdir -p build/step18 &&\n./build/dev/bitexact run build/dev/test/asm/npu_irq.elf --trace build/step18/npu_irq.log &&\ngrep -n -A8 'x14 0x0000003a' build/step18/npu_irq.log", "marks": {"85:core   0: 3 0x80000150 (0x00170713) x14 0x0000003a": 1, "86-core   0: 3 0x80000218 (0x341027f3) x15 0x80000154": 2, "87-core   0: 3 0x8000021c (0x34202873) x16 0x8000000b": 3, "90-core   0: 3 0x80000228 (0x01e2aa23) mem 0x10010014 0x00000002": 4, "92-core   0: 3 0x80000230 (0x30200073) c768_mstatus 0x00001888 c784_mstatush 0x00000000": 5, "93-core   0: 3 0x80000154 (0x00170713) x14 0x0000003b": 6}}@@-->
 <ol class="marks">
   <li data-m="①">第 85 行：第 58 個 addi（位址 0x8000_0150），a4 = 0x3a = 58。第 27 行是寫 START 的 <code>sw</code>，中間正好 58 條。</li>
   <li data-m="②">下一行的位址跳到 0x8000_0218：處理程式。第 59 個 addi（0x8000_0154）沒有出現，因為那一步變成了 trap（逐指令紀錄只記退休的指令，和 Spike 一樣）。處理程式第一條讀 mepc = 0x8000_0154：就是沒做的那一條。</li>
@@ -213,7 +213,7 @@
 <!-- ============================================================ -->
 <h2 id="sec-driver">4　驅動：同一個 npu_run()，兩種等法</h2>
 <figure class="fig" id="fig-18-4">
-<svg viewBox="0 0 1040 340" role="img" aria-label="輪詢與中斷兩種等法的對照。兩種都先寫 7 個設定暫存器再寫 CTRL。輪詢版：寫 START 之後一直讀 STATUS，迴圈是 lw、andi、bnez 三條，NPU 忙的每一步都是一條迴圈的指令；BUSY 清除後，自己寫 1 清 DONE、ERROR。中斷版：寫 IRQ_EN 加 START，然後迴圈是查旗標 lw、beqz、wfi 三條；這個模型的 wfi 是 nop，所以每一步也是一條迴圈的指令；NPU 做完，中斷進來，處理程式讀 STATUS、寫 1 清除、把 STATUS 存進旗標；回到迴圈，旗標不是 0，離開。最後兩種都一樣：讀 CYCLES，ERROR 就回傳 ERR_CODE，否則讀 OUT_H、W、C。100 張的核心指令數：輪詢 7836041，中斷 7871141，多 35100 條等於 700 次乘約 50 條，是進出 trap 的成本。在真的晶片上 wfi 讓核心停時脈，等待的那 245300 條就省下來">
+<svg viewBox="0 0 1040 340" role="img" aria-label="輪詢與中斷兩種等法的對照。兩種都先寫 7 個設定暫存器再寫 CTRL。輪詢版：寫 START 之後一直讀 STATUS，迴圈是 lw、andi、bnez 三條，NPU 忙的每一步都是一條迴圈的指令；BUSY 清除後，自己寫 1 清 DONE、ERROR。中斷版：寫 IRQ_EN 加 START，然後迴圈是查旗標 lw、beqz、wfi 三條；這個模型的 wfi 是 nop，所以每一步也是一條迴圈的指令；NPU 做完，中斷進來，處理程式讀 STATUS、寫 1 清除、把 STATUS 存進旗標；回到迴圈，旗標不是 0，離開。最後兩種都一樣：讀 CYCLES，ERROR 就回傳 ERR_CODE，否則讀 OUT_H、W、C。100 張的核心指令數：輪詢 8248442，中斷 8283542，多 35100 條等於 700 次乘約 50 條，是進出 trap 的成本。在真的晶片上 wfi 讓核心停時脈，等待的那 245300 條就省下來">
   <rect class="s-box host" x="20" y="20" width="1000" height="50" rx="6"/>
   <text class="s-sm" x="36" y="50">共同：寫 LAYER_ADDR、IN_ADDR、OUT_ADDR、IN_H、IN_W、IN_C、IN_ZP（7 個 sw）→ 寫 CTRL</text>
   <rect class="s-box host" x="20" y="86" width="480" height="164" rx="6"/>
@@ -232,7 +232,7 @@
   <text class="s-sm" x="556" y="234">回到迴圈：旗標不是 0，離開</text>
   <rect class="s-box host" x="20" y="262" width="1000" height="34" rx="6"/>
   <text class="s-sm" x="36" y="284">共同：讀 CYCLES；STATUS.ERROR → 回傳 ERR_CODE；否則讀 OUT_H、OUT_W、OUT_C</text>
-  <text class="s-sm" x="20" y="324">100 張的核心指令數：輪詢 7836041、中斷 7871141。多的 35100 = 700 次 × 約 50 條（進 trap、存還原 16 個暫存器、呼叫 C、mret）。</text>
+  <text class="s-sm" x="20" y="324">100 張的核心指令數：輪詢 8248442、中斷 8283542。多的 35100 = 700 次 × 約 50 條（進 trap、存還原 16 個暫存器、呼叫 C、mret）。</text>
 </svg>
 <figcaption>圖 18.4　兩種等法。這個模型的 <code>wfi</code> 是 nop，所以中斷版沒有少跑指令，反而每次多約 50 條。真的晶片上 <code>wfi</code> 會停掉核心的時脈，那 245300 條等待才省得下來：中斷省的是電，不是這裡的指令數。</figcaption>
 </figure>
@@ -330,7 +330,7 @@
 <!-- ============================================================ -->
 <h2 id="sec-test">6　驗證：韌體的每一行輸出都有標準答案</h2>
 <figure class="fig" id="fig-18-7">
-<svg viewBox="0 0 1040 310" role="img" aria-label="韌體的驗收。標準答案來自另一條路：scripts/npu_fw_reference.py 呼叫 bitexact npu-run 的功能模型，讀逐層傾印，用 Python 的 zlib.crc32 照韌體的格式算出每層檢查碼、每張預測、答對張數。韌體那一邊有四種組合：輪詢或中斷，乘上匯流排上的 NPU 用功能模型或架構模型；四種的 layer、pred、correct 行都要和標準答案逐行相同。另外：中斷版 700 次中斷、輪詢版 0 次；韌體加總的 CYCLES 等於 2453 乘 100；功能模型時每層 16 週期共 11200；錯的參數時韌體印出 npu error 4 (SHAPE) 並以非 0 結束；純 CPU 版和 Spike 逐指令相同。單元測試另有 11 個：中斷的時機 7 個、NPU 中斷線 2 個、wfi 解碼 1 個、組語程式 1 個">
+<svg viewBox="0 0 1040 334" role="img" aria-label="韌體的驗收。標準答案來自另一條路：scripts/npu_fw_reference.py 呼叫 bitexact npu-run 的功能模型，讀逐層傾印，用 Python 的 zlib.crc32 照韌體的格式算出每層檢查碼、每張預測、答對張數。韌體那一邊有四種組合：輪詢或中斷，乘上匯流排上的 NPU 用功能模型或架構模型；四種的 layer、pred、correct 行都要和標準答案逐行相同。另外：中斷版 700 次中斷、輪詢版 0 次；韌體加總的 CYCLES 等於 2453 乘 100；功能模型時每層 16 週期共 11200；錯的參數時韌體印出 npu error 4 (SHAPE) 並以非 0 結束；純 CPU 版和 Spike 逐指令相同。單元測試另有 12 個：中斷的時機 8 個、NPU 中斷線 2 個、wfi 解碼 1 個、組語程式 1 個。逾時的時候，bitexact run 另外印出進了幾次中斷，不把中斷當成出錯的 trap">
   <defs><marker id="a187" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
   <rect class="s-box tool" x="20" y="20" width="300" height="140" rx="6"/>
   <text class="s-lbl" x="36" y="46">標準答案（另一條路）</text>
@@ -348,11 +348,12 @@
   <text class="s-sm" x="756" y="74">純 CPU 版：解析、搬移、CRC、</text>
   <text class="s-sm" x="756" y="98">argmax、印字</text>
   <text class="s-sm" x="756" y="128">約 285 萬條逐指令相同</text>
-  <rect class="s-box tool" x="20" y="180" width="1000" height="114" rx="6"/>
+  <rect class="s-box tool" x="20" y="180" width="1000" height="138" rx="6"/>
   <text class="s-lbl" x="36" y="206">其他情境</text>
   <text class="s-sm" x="36" y="232">中斷版處理 700 次中斷、輪詢版 0 次（中斷版真的靠中斷）</text>
   <text class="s-sm" x="36" y="256">韌體加總的 CYCLES = 2453 × 100；功能模型時 16 × 700 = 11200（兩種 NPU 模型的時間都對得上）</text>
   <text class="s-sm" x="36" y="280">錯的 IN_C：NPU 回報 ERR_SHAPE，韌體印出 npu error 4 (SHAPE) at image 0 layer 0，以非 0 結束</text>
+  <text class="s-sm" x="36" y="304">逾時的時候：bitexact run 印出「中斷 N 次」，不把正常的中斷當成出錯的那一次 trap</text>
 </svg>
 <figcaption>圖 18.7　韌體的輸出有兩份獨立算的對照：功能模型（另一種語言、另一條路）與 Spike（另一個模擬器）。</figcaption>
 </figure>
@@ -363,9 +364,9 @@
   <li data-m="③">錯誤路徑也要測：驅動看到 STATUS.ERROR 就回傳 ERR_CODE，應用程式印出來、以非 0 結束（<code>main</code> 的回傳值經 tohost 變成 <code>bitexact run</code> 的結束碼 1）。</li>
   <li data-m="④">Spike 沒有這顆 NPU，但韌體的純 CPU 部分（約 285 萬條）可以比：和中斷、MMIO 無關的那一大塊，逐指令和參考模擬器相同。</li>
 </ol>
-<!--@@run {"file": "step18/tests_step18.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='InterruptTest.*:DecodeSystem.Wfi*:NpuDevice.Irq*:NpuDevice.ErrorAlso*:System.NpuInterrupt*' --gtest_brief=1", "marks": {"11 tests from 4 test suites": 1}}@@-->
+<!--@@run {"file": "step18/tests_step18.txt", "cmd": "./build/dev/test/bitexact_tests --gtest_filter='InterruptTest.*:DecodeSystem.Wfi*:NpuDevice.Irq*:NpuDevice.ErrorAlso*:System.NpuInterrupt*' --gtest_brief=1", "marks": {"12 tests from 4 test suites": 1}}@@-->
 <ol class="marks">
-  <li data-m="①">中斷時機 7 個（三缺一不進、下一條之前進、mret 回去、位準沒清再進一次、處理程式裡不再被打斷、mip 唯讀、wfi 是 nop）、wfi 的解碼 1 個、NPU 中斷線 2 個、組語程式 1 個。對著空殼有 9 個先紅；「三缺一不進」與「處理程式裡不再被打斷」空殼本來就成立，改用突變確認：拿掉 MIE 的檢查，這兩個與「位準沒清再進一次」一起失敗。</li>
+  <li data-m="①">中斷時機 8 個（三缺一不進、下一條之前進、mret 回去、位準沒清再進一次、處理程式裡不再被打斷、mip 唯讀、寫 mip 要照 Spike 記進逐指令紀錄、wfi 是 nop）、wfi 的解碼 1 個、NPU 中斷線 2 個、組語程式 1 個。對著空殼有 9 個先紅，「寫 mip 要記」是自審時補的，也先紅過；「三缺一不進」與「處理程式裡不再被打斷」空殼本來就成立，改用突變確認：拿掉 MIE 的檢查，這兩個與「位準沒清再進一次」一起失敗。</li>
 </ol>
 
 <h3>突變實驗：zero point 沒有沿著層傳</h3>
@@ -378,23 +379,23 @@
 <p>另外三個突變（細節在 <code>docs/baseline.md</code>）：主迴圈不把中斷線交給核心 → 中斷版在 3000 萬步內等不到完成，四項失敗；驅動不看 STATUS.ERROR → 錯的參數那一項失敗（韌體以 0 結束）；不檢查 <code>mie.MEIE</code> → 「三缺一不進」失敗。</p>
 
 <!-- ============================================================ -->
-<h2 id="sec-cost">7　787 萬條指令花在哪裡</h2>
+<h2 id="sec-cost">7　828 萬條指令花在哪裡</h2>
 <figure class="fig" id="fig-18-8">
-<svg viewBox="0 0 1040 300" role="img" aria-label="100 張、NPU 用架構模型時，核心指令數的組成。中斷版共 7871141 條。其中一位元一位元算的 CRC-32 約 7487000 條，佔約 95%；拿掉 CRC 只剩 384343 條：等 NPU 的迴圈約 245300 條（NPU 忙的每一步一條），進出中斷 35100 條（700 次乘約 50 條），驅動、搬資料、argmax、印字約 104000 條（每層約 150 條）。結論：推論本身的核心工作很少，大部分時間 NPU 在算、核心在等；驗證用的檢查碼比推論本身貴 20 倍，真的產品不會每層算它，但做驗證時這種代價是值得的">
-  <text class="s-lbl" x="20" y="28">中斷版、100 張：7871141 條指令</text>
+<svg viewBox="0 0 1040 300" role="img" aria-label="100 張、NPU 用架構模型時，核心指令數的組成。中斷版共 8283542 條。其中一位元一位元算的 CRC-32 約 7859000 條，佔約 95%；拿掉 CRC 只剩 424740 條：等 NPU 的迴圈約 245300 條（NPU 忙的每一步一條），進出中斷 35100 條（700 次乘約 50 條），驅動、搬資料、檢查、argmax 約 144000 條（每層約 200 條）。結論：推論本身的核心工作很少，大部分時間 NPU 在算、核心在等；驗證用的檢查碼比推論本身貴近 20 倍，真的產品不會每層算它，但做驗證時這種代價是值得的">
+  <text class="s-lbl" x="20" y="28">中斷版、100 張：8283542 條指令</text>
   <rect class="s-box tool" x="20" y="44" width="950" height="44" rx="3"/>
-  <text class="s-lbl" x="36" y="72">CRC-32（一位元一位元）：約 749 萬條，95%</text>
+  <text class="s-lbl" x="36" y="72">CRC-32（一位元一位元）：約 786 萬條，95%</text>
   <rect class="s-box npu" x="970" y="44" width="30" height="44" rx="3"/>
   <text class="s-sm" x="904" y="110">↑ 其餘 5%</text>
-  <text class="s-lbl" x="20" y="148">拿掉 CRC：384343 條（同一支程式去掉 crc32_update 量的）</text>
-  <rect class="s-box npu" x="20" y="164" width="606" height="44" rx="3"/>
+  <text class="s-lbl" x="20" y="148">拿掉 CRC：424740 條（同一支程式去掉 crc32_update 量的）</text>
+  <rect class="s-box npu" x="20" y="164" width="549" height="44" rx="3"/>
   <text class="s-sm" x="36" y="192">等 NPU 的迴圈：245300（每一步一條）</text>
-  <rect class="s-box host" x="626" y="164" width="87" height="44" rx="3"/>
-  <text class="s-sm" x="632" y="192">中斷 35100</text>
-  <rect class="s-box guest" x="713" y="164" width="257" height="44" rx="3"/>
-  <text class="s-sm" x="723" y="192">驅動、搬移、argmax：約 10.4 萬</text>
-  <text class="s-sm" x="20" y="238">推論本身每層只要約 150 條核心指令（寫 7 個暫存器、等、讀結果）；其餘時間核心都在等 NPU。這正是加速器的意義。</text>
-  <text class="s-sm" x="20" y="262">檢查碼比推論貴 20 倍：真的產品不會每層算 CRC，但做驗證時，這是讓「錯在哪一層」一眼看出來的代價。</text>
+  <rect class="s-box host" x="569" y="164" width="78" height="44" rx="3"/>
+  <text class="s-sm" x="574" y="192">中斷 35100</text>
+  <rect class="s-box guest" x="647" y="164" width="323" height="44" rx="3"/>
+  <text class="s-sm" x="657" y="192">驅動、搬移、檢查、argmax：約 14.4 萬</text>
+  <text class="s-sm" x="20" y="238">推論本身每層只要約 200 條核心指令（檢查大小、寫 7 個暫存器、讀結果）；其餘時間核心都在等 NPU。這正是加速器的意義。</text>
+  <text class="s-sm" x="20" y="262">檢查碼比推論貴近 20 倍：真的產品不會每層算 CRC，但做驗證時，這是讓「錯在哪一層」一眼看出來的代價。</text>
   <text class="s-sm" x="20" y="286">中斷每次約 50 條：如果一層只要幾十個週期，輪詢反而比較快。這是驅動設計時真實的取捨。</text>
 </svg>
 <figcaption>圖 18.8　拆開來看指令數（數字記在 <code>docs/baseline.md</code>）。驗證本身要花多少成本，是做 C-Model 與晶片驗證時天天要算的帳。</figcaption>

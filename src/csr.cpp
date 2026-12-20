@@ -131,7 +131,7 @@ bool CsrFile::write(uint16_t addr, uint32_t value) {
 }
 
 bool CsrFile::is_constant(uint16_t addr) const {
-    return addr == csr::kTdata1 || addr == csr::kTdata2 || addr == csr::kMip;
+    return addr == csr::kTdata1 || addr == csr::kTdata2;
 }
 
 void CsrFile::set_mstatus(uint32_t v) {

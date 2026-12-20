@@ -10,5 +10,5 @@ pred 221475367916714933577129512004165316747596049825686628764797746702712148843
 correct 96/100
 stats npu_cycles 245300
 stats irqs 700
-stats core_instret 7871141
-PASS     build/dev/fw/npu_demo_irq.elf（7903848 步）
+stats core_instret 8283542
+PASS     build/dev/fw/npu_demo_irq.elf（8316338 步）
