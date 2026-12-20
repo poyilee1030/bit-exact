@@ -1,11 +1,15 @@
 # bit-exact：RV32IM 指令集模擬器與 NPU C-Model。
 cmake_minimum_required(VERSION 3.22)
-project(bitexact VERSION 0.1.0 LANGUAGES CXX)
+project(bitexact VERSION 0.1.0 LANGUAGES CXX C)
 
 # C++20：<bit>（std::bit_cast、std::countl_zero）與有號數的二補數語意（P1236）都從這版開始。
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# C 只用在韌體的 x86 版（fw/）：和交叉編譯的韌體同一份原始碼。
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -28,6 +32,7 @@ endif()
 # 單元測試測到的就是執行檔用的那一份。
 add_library(bitexact_core STATIC
     src/bus.cpp
+    src/console.cpp
     src/csr.cpp
     src/decode.cpp
     src/elf.cpp
@@ -48,3 +53,4 @@ target_link_libraries(bitexact PRIVATE bitexact_core)
 
 enable_testing()
 add_subdirectory(test)
+add_subdirectory(fw)

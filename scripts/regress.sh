@@ -82,7 +82,9 @@ build() {
         clang) cxx=clang++ ;;
         *) echo "不認得的編譯器：$cc"; return 2 ;;
     esac
-    "$CMAKE" -S "$ROOT" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER="$cxx" &&
+    # C 編譯器跟著換（韌體的 x86 版是 C，Step 9）。
+    "$CMAKE" -S "$ROOT" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER="$cxx" \
+        -DCMAKE_C_COMPILER="$cc" &&
         "$CMAKE" --build "$dir"
 }
 
@@ -133,7 +135,7 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
     first_cc="${COMPILERS%% *}"
     BX="$ROOT/build/regress-$first_cc/bitexact"
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$first_cc "* ]]; then
-        for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff; do
+        for name in runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps; do
             printf 'FAIL  %-24s 建置失敗，沒有 bitexact 可跑\n' "$name"
             N_FAIL=$((N_FAIL + 1))
             FAILED_ITEMS+=("$name")
@@ -144,10 +146,15 @@ if [[ "${REGRESS_INNER:-0}" != 1 ]]; then
         # 逐指令和 Spike 比對：比對工具本身的測試、腳本的測試、整套官方測試（清單由上一項寫出）。
         item diff-trace-tests python3 "$ROOT/tests/test_diff_trace.py"
         item diff-spike-tests bash "$ROOT/tests/test_diff_spike.sh" "$BX"
-        # 再加上 M 擴充的掃描程式（Step 8）：2592 個乘除法結果逐一和 Spike 比。
-        item spike-diff bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" \
+        # 再加上 M 擴充的掃描程式（Step 8）：2592 個乘除法結果逐一和 Spike 比；
+        # 以及韌體的三支 C 程式（Step 9，-O0／-O2 各一份，最長約 38 萬條指令，所以上限放寬到一百萬）。
+        FW="$ROOT/build/regress-$first_cc/fw"
+        item spike-diff bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BX" --max-insns 1000000 \
             --from-list "$ROOT/build/riscv-tests/tests.list" \
-            "$ROOT/build/regress-$first_cc/test/asm/muldiv_sweep.elf"
+            "$ROOT/build/regress-$first_cc/test/asm/muldiv_sweep.elf" "$FW"/*.elf
+        # 韌體的 C 程式：模擬器的輸出 == x86 版 == Spike（Step 9），與跑它的腳本本身的測試。
+        item fw-apps-tests bash "$ROOT/tests/test_fw_apps.sh" "$BX" "$FW"
+        item fw-apps bash "$ROOT/scripts/run_fw_apps.sh" --bitexact "$BX" --fw-dir "$FW"
     fi
     item regress-self-test bash "$ROOT/tests/test_regress.sh"
 fi

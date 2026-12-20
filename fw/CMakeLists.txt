@@ -1,0 +1,38 @@
+# 韌體（Step 9）：同一份 C 程式建兩種。
+#   - RV32IM 的 ELF：用交叉編譯器，-O0 與 -O2 各一份，在 bitexact（與 Spike）上跑
+#   - x86 的執行檔：用一般的編譯器，產生標準答案的輸出
+# scripts/run_fw_apps.sh 比較兩邊的輸出。
+find_program(RV_GCC riscv64-unknown-elf-gcc)
+if(NOT RV_GCC)
+    message(FATAL_ERROR "找不到 riscv64-unknown-elf-gcc；跑 scripts/check_host_env.sh 看怎麼安裝")
+endif()
+
+set(FW_APPS crc32 sort matmul)
+set(FW_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+set(FW_COMMON ${FW_DIR}/crt0.S ${FW_DIR}/lib/print.c ${FW_DIR}/lib/rv_console.c)
+set(FW_ELFS)
+
+foreach(app ${FW_APPS})
+    foreach(opt O0 O2)
+        set(elf ${CMAKE_CURRENT_BINARY_DIR}/${app}-${opt}.elf)
+        add_custom_command(
+            OUTPUT ${elf}
+            # -march 不含 c：不產生壓縮指令。-ffreestanding -nostdlib：沒有 C 函式庫，啟動碼是自己的。
+            # -fno-tree-loop-distribute-patterns：不要把 memset 的迴圈「認出來」換成 memset 呼叫
+            # （rv_console.c 裡的 memset 就是那個迴圈，換了會自己呼叫自己）。
+            # -lgcc：64 位元的乘除法之類由 libgcc 提供（這三支程式其實用不到）。
+            # --no-warn-rwx-segments：只有一塊 RAM，程式和資料在同一個可讀寫執行的段（第 1 章同一件事）。
+            COMMAND ${RV_GCC} -march=rv32im_zicsr -mabi=ilp32 -${opt} -g
+                    -ffreestanding -nostdlib -nostartfiles -fno-tree-loop-distribute-patterns
+                    -Wall -Wextra -Werror -Wl,--no-warn-rwx-segments -I${FW_DIR}/lib -T ${FW_DIR}/link.ld
+                    -o ${elf} ${FW_COMMON} ${FW_DIR}/apps/${app}.c -lgcc
+            DEPENDS ${FW_COMMON} ${FW_DIR}/apps/${app}.c ${FW_DIR}/lib/fwlib.h ${FW_DIR}/link.ld
+            COMMENT "交叉編譯 fw/apps/${app}.c（-${opt}）"
+            VERBATIM)
+        list(APPEND FW_ELFS ${elf})
+    endforeach()
+    # x86 版：用和模擬器同樣的編譯器與警告設定（Debug 時也開 sanitizer：應用程式本身的未定義行為也抓）。
+    add_executable(host_${app} ${FW_DIR}/apps/${app}.c ${FW_DIR}/lib/print.c ${FW_DIR}/lib/host.c)
+    target_include_directories(host_${app} PRIVATE ${FW_DIR}/lib)
+endforeach()
+add_custom_target(fw_elfs ALL DEPENDS ${FW_ELFS})

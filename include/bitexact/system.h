@@ -10,6 +10,7 @@
 #include <optional>
 
 #include "bitexact/bus.h"
+#include "bitexact/console.h"
 #include "bitexact/elf.h"
 #include "bitexact/hart.h"
 #include "bitexact/ram.h"
@@ -34,7 +35,8 @@ struct RunResult {
 class System {
   public:
     static constexpr uint32_t kRamBase = 0x80000000u;
-    explicit System(uint32_t ram_size = 16u << 20);
+    static constexpr uint32_t kConsoleBase = 0x10000000u;
+    explicit System(uint32_t ram_size = 16u << 20, std::FILE* console = nullptr);
     ~System();
     System(const System&) = delete;
     System& operator=(const System&) = delete;
@@ -54,6 +56,7 @@ class System {
     class RamView;  // RAM 的一段視窗（定義在 system.cpp）
     Ram ram_;
     ToHost tohost_;
+    Console console_;
     std::unique_ptr<RamView> low_, high_;
     SystemBus bus_;
     Hart hart_;

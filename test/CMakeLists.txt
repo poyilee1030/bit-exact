@@ -4,6 +4,7 @@ include(GoogleTest)
 
 add_executable(bitexact_tests
     test_bus.cpp
+    test_console.cpp
     test_csr.cpp
     test_decode.cpp
     test_elf.cpp
@@ -58,16 +59,21 @@ add_custom_command(
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.S ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
     COMMENT "組譯 test/asm/elf_sample.S（ELF 載入器的測試檔）")
 list(APPEND ASM_BINS ${ASM_OUT}/elf_sample.elf)
-# M 擴充的掃描程式（Step 8）：跑到 tohost 的單元測試、以及回歸裡和 Spike 的逐指令比對都用它。
-add_custom_command(
-    OUTPUT ${ASM_OUT}/muldiv_sweep.elf
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}
-    COMMAND ${RV_GCC} -march=rv32im_zicsr -mabi=ilp32 -nostdlib
-            -T ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
-            -o ${ASM_OUT}/muldiv_sweep.elf ${CMAKE_CURRENT_SOURCE_DIR}/asm/muldiv_sweep.S
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/asm/muldiv_sweep.S ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
-    COMMENT "組譯 test/asm/muldiv_sweep.S（M 擴充的掃描程式）")
-list(APPEND ASM_BINS ${ASM_OUT}/muldiv_sweep.elf)
+# 用 elf_sample.ld 連結成 ELF、交給 System 跑到 tohost 的小程式：
+#   muldiv_sweep：M 擴充的掃描程式（Step 8），回歸裡也拿它和 Spike 逐指令比對
+#   console_hello：往 console 寫 "Hi\n"（Step 9）
+foreach(name muldiv_sweep console_hello)
+    add_custom_command(
+        OUTPUT ${ASM_OUT}/${name}.elf
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}
+        COMMAND ${RV_GCC} -march=rv32im_zicsr -mabi=ilp32 -nostdlib
+                -T ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
+                -o ${ASM_OUT}/${name}.elf ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
+        COMMENT "組譯 test/asm/${name}.S"
+        VERBATIM)
+    list(APPEND ASM_BINS ${ASM_OUT}/${name}.elf)
+endforeach()
 add_custom_target(bitexact_asm DEPENDS ${ASM_BINS})
 add_dependencies(bitexact_tests bitexact_asm)
 target_compile_definitions(bitexact_tests PRIVATE BITEXACT_ASM_DIR="${ASM_OUT}")
