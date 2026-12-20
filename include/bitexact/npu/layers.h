@@ -19,6 +19,15 @@ struct PoolParams {
     int32_t act_max = 127;
 };
 
+// 參數的檢查與輸出的幾何（功能模型與 NPU 的架構模型共用）。不合規格丟 std::invalid_argument。
+struct PoolGeometry {
+    int oh, ow, top, left;
+};
+PoolGeometry check_pool_args(const char* name, const Tensor<int8_t>& input, const PoolParams& p);
+void check_relu_args(int32_t zero_point);
+void check_fully_connected_args(const Tensor<int8_t>& input, const Tensor<int8_t>& weights,
+                                const std::vector<int32_t>& bias, const ConvParams& p);
+
 // 第 8.1 節：輸入輸出同一組 scale／zero point，直接在 q 上做；padding 的位置不算在窗口裡。
 Tensor<int8_t> max_pool(const Tensor<int8_t>& input, const PoolParams& p);
 Tensor<int8_t> avg_pool(const Tensor<int8_t>& input, const PoolParams& p);

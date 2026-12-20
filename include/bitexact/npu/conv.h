@@ -29,6 +29,14 @@ struct ConvParams {
 int conv_output_size(int in, int filter, int stride, Padding padding);
 int conv_padding_before(int in, int filter, int stride, Padding padding);
 
+// 參數的檢查與輸出的幾何（功能模型與 NPU 的架構模型共用，兩邊拒收同樣的東西）。
+// 不合規格丟 std::invalid_argument。
+struct ConvGeometry {
+    int oh, ow, pad_top, pad_left, cout;
+};
+ConvGeometry check_conv_args(const Tensor<int8_t>& input, const Tensor<int8_t>& filter,
+                             const std::vector<int32_t>& bias, const ConvParams& p, bool depthwise);
+
 // filter：[C_out, FH, FW, C_in]；bias：C_out 個或空的。acc 不是 nullptr 時，也輸出再量化之前的累加器
 // （比對失敗時用來分辨是累加錯還是再量化錯）。形狀或參數不合規格丟 std::invalid_argument；
 // 累加器超出 int32 丟 std::overflow_error（第 7.4 節）。

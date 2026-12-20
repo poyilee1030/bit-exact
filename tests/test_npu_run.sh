@@ -61,6 +61,12 @@ check "--count 0 是用法錯誤" 2 "用法" "$BITEXACT" npu-run "$WORK/tiny.bin
 check "跑到一半累加器溢位：說出第幾張，不留下半個傾印檔" 2 "影像 1|累加器超出 int32" \
     "$BITEXACT" npu-run "$WORK/overflow.bin" "$WORK/in_overflow.bin" --dump "$WORK/partial.bin"
 check "（上一項）傾印檔不在" 0 "" test ! -e "$WORK/partial.bin"
+check "--npu-model 只收 functional 或 cycle" 2 "用法" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --npu-model=fast
+check "--npu-model=cycle：同樣的答對張數，多印週期" 0 "3 張|答對 2 張|架構模型（N = 8）|每張 [0-9]+ 週期" \
+    "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --npu-model=cycle
+check "--npu-model=cycle 的傾印也和 NumPy 每一層相同" 0 "" \
+    "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --npu-model=cycle --dump "$WORK/dump_cycle.bin"
+check "（上一項）比對" 0 "3 張 × 3 層全部相同" python3 "$COMPARE" "$WORK/tiny.bin" "$WORK/in.bin" "$WORK/dump_cycle.bin"
 check "--dump 寫出逐層傾印" 0 "" "$BITEXACT" npu-run "$WORK/tiny.bin" "$WORK/in.bin" --dump "$WORK/dump.bin"
 check "C++ 和 NumPy 每一層都相同" 0 "3 張 × 3 層|全部相同" \
     python3 "$COMPARE" "$WORK/tiny.bin" "$WORK/in.bin" "$WORK/dump.bin"

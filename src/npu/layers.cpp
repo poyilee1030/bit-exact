@@ -19,9 +19,9 @@ void check_act(const char* layer, int32_t act_min, int32_t act_max) {
     if (act_min < -128 || act_max > 127 || act_min > act_max) fail(layer, "要 -128 ≤ act_min ≤ act_max ≤ 127");
 }
 
-// max_pool 與 avg_pool 共用：走過每個窗口裡、圖裡的點（padding 的位置不算），交給 reduce 算出一個值。
-template <typename Reduce>
-Tensor<int8_t> pool(const char* name, const Tensor<int8_t>& in, const PoolParams& p, Reduce reduce) {
+}  // namespace
+
+PoolGeometry check_pool_args(const char* name, const Tensor<int8_t>& in, const PoolParams& p) {
     const Shape& is = in.shape();
     if (in.layout() != Layout::NHWC) fail(name, "輸入要是 NHWC");
     if (p.filter_h < 1 || p.filter_w < 1) fail(name, "濾波器要 ≥ 1");
@@ -30,8 +30,43 @@ Tensor<int8_t> pool(const char* name, const Tensor<int8_t>& in, const PoolParams
     const int oh = conv_output_size(is.h, p.filter_h, p.stride_h, p.padding);
     const int ow = conv_output_size(is.w, p.filter_w, p.stride_w, p.padding);
     if (oh < 1 || ow < 1) fail(name, "輸出是空的（VALID 時濾波器比輸入大）");
-    const int top = conv_padding_before(is.h, p.filter_h, p.stride_h, p.padding);
-    const int left = conv_padding_before(is.w, p.filter_w, p.stride_w, p.padding);
+    return PoolGeometry{oh, ow, conv_padding_before(is.h, p.filter_h, p.stride_h, p.padding),
+                        conv_padding_before(is.w, p.filter_w, p.stride_w, p.padding)};
+}
+
+void check_relu_args(int32_t zero_point) {
+    if (zero_point < -128 || zero_point > 127) fail("relu", "zero point 要在 int8 的範圍");
+}
+
+void check_fully_connected_args(const Tensor<int8_t>& input, const Tensor<int8_t>& weights,
+                                const std::vector<int32_t>& bias, const ConvParams& p) {
+    const Shape& is = input.shape();
+    const Shape& ws = weights.shape();
+    const int k = is.h * is.w * is.c;
+    const int cout = ws.n;
+    if (input.layout() != Layout::NHWC || weights.layout() != Layout::NHWC) fail("fully_connected", "要是 NHWC");
+    if (ws.h != 1 || ws.w != 1 || ws.c != k) fail("fully_connected", "權重要是 [C_out, 1, 1, K]，K = H × W × C");
+    if (!bias.empty() && bias.size() != static_cast<size_t>(cout)) fail("fully_connected", "bias 要有 C_out 個（或沒有）");
+    if (p.output_multiplier.size() != static_cast<size_t>(cout) || p.output_shift.size() != static_cast<size_t>(cout))
+        fail("fully_connected", "每個輸出通道要有一組 (m, s)");
+    if (p.input_zero_point < -128 || p.input_zero_point > 127 || p.output_zero_point < -128 ||
+        p.output_zero_point > 127)
+        fail("fully_connected", "zero point 要在 int8 的範圍");
+    check_act("fully_connected", p.act_min, p.act_max);
+    for (int sh : p.output_shift)
+        if (sh < -31 || sh > 30) fail("fully_connected", "output_shift 要在 [-31, 30]");
+    for (int8_t v : weights.data())
+        if (v == -128) fail("fully_connected", "權重是對稱的 int8，不能有 -128");
+}
+
+namespace {
+
+// max_pool 與 avg_pool 共用：走過每個窗口裡、圖裡的點（padding 的位置不算），交給 reduce 算出一個值。
+template <typename Reduce>
+Tensor<int8_t> pool(const char* name, const Tensor<int8_t>& in, const PoolParams& p, Reduce reduce) {
+    const Shape& is = in.shape();
+    const PoolGeometry g = check_pool_args(name, in, p);
+    const int oh = g.oh, ow = g.ow, top = g.top, left = g.left;
     Tensor<int8_t> out(Shape{is.n, oh, ow, is.c});
     for (int n = 0; n < is.n; ++n)
         for (int oy = 0; oy < oh; ++oy)
@@ -67,7 +102,7 @@ Tensor<int8_t> avg_pool(const Tensor<int8_t>& input, const PoolParams& p) {
 }
 
 Tensor<int8_t> relu(const Tensor<int8_t>& input, int32_t zero_point) {
-    if (zero_point < -128 || zero_point > 127) fail("relu", "zero point 要在 int8 的範圍");
+    check_relu_args(zero_point);
     Tensor<int8_t> out = input;
     for (int8_t& v : out.data()) v = static_cast<int8_t>(std::max<int32_t>(v, zero_point));
     return out;
@@ -79,19 +114,7 @@ Tensor<int8_t> fully_connected(const Tensor<int8_t>& input, const Tensor<int8_t>
     const Shape& ws = weights.shape();
     const int k = is.h * is.w * is.c;
     const int cout = ws.n;
-    if (input.layout() != Layout::NHWC || weights.layout() != Layout::NHWC) fail("fully_connected", "要是 NHWC");
-    if (ws.h != 1 || ws.w != 1 || ws.c != k) fail("fully_connected", "權重要是 [C_out, 1, 1, K]，K = H × W × C");
-    if (!bias.empty() && bias.size() != static_cast<size_t>(cout)) fail("fully_connected", "bias 要有 C_out 個（或沒有）");
-    if (p.output_multiplier.size() != static_cast<size_t>(cout) || p.output_shift.size() != static_cast<size_t>(cout))
-        fail("fully_connected", "每個輸出通道要有一組 (m, s)");
-    if (p.input_zero_point < -128 || p.input_zero_point > 127 || p.output_zero_point < -128 ||
-        p.output_zero_point > 127)
-        fail("fully_connected", "zero point 要在 int8 的範圍");
-    check_act("fully_connected", p.act_min, p.act_max);
-    for (int sh : p.output_shift)
-        if (sh < -31 || sh > 30) fail("fully_connected", "output_shift 要在 [-31, 30]");
-    for (int8_t v : weights.data())
-        if (v == -128) fail("fully_connected", "權重是對稱的 int8，不能有 -128");
+    check_fully_connected_args(input, weights, bias, p);
 
     const Shape os{is.n, 1, 1, cout};
     Tensor<int8_t> out(os);
