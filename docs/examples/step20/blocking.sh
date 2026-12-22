@@ -22,5 +22,5 @@ echo "== 關掉那條警告，照樣編、照樣跑"
 sed -i '1i /* verilator lint_off BLKSEQ */' rtl/skew_delay.sv
 cmake -S . -B build -G Ninja > /dev/null
 cmake --build build --target bitexact_rtl_tests > /dev/null
-build/test/rtl/bitexact_rtl_tests --gtest_filter='SkewDelay.RowRIsRCyclesLate' 2>&1 |
-    grep -E '^週期|^\[  FAILED  \] SkewDelay.*\(' || true
+build/test/rtl/bitexact_rtl_tests --gtest_filter='SkewDelay.RowRIsRCyclesLate' --gtest_print_time=0 2>&1 |
+    grep -E '^週期|^\[  FAILED  \] SkewDelay' | awk '!seen[$0]++' || true

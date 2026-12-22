@@ -53,7 +53,7 @@ CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--
 | env-check-tests、line-endings、book | 環境檢查腳本本身；所有檔案是 LF；教學書的連結、節錄、圖與重建結果 |
 | decode-vectors、golden-quant、golden-conv、golden-layers、golden-model | 解碼器與量化、卷積、各層的向量檔是最新的；NumPy 參考實作本身的測試 |
 | compare-tensors-tests、export-model-tests、report-npu-tests、locate-tests、model-reproducible、gen-regs-tests | 比對、匯出、週期公式、自動定位這些工具本身；入庫的模型可以重新產生；暫存器標頭和描述檔一致 |
-| build-gcc、unit-gcc、build-clang、unit-clang | 兩個編譯器各建一次（Debug + ASan/UBSan、警告當錯誤），跑全部單元測試（`--quick` 只有 GCC） |
+| build-gcc、unit-gcc、build-clang、unit-clang | 兩個編譯器各建一次（Debug + ASan/UBSan、警告當錯誤），跑全部單元測試（`--quick` 只有 GCC；GCC 的 RTL 測試另外算在 rtl-unit） |
 | rtl-lint、rtl-unit | RTL：每個模組各當一次頂層，Verilator 的警告全開；單元測試逐週期和標準答案比 |
 | runner-tests、riscv-tests | 官方 riscv-tests（rv32ui、rv32um、rv32mi）與跑它的腳本 |
 | diff-trace-tests、diff-spike-tests、spike-diff | 和 Spike 逐指令比對：工具本身，以及官方測試、乘除法掃描、console、自我改寫、C 程式 |

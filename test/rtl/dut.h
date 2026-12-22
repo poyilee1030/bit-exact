@@ -9,7 +9,9 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 namespace bitexact::rtl_test {
@@ -32,7 +34,11 @@ class ClockedDut {
         if (const char* dir = std::getenv("BITEXACT_WAVES")) {
             wave_ = std::make_unique<VerilatedFstC>();
             model_->trace(wave_.get(), 99);
-            wave_->open((std::string(dir) + "/" + name + ".fst").c_str());
+            std::filesystem::create_directories(dir);
+            const std::string file = std::string(dir) + "/" + name + ".fst";
+            wave_->open(file.c_str());
+            // 開檔失敗時 open() 不會說：自己查，免得測試全綠、卻沒有波形。
+            if (!std::filesystem::exists(file)) throw std::runtime_error("波形檔開不起來：" + file);
         }
         model_->clk = 0;
     }

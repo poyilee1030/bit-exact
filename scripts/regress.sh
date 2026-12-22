@@ -180,7 +180,7 @@ build() {
 }
 
 # unit <編譯器> [ctest 的選擇參數...]。失敗時最後一行列出失敗的測試名（ctest 的 "N - 名字 (Failed)"），
-# item() 會撿它當細節。RTL 的測試標成 rtl（Step 20）：unit-* 用 -LE rtl 跳過、rtl-unit 用 -L rtl 只跑它們，
+# item() 會撿它當細節。RTL 的測試標成 rtl（Step 20）：第一個編譯器的 unit-* 用 -LE rtl 跳過、rtl-unit 用 -L rtl 只跑它們，
 # 這樣從項目名就看得出是模擬器還是 RTL 壞了。
 unit() {
     local dir="$ROOT/build/regress-$1" out rc=0
@@ -236,7 +236,8 @@ for cc in $COMPILERS; do
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$cc "* ]]; then
         want "unit-$cc" && fail_without_run "unit-$cc" "建置失敗，沒有測試可跑"
     else
-        item "unit-$cc" unit "$cc" -LE rtl
+        # 第一個編譯器的 RTL 測試另外算一項（rtl-unit）；其他編譯器的 unit-* 連 RTL 一起跑。
+        if [[ "$cc" == "$FIRST_CC" ]]; then item "unit-$cc" unit "$cc" -LE rtl; else item "unit-$cc" unit "$cc"; fi
     fi
 done
 # 建置之後的項目都用第一個編譯器（預設 GCC）建的 bitexact：官方的 riscv-tests（rv32ui-p、rv32um-p、rv32mi-p）、

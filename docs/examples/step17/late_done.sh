@@ -15,7 +15,7 @@ if old not in s:
 # 先比較再減：要走 T + 1 個週期才完成，但 CYCLES 照樣寫 T。
 open(p, "w").write(s.replace(old, "    if (job_->remaining-- > 0) return;  // 突變"))
 PY
-cmake -S /tmp/step17/mut -B /tmp/step17/mut/build -G Ninja > /dev/null
+cmake -S /tmp/step17/mut -B /tmp/step17/mut/build -G Ninja -DBITEXACT_RTL=OFF > /dev/null
 cmake --build /tmp/step17/mut/build --target bitexact_tests > /dev/null
 echo "== 組語程式：store 之後第 59 條指令讀 STATUS"
 /tmp/step17/mut/build/test/bitexact_tests --gtest_filter='System.Npu*' 2>&1 |

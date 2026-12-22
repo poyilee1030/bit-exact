@@ -19,7 +19,7 @@ if [[ $# -gt 1 ]] || [[ "${1:-}" == -* ]]; then
     echo "用法：scripts/build_verilator.sh [PREFIX]" >&2
     exit 2
 fi
-PREFIX="${1:-$HOME/.local/verilator}"
+PREFIX="$(realpath -m "${1:-$HOME/.local/verilator}")"  # configure 只收絕對路徑
 STAMP="$PREFIX/.verilator-commit"
 
 # 冪等：已經建好同一個 commit 就直接結束（CI 的快取也靠這個判斷）。

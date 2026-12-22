@@ -1,4 +1,4 @@
-PASS  rtl-lint                 0s
-PASS  build-gcc                28s
-PASS  rtl-unit                 0s
+PASS  rtl-lint                 1s
+PASS  build-gcc                7s
+PASS  rtl-unit                 1s
 通過 3、失敗 0

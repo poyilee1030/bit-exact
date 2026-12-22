@@ -5,6 +5,8 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
 #include <random>
 #include <vector>
 
@@ -52,12 +54,14 @@ class SkewDelay : public ::testing::Test {
     }
     // 失敗時直接說出「實際晚了幾個週期」：在這一列的歷史裡找出現在這個值是哪個週期送進去的。
     static std::string explain(const std::vector<Row>& in, size_t t, unsigned r, int32_t got) {
-        for (size_t k = 0; k <= t; ++k)
-            if (in[t - k][r] == got)
-                return "週期 " + std::to_string(t) + "、第 " + std::to_string(r) + " 列：應該晚 " + std::to_string(r) +
-                       " 個週期，實際只晚 " + std::to_string(k) + " 個（早了 " +
-                       std::to_string(static_cast<int64_t>(r) - static_cast<int64_t>(k)) + " 個）";
-        return "週期 " + std::to_string(t) + "、第 " + std::to_string(r) + " 列：這個值從來沒有送進來過";
+        const std::string where = "週期 " + std::to_string(t) + "、第 " + std::to_string(r) + " 列：";
+        for (size_t k = 0; k <= t; ++k) {
+            if (in[t - k][r] != got) continue;
+            const std::string want = where + "應該晚 " + std::to_string(r) + " 個週期，";
+            if (k < r) return want + "實際只晚 " + std::to_string(k) + " 個（早了 " + std::to_string(r - k) + " 個）";
+            return want + "實際晚了 " + std::to_string(k) + " 個（多晚了 " + std::to_string(k - r) + " 個）";
+        }
+        return where + "這個值從來沒有送進來過";
     }
     std::unique_ptr<ClockedDut<Vskew_delay>> dut_;
 };
@@ -98,5 +102,22 @@ TEST_F(SkewDelay, ResetClearsEveryStage) {
     reset();
     for (int i = 0; i < 12; ++i)
         for (const int32_t v : cycle(Row{})) ASSERT_EQ(v, 0) << "重置後第 " << i << " 個週期";
+}
+// 下面兩個測的是測試工具本身：失敗訊息要分得出早與晚；要求錄波形時，目錄不存在也要錄得到。
+TEST_F(SkewDelay, MessageTellsEarlyFromLate) {
+    const std::vector<Row> in = {Row{0, 0, 10}, Row{0, 0, 20}, Row{0, 0, 30}, Row{0, 0, 40}};
+    EXPECT_EQ(explain(in, 3, 2, 30), "週期 3、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）");
+    EXPECT_EQ(explain(in, 3, 2, 10), "週期 3、第 2 列：應該晚 2 個週期，實際晚了 3 個（多晚了 1 個）");
+}
+TEST(ClockedDutWaves, CreatesTheDirectory) {
+    const char* old = std::getenv("BITEXACT_WAVES");
+    const std::string saved = old ? old : "";
+    const std::filesystem::path root = std::filesystem::path(::testing::TempDir()) / "bitexact_waves_test";
+    std::filesystem::remove_all(root);
+    setenv("BITEXACT_WAVES", (root / "new").c_str(), 1);
+    { ClockedDut<Vskew_delay>("probe").tick(); }
+    old ? setenv("BITEXACT_WAVES", saved.c_str(), 1) : unsetenv("BITEXACT_WAVES");
+    EXPECT_TRUE(std::filesystem::exists(root / "new" / "probe.fst"));
+    std::filesystem::remove_all(root);
 }
 }  // namespace

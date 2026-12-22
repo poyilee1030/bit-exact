@@ -18,7 +18,7 @@ if old not in s:
 s = s.replace(old, new).replace("int64_t{input.at(n, iy, ix, ic)}", "x_at(ic)")
 open(p, "w").write(s)
 PY
-cmake -S /tmp/step12/mut -B /tmp/step12/mut/build -G Ninja > /dev/null
+cmake -S /tmp/step12/mut -B /tmp/step12/mut/build -G Ninja -DBITEXACT_RTL=OFF > /dev/null
 cmake --build /tmp/step12/mut/build --target bitexact_tests > /dev/null
 /tmp/step12/mut/build/test/bitexact_tests --gtest_filter='ConvVectors.*' 2>&1 |
     grep -E '第一個不同|形狀：|累加器：|輸出：|組有不同' || true

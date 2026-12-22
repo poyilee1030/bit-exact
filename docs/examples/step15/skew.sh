@@ -15,7 +15,7 @@ if old not in s:
 # 第 1 列以後晚 r − 1 個週期（應該是 r）：部分和和輸入對不齊。
 open(p, "w").write(s.replace(old, "const auto p = static_cast<int64_t>(t - s) - (r > 0 ? r - 1 : 0);  // 突變"))
 PY
-cmake -S /tmp/step15/mut -B /tmp/step15/mut/build -G Ninja > /dev/null
+cmake -S /tmp/step15/mut -B /tmp/step15/mut/build -G Ninja -DBITEXACT_RTL=OFF > /dev/null
 cmake --build /tmp/step15/mut/build --target bitexact_tests > /dev/null
 echo "== 規格 4.3 的例子 A（週期數與數值）"
 /tmp/step15/mut/build/test/bitexact_tests --gtest_filter='MacArray.ExampleA*' 2>&1 |

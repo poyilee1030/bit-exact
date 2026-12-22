@@ -7,4 +7,4 @@ PASS  sat_clamp
 FAIL  skew_delay
 == 關掉那條警告，照樣編、照樣跑
 週期 1、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）
-[  FAILED  ] SkewDelay.RowRIsRCyclesLate (2 ms)
+[  FAILED  ] SkewDelay.RowRIsRCyclesLate

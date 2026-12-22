@@ -14,7 +14,7 @@ if ! grep -q 'e.valid && e.key == pc_' /tmp/step10/mut/src/hart.cpp ||
     echo "突變沒發生：src/hart.cpp 的寫法變了，sed 的樣式要跟著改" >&2
     exit 2
 fi
-cmake -S /tmp/step10/mut -B /tmp/step10/mut/build -G Ninja > /dev/null
+cmake -S /tmp/step10/mut -B /tmp/step10/mut/build -G Ninja -DBITEXACT_RTL=OFF > /dev/null
 cmake --build /tmp/step10/mut/build --target bitexact > /dev/null
 # 用突變後的模擬器跑 selfmod.S，和 Spike 逐指令比：第一個不同的地方就是快取給了舊的解碼結果。
 scripts/diff_spike.sh --bitexact /tmp/step10/mut/build/bitexact build/dev/test/asm/selfmod.elf || true

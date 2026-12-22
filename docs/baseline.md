@@ -1241,7 +1241,7 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 
 - `scripts/build_verilator.sh`：從原始碼建置 v5.054（commit `bbb60a4039`）；第二次執行看到同一個 commit 就直接結束。`check_host_env.sh` 檢查版本（至少 5.050）與 commit，GTKWave 沒裝只是 WARN。
 - `rtl/sat_clamp.sv`（33 位元 → int8 的夾值）與 `rtl/skew_delay.sv`（第 r 列晚 r 個週期），共用常數在 `rtl/npu_pkg.sv`。`verilator --lint-only -Wall`：2 個模組、0 個警告。
-- `bitexact_rtl_tests` 7 個測試，Debug ＋ ASan／UBSan 全過（回歸用 GCC 跑；clang 只確認建得起來）：
+- `bitexact_rtl_tests` 7 個測試（自審後 9 個），Debug ＋ ASan／UBSan 全過：
 
 | 測試 | 驗什麼 |
 |---|---|
@@ -1286,3 +1286,17 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | 突變只要改一個 `<=` | 同一塊裡混用 `<=` 與 `=` 是另一種錯誤，示範不出「資料一路衝到底」 | 兩個一起改 |
 | 警告全開，共用的 package 也不會有問題 | 5.054 對每個頂層沒用到的常數報 `UNUSEDPARAM`（5.020 不報） | 只在 `npu_pkg.sv` 關這一條（D91） |
 | `find_package(verilator)` 照文件寫就好 | CMake 3.27 起對 `VERILATOR_ROOT` 這個變數名印開發者警告（CMP0144） | 明確設成新行為 |
+
+### Step 20 自審之後（同一個 PR）
+
+`/code-review` 找到 7 個問題（3 個重要），全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| Step 7–17 教學章的突變腳本只複製 `src/`、`test/` 等目錄，根目錄的 CMake 現在預設要 `rtl/`，7 支都停在設定階段；另外 Step 7、8 的兩支從 Step 9 加了 `fw/` 之後就已經跑不動（重要） | 9 支的建置都加 `-DBITEXACT_RTL=OFF`，後兩支再多複製 `fw/` | 9 支重跑，突變都照章裡的樣子被抓到 |
+| 不只一個 RTL 測試失敗時，定位把第一個測試的名字配上另一個測試的週期（重要） | 週期那一行與它後面第一個 FAILED 配對 | 新測試先紅 |
+| `BITEXACT_WAVES` 指到不存在的目錄時，測試全綠、卻沒有波形也沒有訊息（重要） | 自動建目錄；檔案開不起來就讓測試失敗 | 新測試先紅 |
+| 某一列「太晚」時，訊息還是說「只晚 3 個（早了 -1 個）」 | 早與晚分開說 | 新測試先紅 |
+| `build_verilator.sh` 給相對路徑，下載完才在 configure 失敗 | 先轉成絕對路徑 | 修正前實跑失敗、修正後 configure 收到絕對路徑 |
+| clang 建的 RTL 測試從來沒有跑，README 卻說兩個編譯器都跑全部 | clang 的 `unit-clang` 連 RTL 一起跑；GCC 的另外算在 `rtl-unit` | `unit-clang` 264 個全過（255 ＋ RTL 的 9 個） |
+| `test_regress_locate.sh` 的開頭還寫四種突變 | 改成五種，補上第 5 項 | — |

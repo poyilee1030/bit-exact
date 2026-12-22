@@ -44,6 +44,13 @@ class FromLogs(unittest.TestCase):
         self.assertEqual(lines[0], "定位：SkewDelay.RowRIsRCyclesLate：週期 2、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）")
         self.assertIn("test_skew_delay.cpp:62", lines[1])
 
+    def test_rtl_unit_takes_the_name_from_the_same_failure_as_the_cycle(self):
+        log = ("/x/test_sat_clamp.cpp:9: Failure\n[  FAILED  ] SatClamp.AroundTheBounds (0 ms)\n"
+               "/x/test_skew_delay.cpp:62: Failure\n週期 2、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）\n\n"
+               "[  FAILED  ] SkewDelay.RandomStream (0 ms)\n"
+               "[  FAILED  ] SatClamp.AroundTheBounds\n[  FAILED  ] SkewDelay.RandomStream\n")
+        self.assertTrue(lf.locate_rtl_unit(log)[0].startswith("定位：SkewDelay.RandomStream：週期 2、"))
+
     def test_rtl_unit_without_a_cycle_falls_back_to_the_test_name(self):
         log = "/x/test_sat_clamp.cpp:9: Failure\n[  FAILED  ] SatClamp.AroundTheBounds\n"
         self.assertEqual(lf.locate_rtl_unit(log)[0], "定位：1 個單元測試沒過，第一個是 SatClamp.AroundTheBounds")
