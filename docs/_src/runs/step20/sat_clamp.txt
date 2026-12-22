@@ -1,0 +1,3 @@
+[       OK ] SatClamp.AroundTheBounds
+[       OK ] SatClamp.HighBitsMatter
+[       OK ] SatClamp.RandomLikeStdClamp

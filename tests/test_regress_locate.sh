@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# tests/test_regress_locate.sh — 回歸失敗時的自動定位（Step 19）：四種突變，每一種都要讓 regress.sh 紅，
+# tests/test_regress_locate.sh — 回歸失敗時的自動定位（Step 19、20）：五種突變，每一種都要讓 regress.sh 紅，
 # 而且「定位」那一行指對出錯的地方（phase05 的驗收）。
 #
 # 做法和 tests/test_regress.sh 一樣：複製一份 repo，在副本裡改壞一個地方、跑副本的 regress.sh，改回來再改下一個。
-# 四種共用同一份副本與建置目錄，所以後面三種只要增量建置。官方測試的子模組用連結指回原本的 repo（只讀）。
+# 五種共用同一份副本與建置目錄，所以後面四種只要增量建置。官方測試的子模組用連結指回原本的 repo（只讀）。
 #   1. 改壞一條指令（SLTU 當成有號比較）→ 指出 riscv-tests 的哪一項、和 Spike 比第幾條指令不同
 #   2. 改壞再量化的捨入（剛好一半時一律進位）→ 指出第一個不同的影像、層、座標，累加器相同、錯在再量化
 #   3. 改壞 MAC 陣列的時序（skew 少一個週期）→ 指出架構模型和功能模型第一個不同的地方，累加器就不同
 #   4. 韌體寫錯暫存器位址（IN_C 寫到 IN_W）→ 指出 NPU 回報的錯誤碼與第幾張、第幾層
+#   5. RTL 延遲線的 <= 寫成 = → 靜態檢查指出哪一行；關掉那條警告，單元測試指出第幾列早了幾個週期
 #
 # 結束碼：0 = 全過、1 = 有情境沒過、2 = 無法測試。
 set -euo pipefail
@@ -90,6 +91,17 @@ mutate fw/drivers/npu.c "NPU_REG(NPU_IN_C_OFFSET) = job->c;" "NPU_REG(NPU_IN_W_O
 expect "韌體寫錯暫存器位址 → 指出 NPU 回報的錯誤狀態" "build-gcc,npu-fw" npu-fw \
     "定位：韌體收到 NPU 的錯誤碼 4（SHAPE）：第 0 張第 0 層"
 restore fw/drivers/npu.c
+
+# 5. RTL：延遲線的非阻塞指定（<=）寫成阻塞指定（=）。靜態檢查先抓到；單元測試說得出早了幾個週期。
+#    建置本身也開 -Wall，所以第二次在副本裡關掉這條警告，才跑得到單元測試。
+mutate rtl/skew_delay.sv "stage[0] <= d[r];" "stage[0] = d[r];  // 突變"
+mutate rtl/skew_delay.sv "stage[i] <= stage[i-1];" "stage[i] = stage[i-1];  // 突變"
+expect "RTL 的 <= 寫成 = → 靜態檢查指出哪一行" "rtl-lint" rtl-lint \
+    "定位：skew_delay\.sv:[0-9]+：BLKSEQ"
+mutate rtl/skew_delay.sv "module skew_delay" "/* verilator lint_off BLKSEQ */ module skew_delay"
+expect "關掉那條警告 → RTL 的單元測試指出第幾列早了幾個週期" "build-gcc,rtl-unit" rtl-unit \
+    "定位：SkewDelay\.[A-Za-z]+：週期 [0-9]+、第 [0-9]+ 列：應該晚 [0-9]+ 個週期，實際只晚 [0-9]+ 個"
+restore rtl/skew_delay.sv
 
 echo
 echo "通過 $PASSED、失敗 $FAILED"

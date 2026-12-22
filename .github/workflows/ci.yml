@@ -31,6 +31,7 @@ jobs:
             libgtest-dev \
             gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
             device-tree-compiler qemu-system-misc \
+            autoconf flex bison libfl-dev help2man zlib1g-dev liblz4-dev gtkwave \
             python3 python3-numpy python3-sklearn
 
       # Spike 建置約 4 分鐘；以建置腳本的內容（含釘住的 commit）當快取鍵。
@@ -44,6 +45,18 @@ jobs:
         run: |
           scripts/build_spike.sh "$HOME/.local/spike"
           echo "$HOME/.local/spike/bin" >> "$GITHUB_PATH"
+
+      # Verilator 同樣從原始碼建（apt 的版本太舊，D80）；以建置腳本的內容當快取鍵。
+      - name: Cache Verilator
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/verilator
+          key: verilator-${{ runner.os }}-${{ hashFiles('scripts/build_verilator.sh') }}
+
+      - name: Build Verilator
+        run: |
+          scripts/build_verilator.sh "$HOME/.local/verilator"
+          echo "$HOME/.local/verilator/bin" >> "$GITHUB_PATH"
 
       - name: Check host environment
         run: scripts/check_host_env.sh

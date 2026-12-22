@@ -14,6 +14,6 @@ if old not in s:
     sys.exit("突變沒發生：src/npu/layers.cpp 的寫法變了，要跟著改")
 open(p, "w").write(s.replace(old, "return sum / count;  // 突變：截斷，沒有四捨五入"))
 PY
-cmake -S /tmp/step13/mut -B /tmp/step13/mut/build -G Ninja > /dev/null
+cmake -S /tmp/step13/mut -B /tmp/step13/mut/build -G Ninja -DBITEXACT_RTL=OFF > /dev/null
 cmake --build /tmp/step13/mut/build --target bitexact > /dev/null
 tests/test_e2e_cnn.sh /tmp/step13/mut/build/bitexact 2>&1 | grep -vE '^\s*\| *$' || true

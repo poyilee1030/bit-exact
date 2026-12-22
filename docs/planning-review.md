@@ -451,3 +451,23 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D85 | FreeRTOS-Kernel 用 submodule 釘 V11.3.3，不修改；`<string.h>`、`<stdlib.h>` 自備最小版本 | 和 riscv-tests 同樣的管理方式（D3）；不為了兩個標頭引進整套 C 函式庫 | 改用 picolibc 的標頭（D4 的後備） |
 | D86 | Phase 9 先自己寫最小的工作切換（Step 36），再上 FreeRTOS（Step 37） | 移植層的 `portASM.S` 對沒寫過 RTOS 的人是黑盒子；先寫過 100 多行的版本，才看得懂它每一段在做什麼 | 趕進度時跳過 Step 36，不影響後面 |
 | D87 | 五個主題的順序：RTL → 隨機與覆蓋率 → CPU 管線 → FreeRTOS → SystemC | 照提給使用者的清單順序（使用者決定五個都排入）；RTL 與驗證最接近目標領域，而且最用得上現有的回歸。Phase 8、9 不依賴 6、7，可以對調 | — |
+
+## 2026-12-22 查證（Step 20：SystemVerilog 與 Verilator 起步）
+
+| 項目 | 版本（2026-12-22） | 來源 |
+|---|---|---|
+| Verilator | v5.054，commit `bbb60a403932a9f695cb6ff001ceb73de6ad9234`（2026-11-01） | 從原始碼建置（實跑）：`verilator --version` → `Verilator 5.054 2026-11-01 …` |
+| GTKWave | 3.3.116 | `apt-cache policy gtkwave` |
+
+- **D80 成立**：v5.054 在 Ubuntu 24.04、GCC 13.3 上建得起來。4 核心 8 分 11 秒，同一時間 Spike 也在建，所以單獨建會更快。
+  另外要裝的 apt 套件：`autoconf flex bison libfl-dev help2man zlib1g-dev liblz4-dev`。
+- **5.054 比 5.020 多一種警告**：package 裡沒有被這個頂層用到的常數，`-Wall` 會報 `UNUSEDPARAM`（5.020 不報）。處理方式見 D91。
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D88 | RTL 的測試是另一個執行檔 `bitexact_rtl_tests`，ctest 標籤 `rtl`；回歸的 `unit-*` 跳過它，`rtl-unit` 只跑它 | 從紅掉的項目名就看得出是 C++ 模型還是 RTL 壞了；Verilator 的執行期函式庫也不必連進原本的單元測試 | — |
+| D89 | `BITEXACT_RTL` 預設開，找不到 Verilator 就停在設定階段；要跳過得明說 `-DBITEXACT_RTL=OFF` | 和交叉編譯器同一個做法：默默略過的話，回歸綠燈不代表 RTL 驗過 | — |
+| D90 | 波形由環境變數 `BITEXACT_WAVES=<目錄>` 打開，每個測試一個 FST 檔；平常不錄 | 同一個執行檔就能錄，不用重新建置；平常跑回歸不付寫檔的時間 | 測試多到檔案太大時，只錄出錯前後的週期 |
+| D91 | 警告一律當錯誤，例外只有一個：`npu_pkg.sv` 這個檔案裡關掉 `UNUSEDPARAM` | 每個頂層只用到其中幾個常數，這個警告在共用的 package 上沒有意義；寬度與指定方式的警告全部留著 | — |

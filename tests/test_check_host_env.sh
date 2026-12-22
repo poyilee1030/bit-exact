@@ -64,6 +64,8 @@ echo "  Machine:                           RISC-V"'
     make_tool "$dir" make 'echo "GNU Make 4.3"'
     make_tool "$dir" spike       'echo "Spike RISC-V ISA Simulator 1.1.1-dev" >&2; exit 1'
     make_tool "$dir" qemu-system-riscv32 'echo "QEMU emulator version 8.2.2"'
+    make_tool "$dir" verilator   'echo "Verilator 5.054 2026-11-01 rev v5.054"'
+    make_tool "$dir" gtkwave     'echo "GTKWave Analyzer v3.3.116 (w)1999-2023 BSI"'
     echo "$dir"
 }
 
@@ -205,6 +207,34 @@ run_case "objcopy 不在 → FAIL" 1 "$bin" "FAIL +riscv64-unknown-elf-objcopy"
 bin="$(new_fake_bin)"
 make_tool "$bin" make 'echo "GNU Make 3.81"'
 run_case "make 太舊 → FAIL" 1 "$bin" "FAIL +make"
+
+# 11. Verilator（Step 20）不在 → FAIL，指向自己的建置腳本
+bin="$(new_fake_bin)"
+rm "$bin/verilator"
+run_case "Verilator 不在 → FAIL、說怎麼建" 1 "$bin" "FAIL +verilator " "scripts/build_verilator\.sh"
+
+# 11a. apt 的 5.020 太舊（沒有 covergroup）→ FAIL，印出實際版本；不能叫人去 apt 裝
+bin="$(new_fake_bin)"
+make_tool "$bin" verilator 'echo "Verilator 5.020 2024-01-01 rev (Debian 5.020-1)"'
+run_case "Verilator 太舊 → FAIL、印出實際版本" 1 "$bin" "FAIL +verilator +5\.020" "scripts/build_verilator\.sh" "!apt install verilator"
+
+# 11b. 不是 build_verilator.sh 建的（旁邊沒有 .verilator-commit）→ WARN
+bin="$(new_fake_bin)"
+run_case "verilator 沒有釘版本紀錄 → WARN" 0 "$bin" "PASS +verilator +5\.054" "WARN +verilator-commit"
+
+# 11c. 旁邊的 .verilator-commit 和釘的版本一樣 → PASS；不一樣 → WARN
+bin="$(new_fake_bin)"
+pin="$(grep -oE 'VERILATOR_COMMIT="[0-9a-f]+"' "$ROOT/scripts/build_verilator.sh" | cut -d'"' -f2)"
+mkdir -p "$bin/vl/bin"; mv "$bin/verilator" "$bin/vl/bin/verilator"; ln -s "$bin/vl/bin/verilator" "$bin/verilator"
+echo "$pin" > "$bin/vl/.verilator-commit"
+run_case "verilator 是釘住的 commit → PASS" 0 "$bin" "PASS +verilator-commit"
+echo "0000000000" > "$bin/vl/.verilator-commit"
+run_case "verilator 是別的 commit → WARN" 0 "$bin" "WARN +verilator-commit.*重跑 scripts/build_verilator\.sh"
+
+# 11d. GTKWave 不在 → 只是 WARN（只有看波形時要用）
+bin="$(new_fake_bin)"
+rm "$bin/gtkwave"
+run_case "GTKWave 不在 → WARN、結束碼 0" 0 "$bin" "WARN +gtkwave" "!^FAIL  "
 
 # 10. 用法錯誤 → 2
 out_rc=0

@@ -6,6 +6,8 @@ scripts/regress.sh 在一項失敗之後呼叫它；也可以自己跑。印出�
 
   build-*                 編譯器的第一個 error（檔案:行）
   unit-*                  失敗的 gtest 測試名與第一個失敗的檢查（檔案:行）
+  rtl-lint                Verilator 的第一條警告或錯誤（檔案:行、警告的名字）
+  rtl-unit                RTL 的測試：第幾個週期、第幾列、早了或晚了幾個週期
   riscv-tests             哪一個官方測試沒過，再拿它和 Spike 逐指令比（scripts/diff_spike.sh），指出第一條分歧的指令
   spike-diff              log 裡第一個和 Spike 不同的 ELF 與指令
   e2e-cnn、npu-run-tests  C++ 功能模型 vs NumPy：第一個不同的影像、層、座標；累加器相同 → 錯在再量化，不同 → 錯在乘加；
@@ -72,6 +74,26 @@ def locate_unit(log, **_):
     if len(names) > 1:
         lines.append("  全部：" + "、".join(names[:8]) + ("…" if len(names) > 8 else ""))
     return lines
+
+
+# ---------- RTL（Step 20） ----------
+
+def locate_rtl_unit(log, **_):
+    """RTL 的測試失敗時會印「週期 t、第 r 列：…」：把它放到第一行，比測試名有用。沒有的話照一般單元測試。"""
+    lines = locate_unit(log)
+    # 測試名取這一行之後的第一個 FAILED：不只一個測試沒過時，兩者才是同一個測試的。
+    m = re.search(r"^(週期 \d+、.*)$[\s\S]*?^\[  FAILED  \] (\S+)", log, re.M)
+    if lines and m:
+        lines[0] = f"定位：{m.group(2)}：{m.group(1)}"
+    return lines
+
+
+def locate_rtl_lint(log, **_):
+    m = re.search(r"^%(?:Warning|Error)(?:-(\w+))?: (\S+?):(\d+):\d+: (.*)$", log, re.M)
+    if not m:
+        return None
+    kind = f"{m.group(1)}：" if m.group(1) else ""
+    return [f"定位：{Path(m.group(2)).name}:{m.group(3)}：{kind}{m.group(4)[:100]}"]
 
 
 # ---------- 指令：官方測試與 Spike ----------
@@ -262,6 +284,8 @@ def locate_fw(bitexact, root, fw_dir, **_):
 
 
 HANDLERS = {
+    "rtl-lint": locate_rtl_lint,
+    "rtl-unit": locate_rtl_unit,
     "riscv-tests": locate_riscv,
     "spike-diff": locate_spike_diff,
     "e2e-cnn": locate_npu_functional,
@@ -270,6 +294,10 @@ HANDLERS = {
     "e2e-cycle": locate_npu_cycle,
     "npu-fw": locate_fw,
 }
+
+
+# 只看 log 就能定位的：沒有 bitexact 可跑也沒關係。
+LOG_ONLY = (locate_build, locate_unit, locate_spike_diff, locate_rtl_unit, locate_rtl_lint)
 
 
 def main():
@@ -288,7 +316,7 @@ def main():
     else:
         handler = HANDLERS.get(a.item)
     lines = None
-    if handler and (a.bitexact and Path(a.bitexact).exists() or handler in (locate_build, locate_unit, locate_spike_diff)):
+    if handler and (a.bitexact and Path(a.bitexact).exists() or handler in LOG_ONLY):
         try:
             lines = handler(log=log, bitexact=a.bitexact, root=a.root, fw_dir=a.fw_dir)
         except Exception as e:  # 定位本身出錯不能蓋掉原本的失敗：說出來就好

@@ -14,7 +14,7 @@ if ! grep -q '突變：沒有捨入' /tmp/step11/mut/src/npu/quant.cpp; then
 fi
 # 向量檔的路徑寫在測試的編譯參數裡：副本的 test/vectors，是 repo 裡那兩個檔案的複本。
 # 突變後 remainder、threshold 沒人用了：關掉這一個警告（其他警告照樣是錯誤）。
-cmake -S /tmp/step11/mut -B /tmp/step11/mut/build -G Ninja -DCMAKE_CXX_FLAGS=-Wno-unused-variable > /dev/null
+cmake -S /tmp/step11/mut -B /tmp/step11/mut/build -G Ninja -DBITEXACT_RTL=OFF -DCMAKE_CXX_FLAGS=-Wno-unused-variable > /dev/null
 cmake --build /tmp/step11/mut/build --target bitexact_tests > /dev/null
 /tmp/step11/mut/build/test/bitexact_tests --gtest_filter='QuantVectors.Requantize*' 2>&1 |
     grep -E '第一個不同|MBQM|結果|共 [0-9]+ 筆' || true

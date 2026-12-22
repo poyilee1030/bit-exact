@@ -15,7 +15,7 @@ if old not in s:
 # 窗口有 FH 列，這裡只搬 FH − 1 列：每一段的最後一列輸出少了窗口的最下面一列。
 open(p, "w").write(s.replace(old, "(y1 - 1) * g.stride_h - g.pad_top + g.fh - 1));  // 突變"))
 PY
-cmake -S /tmp/step16/mut -B /tmp/step16/mut/build -G Ninja > /dev/null
+cmake -S /tmp/step16/mut -B /tmp/step16/mut/build -G Ninja -DBITEXACT_RTL=OFF > /dev/null
 cmake --build /tmp/step16/mut/build > /dev/null
 echo "== 規格 9.2 的例子 D（每一段要的輸入列）"
 /tmp/step16/mut/build/test/bitexact_tests --gtest_filter='Tiling.ExampleD*' 2>&1 |

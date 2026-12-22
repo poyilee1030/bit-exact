@@ -29,6 +29,7 @@ MIN_GTEST=1.11
 MIN_PYTHON=3.11  # scripts/gen_regs.py 用 3.11 起內建的 tomllib（Step 14）
 MIN_NUMPY=1.24
 MIN_RV_GCC=12
+MIN_VERILATOR=5.050  # covergroup 從 5.050 起支援（Phase 7）；apt 的 5.020 不夠（D80）
 WANT_UBUNTU=24.04
 
 N_FAIL=0
@@ -179,25 +180,41 @@ for bin in objdump objcopy nm strip readelf; do
     fi
 done
 
-# --- 參考模擬器 ------------------------------------------------------------
+# --- 從原始碼建置的工具：Spike、Verilator ------------------------------------
+# check_pin <項目> <指令> <腳本裡釘版本的變數> <建置腳本> <安裝目錄裡的紀錄檔>
+# 版本字串看不出是哪個 commit，所以建置腳本在安裝目錄留了一個檔案記著它。
+# 和腳本裡釘的 commit 比：不一樣或找不到就 WARN（驗收數字是用釘住的那一版量的）。
+check_pin() {
+    local name="$1" cmd="$2" var="$3" script="$4" stamp_name="$5" pin real stamp
+    pin="$(grep -oE "$var=\"[0-9a-f]+\"" "$ROOT/$script" | cut -d'"' -f2 || true)"
+    real="$(readlink -f "$(command -v "$cmd")")"
+    stamp="$(dirname "$(dirname "$real")")/$stamp_name"
+    if [[ ! -f "$stamp" ]]; then
+        warn "$name" "找不到 $stamp：這個 $cmd 不是 $script 建的，無法確認版本"
+    elif [[ "$(cat "$stamp")" != "$pin" ]]; then
+        warn "$name" "$(cut -c 1-10 "$stamp") ≠ 釘住的 ${pin:0:10}；重跑 $script"
+    else
+        pass "$name" "${pin:0:10}（$script 釘住的版本）"
+    fi
+}
 if have spike; then
     # spike --help 的第一行是版本，但結束碼不是 0。
     spike_ver="$(spike --help 2>&1 | head -n 1 || true)"
     pass "spike" "${spike_ver:-（讀不到版本）}"
-    # Spike 的版本字串看不出 commit，所以 build_spike.sh 在安裝目錄留了 .spike-commit。
-    # 和腳本裡釘的 commit 比：不一樣或找不到就 WARN（Step 7 的逐指令比對要用釘住的那一版）。
-    spike_pin="$(grep -oE 'SPIKE_COMMIT="[0-9a-f]+"' "$ROOT/scripts/build_spike.sh" | cut -d'"' -f2 || true)"
-    spike_real="$(readlink -f "$(command -v spike)")"
-    spike_stamp="$(dirname "$(dirname "$spike_real")")/.spike-commit"
-    if [[ ! -f "$spike_stamp" ]]; then
-        warn "spike-commit" "找不到 $spike_stamp：這個 spike 不是 scripts/build_spike.sh 建的，無法確認版本"
-    elif [[ "$(cat "$spike_stamp")" != "$spike_pin" ]]; then
-        warn "spike-commit" "$(cut -c 1-10 "$spike_stamp") ≠ 釘住的 ${spike_pin:0:10}；重跑 scripts/build_spike.sh"
-    else
-        pass "spike-commit" "${spike_pin:0:10}（scripts/build_spike.sh 釘住的版本）"
-    fi
+    # Step 7 的逐指令比對要用釘住的那一版。
+    check_pin "spike-commit" spike SPIKE_COMMIT scripts/build_spike.sh .spike-commit
 else
     fail "spike" "找不到；Spike 要從原始碼建置，步驟見 docs/setup.md 的「Spike」一節"
+fi
+# RTL 模擬器（Step 20）：從原始碼建置，提示指向自己的腳本，不是 apt（那一版太舊）。
+check_version "verilator" verilator "$MIN_VERILATOR" "跑 scripts/build_verilator.sh（docs/setup.md 的「Verilator」一節）"
+if have verilator; then
+    check_pin "verilator-commit" verilator VERILATOR_COMMIT scripts/build_verilator.sh .verilator-commit
+fi
+if have gtkwave; then
+    pass "gtkwave" "$(version_of gtkwave --version)"
+else
+    warn "gtkwave" "找不到（只有看波形時要用）；安裝：sudo apt install gtkwave"
 fi
 check_version "dtc" dtc "1.4" "sudo apt install device-tree-compiler"
 if have qemu-system-riscv32; then

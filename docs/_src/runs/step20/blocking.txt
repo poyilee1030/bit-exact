@@ -1,0 +1,10 @@
+== 靜態檢查
+PASS  sat_clamp
+%Warning-BLKSEQ: rtl/skew_delay.sv:28:18: Blocking assignment '=' in sequential logic process
+   28 |         stage[0] = d[r];
+%Warning-BLKSEQ: rtl/skew_delay.sv:32:46: Blocking assignment '=' in sequential logic process
+   32 |         for (int i = 1; i < r; i++) stage[i] = stage[i-1];
+FAIL  skew_delay
+== 關掉那條警告，照樣編、照樣跑
+週期 1、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）
+[  FAILED  ] SkewDelay.RowRIsRCyclesLate

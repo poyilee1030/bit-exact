@@ -1234,3 +1234,69 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | 模型沒有給累加器時 `--explain` 印「模型算的：0」，像是真的不同 | 改印「模型沒有給累加器」 | — |
 
 `tests/test_locate_failure.py` 11 個、`test_regress.sh` 14 個情境。修正後完整回歸再跑一次：33 項中 31 項過，book 與 regress-self-test 因為第 19 章引用的那一行程式改了而紅；更新章節、重錄之後兩項都過，`--quick` 29 項全過。
+
+## Step 20 — SystemVerilog 與 Verilator 起步（2026-12-22）
+
+### 驗收
+
+- `scripts/build_verilator.sh`：從原始碼建置 v5.054（commit `bbb60a4039`）；第二次執行看到同一個 commit 就直接結束。`check_host_env.sh` 檢查版本（至少 5.050）與 commit，GTKWave 沒裝只是 WARN。
+- `rtl/sat_clamp.sv`（33 位元 → int8 的夾值）與 `rtl/skew_delay.sv`（第 r 列晚 r 個週期），共用常數在 `rtl/npu_pkg.sv`。`verilator --lint-only -Wall`：2 個模組、0 個警告。
+- `bitexact_rtl_tests` 7 個測試（自審後 9 個），Debug ＋ ASan／UBSan 全過：
+
+| 測試 | 驗什麼 |
+|---|---|
+| SatClamp.AroundTheBounds、HighBitsMatter、RandomLikeStdClamp | 上下界的前後各一個值、33 位元的最大與最小；只有高位元不同的輸入；10 萬組隨機輸入等於 `std::clamp` |
+| SkewDelay.RowRIsRCyclesLate、KeepsSignAndWidth、RandomStream、ResetClearsEveryStage | 第 r 列剛好晚 r 個週期；−255 與 255 原樣出來；長的隨機資料流一個都不少、不重複；重置清掉每一級 |
+
+- 突變：延遲線的兩個 `<=` 寫成 `=`。靜態檢查先指出 `skew_delay.sv:28`、`:32` 的 `BLKSEQ`；關掉那條警告再跑，測試說「週期 1、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）」。`tests/test_regress_locate.sh` 把這個突變放進回歸，兩種抓法各一個情境，定位都正確。
+- 波形：`BITEXACT_WAVES=<目錄>` 錄 FST；用 `fst2vcd` 讀回來的值，和第 20 章圖 20.5 的表相同。
+- 回歸新增 `rtl-lint`、`rtl-unit`：完整版 35 項、`--quick` 31 項。
+
+### 時間（本機，4 核心）
+
+| 項目 | 時間 |
+|---|---|
+| 建置 Verilator（同一時間也在建 Spike） | 8 分 11 秒 |
+| rtl-lint、rtl-unit（已經建置過） | 各不到 1 秒 |
+| 完整回歸（同一時間也在做別的事） | 10 分 51 秒（regress-self-test 392 秒、regress-locate-tests 80 秒） |
+
+### 先紅的證據
+
+- 兩個模組先只有空殼（輸出固定 0）：7 個測試紅了 6 個。`ResetClearsEveryStage` 在空殼上是綠的（重置後本來就該是 0），改用突變證明它會紅：拿掉重置那一段，它在「重置後第 0 個週期」失敗。
+- `tests/test_check_host_env.sh` 新增 6 個情境，實作之前 6 個都紅；現在 26 個全過。
+- `tests/test_locate_failure.py` 新增 4 個，實作之前都紅；現在 15 個全過。
+
+### 行數
+
+| 檔案 | 不含空白與註解的行數 |
+|---|---|
+| rtl/*.sv | 44 |
+| CMake（rtl/、test/rtl/、根目錄） | 約 36 |
+| test/rtl/（測試與 `dut.h`） | 約 195（測試，不計入預估） |
+| build_verilator.sh、lint_rtl.sh | 72（腳本，不計入預估） |
+
+預估約 150 行，實際約 80 行。
+
+### 踩坑與發現
+
+| 原本以為 | 實際上 | 怎麼處理 |
+|---|---|---|
+| 換輸入之後 `eval()` 一次、存一次波形，撥時脈再存一次，波形就對了 | 同一個時間點存第二次會被 FST 丟掉，波形上看起來輸入是在上升緣才換的 | `settle()` 只算不存；`tick()` 在上升緣的前後各存一次 |
+| 在輔助函式裡用 `ASSERT_EQ`，一錯就會停 | 它只離開那個函式，外面的迴圈照跑，一個錯印出幾百行 | 迴圈裡檢查 `HasFatalFailure()` |
+| 突變只要改一個 `<=` | 同一塊裡混用 `<=` 與 `=` 是另一種錯誤，示範不出「資料一路衝到底」 | 兩個一起改 |
+| 警告全開，共用的 package 也不會有問題 | 5.054 對每個頂層沒用到的常數報 `UNUSEDPARAM`（5.020 不報） | 只在 `npu_pkg.sv` 關這一條（D91） |
+| `find_package(verilator)` 照文件寫就好 | CMake 3.27 起對 `VERILATOR_ROOT` 這個變數名印開發者警告（CMP0144） | 明確設成新行為 |
+
+### Step 20 自審之後（同一個 PR）
+
+`/code-review` 找到 7 個問題（3 個重要），全部修正：
+
+| 問題 | 修正 | 證據 |
+|---|---|---|
+| Step 7–17 教學章的突變腳本只複製 `src/`、`test/` 等目錄，根目錄的 CMake 現在預設要 `rtl/`，7 支都停在設定階段；另外 Step 7、8 的兩支從 Step 9 加了 `fw/` 之後就已經跑不動（重要） | 9 支的建置都加 `-DBITEXACT_RTL=OFF`，後兩支再多複製 `fw/` | 9 支重跑，突變都照章裡的樣子被抓到 |
+| 不只一個 RTL 測試失敗時，定位把第一個測試的名字配上另一個測試的週期（重要） | 週期那一行與它後面第一個 FAILED 配對 | 新測試先紅 |
+| `BITEXACT_WAVES` 指到不存在的目錄時，測試全綠、卻沒有波形也沒有訊息（重要） | 自動建目錄；檔案開不起來就讓測試失敗 | 新測試先紅 |
+| 某一列「太晚」時，訊息還是說「只晚 3 個（早了 -1 個）」 | 早與晚分開說 | 新測試先紅 |
+| `build_verilator.sh` 給相對路徑，下載完才在 configure 失敗 | 先轉成絕對路徑 | 修正前實跑失敗、修正後 configure 收到絕對路徑 |
+| clang 建的 RTL 測試從來沒有跑，README 卻說兩個編譯器都跑全部 | clang 的 `unit-clang` 連 RTL 一起跑；GCC 的另外算在 `rtl-unit` | `unit-clang` 264 個全過（255 ＋ RTL 的 9 個） |
+| `test_regress_locate.sh` 的開頭還寫四種突變 | 改成五種，補上第 5 項 | — |

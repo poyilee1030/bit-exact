@@ -42,9 +42,9 @@ FW="$ROOT/build/regress-$FIRST_CC/fw"
 
 # 全部的項目，照執行的順序（--only 拿它檢查名字；加新項目時兩邊都要加）。
 ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
-golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests"
+golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
-AFTER_BUILD="runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests
+AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests
 npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw"
 SLOW="regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
@@ -71,7 +71,7 @@ fi
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
 NEED=("$CMAKE" ninja ctest git make python3 riscv64-unknown-elf-as riscv64-unknown-elf-gcc
       riscv64-unknown-elf-objdump riscv64-unknown-elf-objcopy riscv64-unknown-elf-nm
-      riscv64-unknown-elf-strip riscv64-unknown-elf-readelf spike timeout)
+      riscv64-unknown-elf-strip riscv64-unknown-elf-readelf spike timeout verilator)
 for cc in $COMPILERS; do
     case "$cc" in gcc) NEED+=(g++) ;; clang) NEED+=(clang++) ;; esac
 done
@@ -179,11 +179,14 @@ build() {
         "$CMAKE" --build "$dir"
 }
 
-# ctest；失敗時最後一行列出失敗的測試名（ctest 的 "N - 名字 (Failed)"），item() 會撿它當細節。
+# unit <編譯器> [ctest 的選擇參數...]。失敗時最後一行列出失敗的測試名（ctest 的 "N - 名字 (Failed)"），
+# item() 會撿它當細節。RTL 的測試標成 rtl（Step 20）：第一個編譯器的 unit-* 用 -LE rtl 跳過、rtl-unit 用 -L rtl 只跑它們，
+# 這樣從項目名就看得出是模擬器還是 RTL 壞了。
 unit() {
     local dir="$ROOT/build/regress-$1" out rc=0
+    shift
     # --no-tests=error：一個測試都沒找到時算失敗（ctest 預設回 0，「0 個失敗」會被當成通過）。
-    out="$(ctest --test-dir "$dir" --output-on-failure --no-tests=error 2>&1)" || rc=$?
+    out="$(ctest --test-dir "$dir" --output-on-failure --no-tests=error "$@" 2>&1)" || rc=$?
     echo "$out"
     if [[ "$rc" -ne 0 ]]; then
         grep -q 'No tests were found' <<<"$out" && echo "FAILED: 一個測試都沒有（gtest_discover_tests 還在嗎？）"
@@ -225,13 +228,16 @@ item locate-tests python3 "$ROOT/tests/test_locate_failure.py"
 item model-reproducible python3 "$ROOT/scripts/export_model.py" --check
 # NPU 的暫存器表（Step 14）：產生器本身的測試，含「入庫的標頭和描述檔一致」與 C／C++／RV32 都能編。
 item gen-regs-tests python3 "$ROOT/tests/test_gen_regs.py"
+# RTL 的靜態檢查（Step 20）：每個模組各當一次頂層，Verilator 的警告全開、有警告就算失敗。
+item rtl-lint bash "$ROOT/scripts/lint_rtl.sh"
 for cc in $COMPILERS; do
     item "build-$cc" build "$cc"
     # 建置失敗時單元測試不跑，但要明確記成 FAIL（不是略過）：總數裡看得到它沒過。
     if [[ " ${FAILED_ITEMS[*]} " == *" build-$cc "* ]]; then
         want "unit-$cc" && fail_without_run "unit-$cc" "建置失敗，沒有測試可跑"
     else
-        item "unit-$cc" unit "$cc"
+        # 第一個編譯器的 RTL 測試另外算一項（rtl-unit）；其他編譯器的 unit-* 連 RTL 一起跑。
+        if [[ "$cc" == "$FIRST_CC" ]]; then item "unit-$cc" unit "$cc" -LE rtl; else item "unit-$cc" unit "$cc"; fi
     fi
 done
 # 建置之後的項目都用第一個編譯器（預設 GCC）建的 bitexact：官方的 riscv-tests（rv32ui-p、rv32um-p、rv32mi-p）、
@@ -241,6 +247,8 @@ if [[ " ${FAILED_ITEMS[*]} " == *" build-$FIRST_CC "* ]]; then
         want "$name" && fail_without_run "$name" "建置失敗，沒有 bitexact 可跑"
     done
 else
+    # RTL 的單元測試（Step 20）：Verilator 把 rtl/ 編成 C++，GoogleTest 撥時脈、比輸出。
+    item rtl-unit unit "$FIRST_CC" -L rtl
     item runner-tests bash "$ROOT/tests/test_run_riscv_tests.sh" "$BX"
     item riscv-tests bash "$ROOT/scripts/run_riscv_tests.sh" --bitexact "$BX"
     # 逐指令和 Spike 比對：比對工具本身的測試、腳本的測試、整套官方測試（清單由上一項寫出）。

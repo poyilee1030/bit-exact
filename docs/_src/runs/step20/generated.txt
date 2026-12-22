@@ -1,0 +1,9 @@
+build/dev/rtl/CMakeFiles/bitexact_rtl.dir/Vsat_clamp.dir/Vsat_clamp.cpp
+build/dev/rtl/CMakeFiles/bitexact_rtl.dir/Vsat_clamp.dir/Vsat_clamp.h
+    VL_IN64(&value,32,0);
+    VL_IN8(&lo,7,0);
+    VL_IN8(&hi,7,0);
+    VL_OUT8(&result,7,0);
+    explicit Vsat_clamp(VerilatedContext* contextp, const char* name = "TOP");
+    explicit Vsat_clamp(const char* name = "TOP");
+    void eval() { eval_step(); }
