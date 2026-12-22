@@ -1300,3 +1300,5 @@ perf 前五名（優化前）：`Hart::step` 47.7 %、`decode` 27.5 %、`Ram::re
 | `build_verilator.sh` 給相對路徑，下載完才在 configure 失敗 | 先轉成絕對路徑 | 修正前實跑失敗、修正後 configure 收到絕對路徑 |
 | clang 建的 RTL 測試從來沒有跑，README 卻說兩個編譯器都跑全部 | clang 的 `unit-clang` 連 RTL 一起跑；GCC 的另外算在 `rtl-unit` | `unit-clang` 264 個全過（255 ＋ RTL 的 9 個） |
 | `test_regress_locate.sh` 的開頭還寫四種突變 | 改成五種，補上第 5 項 | — |
+
+修正後完整回歸 35 項全過（9 分 31 秒）。CI（PR #21）：從零建置 Verilator 兩次，4 分 39 秒與 4 分 7 秒；快速回歸兩次都過。
