@@ -91,6 +91,17 @@ expect "韌體寫錯暫存器位址 → 指出 NPU 回報的錯誤狀態" "build
     "定位：韌體收到 NPU 的錯誤碼 4（SHAPE）：第 0 張第 0 層"
 restore fw/drivers/npu.c
 
+# 5. RTL：延遲線的非阻塞指定（<=）寫成阻塞指定（=）。靜態檢查先抓到；單元測試說得出早了幾個週期。
+#    建置本身也開 -Wall，所以第二次在副本裡關掉這條警告，才跑得到單元測試。
+mutate rtl/skew_delay.sv "stage[0] <= d[r];" "stage[0] = d[r];  // 突變"
+mutate rtl/skew_delay.sv "stage[i] <= stage[i-1];" "stage[i] = stage[i-1];  // 突變"
+expect "RTL 的 <= 寫成 = → 靜態檢查指出哪一行" "rtl-lint" rtl-lint \
+    "定位：skew_delay\.sv:[0-9]+：BLKSEQ"
+mutate rtl/skew_delay.sv "module skew_delay" "/* verilator lint_off BLKSEQ */ module skew_delay"
+expect "關掉那條警告 → RTL 的單元測試指出第幾列早了幾個週期" "build-gcc,rtl-unit" rtl-unit \
+    "定位：SkewDelay\.[A-Za-z]+：週期 [0-9]+、第 [0-9]+ 列：應該晚 [0-9]+ 個週期，實際只晚 [0-9]+ 個"
+restore rtl/skew_delay.sv
+
 echo
 echo "通過 $PASSED、失敗 $FAILED"
 [[ "$FAILED" -eq 0 ]]

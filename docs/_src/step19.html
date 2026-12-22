@@ -12,7 +12,7 @@
 <body>
 <div class="wrap">
 
-<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step18.html">← Step 18：韌體驅動與中斷</a><span class="off">這是最後一章</span></nav>
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step18.html">← Step 18：韌體驅動與中斷</a><a href="step20.html">Step 20：SystemVerilog 與 Verilator 起步 →</a></nav>
 
 <header class="chapter-head" id="top">
   <span class="badge">STEP 19</span>
@@ -378,7 +378,7 @@
 <details><summary>6. 韌體的突變把 IN_C 寫到 IN_W 的位址，為什麼 NPU 回報的是 SHAPE，不是 ADDR？</summary>
 <p>位址都還是對的（LAYER_ADDR、IN_ADDR、OUT_ADDR 都有寫），錯的是形狀：IN_C 沒有被寫，還是重置值 0，IN_W 又被寫成 1。規格 7.2 的第 4 步檢查 IN_H、IN_W、IN_C 都在 1–1024、而且和層紀錄相符，所以是 ERR_SHAPE。</p></details>
 
-<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step18.html">← Step 18：韌體驅動與中斷</a><span class="off">這是最後一章</span></nav>
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step18.html">← Step 18：韌體驅動與中斷</a><a href="step20.html">Step 20：SystemVerilog 與 Verilator 起步 →</a></nav>
 </div>
 <!--@@js@@-->
 </body>

@@ -19,6 +19,7 @@ sudo apt-get install -y \
     libgtest-dev \
     gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
     device-tree-compiler qemu-system-misc \
+    autoconf flex bison libfl-dev help2man zlib1g-dev liblz4-dev gtkwave \
     python3 python3-numpy python3-sklearn
 ```
 
@@ -31,6 +32,9 @@ sudo apt-get install -y \
 | `picolibc-riscv64-unknown-elf` | RV32 的 C 函式庫（有 `rv32im/ilp32` 版）；Step 9 預定不用，留作後備 |
 | `device-tree-compiler` | 建置 Spike 與執行 Spike 都要 `dtc` |
 | `qemu-system-misc` | 提供 `qemu-system-riscv32`（第二參考，非必要） |
+| `autoconf` `flex` `bison` `libfl-dev` `help2man` | 從原始碼建置 Verilator（下面的 3b） |
+| `zlib1g-dev` `liblz4-dev` | Verilator 產生的程式寫 FST 波形時要連結的壓縮函式庫 |
+| `gtkwave` | 看波形（非必要） |
 | `python3`（3.11 以上）`python3-numpy` | 向量產生器、比對工具、NPU 的標準答案；暫存器產生器用 3.11 起內建的 `tomllib` |
 | `python3-sklearn` | 小 CNN 的手寫數字資料（重新產生 `models/` 時用） |
 
@@ -46,6 +50,19 @@ spike --help 2>&1 | head -n 1      # Spike RISC-V ISA Simulator 1.1.1-dev
 ```
 
 腳本是冪等的：已經建好同一個 commit 就直接結束。要升級時改腳本裡的 `SPIKE_COMMIT`。
+
+## 3b. Verilator（從原始碼建置，Step 20）
+
+apt 有 `verilator`，但 Ubuntu 24.04 的 5.020 不支援 covergroup（Phase 7 要用），所以同樣用腳本建置釘住的版本（4 核心約 8 分鐘）：
+
+```bash
+scripts/build_verilator.sh "$HOME/.local/verilator"
+echo 'export PATH="$HOME/.local/verilator/bin:$PATH"' >> ~/.bashrc
+export PATH="$HOME/.local/verilator/bin:$PATH"
+verilator --version      # Verilator 5.054 …
+```
+
+不想裝 Verilator、只要模擬器時：`cmake -S . -B build/dev -G Ninja -DBITEXACT_RTL=OFF`（回歸腳本仍然需要它）。
 
 ## 4. riscv-tests
 

@@ -1,0 +1,22 @@
+Running main() from ./googletest/src/gtest_main.cc
+[==========] Running 7 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 3 tests from SatClamp
+[ RUN      ] SatClamp.AroundTheBounds
+[       OK ] SatClamp.AroundTheBounds
+[ RUN      ] SatClamp.HighBitsMatter
+[       OK ] SatClamp.HighBitsMatter
+[ RUN      ] SatClamp.RandomLikeStdClamp
+[       OK ] SatClamp.RandomLikeStdClamp
+[----------] 4 tests from SkewDelay
+[ RUN      ] SkewDelay.RowRIsRCyclesLate
+[       OK ] SkewDelay.RowRIsRCyclesLate
+[ RUN      ] SkewDelay.KeepsSignAndWidth
+[       OK ] SkewDelay.KeepsSignAndWidth
+[ RUN      ] SkewDelay.RandomStream
+[       OK ] SkewDelay.RandomStream
+[ RUN      ] SkewDelay.ResetClearsEveryStage
+[       OK ] SkewDelay.ResetClearsEveryStage
+[----------] Global test environment tear-down
+[==========] 7 tests from 2 test suites ran.
+[  PASSED  ] 7 tests.

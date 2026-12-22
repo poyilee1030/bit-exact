@@ -36,6 +36,34 @@ class FromLogs(unittest.TestCase):
         self.assertEqual(lines[0], "定位：rv32ui-p-sltu 和 Spike 逐指令比：第 57 條 pc=0x8000018c（指令 0x00b6b733）")
         self.assertIn("x14：本模型 0x00000000，Spike 0x00000001", lines[2])
 
+    def test_rtl_unit_puts_the_cycle_and_the_row_first(self):
+        log = ("/x/test/rtl/test_skew_delay.cpp:62: Failure\nExpected equality of these values:\n  out[r]\n"
+               "    Which is: 23\n  want\n    Which is: 13\n週期 2、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）\n\n"
+               "[  FAILED  ] SkewDelay.RowRIsRCyclesLate (0 ms)\n[  FAILED  ] SkewDelay.RowRIsRCyclesLate\n")
+        lines = lf.locate_rtl_unit(log)
+        self.assertEqual(lines[0], "定位：SkewDelay.RowRIsRCyclesLate：週期 2、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）")
+        self.assertIn("test_skew_delay.cpp:62", lines[1])
+
+    def test_rtl_unit_without_a_cycle_falls_back_to_the_test_name(self):
+        log = "/x/test_sat_clamp.cpp:9: Failure\n[  FAILED  ] SatClamp.AroundTheBounds\n"
+        self.assertEqual(lf.locate_rtl_unit(log)[0], "定位：1 個單元測試沒過，第一個是 SatClamp.AroundTheBounds")
+
+    def test_rtl_lint_gives_the_warning_the_file_and_the_line(self):
+        log = ("PASS  sat_clamp\n%Warning-BLKSEQ: /r/rtl/skew_delay.sv:31:16: Blocking assignment '=' in sequential logic process\n"
+               "FAIL  skew_delay\n")
+        self.assertEqual(lf.locate_rtl_lint(log)[0],
+                         "定位：skew_delay.sv:31：BLKSEQ：Blocking assignment '=' in sequential logic process")
+
+    def test_rtl_items_are_located_without_a_simulator(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".log") as f:
+            f.write("%Error: /r/rtl/a.sv:3:1: syntax error, unexpected endmodule\n")
+            f.flush()
+            r = subprocess.run([sys.executable, str(ROOT / "scripts" / "locate_failure.py"), "rtl-lint", "--log", f.name],
+                               capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("定位：a.sv:3：syntax error", r.stdout)
+
     def test_nothing_to_locate_says_so(self):
         r = subprocess.run([sys.executable, str(ROOT / "scripts" / "locate_failure.py"), "book"],
                            capture_output=True, text=True)
