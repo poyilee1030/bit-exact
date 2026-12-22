@@ -8,6 +8,14 @@
 2. **NPU 的 C-Model**：先做逐位元正確的 int8 卷積與量化（功能模型），再做一個 MAC 陣列的週期近似模型（架構模型），兩者結果逐位元相同。
 3. **系統整合**：RISC-V 核心經記憶體映射暫存器控制 NPU，一支用 C 寫、交叉編譯成 RV32 的韌體在模擬器上驅動 NPU 跑完一個小 CNN。
 
+Step 1–19 已經完成上面三項。Phase 6–10（Step 20–42）從這裡往 C-Model 與晶片驗證的工作延伸：
+
+4. **RTL**：用 SystemVerilog 寫一顆真的 NPU，拿現有的 C-Model 逐位元、逐週期驗證它。
+5. **隨機測試與覆蓋率**：自動產生沒想到的情況，並量出還有什麼沒測到。
+6. **CPU 五級管線的週期模型**：hazard、forwarding、分支預測各花多少週期。
+7. **計時器中斷與 FreeRTOS**：韌體從一條執行緒變成多工。
+8. **SystemC／TLM**：把平台改寫成業界交換模型用的標準介面。
+
 目標不是做出最快或最完整的模擬器，而是練出 C-Model 工作的方法。最終希望具備：
 
 - 讀規格寫模型：指令編碼、例外與 CSR、量化公式，都從規格長出測試
@@ -16,6 +24,8 @@
 - 功能模型與架構（週期）模型的分工，以及兩者互相驗證
 - 一鍵回歸：單元測試、指令測試、差分比對、NPU 向量、端到端，全部由腳本跑完並指出出錯的位置
 - 在模擬器上寫韌體：MMIO、輪詢、中斷
+- 讀寫 SystemVerilog，用參考模型、斷言、隨機測試與覆蓋率驗證 RTL（Phase 6、7）
+- 同一個設計在不同抽象層次（功能、LT、AT、週期、RTL）各回答什麼問題（Phase 4、6、8、10）
 
 這個 repo 的工作方式沿用 `bare-pixels`：一個 Step 一個 PR、測試先紅、驗收寫成腳本、數字與踩坑記在 `docs/baseline.md`。
 
@@ -33,8 +43,23 @@
 | 03 | NPU 功能模型（int8，逐位元） | 11, 12, 13 | [phase03.md](phase03.md) |
 | 04 | NPU 架構模型（MAC 陣列，週期近似） | 14, 15, 16 | [phase04.md](phase04.md) |
 | 05 | 系統整合：RISC-V 驅動 NPU | 17, 18, 19 | [phase05.md](phase05.md) |
+| 06 | RTL 對照 C-Model（SystemVerilog、Verilator） | 20, 21, 22, 23, 24, 25, 26 | [phase06.md](phase06.md) |
+| 07 | 隨機測試與覆蓋率 | 27, 28, 29, 30 | [phase07.md](phase07.md) |
+| 08 | CPU 五級管線的週期模型 | 31, 32, 33, 34 | [phase08.md](phase08.md) |
+| 09 | 計時器中斷與 FreeRTOS | 35, 36, 37, 38 | [phase09.md](phase09.md) |
+| 10 | SystemC／TLM | 39, 40, 41, 42 | [phase10.md](phase10.md) |
 
 Step 編號跨 Phase 連續。
+
+Phase 6–10 的先後是建議順序，實際的相依只有這些（箭頭是「要先做完」）：
+
+```text
+Phase 0–5（已完成）─┬─▶ Phase 6 RTL ───────────▶ Phase 7 的 Step 29、30（隨機層、RTL 覆蓋率）
+                    ├─▶ Phase 7 的 Step 27、28（隨機指令、指令集覆蓋率）
+                    ├─▶ Phase 8 管線模型
+                    └─▶ Phase 9 計時器、FreeRTOS ─▶ Phase 10 的 Step 41（TLM 平台跑 FreeRTOS）
+                        Phase 10 的 Step 39、40 只需要 Phase 5
+```
 
 ### 進度
 
@@ -59,6 +84,29 @@ Step 編號跨 Phase 連續。
 - [x] Step 17 — NPU 接上匯流排
 - [x] Step 18 — 韌體驅動與中斷
 - [x] Step 19 — 一鍵回歸與問題定位
+- [ ] Step 20 — SystemVerilog 與 Verilator 起步
+- [ ] Step 21 — 再量化單元的 RTL
+- [ ] Step 22 — PE 與 MAC 陣列的 RTL
+- [ ] Step 23 — 矩陣乘法引擎：控制、累加器與再量化
+- [ ] Step 24 — 緩衝區與位址產生：conv2d、depthwise、全連接
+- [ ] Step 25 — PPU、DMA 與一整層
+- [ ] Step 26 — RTL 接上模擬器：同一支韌體驅動真的 NPU
+- [ ] Step 27 — 隨機指令產生器，和 Spike 比對
+- [ ] Step 28 — 指令集的覆蓋率
+- [ ] Step 29 — NPU 的隨機測試、斷言與 RTL 覆蓋率
+- [ ] Step 30 — 縮小失敗的案例、每晚隨機與覆蓋率門檻
+- [ ] Step 31 — CPU 的時序規格
+- [ ] Step 32 — 管線模型與資料 hazard（沒有 forwarding）
+- [ ] Step 33 — Forwarding、load-use 與多週期運算
+- [ ] Step 34 — 分支預測與 CPI 報告
+- [ ] Step 35 — CLINT：計時器、軟體中斷與真的會停的 wfi
+- [ ] Step 36 — 自己寫一個最小的工作切換
+- [ ] Step 37 — FreeRTOS 移植
+- [ ] Step 38 — FreeRTOS 上的 NPU 推論
+- [ ] Step 39 — SystemC 起步
+- [ ] Step 40 — TLM 匯流排：核心、RAM、console、tohost
+- [ ] Step 41 — NPU、CLINT 與中斷：LT 平台跑完整個韌體
+- [ ] Step 42 — AT 模型：兩個 master 搶匯流排
 
 另有兩份規劃文件（Step 1 建立）：
 - `docs/planning-review.md` — 版本查證來源、決策記錄與後備方案
@@ -78,6 +126,15 @@ Step 編號跨 Phase 連續。
    標準答案：riscv-tests、Spike 的逐指令紀錄（核心）；NumPy 的量化與卷積（NPU）；x86 上跑同一份 C（韌體）
 ```
 
+Phase 6–10 不改這張圖的分工，而是替其中幾塊加上另一種寫法，原本的留著當標準答案：
+
+| 這一塊 | 原本（標準答案） | 新增 |
+|---|---|---|
+| NPU 模型 | 功能模型、架構模型 | RTL（Phase 6），由隨機測試與覆蓋率驗（Phase 7） |
+| RV32IM 核心 | 一步一條指令 | 旁邊加一個只看指令流的管線週期模型（Phase 8） |
+| 中斷來源、韌體 | 只有 NPU 的外部中斷；單一執行緒 | CLINT 計時器；FreeRTOS（Phase 9） |
+| 匯流排與主迴圈 | 自己定的 `Bus`、`Device` 介面 | SystemC／TLM-2.0 的插座與排程器（Phase 10） |
+
 ## 共通 Step 規則
 
 每個 Step 必須是一個可以獨立 implement、build/run、verify、review 的單位。
@@ -87,8 +144,8 @@ Step 編號跨 Phase 連續。
 ```
 
 **計算方式**
-- 計入：自己寫的 C++／C／組語（含 RV32 的韌體與啟動碼）、CMake 檔，**不含空白行與註解行**。
-- 不計入：測試程式、驗收與分析的 Python 腳本、第三方程式碼（GoogleTest、riscv-tests、Spike）、自動產生的檔案。
+- 計入：自己寫的 C++／C／組語（含 RV32 的韌體與啟動碼）、SystemVerilog 的設計（`rtl/`）、CMake 檔，**不含空白行與註解行**。
+- 不計入：測試程式（含 RTL 的斷言與 covergroup）、驗收與分析的 Python 腳本、第三方程式碼（GoogleTest、riscv-tests、Spike、FreeRTOS-Kernel）、自動產生的檔案（含 Verilator 產生的 C++）。
 - 範圍是「這個 Step 新增或修改的行數」，不是檔案總行數。
 - 純資料（測試向量、CNN 權重）獨立成檔，另外標示大小，不與程式碼合併計算。
 
@@ -108,7 +165,7 @@ Step 編號跨 Phase 連續。
 
 ## 測試規則
 
-先寫測試再實作。這個專案的測試分四層：
+先寫測試再實作。這個專案的測試分四層，Phase 6 起再加三層：
 
 | 層 | 做法 | 標準答案 |
 |---|---|---|
@@ -116,9 +173,13 @@ Step 編號跨 Phase 連續。
 | 一致性測試 | RISC-V 官方 `riscv-tests`（rv32ui、rv32mi、rv32um） | 測試自己判定，寫 `tohost` 回報 |
 | 差分比對 | 同一個程式在本模擬器與參考模型上跑，逐步比對 | Spike 的逐指令紀錄；NumPy 的逐層輸出；x86 上跑同一份 C 的輸出 |
 | 端到端 | RV32 韌體在模擬器上驅動 NPU 跑完一個 CNN | Phase 3 的功能模型與 NumPy |
+| RTL 對照（Phase 6） | Verilator 把 RTL 編成 C++，和模型餵同樣的輸入，逐週期比訊號 | 架構模型的每週期事件；功能模型的輸出 |
+| 隨機（Phase 7） | 受約束的隨機指令與隨機層；種子可重現 | Spike；功能模型 |
+| 斷言（Phase 7） | 規格的一句話寫成一條 SVA，違規的那個週期就報 | `docs/npu-spec.md` |
 
 **模型對模型的比對要兩邊獨立寫。** NumPy 的標準答案不能從 C++ 的實作翻譯過去，要從規格自己寫；否則兩邊會抄到同一個錯。
-**比對失敗時要指出第一個分歧點**（第幾條指令、哪個暫存器；第幾層、哪個座標），不是只印「不一致」。
+**比對失敗時要指出第一個分歧點**（第幾條指令、哪個暫存器；第幾層、哪個座標；第幾個週期、哪個 PE），不是只印「不一致」。
+**覆蓋率只回答「測到了沒有」，不回答「對不對」。** 每一種新的檢查（斷言、覆蓋率門檻、隨機比對）都要配一個突變實驗，證明它真的會紅。
 
 ## 工作流程規則（每個 Step 都適用）
 
@@ -135,7 +196,7 @@ Step 編號跨 Phase 連續。
    - 會開背景程序的腳本（Spike、QEMU、長時間的回歸）要有 timeout 與 `trap` 清理，退出前確認沒有殘留程序才准結束碼 0。
 6. **範圍紀律。** 實作中發現的本 Step 範圍外缺陷，記成清單、排進後續 Step，不順手修。基線 Step 與行為修改 Step 分開，出問題才能二分。
 7. **合併前 review 的發現項要分流。** PR 開出後由使用者在乾淨的 session 跑 `/code-review`；範圍內的當場修並重驗，行為級的排進後續 Step。修完後基線紀錄、坑單、程式註解與實測結果不留矛盾。
-8. **文件隨 PR 同步。** ROADMAP 打勾、`baseline.md` 追加、README 照實寫（哪段驗證過、哪段還沒）、教學章（`docs/stepNN.html`，做法同 `bare-pixels`）一併交付。
+8. **文件隨 PR 同步。** ROADMAP 打勾、`baseline.md` 追加、README 照實寫（哪段驗證過、哪段還沒）、教學章（`docs/stepNN.html`，做法同 `bare-pixels`）一併交付。教學章以圖為主、文字為輔：流程、時序、結構先畫圖，文字只補圖上放不下的。
 9. **可重建性。** 標準：「這台電腦今晚壞掉，新機器照 repo 能重建開發環境」。第三方程式碼釘死版本（`riscv-tests` 與 Spike 用 git submodule 或腳本抓固定的 commit；apt 套件記下版本）；環境步驟寫在 `docs/setup.md`，由 `scripts/check_host_env.sh` 驗證。
 10. **CI 與本機同一個環境。** GitHub Actions 用和本機相同的 Ubuntu 版本；CI 跑的回歸就是 `scripts/` 裡的同一支腳本，不另寫一套。
 
@@ -156,6 +217,18 @@ Step 編號跨 Phase 連續。
 | Python | Ubuntu 附的 Python 3 + NumPy | 版本；NumPy 用 apt 或 venv |
 | CNN 權重 | PyTorch（只在電腦端訓練與量化一次，結果存成資料檔） | 是否值得裝；替代：純 NumPy 訓練一個很小的網路 |
 
+Phase 6–10 新增的工具（2026-12-22 查證，版本與實測在 `docs/planning-review.md`；每個 Step 開工當天重查）：
+
+| 項目 | 預計 | 開工當天要查的事 |
+|---|---|---|
+| RTL 模擬器（Phase 6、7） | Verilator，從原始碼建置釘住的版本 | 在 Ubuntu 24.04 建不建得出來、要多久；covergroup 實際支援到哪裡 |
+| 波形 | GTKWave（apt） | — |
+| 程式碼覆蓋率（Phase 7） | gcovr（apt）；RTL 用 `verilator_coverage` | 和 GCC 13 的 gcov 相容 |
+| 隨機指令（Phase 7） | 自己寫的 Python 產生器 | riscv-dv 能不能在 Verilator 上跑（選修） |
+| 管線對照（Phase 8，選用） | Ripes 的命令列模式 | 規則和 `docs/cpu-timing-spec.md` 的差別 |
+| RTOS（Phase 9） | FreeRTOS-Kernel，submodule 釘版本 | 移植層要的設定；授權 |
+| SystemC（Phase 10） | apt 的 `libsystemc-dev` | C++ 標準版本要和函式庫一致；sanitizer |
+
 ## 規格來源
 
 | 規格 | 用在 | 備註 |
@@ -164,7 +237,12 @@ Step 編號跨 Phase 連續。
 | RISC-V 特權規格（Privileged ISA） | M-mode CSR、trap、`mret` | 只做 M-mode |
 | `riscv-tests` 的環境（`env/p`） | `tohost` 協定、測試怎麼回報 | 讀它的原始碼當規格 |
 | int8 量化規格 | Phase 3 的量化與再量化 | 選一份公開的整數量化規格（例如 TensorFlow Lite 的 int8 量化規格）當「硬體規格」，Step 11 決定並寫下 |
-| `docs/npu-spec.md`（本 repo 自己寫） | Phase 4、5 的 NPU 架構、暫存器表 | Step 14 寫成，之後的模型與韌體都照它 |
+| `docs/npu-spec.md`（本 repo 自己寫） | Phase 4、5 的 NPU 架構、暫存器表 | Step 14 寫成，之後的模型與韌體都照它；Phase 6 的 RTL 也照它，寫 RTL 才發現的缺漏補成 1.3 版 |
+| IEEE 1800（SystemVerilog） | Phase 6、7 的 RTL 與斷言 | 只用可合成的部分加上 SVA、covergroup |
+| `docs/cpu-timing-spec.md`（本 repo 自己寫） | Phase 8 的管線規則 | Step 31 寫成 |
+| RISC-V 特權規格的計時器與 `wfi` | Phase 9 | CLINT 的位址照 Spike |
+| IEEE 1666（SystemC、TLM-2.0） | Phase 10 | — |
+| `docs/bus-spec.md`（本 repo 自己寫） | Phase 10 的仲裁與時間 | Step 42 寫成 |
 
 **不複製第三方實作的程式碼**（Spike、QEMU、TFLite 的 kernel）：可以讀、可以拿來對答案，模型要自己寫。
 
@@ -173,6 +251,10 @@ Step 編號跨 Phase 連續。
 - **RV32 的 C 函式庫**：Ubuntu 的 RISC-V 裸機工具鏈可能沒有 RV32 的 newlib。`riscv-tests` 不需要 C 函式庫；Step 9 的 C 程式若需要，改用自寫的最小啟動碼與 `printf` 替代品，或另裝工具鏈（xPack）。Step 1 查證。
 - **Spike 在 RV32 下的設定**：要用 `--isa=rv32im` 之類的參數，記憶體配置要和本模擬器一致才比得了。Step 7 查證。
 - **週期模型不是真的硬體**：Phase 4 的 NPU 是本 repo 自己定義的玩具架構，週期數只和「自己的規格與解析公式」比，不代表任何真實晶片。
+- **RTL 只證明「功能對」**：Phase 6 不合成、不看時脈頻率與面積；一個週期做完再量化、IBUF 有 N 個讀埠，都是玩具架構才成立的假設，規格要寫明。
+- **CPU 的管線模型不代表真的核心**：週期數只和自己的時序規格比，沒有快取，記憶體固定 1 個週期。
+- **計時器中斷不能和 Spike 逐指令比**：兩邊時間前進的方式不同，只比程式的輸出（Phase 9）。
+- **回歸的時間**：Phase 6、7、10 會讓完整回歸變久。`--quick` 維持 5 分鐘以內，超過就把新項目移到每晚版。
 - **這台 Windows 電腦**：主要開發在 Ubuntu（WSL2）；`bare-pixels` 的工具（PlatformIO 等）在 Windows 那一側，兩個 repo 互不相依。
 
 ## 選修主題
@@ -180,10 +262,12 @@ Step 編號跨 Phase 連續。
 | 主題 | 前置 | 備註 |
 |---|---|---|
 | 和 `bare-pixels` 對照：STM32 上用 CMSIS-NN 跑同一層卷積，與本 repo 的功能模型逐位元比對 | Phase 3；`bare-pixels` 要另加一個 Step | 兩個 repo 只交換資料檔（輸入、權重、預期輸出） |
-| 在模擬器上跑 FreeRTOS（RISC-V port） | Phase 5；需要計時器中斷（CLINT 的 `mtime`／`mtimecmp`） | 對應職缺的 RTOS 加分項 |
 | C 擴充（壓縮指令） | Phase 2 | 編譯器預設會產生，關掉要 `-march` 不含 `c` |
 | 真晶片三方對照（ESP32-C3、WCH CH32V 等） | Phase 2 | 要買板子；模擬器、Spike、真晶片同一份程式結果相同 |
-| 指令層級的週期模型（管線、分支預測） | Phase 2 | 和 Phase 4 同一種「功能 vs 週期」的分工 |
+| UVM：用 Verilator 跑一個小的 UVM 測試平台，或試跑 riscv-dv | Phase 7 | 新版 Verilator 宣稱支援 UVM、仍有限制（來源在 `docs/planning-review.md`） |
+| NPU 的暫存器與層紀錄解析也寫成 RTL | Phase 6 | 暫存器方塊可以從 `spec/npu_regs.toml` 產生 |
+| 把 RTL 的 NPU 接進 TLM 平台（`verilator --sc`） | Phase 6、10 | 需要一個把 TLM 封包換成訊號的轉接器（transactor） |
+| 把管線的週期接回 `mcycle` 與 NPU 的時間 | Phase 8 | 會改動 `docs/npu-spec.md` 第 10 節與既有的基線 |
 
 ## 建議執行方式
 

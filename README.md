@@ -6,7 +6,7 @@
 2. **NPU 的 C-Model**：逐位元正確的 int8 卷積與量化（功能模型），以及 MAC 陣列的週期近似模型（架構模型）。
 3. **系統整合**：RISC-V 韌體經記憶體映射暫存器驅動 NPU，跑完一個小 CNN。
 
-完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。
+完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–19 已完成；Phase 6–10（Step 20–42）已規劃、尚未開始。
 
 ## 目前進度（照實寫）
 
@@ -18,6 +18,7 @@
 | Spike 差分、RV32M、C 程式 | 完成（Phase 2）：Spike 逐指令比對（Step 7）、RV32M 乘除法（Step 8）完成：rv32um-p 8 個全過，官方測試共 67 個與 Spike 逐指令相同。C 程式（Step 9）完成：CRC-32、排序、矩陣乘法各編 -O0、-O2 兩份，模擬器的輸出 == 同一份 C 在 x86 上的輸出 == Spike 的輸出，6 個 ELF 也和 Spike 逐指令相同。效能（Step 10）完成：解碼快取讓模擬器從約 42 MIPS 到約 70 MIPS（Release 建置、本機），快取開與關的逐指令紀錄完全相同 |
 | NPU 功能模型、架構模型 | 功能模型完成（Phase 3）；架構模型完成（Phase 4）：NPU 規格寫好（[docs/npu-spec.md](docs/npu-spec.md)，Step 14）：8×8 的 weight-stationary MAC 陣列、每個週期的時序與週期公式（附手算例子）、暫存器表與協定；暫存器表由 `spec/npu_regs.toml` 產生 C 與 C++ 共用的標頭。週期模型完成（Step 15）：逐週期模擬 N×N 個 PE（每個週期先用上一個週期的暫存器算新值、再一起換上），每一層的數值和功能模型逐位元相同、週期數等於規格的公式；小 CNN 一張影像 2453 週期（計算 1562）、外部記憶體 4190 位元組，和規格 9.1 的表一致。切塊完成（Step 16，規格 1.1）：緩衝區放不下的層切成「一組輸出通道 × 一段輸出列」，卷積多搬 halo；緩衝區縮到各 256、128 位元組，小 CNN 100 張 × 7 層照樣和 NumPy 逐位元相同；每一層的總週期拆成計算、搬運、等待，三種緩衝區大小都和 `scripts/report_npu.py` 另外寫的公式相同（一張 2453、3119、5290 週期）。Phase 3：量化規格定案（[docs/quant-spec.md](docs/quant-spec.md)，TFLite v2.16.1 的雙次捨入）；再量化與張量完成（Step 11），C++ 與獨立寫的 NumPy 參考實作在 10 萬組向量上逐位元相同。卷積與 depthwise 卷積完成（Step 12）：各 1000 組隨機形狀與 NumPy 逐位元相同，padding 照規格填輸入的 zero point。池化、ReLU、全連接與端到端的小 CNN 完成（Step 13）：手寫數字的 7 層 CNN 量化成 int8（[models/](models/README.md)），測試集 300 張 × 7 層，C++ 每一層的輸出與累加器都和自己讀檔的 NumPy 逐位元相同；浮點模型答對 288 張、int8 答對 287 張 |
 | 系統整合 | 完成（Phase 5）：NPU 接上匯流排（Step 17，規格 1.2）：暫存器在 0x1001_0000，照 `spec/npu_regs.toml` 的表反應（ro、rw、w1c、w1p）；寫 START 時照規格 7.2 的順序檢查，NPU 的 DMA 經同一條匯流排在啟動時讀層紀錄與輸入、完成時寫輸出；核心每走一步 NPU 走一個週期。整個小 CNN 一層一層經暫存器跑，每一層等於功能模型、CYCLES 加起來 2453；組語程式在寫 START 之後第 59 條指令看到 59 個週期的完成；`bitexact run --npu-model=functional` 讓匯流排上的 NPU 改用功能模型（固定 16 個週期）。韌體驅動與中斷（Step 18）：模擬器支援機器模式外部中斷（`mip.MEIP`、`mie.MEIE`、`mstatus.MIE`，在下一條指令之前進 trap；`wfi` 當成 nop），NPU 完成或出錯時拉起中斷線；C 的驅動 `fw/drivers/npu.c` 用同一份產生的 `regs.h`，示範程式 `fw/apps/npu_demo.c` 在模擬器上跑完 100 張：每層的檢查碼與分類結果都和功能模型相同，輪詢版與中斷版相同，NPU 加總 245300 週期（每張 2453）；拿掉 NPU 的純 CPU 部分和 Spike 逐指令相同。一鍵回歸與錯誤定位（Step 19）：`scripts/regress.sh` 收齊全部驗證，失敗時自動指出最小的出錯位置；`bitexact npu-run --explain I,L,Y,X,C` 印出一個輸出元素怎麼算出來（每一項乘積、累加、再量化）；四種突變都被抓到而且定位正確 |
+| RTL、隨機測試與覆蓋率、CPU 管線模型、FreeRTOS、SystemC／TLM | 只有規劃（Phase 6–10，[phase06.md](phase06.md) 到 [phase10.md](phase10.md)），還沒有任何程式 |
 
 `bitexact run <elf> [--max-insns N]` 載入 ELF、跑到程式寫 `tohost` 為止：結束碼 0 = 通過，1 = 失敗或逾時（印出第幾項，以及第一次與最後一次 trap），2 = 載不進來或用法錯誤。`scripts/run_riscv_tests.sh --bitexact build/dev/bitexact` 建出並跑完整套官方測試。加上 `--trace FILE` 會每條退休的指令寫一行紀錄（格式和 Spike 的 `--log-commits` 相同）；`scripts/diff_spike.sh --bitexact build/dev/bitexact <elf>...` 讓兩邊各跑一次、逐指令比對，指出第一個不同的地方。
 

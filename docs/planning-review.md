@@ -384,3 +384,70 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D77 | `--quick`：只用 GCC 建一次，略過兩支「在副本裡重跑回歸」的慢測試；CI 的 push 與 PR 跑快速版，每晚與手動觸發跑完整版 | 兩支慢測試約佔完整版的一半時間，而且只在改回歸腳本本身時才可能變；clang 的建置在每晚抓 | 快速版也太久時，把 NPU 的 300 張改成抽樣 |
 | D78 | `--only`：只跑列出的項目，依賴（例如 build-gcc）要自己列 | 給 tests/test_regress_locate.sh 與「只重跑失敗的那一項」用；自動推依賴會讓清單和腳本的順序綁在一起 | — |
 | D79 | 四種突變共用一份副本，依序改壞、跑、改回來 | 後三種只要增量建置，整支測試約 1 分鐘；每種一份副本要從頭建置四次 | — |
+
+## 2026-12-22 查證（規劃 Phase 6–10）
+
+這次只做規劃，不寫產品程式。查證機器同前（Ubuntu 24.04.5 LTS，x86_64）。「實跑」表示在這台機器上真的跑過；
+沒有實跑的，寫明是讀文件或原始碼得到的，留到對應的 Step 開工當天再確認。
+
+| 項目 | 版本（2026-12 時點） | 來源 |
+|---|---|---|
+| Verilator（apt） | 5.020（2024-01-01 發行） | `apt-cache policy verilator`、`verilator --version`（實跑） |
+| Verilator（上游） | v5.054（2026-11-01，`bbb60a4039`） | `git ls-remote --tags`、原始碼的 `Changes`（讀；沒有建置） |
+| GTKWave（apt） | 3.3.116 | `apt-cache policy gtkwave` |
+| gcovr（apt） | 7.0 | `apt-cache policy gcovr`、`gcovr --version` |
+| SystemC（apt） | 2.3.4（`libsystemc-dev 2.3.4-3build1`） | `apt-cache policy`、實跑 |
+| SystemC（上游） | 3.0.3（2026-11-17，`d06ac62dd3`） | `git ls-remote --tags`（沒有建置） |
+| FreeRTOS-Kernel | V11.3.3（2026-10-30，`89592801dd`），MIT 授權 | `git ls-remote --tags`、`LICENSE.md` |
+| riscv-dv | master `29bc7a389e`（2026-12-18） | `README.md`、`yaml/simulator.yaml`、`requirements.txt`（讀） |
+| Ripes | v2.3.1（2026-10-28，`6b0a23d995`） | `docs/cli.md`、`rv5s` 的原始碼（讀；沒有執行） |
+
+### 實測確認的事
+
+- **apt 的 Verilator 5.020 不支援 covergroup**：一個最小的 `covergroup`／`coverpoint` 直接報 `%Error-UNSUPPORTED: … Unsupported: covergroup`。
+  上游的 `Changes` 寫 5.050（2026-07-01）加入 covergroup、coverpoint、bins，5.052（2026-09-05）宣稱支援 UVM 2020-3.2（限制見上游 issue 1538）。
+- **5.020 可以用的**：`always_ff`、`always_comb`、`-Wall` 的寬度檢查、`assert property`（含 `|=>` 與 `disable iff`）、`cover property`、
+  `--coverage` 加 `verilator_coverage --annotate`。用 `-std=c++20` 編譯產生的 C++ 沒有問題。所以 Phase 6 用哪一版都行，Phase 7 的 covergroup 需要 5.050 以上。
+- **Verilator 產生的 C++ 過不了本 repo 的警告設定**：加上 `-Wconversion -Wsign-conversion -Werror` 編 5.020 產生的檔案，報出兩百多行錯誤。要放在獨立的 target，不套這些旗標。
+- **再量化寫成 RTL 是可行的**：約 45 行的組合邏輯原型，和 `test/vectors/requant.bin` 的 100,000 組、另外 2,000,000 組隨機輸入（比 C++ 的 `requantize`）逐位元相同，整批不到 1 秒。
+  原型只用來確認切法與估行數，不入庫；Step 21 照規則先寫會紅的測試。
+- **累加器要幾個位元**：`w × x'` 的絕對值不超過 128 × 255 = 32640。N = 8 的一行部分和不超過 261120，19 位元有號數放得下。
+  WBUF 8 KiB 時 K ≤ 8192 − 12 = 8180，累加值不超過 266,995,200，加上 int32 的 bias 不超過 2^32，33 位元有號數放得下。
+- **SystemC 的連結檢查**：apt 的函式庫用 C++17 編。用 `-std=c++20` 連結會失敗（找不到 `sc_api_version_2_3_4_cxx202002L`）；
+  加 `-DSC_CPLUSPLUS=201703L` 之後，GCC 與 clang 都能編、連、跑。本 repo 的標頭不能退回 C++17（`tensor.h`、`quant.h` 用了 `operator== = default`）。
+- **SystemC 的 `SC_THREAD` 與 AddressSanitizer**：預設設定下一跑就 SEGV（C++17 編的同樣會）；
+  `ASAN_OPTIONS=detect_stack_use_after_return=0:detect_leaks=0` 之後正常。
+- **FreeRTOS 的六個檔案編得過**：`tasks.c`、`queue.c`、`list.c`、`heap_4.c`、RISC-V 的 `port.c` 與 `portASM.S`，
+  `-march=rv32im_zicsr -mabi=ilp32 -ffreestanding`，用 `RV32I_CLINT_no_extensions` 的設定，`.text` 約 14 KB。只編譯，還沒有執行。
+  沒有自備 `<stdlib.h>`、`<string.h>` 時編不過（D4：交叉編譯器沒有 C 函式庫）；連結時外部只缺 `memcpy`、`memset`（`fw/lib/` 已有）與 `__clzsi2`（libgcc）。
+
+### 讀原始碼確認的事
+
+- **Spike（`54903acfd2`）的 CLINT**：基底 `0x02000000`，`msip` 在 `0x0`、`mtimecmp` 在 `0x4000`、`mtime` 在 `0xbff8`；`mtimecmp` 初值 0，所以開機時 MTIP 就是 1。
+  `mtime` 每 5000 條指令才加 50（`sim.h` 的 INTERLEAVE、INSNS_PER_RTC_TICK），而且核心只在每一段開始時檢查中斷。因此有計時器中斷的程式不能逐指令比，只能比輸出。
+- **FreeRTOS 的移植層**：tick 只認 `mcause` = 機器模式計時器中斷，其他中斷轉給 `freertos_risc_v_application_interrupt_handler`；`portYIELD` 是 `ecall`；
+  啟動時把 `mie` 的 MTIE 與 MEIE 都打開；`mtvec` 用 direct 模式的單一入口（本模型的 D12 剛好符合）。
+- **riscv-dv**：README 列的模擬器是 VCS、Incisive／Xcelium、Questa、Riviera-PRO，要 UVM 1.2；`simulator.yaml` 另有 Verilator 的設定，同樣要 UVM。Python 版要 pyvsc 等套件。
+- **Ripes 的五級管線**：分支與跳躍在 EX 決定，跳的時候清掉 IF/ID 與 ID/EX（2 個週期）；load-use 停 1 個週期；另有沒有 forwarding 的版本；命令列可以印 `--cycles`、`--cpi`、`--pipeline`。
+  它把所有 SYSTEM 指令當成 `ecall`，所以有 CSR 指令的程式不能拿去比。
+
+### 規劃時在現有程式裡發現的事（排進後續 Step，這次不修）
+
+| 發現 | 現在有沒有影響 | 排到 |
+|---|---|---|
+| `fw/drivers/npu.c` 的 `wait_done` 開著中斷查旗標、再 `wfi`。中斷落在兩者之間時，處理程式已經清掉 DONE、放開中斷線，之後的 `wfi` 等不到人。註解寫的「wfi 看到待決的中斷不會睡」在這種情況不成立 | 沒有：`wfi` 現在是 nop（D66） | Step 35：先寫會卡住的測試，再改成「關中斷 → 查旗標 → wfi → 開中斷」 |
+| 規格 7.2 要求啟動時的檢查在 4 個週期後回報，但檢查要先用 DMA 讀層紀錄（每次搬運至少 16 個週期） | 沒有：模型裡檢查是瞬間完成的 | Step 26：檢查留在 C++，規格寫明 |
+| 規格沒說 IBUF、WBUF 每個週期能讀幾個位址，也沒說 DMA 的起點沒對齊時要不要多一筆 | 沒有：架構模型一次把輸入排成矩陣（D48） | Step 24、25：補進規格 1.3 |
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D80 | Verilator 從原始碼建置釘住的版本（預計 v5.054），腳本照 `build_spike.sh` 的做法；從 Step 20 就用，不先用 apt 版 | covergroup 要 5.050 以上；中途換版本，同一份 RTL 的警告與行為可能不同，前面幾步要重驗 | 建不起來時：Phase 6 用 apt 的 5.020；Step 29 的功能覆蓋率改在 C++ 測試裡收集 |
+| D81 | 隨機指令產生器自己用 Python 寫，不用 riscv-dv | riscv-dv 要 UVM；讀者從零開始學驗證，自己寫的每一個約束都看得懂；和其他向量產生器用同一套可重現的亂數（D26） | 列為選修：在 Verilator 上試跑 riscv-dv |
+| D82 | RTL 只做資料通路、控制、PPU 與 DMA；暫存器、啟動檢查、層紀錄標頭的解析、切塊留在 C++ | 週期數與數值的標準答案集中在資料通路；其餘已經有測試，寫成 RTL 會多兩三個 Step，學到的東西和前面重複 | 列為選修；從 `npu_regs.toml` 產生暫存器方塊 |
+| D83 | CPU 週期模型的標準答案是照自己的規格另外寫的 Python 遞迴公式，C++ 逐週期走；Ripes 只當選用的對照 | 和 D28、D55 同一個做法：兩份寫法不同、結果相同；Ripes 的規則不完全等於本 repo 的規格，而且是圖形程式，不適合放進 CI | — |
+| D84 | SystemC 用 apt 的 2.3.4，`tlm/` 的 target 加 `-DSC_CPLUSPLUS=201703L`；sanitizer 建置跑它時設 `detect_stack_use_after_return=0:detect_leaks=0` | 一行 `apt-get install`，和 D1 一致；巨集在標頭裡本來就允許外部定義，讓標頭和函式庫用同一個版本 | 從原始碼用 C++20 建 3.0.3（IEEE 1666-2023 的參考實作） |
+| D85 | FreeRTOS-Kernel 用 submodule 釘 V11.3.3，不修改；`<string.h>`、`<stdlib.h>` 自備最小版本 | 和 riscv-tests 同樣的管理方式（D3）；不為了兩個標頭引進整套 C 函式庫 | 改用 picolibc 的標頭（D4 的後備） |
+| D86 | Phase 9 先自己寫最小的工作切換（Step 36），再上 FreeRTOS（Step 37） | 移植層的 `portASM.S` 對沒寫過 RTOS 的人是黑盒子；先寫過 100 多行的版本，才看得懂它每一段在做什麼 | 趕進度時跳過 Step 36，不影響後面 |
+| D87 | 五個主題的順序：RTL → 隨機與覆蓋率 → CPU 管線 → FreeRTOS → SystemC | 照提給使用者的清單順序（使用者決定五個都排入）；RTL 與驗證最接近目標領域，而且最用得上現有的回歸。Phase 8、9 不依賴 6、7，可以對調 | — |
