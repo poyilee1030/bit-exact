@@ -7,6 +7,8 @@ add_executable(bitexact_rtl_tests
     test_gemm.cpp
     test_layer_compute.cpp
     test_mac_array.cpp
+    test_npu_core.cpp
+    test_ppu.cpp
     test_requant.cpp
     test_sat_clamp.cpp
     test_skew_delay.cpp)

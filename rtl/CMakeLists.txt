@@ -17,6 +17,12 @@ set_property(DIRECTORY PROPERTY COMPILE_OPTIONS "")
 if(BITEXACT_SANITIZE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 endif()
+# Debug 建置也讓「每個週期都會跑到」的那些檔案開 -O1（Verilator 分得出來：OPT_FAST），RTL 測試快好幾倍；
+# 只在開頭跑一次的檔案（名字有 __Slow）很長，開了重編要多花一分多鐘，不開。sanitizer 兩種都照樣開著。
+set(rtl_opt "")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(rtl_opt OPT_FAST -O1)
+endif()
 set(OBJCACHE_ENABLED OFF CACHE BOOL "不讓 verilate() 把 ccache 套到整個專案" FORCE)
 
 # verilate() 只在參數改變時重新列出「產生了哪些 C++ 檔」；RTL 改了之後要是多產生一個檔案（例如常數表 V*__ConstPool），
@@ -41,11 +47,12 @@ add_library(bitexact_rtl STATIC)
 # 每個頂層模組一次 verilate()：-Wall 把可疑的寫法（寬度不合、該用 <= 卻用 =）都當錯誤；
 # -y：頂層用到的其他模組（例如 requant 用 sat_clamp）到這個目錄找同名的檔案；
 # TRACE_FST 讓測試可以錄波形（預設不錄，見 test/rtl/dut.h）。
-foreach(top sat_clamp skew_delay requant mac_array gemm addr_gen npu_core)
+foreach(top sat_clamp skew_delay requant mac_array gemm addr_gen ppu npu_core)
     verilate(bitexact_rtl
         PREFIX V${top}
         TOP_MODULE ${top}
         TRACE_FST
+        ${rtl_opt}
         SOURCES npu_pkg.sv ${top}.sv
         VERILATOR_ARGS -Wall -y ${CMAKE_CURRENT_SOURCE_DIR})
 endforeach()
@@ -58,6 +65,7 @@ foreach(variant mac_array:2 mac_array:4 gemm:2)
         PREFIX V${top}_n${n}
         TOP_MODULE ${top}
         TRACE_FST
+        ${rtl_opt}
         SOURCES npu_pkg.sv ${top}.sv
         VERILATOR_ARGS -Wall -y ${CMAKE_CURRENT_SOURCE_DIR} -GN=${n})
 endforeach()

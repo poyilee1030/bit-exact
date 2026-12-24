@@ -29,5 +29,7 @@ package npu_pkg;
   localparam int unsigned COORD_W = 16;
   // 外部記憶體一個週期搬幾個位元組（規格第 9 節）。
   localparam int unsigned BUS_BYTES = 8;
+  // 一次搬運的位元組數：最多是層紀錄 8 + 44 + 8192，14 位元。
+  localparam int unsigned LEN_W = 14;
 endpackage
 /* verilator lint_on UNUSEDPARAM */

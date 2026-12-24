@@ -1,24 +1,40 @@
-// NPU 的資料通路：三塊緩衝區，加上卷積、depthwise、全連接的計算（docs/npu-spec.md 第 1 節）。
+// NPU 的最上層：DMA、三塊緩衝區、矩陣乘法與後處理單元（docs/npu-spec.md 第 1、9 節）。
 //
-// 這一章的緩衝區由外面直接寫、直接讀；Step 25 換成 DMA，並加上池化與 ReLU。
+//   外部記憶體 ─▶ dma ─▶ WBUF ─┐
+//                    └▶ IBUF ─┼─▶ npu_compute 或 ppu ─▶ OBUF ─▶ dma ─▶ 外部記憶體
+//
+// 一層依序走：啟動 4 個週期 → 搬層紀錄 → 搬輸入 → 計算 → 搬輸出。彼此不重疊，中間不空週期。
+// 層紀錄不在這裡解析：設定由 C++ 換算好送進來（Step 26 由 NPU 裝置做）；整層要放得進緩衝區。
 module npu_core #(
-    parameter  int unsigned N    = npu_pkg::ARRAY_N,
-    localparam int unsigned BUS  = npu_pkg::BUS_BYTES,
-    localparam int unsigned A_W  = npu_pkg::BUF_AW,
-    localparam int unsigned D_W  = npu_pkg::DIM_W,
-    localparam int unsigned K_W  = npu_pkg::K_W,
-    localparam int unsigned M_W  = npu_pkg::M_W,
-    localparam int unsigned P_W  = npu_pkg::P_W,
-    localparam int unsigned CO_W = npu_pkg::COORD_W
+    parameter  int unsigned N     = npu_pkg::ARRAY_N,
+    localparam int unsigned BUS   = npu_pkg::BUS_BYTES,
+    localparam int unsigned A_W   = npu_pkg::BUF_AW,
+    localparam int unsigned D_W   = npu_pkg::DIM_W,
+    localparam int unsigned K_W   = npu_pkg::K_W,
+    localparam int unsigned M_W   = npu_pkg::M_W,
+    localparam int unsigned P_W   = npu_pkg::P_W,
+    localparam int unsigned CO_W  = npu_pkg::COORD_W,
+    localparam int unsigned LEN_W = npu_pkg::LEN_W
 ) (
     input  logic clk,
     input  logic rst_n,
-    input  logic start,
+    input  logic start,     // ready = 1 時看到 1，下一個週期就是這一層的週期 0
     output logic ready,
-    output logic done,
-    output logic overflow,
+    output logic done,      // 最後一個週期
+    output logic overflow,  // done 時：這一層有累加值超出 int32
 
     // 層的設定（include/bitexact/npu/layer_config.h 換算）；忙的時候不能變
+    input logic                   use_ppu,       // 池化、ReLU
+    input logic                   average,
+    input logic        [ D_W-1:0] filter_h,
+    input logic        [ D_W-1:0] out_h,
+    input logic        [    31:0] record_addr,
+    input logic        [    31:0] in_addr,
+    input logic        [    31:0] out_addr,
+    input logic        [LEN_W-1:0] record_bytes,  // 整筆層紀錄，8 + B
+    input logic        [LEN_W-1:0] header_bytes,  // 其中參數之前的部分：搬了但不存
+    input logic        [LEN_W-1:0] in_bytes,
+    input logic        [LEN_W-1:0] out_bytes,
     input logic        [ P_W-1:0] dim_p,        // OH × OW
     input logic        [ K_W-1:0] dim_k,
     input logic        [ M_W-1:0] dim_m,
@@ -46,33 +62,117 @@ module npu_core #(
     input logic signed [     7:0] act_min,
     input logic signed [     7:0] act_max,
 
-    // 寫 IBUF、WBUF，讀 OBUF：一次 BUS 個相鄰的位元組
-    input  logic           ibuf_we[BUS],
-    input  logic           wbuf_we[BUS],
-    input  logic [A_W-1:0] load_addr,
-    input  logic [    7:0] load_data[BUS],
-    input  logic [A_W-1:0] out_addr,
-    output logic [    7:0] out_data[BUS],
+    // 外部記憶體（rtl/dma.sv）
+    output logic             mem_req,
+    output logic             mem_write,
+    output logic [     31:0] mem_addr,
+    output logic [LEN_W-1:0] mem_bytes,
+    output logic             mem_strb[BUS],
+    output logic [      7:0] mem_wdata[BUS],
+    input  logic             mem_ack,
+    input  logic [      7:0] mem_rdata[BUS],
 
-    // 給測試看：這個週期寫進 OBUF 的位址，與再量化之前的累加值
-    output logic                             obuf_we[N],
-    output logic        [           A_W-1:0] obuf_addr,
+    // 給測試看：現在在哪一段；這個週期寫進 OBUF 的累加值與位址
+    output logic        [               2:0] stage,
+    output logic                             acc_valid[N],
+    output logic        [           A_W-1:0] acc_addr,
     output logic signed [npu_pkg::ACC_W-1:0] acc[N]
 );
-  logic [A_W-1:0] ibuf_addr[N], wbuf_addr[N+12];
-  logic [7:0] ibuf_data[N], wbuf_data[N+12], obuf_data[N];
-
-  byte_buffer #(.RD(N), .WR(BUS)) u_ibuf (
-      .clk, .we(ibuf_we), .wr_addr(load_addr), .wr_data(load_data), .rd_addr(ibuf_addr), .rd_data(ibuf_data));
-  byte_buffer #(.RD(N + 12), .WR(BUS)) u_wbuf (
-      .clk, .we(wbuf_we), .wr_addr(load_addr), .wr_data(load_data), .rd_addr(wbuf_addr), .rd_data(wbuf_data));
-
-  npu_compute #(.N(N)) u_compute (.*);
-
-  logic [A_W-1:0] obuf_rd_addr[BUS];
-  for (genvar i = 0; i < BUS; i++) begin : g_rd
-    assign obuf_rd_addr[i] = out_addr + A_W'(i);
+  // ---- 一層的五段 ----
+  typedef enum logic [2:0] {IDLE, START, RECORD, INPUT, COMPUTE, OUTPUT} stage_t;
+  stage_t state, next;
+  logic [1:0] start_cnt;  // 啟動的固定成本 C_START = 4
+  logic last_beat, compute_done;
+  assign stage = state;
+  assign done  = state == OUTPUT && last_beat;
+  assign ready = state == IDLE;
+  always_comb begin
+    next = state;
+    case (state)
+      IDLE:    if (start) next = START;
+      START:   if (start_cnt == 2'd3) next = RECORD;
+      RECORD:  if (last_beat) next = INPUT;
+      INPUT:   if (last_beat) next = COMPUTE;
+      COMPUTE: if (compute_done) next = OUTPUT;
+      OUTPUT:  if (last_beat) next = IDLE;
+      default: next = IDLE;
+    endcase
   end
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      state     <= IDLE;
+      start_cnt <= '0;
+    end else begin
+      state     <= next;
+      start_cnt <= state == START ? start_cnt + 1'b1 : '0;
+    end
+  end
+
+  // ---- DMA：三段共用一個 ----
+  logic [A_W-1:0] dma_addr;
+  logic dma_we[BUS];
+  logic [31:0] seg_addr;
+  logic [LEN_W-1:0] seg_bytes, seg_skip;
+  always_comb begin
+    seg_skip = '0;
+    case (state)
+      RECORD: begin
+        seg_addr  = record_addr;
+        seg_bytes = record_bytes;
+        seg_skip  = header_bytes;
+      end
+      INPUT: begin
+        seg_addr  = in_addr;
+        seg_bytes = in_bytes;
+      end
+      default: begin
+        seg_addr  = out_addr;
+        seg_bytes = out_bytes;
+      end
+    endcase
+  end
+  dma u_dma (
+      .clk, .rst_n, .run(state == RECORD || state == INPUT || state == OUTPUT), .write(state == OUTPUT),
+      .addr(seg_addr), .bytes(seg_bytes), .skip(seg_skip), .last_beat,
+      .mem_req, .mem_write, .mem_addr, .mem_bytes, .mem_strb, .mem_ack, .buf_addr(dma_addr), .buf_we(dma_we)
+  );
+
+  // ---- 緩衝區 ----
+  logic ibuf_we[BUS], wbuf_we[BUS], obuf_we[N];
+  logic [A_W-1:0] ibuf_addr[N], wbuf_addr[N+12], obuf_addr, obuf_rd_addr[BUS];
+  logic [7:0] ibuf_data[N], wbuf_data[N+12], obuf_data[N];
+  for (genvar i = 0; i < BUS; i++) begin : g_bus
+    assign ibuf_we[i]      = dma_we[i] && state == INPUT;
+    assign wbuf_we[i]      = dma_we[i] && state == RECORD;
+    assign obuf_rd_addr[i] = dma_addr + A_W'(i);
+  end
+  byte_buffer #(.RD(N), .WR(BUS)) u_ibuf (
+      .clk, .we(ibuf_we), .wr_addr(dma_addr), .wr_data(mem_rdata), .rd_addr(ibuf_addr), .rd_data(ibuf_data));
+  byte_buffer #(.RD(N + 12), .WR(BUS)) u_wbuf (
+      .clk, .we(wbuf_we), .wr_addr(dma_addr), .wr_data(mem_rdata), .rd_addr(wbuf_addr), .rd_data(wbuf_data));
   byte_buffer #(.RD(BUS), .WR(N)) u_obuf (
-      .clk, .we(obuf_we), .wr_addr(obuf_addr), .wr_data(obuf_data), .rd_addr(obuf_rd_addr), .rd_data(out_data));
+      .clk, .we(obuf_we), .wr_addr(obuf_addr), .wr_data(obuf_data), .rd_addr(obuf_rd_addr), .rd_data(mem_wdata));
+
+  // ---- 計算：兩個單元，一層只用其中一個。最後一筆輸入搬完的下一個週期就開始 ----
+  /* verilator lint_off PINCONNECTEMPTY */
+  logic go, mac_done, ppu_done, mac_over;
+  assign go           = state == INPUT && last_beat;
+  assign compute_done = use_ppu ? ppu_done : mac_done;
+  assign overflow     = mac_over && !use_ppu;
+
+  logic [A_W-1:0] mac_ibuf_addr[N], ppu_ibuf_addr[N], ppu_obuf_addr;
+  logic [7:0] mac_obuf_data[N], ppu_obuf_data[N];
+  logic ppu_obuf_we[N];
+  npu_compute #(.N(N)) u_compute (
+      .start(go && !use_ppu), .ready(), .done(mac_done), .overflow(mac_over),
+      .ibuf_addr(mac_ibuf_addr), .obuf_we(acc_valid), .obuf_addr(acc_addr), .obuf_data(mac_obuf_data), .*
+  );
+  ppu #(.N(N)) u_ppu (
+      .start(go && use_ppu), .ready(), .done(ppu_done), .channels(M_W'(out_channels)),
+      .ibuf_addr(ppu_ibuf_addr), .obuf_we(ppu_obuf_we), .obuf_addr(ppu_obuf_addr), .obuf_data(ppu_obuf_data), .*
+  );
+  assign ibuf_addr = use_ppu ? ppu_ibuf_addr : mac_ibuf_addr;
+  assign obuf_addr = use_ppu ? ppu_obuf_addr : acc_addr;
+  assign obuf_data = use_ppu ? ppu_obuf_data : mac_obuf_data;
+  assign obuf_we   = use_ppu ? ppu_obuf_we : acc_valid;
 endmodule

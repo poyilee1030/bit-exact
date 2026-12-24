@@ -1,5 +1,5 @@
 // rtl/npu_core.sv：conv2d、depthwise、全連接。放得進緩衝區的每一層，累加值與輸出都和功能模型相同，
-// 計算週期等於規格 4.2 的公式，容差 0。
+// 計算週期等於規格 4.2 的公式，容差 0。總週期與搬運在 test_npu_core.cpp。
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -55,16 +55,20 @@ std::string where(const Shape& s, size_t i) {
     return "(y=" + std::to_string(i / (c * w)) + ", x=" + std::to_string(i / c % w) + ", c=" + std::to_string(i % c) + ")";
 }
 
+// 一筆層紀錄：標頭在這裡用不到（設定由 C++ 換算），放垃圾值；後面接參數與權重。
+std::vector<uint8_t> record(const npu::Layer& L, const npu::LayerConfig& cfg) {
+    std::vector<uint8_t> bytes(static_cast<size_t>(cfg.header_bytes), 0xEE);
+    const std::vector<uint8_t> params = npu::weight_buffer(L);
+    bytes.insert(bytes.end(), params.begin(), params.end());
+    return bytes;
+}
+
 // 一張輸入的一層：和答案（累加值、輸出）比，也比週期數。相同回傳 true。
 bool matches(LayerDut& dut, const npu::Layer& L, const Tensor<int8_t>& input, const Shape& os, const int32_t* acc, const int8_t* out) {
     const npu::LayerGeometry g = npu::layer_geometry(L, input);
     const uint64_t cycles = compute_cycles(g);
-    // 只搬用得到的列（規格 8.1）：stride 大於濾波器時，最下面幾列沒有窗口碰得到，整張圖可能反而放不進 IBUF。
-    int iy0 = 0, iy1 = 0;
-    npu::input_rows(g, 0, g.oh, &iy0, &iy1);
-    std::vector<int8_t> ibuf = input.data();
-    ibuf.resize(static_cast<size_t>(iy1) * static_cast<size_t>(g.w) * static_cast<size_t>(g.cin));
-    const LayerRun r = dut.run(npu::layer_config(L, g), npu::weight_buffer(L), ibuf, os.elements(), cycles + 100);
+    const npu::LayerConfig cfg = npu::layer_config(L, g);
+    const LayerRun r = dut.run(cfg, record(L, cfg), input.data(), cycles + 5000);
     const std::string shape = "\n  " + std::string(npu::layer_name(L.type)) + "：輸入 " + std::to_string(g.h) + "×" +
                               std::to_string(g.w) + "×" + std::to_string(g.cin) + "、濾波器 " + std::to_string(g.fh) + "×" +
                               std::to_string(g.fw) + "、輸出 " + std::to_string(os.h) + "×" + std::to_string(os.w) + "×" +
@@ -75,9 +79,10 @@ bool matches(LayerDut& dut, const npu::Layer& L, const Tensor<int8_t>& input, co
                       << "；int8 RTL " << int{r.out[i]} << "，模型 " << int{out[i]} << "；寫了 " << r.writes[i] << " 次" << shape;
         return false;
     }
-    if (r.cycles != cycles || r.overflow || r.stray) {
-        ADD_FAILURE() << "第一個不同：計算週期 RTL " << r.cycles << "，公式 " << cycles << "；overflow = " << r.overflow
-                      << "；寫到輸出範圍以外 " << r.stray << " 次" << shape;
+    if (r.compute != cycles || r.overflow || r.stray || !LayerDut::clean(r)) {
+        ADD_FAILURE() << "第一個不同：計算週期 RTL " << r.compute << "，公式 " << cycles << "；overflow = " << r.overflow
+                      << "；寫到輸出範圍以外 " << r.stray << " 次；做完了嗎 " << r.finished << "；外部記憶體：" << r.memory_error
+                      << (r.guard == std::vector<uint8_t>(8, 0xCC) ? "" : "（寫超過輸出區的結尾）") << shape;
         return false;
     }
     return true;
@@ -227,7 +232,8 @@ TEST(LayerCompute, OverflowIsPerLayer) {
     p.output_shift.assign(3, 0);
     const auto overflow = [&](std::vector<int32_t> bias) {
         const npu::Layer L = make_layer(LayerType::Depthwise, w, bias, p);
-        return dut.run(npu::layer_config(L, npu::layer_geometry(L, input)), npu::weight_buffer(L), input.data(), 3, 1000).overflow;
+        const npu::LayerConfig cfg = npu::layer_config(L, npu::layer_geometry(L, input));
+        return dut.run(cfg, record(L, cfg), input.data(), 1000).overflow;
     };
     constexpr int32_t kMax = std::numeric_limits<int32_t>::max();
     EXPECT_FALSE(overflow({0, kMax - 1, 0})) << "剛好 2^31 − 1";
