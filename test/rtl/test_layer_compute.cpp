@@ -75,8 +75,9 @@ bool matches(LayerDut& dut, const npu::Layer& L, const Tensor<int8_t>& input, co
                       << "；int8 RTL " << int{r.out[i]} << "，模型 " << int{out[i]} << "；寫了 " << r.writes[i] << " 次" << shape;
         return false;
     }
-    if (r.cycles != cycles || r.overflow) {
-        ADD_FAILURE() << "第一個不同：計算週期 RTL " << r.cycles << "，公式 " << cycles << "；overflow = " << r.overflow << shape;
+    if (r.cycles != cycles || r.overflow || r.stray) {
+        ADD_FAILURE() << "第一個不同：計算週期 RTL " << r.cycles << "，公式 " << cycles << "；overflow = " << r.overflow
+                      << "；寫到輸出範圍以外 " << r.stray << " 次" << shape;
         return false;
     }
     return true;

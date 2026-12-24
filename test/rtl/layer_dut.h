@@ -38,6 +38,7 @@ struct LayerRun {
     bool overflow = false;
     std::vector<int64_t> acc;     // 照 OBUF 的位址排；和輸出一樣是 NHWC
     std::vector<int> writes;      // OBUF 的每個位址寫了幾次：每個都要剛好 1 次
+    int stray = 0;                // 寫到輸出範圍以外幾次：要是 0
     std::vector<int8_t> out;
 };
 
@@ -77,7 +78,11 @@ class LayerDut {
             dut_.settle();
             for (size_t i = 0; i < 8; ++i) {
                 const size_t at = dut_->obuf_addr + i;
-                if (!dut_->obuf_we[i] || at >= out_bytes) continue;
+                if (!dut_->obuf_we[i]) continue;
+                if (at >= out_bytes) {
+                    ++r.stray;
+                    continue;
+                }
                 r.acc[at] = static_cast<int64_t>(dut_->acc[i] << 31) >> 31;  // 33 位元有號數
                 ++r.writes[at];
             }

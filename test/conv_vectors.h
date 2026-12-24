@@ -89,10 +89,10 @@ inline void for_each_conv_case(const std::string& name, const char* magic, bool 
             r.fill(c.weights.data(), ws.elements());
             r.fill(c.acc, c.out_shape.elements());
             r.fill(c.out, c.out_shape.elements());
-        } catch (const std::runtime_error& e) {
+            each(k, c);
+        } catch (const std::exception& e) {  // 檔案的問題，或 each 自己丟出來的（例如參數不合規格）
             throw std::runtime_error(name + " 第 " + std::to_string(k) + " 組：" + e.what());
         }
-        each(k, c);
     }
     if (r.pos != r.d.size()) throw std::runtime_error(name + " 讀完之後還有剩");
 }
