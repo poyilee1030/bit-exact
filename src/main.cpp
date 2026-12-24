@@ -258,6 +258,7 @@ int npu_explain(const char* model_path, const char* images_path, const std::arra
             std::fprintf(stderr, "npu-run：沒有第 %d 層（模型有 %zu 層）\n", layer, model.layers().size());
             return 2;
         }
+        check_element(model.layers()[static_cast<size_t>(layer)].output_shape, y, x, c);
         const Tensor<int8_t>& image = t.images[static_cast<size_t>(img)];
         const std::vector<LayerOutput> outs = run_image(kind, engine.get(), model, image, cfg, nullptr, wave ? wave : "", layer);
         const auto li = static_cast<size_t>(layer);

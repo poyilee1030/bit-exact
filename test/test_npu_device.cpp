@@ -203,13 +203,19 @@ TEST(NpuDevice, OnlyAlignedWordAccess) {
 
 TEST(NpuDevice, ConfigReportsTheBuiltHardware) {
     npu::NpuConfig cfg;
-    cfg.n = 4;
     cfg.ibuf = 2048;
     cfg.wbuf = 1536;             // 1.5 KiB → 1（無條件捨去）
-    cfg.obuf = 300u * 1024u;     // 300 KiB → 255（夾住）
     cfg.acc_rows = 64;
+#ifndef BITEXACT_TEST_RTL_DEVICE
+    cfg.n = 4;
+    cfg.obuf = 300u * 1024u;     // 300 KiB → 255（夾住）
+    const uint32_t n = 4, obuf = 255;
+#else  // RTL 的 N 與緩衝區上限編譯時就定了，只能說小一點（test_rtl_engine.cpp 測它拒絕別的）
+    cfg.obuf = 4096;
+    const uint32_t n = 8, obuf = 4;
+#endif
     Fixture f(cfg);
-    EXPECT_EQ(f.rd(NPU_CONFIG_OFFSET), 4u | (2u << 8) | (1u << 16) | (255u << 24));
+    EXPECT_EQ(f.rd(NPU_CONFIG_OFFSET), n | (2u << 8) | (1u << 16) | (obuf << 24));
     EXPECT_EQ(f.rd(NPU_ACC_ROWS_OFFSET), 64u);
 }
 

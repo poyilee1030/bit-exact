@@ -23,6 +23,7 @@ class RtlEngine : public LayerEngine {
     RtlEngine(const RtlEngine&) = delete;
     RtlEngine& operator=(const RtlEngine&) = delete;
 
+    void check(const NpuConfig& cfg) const override;
     void start(const LayerConfig& config, uint32_t record_addr, uint32_t in_addr, uint32_t out_addr) override;
     bool tick(const ByteAccess& mem) override;
     bool overflow() const override;

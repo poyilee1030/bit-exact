@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
+#include <system_error>
 
 #include "bitexact/npu/regs.h"
 #include "bitexact/npu/tiling.h"
@@ -166,9 +168,12 @@ void RtlEngine::start(const LayerConfig& c, uint32_t record_addr, uint32_t in_ad
     d.start = 0;
 }
 
-void check_rtl_fits(const LayerGeometry& g, const NpuConfig& cfg) {
+void RtlEngine::check(const NpuConfig& cfg) const {
     if (cfg.n != kArrayN || cfg.ibuf > kBufferBytes || cfg.wbuf > kBufferBytes || cfg.obuf > kBufferBytes || cfg.acc_rows > kAccRows)
         throw std::invalid_argument("RTL 的硬體參數編譯時就定了：N = 8、緩衝區各最多 8192 位元組");
+}
+
+void check_rtl_fits(const LayerGeometry& g, const NpuConfig& cfg) {
     const TilePlan plan = plan_tiles(g, cfg);  // 連最小的塊都放不下時丟 NpuError
     if (plan.tiles.size() != 1)
         throw NpuError(NPU_ERR_TOO_LARGE, std::string(layer_name(g.type)) + "：整層放不進緩衝區，要切成 " +
@@ -178,6 +183,7 @@ void check_rtl_fits(const LayerGeometry& g, const NpuConfig& cfg) {
 LayerOutput RtlEngine::run_layer(const Layer& L, const Tensor<int8_t>& input, const NpuConfig& cfg, LayerStats* stats,
                                  const std::string& wave) {
     const LayerGeometry g = layer_geometry(L, input);
+    check(cfg);
     check_rtl_fits(g, cfg);
     const LayerConfig c = layer_config(L, g);
     // 自己的一小塊外部記憶體：層紀錄、輸入、輸出依序放，各自從 8 的倍數開始。標頭 RTL 不看，留 0。
@@ -197,11 +203,13 @@ LayerOutput RtlEngine::run_layer(const Layer& L, const Tensor<int8_t>& input, co
 
     Impl& m = *impl_;
     if (!wave.empty()) {
+        // FST 的 open() 失敗時不會說。先自己開一次：目錄、寫不進去的檔案在這裡就會失敗；舊的內容也清掉。
+        if (!std::ofstream(wave, std::ios::binary | std::ios::trunc)) throw std::runtime_error("波形檔開不起來：" + wave);
         m.wave = std::make_unique<VerilatedFstC>();
         m.ctx.time(0);  // 波形從這一層開始算，不接著前面幾層
         m.dut->trace(m.wave.get(), 99);
         m.wave->open(wave.c_str());
-        if (!m.wave->isOpen() || !std::filesystem::exists(wave)) {
+        if (!m.wave->isOpen()) {
             m.wave.reset();
             throw std::runtime_error("波形檔開不起來：" + wave);
         }
@@ -216,6 +224,9 @@ LayerOutput RtlEngine::run_layer(const Layer& L, const Tensor<int8_t>& input, co
         m.edge();  // 多錄一個週期，看得到做完之後的樣子
         m.wave->close();
         m.wave.reset();
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(wave, ec);
+        if (ec || size == 0) throw std::runtime_error("波形檔沒有寫進去：" + wave);
     }
     if (m.fault) throw std::logic_error("RtlEngine：RTL 存取了這一層以外的位址");
     if (m.overflow) throw std::overflow_error(std::string(layer_name(L.type)) + "：累加器超出 int32（docs/quant-spec.md 第 7.4 節）");

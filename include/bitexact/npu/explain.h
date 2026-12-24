@@ -11,6 +11,9 @@
 
 namespace bitexact::npu {
 
+// 座標 (y, x, c) 不在輸出形狀裡時丟 std::out_of_range。跑模型之前就能先查（--wave 不會白錄一次、蓋掉舊的檔案）。
+void check_element(const Shape& output, int y, int x, int c);
+
 // input：這一層的輸入（N = 1）；got：模型算出的這一層。座標超出輸出時丟 std::out_of_range。
 std::string explain_element(const Layer& layer, int index, const Tensor<int8_t>& input, const LayerOutput& got, int y,
                             int x, int c);

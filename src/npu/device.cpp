@@ -54,6 +54,7 @@ NpuDevice::NpuDevice(Bus& dma, uint32_t ram_base, uint32_t ram_size, const NpuCo
                      LayerEngine* engine)
     : dma_(dma), ram_base_(ram_base), ram_size_(ram_size), cfg_(cfg), mode_(mode), engine_(engine), regs_(kRegCount, 0) {
     if (mode == Mode::Rtl && !engine) throw std::invalid_argument("NpuDevice：Mode::Rtl 要給 engine");
+    if (mode == Mode::Rtl) engine->check(cfg);  // CONFIG 回報的硬體要和真的那一塊相同
     reset();
 }
 

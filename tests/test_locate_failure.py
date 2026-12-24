@@ -45,10 +45,10 @@ class FromLogs(unittest.TestCase):
         self.assertIn("test_skew_delay.cpp:62", lines[1])
 
     def test_rtl_unit_takes_the_name_from_the_same_failure_as_the_cycle(self):
-        log = ("/x/test_sat_clamp.cpp:9: Failure\n[  FAILED  ] SatClamp.AroundTheBounds (0 ms)\n"
+        log = ("/x/test_requant.cpp:9: Failure\n[  FAILED  ] Requant.Vectors (0 ms)\n"
                "/x/test_skew_delay.cpp:62: Failure\n週期 2、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）\n\n"
                "[  FAILED  ] SkewDelay.RandomStream (0 ms)\n"
-               "[  FAILED  ] SatClamp.AroundTheBounds\n[  FAILED  ] SkewDelay.RandomStream\n")
+               "[  FAILED  ] Requant.Vectors\n[  FAILED  ] SkewDelay.RandomStream\n")
         self.assertTrue(lf.locate_rtl_unit(log)[0].startswith("定位：SkewDelay.RandomStream：週期 2、"))
 
     def test_rtl_unit_points_at_the_smallest_broken_module(self):
@@ -60,6 +60,15 @@ class FromLogs(unittest.TestCase):
         lines = lf.locate_rtl_unit(log)
         self.assertTrue(lines[0].startswith("定位：SkewDelay.RowRIsRCyclesLate：週期 2、第 2 列"), lines[0])
         self.assertIn("test_skew_delay.cpp:62", lines[1])
+
+    def test_rtl_unit_points_at_the_smallest_even_without_a_cycle(self):
+        """夾值的測試不印週期；它壞了，包著它的都紅，還是要指它。"""
+        log = ("/x/test_gemm.cpp:69: Failure\n週期 12、輸出 (p, m) = (0, 1)：RTL 的累加值 71，模型 36\n[  FAILED  ] GemmRtl.B (0 ms)\n"
+               "/x/test_sat_clamp.cpp:30: Failure\n[  FAILED  ] SatClamp.AroundTheBounds (0 ms)\n"
+               "[  FAILED  ] GemmRtl.B\n[  FAILED  ] SatClamp.AroundTheBounds\n")
+        lines = lf.locate_rtl_unit(log)
+        self.assertEqual(lines[0], "定位：2 個單元測試沒過，最小的模組是 SatClamp.AroundTheBounds")
+        self.assertIn("test_sat_clamp.cpp:30", lines[1])
 
     def test_rtl_unit_takes_the_first_difference_line(self):
         log = ("/x/test_requant.cpp:80: Failure\nFailed\n第一個不同：再量化錯在「RDBPOT」，acc=-68\n  RDBPOT： RTL 1，模型 0\n"

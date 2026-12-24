@@ -17,7 +17,7 @@
 #   REGRESS_INNER=1    副本裡跑（tests/test_regress.sh、test_regress_locate.sh）：不跑那兩支測試本身（避免無限遞迴），
 #                      建置與單元測試之後的項目只有 --only 列出時才跑（副本裡沒有子模組的內容）
 #   REGRESS_CMAKE      cmake 的路徑，預設 cmake
-#   REGRESS_CMAKE_ARGS 多給 cmake 的參數（空白隔開），例如 -DBITEXACT_RTL=OFF
+#   REGRESS_CMAKE_ARGS 多給 cmake 的參數（空白隔開），只給副本用：-DBITEXACT_RTL=OFF 時 rtl-* 三項沒有東西可跑
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

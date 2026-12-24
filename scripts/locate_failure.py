@@ -87,17 +87,27 @@ def locate_rtl_unit(log, **_):
     """RTL 的測試失敗時會印一行「週期 t、…」或「第一個不同：…」：把它放到第一行，比測試名有用。沒有的話照一般單元測試。
     好幾個模組的測試都紅時，取最小的那個模組的。"""
     lines = locate_unit(log)
-    # 測試名取這一行之後的第一個 FAILED：不只一個測試沒過時，兩者才是同一個測試的。
-    found = re.findall(r"^(週期 \d+、.*|第一個不同：.*)$[\s\S]*?^\[  FAILED  \] (\S+)", log, re.M)
-    if lines and found:
-        def size(item):
-            suite = item[1].split(".")[0]
-            return RTL_SMALL_FIRST.index(suite) if suite in RTL_SMALL_FIRST else len(RTL_SMALL_FIRST)
-        line, test = min(found, key=size)  # 一樣小的取第一個（min 保留順序）
-        lines[0] = f"定位：{test}：{line}"
-        check = re.findall(r"(\S+):(\d+): Failure", log[:log.index(line)])
-        if check:  # 沒過的檢查也換成同一個測試的
-            lines[1] = f"  第一個沒過的檢查：{Path(check[-1][0]).name}:{check[-1][1]}"
+    if not lines:
+        return None
+
+    def size(test):
+        suite = test.split(".")[0]
+        return RTL_SMALL_FIRST.index(suite) if suite in RTL_SMALL_FIRST else len(RTL_SMALL_FIRST)
+    # 每個沒過的測試印的那一段：上一個 FAILED 之後，到它自己的 FAILED 為止。
+    parts = re.findall(r"([\s\S]*?)^\[  FAILED  \] (\S+\.\S+) \(", log, re.M) or re.findall(r"([\s\S]*?)^\[  FAILED  \] (\S+\.\S+)", log, re.M)
+    smallest = min(size(test) for _, test in parts)
+    same = [(text, test) for text, test in parts if size(test) == smallest]
+    # 一樣小的裡面，取第一個說得出哪個週期的；都沒說就取第一個。
+    says = r"^(週期 \d+、.*|第一個不同：.*)$"
+    text, test = next(((t, n) for t, n in same if re.search(says, t, re.M)), same[0])
+    m = re.search(says, text, re.M)
+    if m:
+        lines[0] = f"定位：{test}：{m.group(1)}"
+    elif len(parts) > 1:
+        lines[0] = re.sub(r"第一個是 .*", f"最小的模組是 {test}", lines[0])
+    check = re.findall(r"(\S+):(\d+): Failure", text[:m.start()] if m else text)
+    if check:  # 沒過的檢查也換成同一個測試的
+        lines[1] = f"  第一個沒過的檢查：{Path(check[-1][0]).name}:{check[-1][1]}"
     return lines
 
 

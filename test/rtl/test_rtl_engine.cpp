@@ -9,6 +9,8 @@
 #include "bitexact/npu/mac_array.h"
 #include "bitexact/npu/model.h"
 #include "bitexact/npu/regs.h"
+#include "bitexact/bus.h"
+#include "bitexact/npu/device.h"
 #include "bitexact/npu/rtl_engine.h"
 
 namespace {
@@ -84,6 +86,18 @@ TEST(RtlEngine, RejectsWhatTheHardwareCannotDo) {
     npu::NpuConfig large;
     large.ibuf = 16384;
     EXPECT_THROW(rtl.run_model(model, images.images[0], large), std::invalid_argument);
+}
+
+// 裝置回報的硬體（CONFIG）要和真的那一塊相同：不同時建立就失敗，不能算出錯的答案還說 DONE。
+TEST(RtlEngine, TheDeviceRejectsOtherHardware) {
+    bitexact::SystemBus bus;
+    npu::RtlEngine rtl;
+    npu::NpuConfig large, small;
+    large.ibuf = large.obuf = 16384;
+    small.n = 4;
+    EXPECT_THROW(npu::NpuDevice(bus, 0x80000000u, 0x1000, large, npu::NpuDevice::Mode::Rtl, &rtl), std::invalid_argument);
+    EXPECT_THROW(npu::NpuDevice(bus, 0x80000000u, 0x1000, small, npu::NpuDevice::Mode::Rtl, &rtl), std::invalid_argument);
+    EXPECT_NO_THROW(npu::NpuDevice(bus, 0x80000000u, 0x1000, npu::NpuConfig{}, npu::NpuDevice::Mode::Rtl, &rtl));
 }
 
 TEST(RtlEngine, RecordsOneLayerAsAWave) {

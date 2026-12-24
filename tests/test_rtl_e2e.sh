@@ -54,6 +54,13 @@ check "--explain --wave：印出 RTL 算的值，錄下第 2 層的波形" 0 "�
 check "（上一項）波形檔不是空的" 0 "" test -s "$WORK/l2.fst"
 check "--wave 開不起來時說原因" 2 "波形檔開不起來" \
     "$BITEXACT" npu-run "$MODEL" "$IMAGES" --explain 0,2,1,2,3 --npu-model=rtl --wave "$WORK/no/such/x.fst"
+mkdir "$WORK/dir"
+check "--wave 給一個目錄：說開不起來，不能裝作錄好了" 2 "波形檔開不起來" \
+    "$BITEXACT" npu-run "$MODEL" "$IMAGES" --explain 0,2,1,2,3 --npu-model=rtl --wave "$WORK/dir"
+cp "$WORK/l2.fst" "$WORK/keep.fst"
+check "座標打錯：先說超出範圍，不蓋掉舊的波形檔" 2 "座標 \(99, 2, 3\) 超出這一層的輸出" \
+    "$BITEXACT" npu-run "$MODEL" "$IMAGES" --explain 0,2,99,2,3 --npu-model=rtl --wave "$WORK/keep.fst"
+check "（上一項）舊的檔案一個位元組都沒變" 0 "" cmp "$WORK/l2.fst" "$WORK/keep.fst"
 check "--wave 只配 --explain" 2 "用法" "$BITEXACT" npu-run "$MODEL" "$IMAGES" --npu-model=rtl --wave "$WORK/x.fst"
 check "--wave 只配 --npu-model=rtl" 2 "用法" \
     "$BITEXACT" npu-run "$MODEL" "$IMAGES" --explain 0,2,1,2,3 --npu-model=cycle --wave "$WORK/x.fst"
