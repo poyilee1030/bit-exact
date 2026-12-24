@@ -71,12 +71,13 @@ def rounding():
         mask = 3
         rem = x & mask
         thr = (mask >> 1) + (x < 0)
+        neg = f"{mask >> 1} + 1（負數）= " if x < 0 else ""
         bits = format(x & 0xFF, "08b")
         sx = str(x).replace("-", "−")
         f.text(col, 62, f"x = {sx}（{sx} ÷ 4 = {str(x / 4).replace('-', '−')}，剛好 .5）", "key")
         f.grid(col, 76, [list(bits)], cw=40, ch=32, hot={(0, 6), (0, 7)})
         f.text(col + 370, 97, "黃色：餘數", "sm")
-        f.box(col, 128, 480, 84, ("mono", f"remainder = {rem}，threshold = {f"{mask >> 1} + 1（負數）= " if x < 0 else ""}{thr}"),
+        f.box(col, 128, 480, 84, ("mono", f"remainder = {rem}，threshold = {neg}{thr}"),
               ("mono", f"remainder > threshold？{'是 → 加 1' if rem > thr else '否 → 不加'}"),
               ("mono", f"(x >>> 2) = {str(x >> e).replace('-', '−')} → 結果 {str(rdbpot(x, e)).replace('-', '−')}"), kind="npu")
     f.text(20, 244, "移位永遠往左靠，所以正數的 .5 要加 1 才會遠離 0（1 → 2），負數的 .5 不能加（−2 已經比 −1.5 遠了）。", "sm")

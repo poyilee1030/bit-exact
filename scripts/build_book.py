@@ -169,11 +169,10 @@ def render_fig(args: dict, chapter: str) -> str:
     if figs not in sys.path:
         sys.path.insert(0, figs)
     sys.dont_write_bytecode = True  # 不要在 docs/_src/figs/ 留下 __pycache__
-    import svgkit
     try:
         fig = getattr(importlib.import_module(chapter), args["name"])()
-    except (ImportError, AttributeError, svgkit.FigError) as e:
-        raise TemplateError(f"{chapter}：圖 {args['name']}：{e}")
+    except Exception as e:  # 圖裡的 assert（數字對不上）、語法錯誤都要說得出是哪一張圖
+        raise TemplateError(f"{chapter}：圖 {args['name']}：{type(e).__name__}：{e}")
     svg = fig.svg(f"{chapter}-{args['name']}")
     if "no" not in args:
         return f'<figure class="fig">\n{svg}\n</figure>'

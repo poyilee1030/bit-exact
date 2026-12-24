@@ -19,8 +19,9 @@ if s.count(old) != 1:
 open(p, "w", encoding="utf-8").write(s.replace(old, new))
 PY
     cmake --build "$M/build" --target bitexact_rtl_tests > /dev/null
-    "$M/build/test/rtl/bitexact_rtl_tests" --gtest_filter='Requant.CommittedVectors:Requant.RandomMillion' 2>&1 |
-        grep -E '^第一個不同|^共|^  (SRDHM|RDBPOT)' || true
+    # 沒有任何一行符合（突變沒被抓到、測試跑不起來）時 grep 回 1，整支腳本就停在這裡（測試本身紅是預期的）。
+    { "$M/build/test/rtl/bitexact_rtl_tests" --gtest_filter='Requant.CommittedVectors:Requant.RandomMillion' 2>&1 || true; } |
+        grep -E '^第一個不同|^共|^  (SRDHM|RDBPOT)'
 }
 mutate "向 0 截斷 → 直接算術右移" "floored + 33'sd1" "floored + 33'sd0"
 mutate ".5 遠離 0 → 門檻不分正負" "(mask >> 1) + 32'(high[31])" "(mask >> 1)"

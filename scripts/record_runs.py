@@ -6,7 +6,7 @@ stdout 與 stderr 一起寫進 docs/_src/runs/<file>。所以章裡「貼上執�
 結束碼要等於 run 裡的 "rc"（沒寫就是 0）；不同時不換掉入庫的輸出，把輸出留在 .tmp。
 
 用法：scripts/record_runs.py step21 [檔名的一部分]     （只重錄檔名含這段字的；要先把 Verilator、Spike 放進 PATH）
-結束碼：0 = 全部錄好、1 = 有一條的結束碼和預期不同、2 = 用法錯誤。
+結束碼：0 = 全部錄好、1 = 有一條的結束碼和預期不同、2 = 用法錯誤（含：沒有符合的檔名）。
 """
 import json
 import re
@@ -42,6 +42,9 @@ def main(argv):
         out.write_text(r.stdout, encoding="utf-8")
         print(f"{a['file']}（{len(r.stdout.splitlines())} 行）")
         n += 1
+    if n == 0:
+        print(f"沒有錄任何一份：{argv[0]} 裡沒有檔名含「{only}」的 @@run", file=sys.stderr)
+        return 2
     print(f"錄好 {n} 份")
     return 0
 

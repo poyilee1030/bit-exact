@@ -7,7 +7,7 @@ scripts/regress.sh 在一項失敗之後呼叫它；也可以自己跑。印出�
   build-*                 編譯器的第一個 error（檔案:行）
   unit-*                  失敗的 gtest 測試名與第一個失敗的檢查（檔案:行）
   rtl-lint                Verilator 的第一條警告或錯誤（檔案:行、警告的名字）
-  rtl-unit                RTL 的測試：第幾個週期、第幾列、早了或晚了幾個週期
+  rtl-unit                RTL 的測試：第幾個週期、第幾列、早了或晚了幾個週期；或第一組不同的輸入與錯在哪一段
   riscv-tests             哪一個官方測試沒過，再拿它和 Spike 逐指令比（scripts/diff_spike.sh），指出第一條分歧的指令
   spike-diff              log 裡第一個和 Spike 不同的 ELF 與指令
   e2e-cnn、npu-run-tests  C++ 功能模型 vs NumPy：第一個不同的影像、層、座標；累加器相同 → 錯在再量化，不同 → 錯在乘加；
