@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# tests/test_regress_locate.sh — 回歸失敗時的自動定位（Step 19、20）：五種突變，每一種都要讓 regress.sh 紅，
+# tests/test_regress_locate.sh — 回歸失敗時的自動定位（Step 19、20、26）：六種突變，每一種都要讓 regress.sh 紅，
 # 而且「定位」那一行指對出錯的地方（phase05 的驗收）。
 #
 # 做法和 tests/test_regress.sh 一樣：複製一份 repo，在副本裡改壞一個地方、跑副本的 regress.sh，改回來再改下一個。
-# 五種共用同一份副本與建置目錄，所以後面四種只要增量建置。官方測試的子模組用連結指回原本的 repo（只讀）。
+# 六種共用同一份副本與建置目錄，所以後面五種只要增量建置。官方測試的子模組用連結指回原本的 repo（只讀）。
 #   1. 改壞一條指令（SLTU 當成有號比較）→ 指出 riscv-tests 的哪一項、和 Spike 比第幾條指令不同
 #   2. 改壞再量化的捨入（剛好一半時一律進位）→ 指出第一個不同的影像、層、座標，累加器相同、錯在再量化
 #   3. 改壞 MAC 陣列的時序（skew 少一個週期）→ 指出架構模型和功能模型第一個不同的地方，累加器就不同
 #   4. 韌體寫錯暫存器位址（IN_C 寫到 IN_W）→ 指出 NPU 回報的錯誤碼與第幾張、第幾層
 #   5. RTL 延遲線的 <= 寫成 = → 靜態檢查指出哪一行；關掉那條警告，單元測試指出第幾列早了幾個週期
+#   6. 改壞 RTL 的 PE（有號乘法變成無號）→ 指出 RTL 和功能模型第一個不同的影像、層、座標，累加器就不同、錯在乘加
 #
 # 結束碼：0 = 全過、1 = 有情境沒過、2 = 無法測試。
 set -euo pipefail
@@ -102,6 +103,12 @@ mutate rtl/skew_delay.sv "module skew_delay" "/* verilator lint_off BLKSEQ */ mo
 expect "關掉那條警告 → RTL 的單元測試指出第幾列早了幾個週期" "build-gcc,rtl-unit" rtl-unit \
     "定位：SkewDelay\.[A-Za-z]+：週期 [0-9]+、第 [0-9]+ 列：應該晚 [0-9]+ 個週期，實際只晚 [0-9]+ 個"
 restore rtl/skew_delay.sv
+
+# 6. RTL 的乘加：接上模擬器之後，整個小 CNN 就是它的測試
+mutate rtl/pe.sv "PSUM_W'(w) * PSUM_W'(x_in)" "PSUM_W'(\$unsigned(w)) * PSUM_W'(x_in)"
+expect "改壞 RTL 的有號乘法 → 指出 RTL 與功能模型的第一個差異，錯在乘加" "build-gcc,rtl-e2e" rtl-e2e \
+    "定位：RTL 和功能模型第一個不同：影像 [0-9]+ 第 [0-9]+ 層 [a-z_0-9]+ 座標 \\(" "累加器就不同：錯在乘加" "模型算的"
+restore rtl/pe.sv
 
 echo
 echo "通過 $PASSED、失敗 $FAILED"

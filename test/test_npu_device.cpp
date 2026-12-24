@@ -1,13 +1,18 @@
 // NPU 裝置（Step 17）：暫存器照 docs/npu-spec.md 第 6 節的表、協定照第 7 節、時間照第 10 節。
 // 每一條規格一個測試；經暫存器啟動的層，結果要和功能模型相同、CYCLES 要和架構模型相同。
+//
+// 同一個檔案編兩次（Step 26）：預設裡面是架構模型；test/rtl/ 定義 BITEXACT_TEST_RTL_DEVICE，裡面換成 RTL。
+// 規格一樣，測試就一樣；唯一不同的地方（DMA 的時刻、不切塊）在兩邊各有自己的測試。
 #include "bitexact/npu/device.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,6 +21,9 @@
 #include "bitexact/npu/layers.h"
 #include "bitexact/npu/model.h"
 #include "bitexact/npu/regs.h"
+#ifdef BITEXACT_TEST_RTL_DEVICE
+#include "bitexact/npu/rtl_engine.h"
+#endif
 #include "bitexact/ram.h"
 
 namespace npu = bitexact::npu;
@@ -25,6 +33,14 @@ using npu::Shape;
 using npu::Tensor;
 
 namespace {
+
+#ifdef BITEXACT_TEST_RTL_DEVICE
+constexpr NpuDevice::Mode kMode = NpuDevice::Mode::Rtl;
+std::unique_ptr<npu::LayerEngine> make_engine() { return std::make_unique<npu::RtlEngine>(); }
+#else
+constexpr NpuDevice::Mode kMode = NpuDevice::Mode::Cycle;
+std::unique_ptr<npu::LayerEngine> make_engine() { return nullptr; }
+#endif
 
 constexpr uint32_t kRamBase = 0x80000000u;
 constexpr uint32_t kRamSize = 64u * 1024u;
@@ -87,8 +103,8 @@ std::vector<uint8_t> conv_record(int fh, int fw, int cin, int cout, int stride, 
 }
 
 struct Fixture {
-    explicit Fixture(const npu::NpuConfig& cfg = {}, NpuDevice::Mode mode = NpuDevice::Mode::Cycle)
-        : ram(kRamSize), dev(bus, kRamBase, kRamSize, cfg, mode) {
+    explicit Fixture(const npu::NpuConfig& cfg = {}, NpuDevice::Mode mode = kMode)
+        : ram(kRamSize), engine(make_engine()), dev(bus, kRamBase, kRamSize, cfg, mode, engine.get()) {
         bus.map(kRamBase, ram);
     }
     uint32_t rd(uint32_t off) {
@@ -134,6 +150,7 @@ struct Fixture {
 
     bitexact::Ram ram;
     bitexact::SystemBus bus;
+    std::unique_ptr<npu::LayerEngine> engine;
     NpuDevice dev;
 };
 
@@ -210,7 +227,9 @@ TEST(NpuDevice, RunsALayerThroughRegisters) {
     EXPECT_EQ(f.status(), NPU_STATUS_BUSY_MASK);
     f.ticks(387);
     EXPECT_EQ(f.status(), NPU_STATUS_BUSY_MASK) << "第 387 個週期還沒完成";
-    EXPECT_EQ(f.get(kOut, 512), std::vector<int8_t>(512, 0)) << "完成之前不寫輸出";
+    if (kMode == NpuDevice::Mode::Cycle) {  // RTL 在最後 64 個週期一筆一筆寫
+        EXPECT_EQ(f.get(kOut, 512), std::vector<int8_t>(512, 0)) << "完成之前不寫輸出";
+    }
     f.ticks(1);
     EXPECT_EQ(f.status(), NPU_STATUS_DONE_MASK);
     EXPECT_EQ(f.rd(NPU_CYCLES_OFFSET), 388u);
@@ -263,6 +282,7 @@ TEST(NpuDevice, WholeTinyCnnLayerByLayer) {
     }
 }
 
+#ifndef BITEXACT_TEST_RTL_DEVICE
 // 規格第 10 節：DMA 在啟動時讀進層紀錄與輸入、在完成時寫出輸出。
 TEST(NpuDevice, ReadsAtStartAndWritesAtCompletion) {
     const auto model = npu::Model::load(kModel);
@@ -279,6 +299,88 @@ TEST(NpuDevice, ReadsAtStartAndWritesAtCompletion) {
     const auto& L = model.layers()[0];
     EXPECT_EQ(f.get(kOut, 512), npu::conv2d(img, L.weights, L.bias, L.conv).data());
 }
+
+#else
+// RTL 模式：DMA 在搬運的那個週期讀寫（規格第 10 節）。第 0 層的時間表（規格 9.1）：
+//   啟動 0–3、讀紀錄 4–47（等 16，搬 28 筆）、讀輸入 48–71（等 16，搬 8 筆）、計算 72–307、寫輸出 308–387。
+// 所以搬完之前改輸入，RTL 用的是新的；搬完之後再改就沒有影響。韌體在 BUSY 時不動這些記憶體，就看不出差別。
+TEST(NpuDevice, DmaReadsInTheTransferCycles) {
+    const auto model = npu::Model::load(kModel);
+    const auto recs = records(kModel);
+    const auto img = images().images[0];
+    const auto& L = model.layers()[0];
+    Tensor<int8_t> other(img.shape());
+    std::fill(other.data().begin(), other.data().end(), int8_t{5});
+    for (const bool before : {true, false}) {
+        Fixture f;
+        f.put(kIn, img.data());
+        f.setup(recs[0], img.shape(), model.input_zero_point());
+        f.start();
+        f.ticks(before ? 64 : 72);  // 第一筆輸入在週期 64 搬，最後一筆在週期 71
+        f.put(kIn, other.data());
+        f.ticks(388 - (before ? 64 : 72));
+        ASSERT_EQ(f.status(), NPU_STATUS_DONE_MASK);
+        EXPECT_EQ(f.get(kOut, 512), npu::conv2d(before ? other : img, L.weights, L.bias, L.conv).data())
+            << (before ? "搬之前改：用新的輸入" : "搬完才改：用原本的輸入");
+    }
+}
+
+// 寫輸出也是一筆一筆：週期 324（等完 16 個週期）寫出第一筆 8 個位元組。
+TEST(NpuDevice, DmaWritesInTheTransferCycles) {
+    const auto model = npu::Model::load(kModel);
+    const auto recs = records(kModel);
+    const auto img = images().images[0];
+    const auto want = model.run(img)[0].out.data();
+    Fixture f;
+    f.put(kIn, img.data());
+    f.setup(recs[0], img.shape(), model.input_zero_point());
+    f.put(kOut, std::vector<int8_t>(512, 0x55));
+    f.start();
+    f.ticks(324);
+    EXPECT_EQ(f.get(kOut, 512), std::vector<int8_t>(512, 0x55));
+    f.ticks(1);
+    const auto got = f.get(kOut, 16);
+    EXPECT_TRUE(std::equal(got.begin(), got.begin() + 8, want.begin()));
+    EXPECT_EQ(std::vector<int8_t>(got.begin() + 8, got.end()), std::vector<int8_t>(8, 0x55));
+}
+
+// 要切塊的層：架構模型切開來算，RTL 回報 ERR_TOO_LARGE（規格第 8 節），而且在位址的檢查之前。
+void expect_error(Fixture& f, const char* what, uint32_t code);
+TEST(NpuDevice, LayersThatNeedTilingAreRejected) {
+    const auto model = npu::Model::load(kModel);
+    const auto recs = records(kModel);
+    npu::NpuConfig cfg;
+    cfg.obuf = 256;  // 第 0 層的輸出 512 位元組：架構模型切成兩段（規格 9.2 的例子 D）
+    Fixture f(cfg);
+    f.setup(recs[0], model.input_shape(), model.input_zero_point());
+    expect_error(f, "要切塊", NPU_ERR_TOO_LARGE);
+    f.wr(NPU_IN_ADDR_OFFSET, 0);
+    expect_error(f, "要切塊、輸入也不在 RAM", NPU_ERR_TOO_LARGE);
+}
+
+// 中止在每一段都要乾淨：換下一層時答案與時間都不受影響。
+TEST(NpuDevice, SoftResetAnywhereThenRunAgain) {
+    const auto model = npu::Model::load(kModel);
+    const auto recs = records(kModel);
+    const auto img = images().images[0];
+    const auto want = model.run(img)[0].out.data();
+    Fixture f;
+    for (const uint64_t at : {0u, 2u, 10u, 40u, 60u, 70u, 100u, 200u, 310u, 350u, 387u}) {  // 五段裡各挑幾個
+        f.put(kIn, img.data());
+        f.setup(recs[0], img.shape(), model.input_zero_point());
+        f.start();
+        f.ticks(at);
+        f.wr(NPU_CTRL_OFFSET, NPU_CTRL_SOFT_RESET_MASK);
+        f.ticks(3);
+        f.put(kOut, std::vector<int8_t>(512, 0));
+        f.setup(recs[0], img.shape(), model.input_zero_point());
+        f.start();
+        f.ticks(388);
+        ASSERT_EQ(f.status(), NPU_STATUS_DONE_MASK) << "在週期 " << at << " 中止之後";
+        ASSERT_EQ(f.get(kOut, 512), want) << "在週期 " << at << " 中止之後";
+    }
+}
+#endif
 
 // 功能模型模式：結果一樣，固定 16 個週期完成（規格第 10 節）。
 TEST(NpuDevice, FunctionalModeTakes16Cycles) {
@@ -485,7 +587,8 @@ TEST(NpuDevice, DmaRangeMustBeReachable) {
     bitexact::Ram ram(kRamSize);
     bitexact::SystemBus bus;
     bus.map(kRamBase, ram);
-    NpuDevice dev(bus, kRamBase, 2 * kRamSize);  // 宣告的 RAM 比匯流排上的大一倍
+    const auto engine = make_engine();
+    NpuDevice dev(bus, kRamBase, 2 * kRamSize, {}, kMode, engine.get());  // 宣告的 RAM 比匯流排上的大一倍
     auto wr = [&](uint32_t off, uint32_t v) { ASSERT_EQ(dev.write(off, 4, v), MemResult::Ok); };
     auto rd = [&](uint32_t off) {
         uint32_t v = 0;

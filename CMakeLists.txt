@@ -62,12 +62,19 @@ target_compile_definitions(bitexact_core PRIVATE BITEXACT_VERSION="${PROJECT_VER
 add_executable(bitexact src/main.cpp)
 target_link_libraries(bitexact PRIVATE bitexact_core)
 
-enable_testing()
-add_subdirectory(test)
-add_subdirectory(fw)
-# RTL（Step 20 起）：要 Verilator。
+# RTL（Step 20 起）：要 Verilator。關掉時模擬器照樣建得起來，只是沒有 --npu-model=rtl（Step 26）。
 option(BITEXACT_RTL "建置 rtl/ 與它的測試（要 Verilator）" ON)
 if(BITEXACT_RTL)
     add_subdirectory(rtl)
+    add_library(bitexact_rtl_engine STATIC src/npu/rtl_engine.cpp)
+    target_link_libraries(bitexact_rtl_engine PUBLIC bitexact_core PRIVATE bitexact_rtl)
+    target_link_libraries(bitexact PRIVATE bitexact_rtl_engine)
+    target_compile_definitions(bitexact PRIVATE BITEXACT_HAVE_RTL)
+endif()
+
+enable_testing()
+add_subdirectory(test)
+add_subdirectory(fw)
+if(BITEXACT_RTL)
     add_subdirectory(test/rtl)
 endif()

@@ -1,9 +1,9 @@
 // bitexact 命令列。
 //
 //   bitexact --version
-//   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache] [--npu-model=cycle|functional]
+//   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache] [--npu-model=cycle|functional|rtl]
 //                                                       載入 ELF、跑到 tohost 有結果
-//   bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]
+//   bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle|rtl]
 //                    [--npu-buffers=I,W,O] [--csv FILE]
 //   bitexact npu-run <model> <images> --explain I,L,Y,X,C [--npu-model=…] [--npu-buffers=…]
 //                                                       第 I 張、第 L 層、輸出座標 (Y, X, C) 怎麼算出來（Step 19）
@@ -12,7 +12,8 @@
 // --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
 // --stats：結果之後多印指令數、秒數、MIPS 與解碼快取的命中次數（stats.h；scripts/bench.sh 用它量速度）。
 // --no-decode-cache：關掉解碼快取（量「沒有快取」的速度、懷疑快取時對照用）。
-// run 的 --npu-model：匯流排上 NPU（0x1001_0000）用哪個模型；預設 cycle（架構模型），functional 固定 16 個週期完成。
+// run 的 --npu-model：匯流排上 NPU（0x1001_0000）用哪個模型；預設 cycle（架構模型），functional 固定 16 個週期完成，
+// rtl 是 Verilator 編出來的 SystemVerilog（Step 26；建置時關掉 BITEXACT_RTL 就沒有），放不進緩衝區的層拒收、不切塊。
 //
 // npu-run：每張影像跑完整個模型，預測 = 最後一層輸出最大的那個通道（同分取小的），印出答對幾張。
 // --dump：每張、每一層的輸出（和累加器）寫到 FILE，給 scripts/e2e_compare.py 和 NumPy 逐層比對。
@@ -31,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -41,6 +43,9 @@
 #include "bitexact/npu/explain.h"
 #include "bitexact/npu/mac_array.h"
 #include "bitexact/npu/model.h"
+#ifdef BITEXACT_HAVE_RTL
+#include "bitexact/npu/rtl_engine.h"
+#endif
 #include "bitexact/stats.h"
 #include "bitexact/system.h"
 #include "bitexact/version.h"
@@ -53,10 +58,11 @@ int usage() {
     std::fprintf(stderr,
                  "用法：bitexact --version\n"
                  "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n"
-                 "                   [--npu-model=cycle|functional]\n"
-                 "      bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle]\n"
+                 "                   [--npu-model=cycle|functional|rtl]\n"
+                 "      bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle|rtl]\n"
                  "                       [--npu-buffers=I,W,O] [--csv FILE]\n"
-                 "      bitexact npu-run <model> <images> --explain I,L,Y,X,C [--npu-model=…] [--npu-buffers=…]\n");
+                 "      bitexact npu-run <model> <images> --explain I,L,Y,X,C [--npu-model=…] [--npu-buffers=…]\n"
+                 "          [--wave FILE]   （只配 --npu-model=rtl：把第 L 層錄成 FST 波形）\n");
     return 2;
 }
 
@@ -88,11 +94,41 @@ std::optional<uint64_t> parse_count(const char* s) {
     return v;
 }
 
+// NPU 用哪個模型（--npu-model=）。Rtl 要建置時有開 BITEXACT_RTL。
+enum class NpuModel { Functional, Cycle, Rtl };
+std::optional<NpuModel> parse_npu_model(std::string_view v) {
+    if (v == "functional") return NpuModel::Functional;
+    if (v == "cycle") return NpuModel::Cycle;
+    if (v == "rtl") return NpuModel::Rtl;
+    return std::nullopt;
+}
+#ifdef BITEXACT_HAVE_RTL
+using RtlEngine = bitexact::npu::RtlEngine;
+#else
+using RtlEngine = bitexact::npu::LayerEngine;  // 只是個型別：沒有編進 RTL 時永遠是空的指標
+#endif
+// 沒有編進 RTL 時說明原因、回傳 false。
+bool make_engine(NpuModel m, std::unique_ptr<RtlEngine>& engine) {
+    if (m != NpuModel::Rtl) return true;
+#ifdef BITEXACT_HAVE_RTL
+    engine = std::make_unique<RtlEngine>();
+    return true;
+#else
+    (void)engine;
+    std::fprintf(stderr, "--npu-model=rtl：這個執行檔沒有編進 RTL（建置時用了 -DBITEXACT_RTL=OFF）\n");
+    return false;
+#endif
+}
+
 int run(const std::string& path, uint64_t max_insns, const char* trace_path, bool stats,
-        bool decode_cache, bitexact::npu::NpuDevice::Mode npu_mode) {
+        bool decode_cache, NpuModel npu_model) {
     using Outcome = bitexact::RunResult::Outcome;
+    using Mode = bitexact::npu::NpuDevice::Mode;
+    std::unique_ptr<RtlEngine> engine;  // 活得比 sys 久
+    if (!make_engine(npu_model, engine)) return 2;
+    const Mode mode = npu_model == NpuModel::Rtl ? Mode::Rtl : npu_model == NpuModel::Cycle ? Mode::Cycle : Mode::Functional;
     // console 的輸出（程式印的字）走 stdout；PASS／FAIL 這些狀態走 stderr，兩者不混（D20）。
-    bitexact::System sys(16u << 20, stdout, npu_mode);
+    bitexact::System sys(16u << 20, stdout, mode, engine.get());
     sys.hart().set_decode_cache(decode_cache);
     try {
         sys.load(bitexact::load_elf_file(path));
@@ -191,10 +227,25 @@ std::optional<std::array<int, 5>> parse_explain(std::string_view v) {
     return out;
 }
 
+// 一張影像跑完整個模型，每一層的輸出與累加器。stats 只有架構模型與 RTL 會填；wave 只有 RTL 用。
+std::vector<bitexact::npu::LayerOutput> run_image(NpuModel kind, RtlEngine* engine, const bitexact::npu::Model& model,
+                                                  const bitexact::npu::Tensor<int8_t>& image, const bitexact::npu::NpuConfig& cfg,
+                                                  std::vector<bitexact::npu::LayerStats>* stats, const std::string& wave = "",
+                                                  int wave_layer = -1) {
+#ifdef BITEXACT_HAVE_RTL
+    if (kind == NpuModel::Rtl) return engine->run_model(model, image, cfg, stats, wave, wave_layer);
+#else
+    (void)engine, (void)wave, (void)wave_layer;
+#endif
+    return kind == NpuModel::Functional ? model.run(image) : bitexact::npu::run_model_cycle(model, image, cfg, stats);
+}
+
 // npu-run --explain：跑一張影像，印出一個輸出元素怎麼算出來（src/npu/explain.cpp）。
-int npu_explain(const char* model_path, const char* images_path, const std::array<int, 5>& e, bool cycle,
-                const bitexact::npu::NpuConfig& cfg) {
+int npu_explain(const char* model_path, const char* images_path, const std::array<int, 5>& e, NpuModel kind,
+                const bitexact::npu::NpuConfig& cfg, const char* wave) {
     using namespace bitexact::npu;
+    std::unique_ptr<::RtlEngine> engine;
+    if (!make_engine(kind, engine)) return 2;
     try {
         const Model model = Model::load(model_path);
         const TestImages t = load_test_images(images_path);
@@ -208,10 +259,11 @@ int npu_explain(const char* model_path, const char* images_path, const std::arra
             return 2;
         }
         const Tensor<int8_t>& image = t.images[static_cast<size_t>(img)];
-        const std::vector<LayerOutput> outs = cycle ? run_model_cycle(model, image, cfg, nullptr) : model.run(image);
+        const std::vector<LayerOutput> outs = run_image(kind, engine.get(), model, image, cfg, nullptr, wave ? wave : "", layer);
         const auto li = static_cast<size_t>(layer);
         const Tensor<int8_t>& input = layer == 0 ? image : outs[li - 1].out;
-        std::printf("影像 %d（答案 %d），%s模型\n", img, t.labels[static_cast<size_t>(img)], cycle ? "架構" : "功能");
+        const char* names[] = {"功能模型", "架構模型", "RTL"};
+        std::printf("影像 %d（答案 %d），%s\n", img, t.labels[static_cast<size_t>(img)], names[static_cast<int>(kind)]);
         std::fputs(explain_element(model.layers()[li], layer, input, outs[li], y, x, c).c_str(), stdout);
         return 0;
     } catch (const std::out_of_range& ex) {
@@ -224,8 +276,10 @@ int npu_explain(const char* model_path, const char* images_path, const std::arra
 }
 
 int npu_run(const char* model_path, const char* images_path, std::optional<uint64_t> count,
-            const char* dump_path, bool cycle, const bitexact::npu::NpuConfig& cfg, const char* csv_path) {
+            const char* dump_path, NpuModel kind, const bitexact::npu::NpuConfig& cfg, const char* csv_path) {
     using namespace bitexact::npu;
+    std::unique_ptr<::RtlEngine> engine;
+    if (!make_engine(kind, engine)) return 2;
     std::ofstream dump;
     try {
         const Model model = Model::load(model_path);
@@ -257,10 +311,7 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
         for (size_t i = 0; i < n; ++i) {
             std::vector<LayerOutput> outs;
             try {
-                if (cycle)
-                    outs = run_model_cycle(model, t.images[i], cfg, i == 0 ? &stats : nullptr);
-                else
-                    outs = model.run(t.images[i]);
+                outs = run_image(kind, engine.get(), model, t.images[i], cfg, i == 0 ? &stats : nullptr);
             } catch (const NpuError& e) {
                 throw std::runtime_error("影像 " + std::to_string(i) + "：" + e.what() + "（NPU 錯誤碼 " +
                                          std::to_string(e.code) + "）");
@@ -290,7 +341,7 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
         }
         std::printf("npu-run：%zu 張，答對 %zu 張（%.1f%%）\n", n, correct,
                     n ? 100.0 * static_cast<double>(correct) / static_cast<double>(n) : 0.0);
-        if (cycle && !stats.empty()) {
+        if (!stats.empty()) {
             uint64_t total = 0, compute = 0, transfer = 0, wait = 0, bytes = 0;
             for (const LayerStats& st : stats) {
                 total += st.total_cycles;
@@ -299,7 +350,8 @@ int npu_run(const char* model_path, const char* images_path, std::optional<uint6
                 wait += st.wait_cycles;
                 bytes += st.ext_bytes;
             }
-            std::printf("架構模型（N = %d）：每張 %llu 週期（計算 %llu），外部記憶體 %llu 位元組\n", cfg.n,
+            std::printf("%s（N = %d）：每張 %llu 週期（計算 %llu），外部記憶體 %llu 位元組\n",
+                        kind == NpuModel::Rtl ? "RTL" : "架構模型", cfg.n,
                         static_cast<unsigned long long>(total), static_cast<unsigned long long>(compute),
                         static_cast<unsigned long long>(bytes));
             std::printf("  緩衝區 IBUF %zu、WBUF %zu、OBUF %zu 位元組；搬運 %llu、等待 %llu 週期\n", cfg.ibuf, cfg.wbuf,
@@ -367,14 +419,13 @@ int main(int argc, char** argv) {
         bool seen_max = false;
         bool stats = false;
         bool no_cache = false;
-        std::optional<bitexact::npu::NpuDevice::Mode> npu_mode;
+        std::optional<NpuModel> npu_mode;
         for (int i = 3; i < argc; i += 2) {
             const std::string_view opt = argv[i];
             // --npu-model=…：一個參數。
             if (opt.substr(0, 12) == "--npu-model=" && !npu_mode) {
-                const std::string_view v = opt.substr(12);
-                if (v != "functional" && v != "cycle") return usage();
-                npu_mode = v == "cycle" ? bitexact::npu::NpuDevice::Mode::Cycle : bitexact::npu::NpuDevice::Mode::Functional;
+                npu_mode = parse_npu_model(opt.substr(12));
+                if (!npu_mode) return usage();
                 --i;
                 continue;
             }
@@ -397,22 +448,22 @@ int main(int argc, char** argv) {
             }
         }
         return run(argv[2], max_insns, trace_path, stats, !no_cache,
-                   npu_mode.value_or(bitexact::npu::NpuDevice::Mode::Cycle));
+                   npu_mode.value_or(NpuModel::Cycle));
     }
     if (argc >= 4 && std::string_view(argv[1]) == "npu-run") {
         std::optional<uint64_t> count;
         const char* dump_path = nullptr;
-        std::optional<bool> cycle;
+        std::optional<NpuModel> kind;
+        const char* wave = nullptr;
         std::optional<bitexact::npu::NpuConfig> buffers;
         const char* csv_path = nullptr;
         std::optional<std::array<int, 5>> explain;
         for (int i = 4; i < argc; i += 2) {
             const std::string_view opt = argv[i];
             // --npu-model=…、--npu-buffers=…：一個參數。
-            if (opt.substr(0, 12) == "--npu-model=" && !cycle) {
-                const std::string_view v = opt.substr(12);
-                if (v != "functional" && v != "cycle") return usage();
-                cycle = v == "cycle";
+            if (opt.substr(0, 12) == "--npu-model=" && !kind) {
+                kind = parse_npu_model(opt.substr(12));
+                if (!kind) return usage();
                 --i;
                 continue;
             }
@@ -430,6 +481,8 @@ int main(int argc, char** argv) {
                 dump_path = argv[i + 1];
             } else if (opt == "--csv" && !csv_path && *argv[i + 1] != '\0') {
                 csv_path = argv[i + 1];
+            } else if (opt == "--wave" && !wave && *argv[i + 1] != '\0') {
+                wave = argv[i + 1];
             } else if (opt == "--explain" && !explain) {
                 explain = parse_explain(argv[i + 1]);
                 if (!explain) return usage();
@@ -439,12 +492,14 @@ int main(int argc, char** argv) {
         }
         // --explain 只看一張、一個元素：配 --count、--dump、--csv 沒有意義，是用法錯誤。
         if (explain && (count || dump_path || csv_path)) return usage();
-        // 緩衝區大小與 CSV 只有架構模型用得到：配功能模型是用法錯誤，不要默默忽略。
-        if ((buffers || csv_path) && !cycle.value_or(false)) return usage();
+        // 緩衝區大小與 CSV 只有架構模型與 RTL 用得到：配功能模型是用法錯誤，不要默默忽略。
+        const NpuModel model = kind.value_or(NpuModel::Functional);
+        if ((buffers || csv_path) && model == NpuModel::Functional) return usage();
+        // --wave 錄的是 --explain 指的那一層，而且只有 RTL 有波形。
+        if (wave && (!explain || model != NpuModel::Rtl)) return usage();
         if (explain)
-            return npu_explain(argv[2], argv[3], *explain, cycle.value_or(false),
-                               buffers.value_or(bitexact::npu::NpuConfig{}));
-        return npu_run(argv[2], argv[3], count, dump_path, cycle.value_or(false),
+            return npu_explain(argv[2], argv[3], *explain, model, buffers.value_or(bitexact::npu::NpuConfig{}), wave);
+        return npu_run(argv[2], argv[3], count, dump_path, model,
                        buffers.value_or(bitexact::npu::NpuConfig{}), csv_path);
     }
     return usage();

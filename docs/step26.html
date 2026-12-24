@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 26 — RTL 接上模擬器：同一支韌體驅動真的 NPU · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step25.html">← Step 25：PPU、DMA 與一整層</a><span class="off">Step 27：隨機指令產生器，和 Spike 比對（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 26</span>
+  <h1>RTL 接上模擬器：同一支韌體驅動真的 NPU</h1>
+  <p class="lede">前六章的 RTL 一直是測試程式在驅動。這一章把它接到模擬器的匯流排上：第 18 章寫的那支<strong class="key">韌體</strong>，一個位元組不改，
+經暫存器、DMA 和中斷，驅動 SystemVerilog 寫的 NPU 跑完 100 張影像。Phase 6 到這裡結束。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-swap">2</a></td><td class="new">include/bitexact/npu/layer_engine.h</td><td>「一個週期一個週期走的引擎」的介面，沒有用到 Verilator</td></tr>
+  <tr><td><a href="#sec-step">3</a></td><td class="new">src/npu/rtl_engine.cpp、rtl_engine.h</td><td>把 Verilator 產生的類別包成這個介面</td></tr>
+  <tr><td><a href="#sec-swap">2</a>、<a href="#sec-dma">4</a></td><td>src/npu/device.cpp、src/system.cpp、src/main.cpp</td><td>多一種模式：<code>--npu-model=rtl</code>；<code>--wave</code></td></tr>
+  <tr><td><a href="#sec-dma">4</a></td><td>test/test_npu_device.cpp</td><td>裝置的測試編兩次：裡面是架構模型、裡面是 RTL</td></tr>
+  <tr><td><a href="#sec-run">1</a>、<a href="#sec-locate">6</a></td><td class="new">tests/test_rtl_e2e.sh、test/rtl/test_rtl_engine.cpp</td><td>300 張、統計、拒絕切塊、波形</td></tr>
+  <tr><td><a href="#sec-locate">6</a></td><td>scripts/regress.sh、scripts/locate_failure.py</td><td>回歸多兩項：rtl-e2e、rtl-fw；RTL 出錯時指出座標</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>把裝置裡「算一層」的部分換掉，暫存器、檢查和中斷都不動，軟體就看不出差別。</div>
+  <div><h4>這一章的互動雙方</h4>韌體（RV32 程式）⇄ RTL 的 NPU，中間隔著 C++ 的匯流排與裝置。</div>
+  <div><h4>這一步不做</h4>暫存器與層紀錄的解析不寫成 RTL；RTL 不切塊；不合成、不上 FPGA。</div>
+</div>
+
+<div class="legend"><span class="guest">RV32 程式（韌體）</span><span class="model">我們寫的 C++（模型與測試）</span><span class="npu">RTL：我們寫的硬體</span><span class="host">主機上的腳本</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：同一支韌體，三種 NPU</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step26/firmware.sh</code></pre></div>
+<div class="out" data-run="step26/firmware.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">362333f7dcc45bfa<span class="mark">①</span></span><span class="ol">== --npu-model=functional</span><span class="ol">correct 96/100</span><span class="ol">stats npu_cycles 11200<span class="mark">②</span></span><span class="ol">stats irqs 700</span><span class="ol">PASS     npu_demo_irq.elf（8082018 步）</span><span class="ol">== --npu-model=cycle<span class="mark">③</span></span><span class="ol">correct 96/100</span><span class="ol">stats npu_cycles 245300</span><span class="ol">stats irqs 700</span><span class="ol">PASS     npu_demo_irq.elf（8316338 步）</span><span class="ol">== --npu-model=rtl<span class="mark">④</span></span><span class="ol">correct 96/100</span><span class="ol">stats npu_cycles 245300</span><span class="ol">stats irqs 700</span><span class="ol">PASS     npu_demo_irq.elf（8316338 步）</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">韌體的雜湊值，只算一次：三次跑的是同一個檔案。</li>
+  <li data-m="②">功能模型每層固定 16 個週期：16 × 700 = 11200。</li>
+  <li data-m="③">架構模型：每張 2453，100 張 245300。</li>
+  <li data-m="④">RTL：答對張數、週期、中斷次數，連核心走的步數（8316338）都和架構模型相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-swap">2　換掉哪一塊</h2>
+<figure class="fig" id="fig-26-1">
+<svg viewBox="0 0 1040 390" role="img" aria-label="同一支韌體，NPU 可以換三種做法。韌體在 RV32IM 核心上跑，經匯流排讀寫 NpuDevice 的暫存器。NpuDevice 負責暫存器、啟動時的檢查與中斷，裡面算一層的可以是功能模型、架構模型，或 RTL。三種都經同一條匯流排讀寫 RAM，做完拉中斷線">
+  <defs><marker id="step26-swap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="40" width="170" height="80" rx="6"/>
+  <text class="s-lbl" x="105" y="75.5" text-anchor="middle">npu_demo_irq.elf</text>
+  <text class="s-sm" x="105" y="94.5" text-anchor="middle">韌體，一個位元組不改</text>
+  <rect class="s-box model" x="20" y="190" width="170" height="80" rx="6"/>
+  <text class="s-lbl" x="105" y="225.5" text-anchor="middle">RV32IM 核心</text>
+  <text class="s-sm" x="105" y="244.5" text-anchor="middle">C++</text>
+  <rect class="s-box model" x="300" y="190" width="190" height="80" rx="6"/>
+  <text class="s-lbl" x="395" y="225.5" text-anchor="middle">NpuDevice</text>
+  <text class="s-sm" x="395" y="244.5" text-anchor="middle">暫存器、檢查、中斷；C++</text>
+  <rect class="s-box model" x="620" y="40" width="400" height="66" rx="6"/>
+  <text class="s-lbl" x="820" y="68.5" text-anchor="middle">功能模型</text>
+  <text class="s-sm" x="820" y="87.5" text-anchor="middle">--npu-model=functional：答案對，固定 16 個週期</text>
+  <rect class="s-box model" x="620" y="130" width="400" height="66" rx="6"/>
+  <text class="s-lbl" x="820" y="158.5" text-anchor="middle">架構模型</text>
+  <text class="s-sm" x="820" y="177.5" text-anchor="middle">--npu-model=cycle：答案和週期都照規格</text>
+  <rect class="s-box npu" x="620" y="220" width="400" height="76" rx="6"/>
+  <text class="s-lbl" x="820" y="253.5" text-anchor="middle">npu_core（RTL）</text>
+  <text class="s-sm" x="820" y="272.5" text-anchor="middle">--npu-model=rtl：Verilator 把 SystemVerilog 編成 C++</text>
+  <path class="s-arrow" d="M105 120 L105 188" marker-end="url(#step26-swap)"/>
+  <path class="s-arrow" d="M190 220 L298 220" marker-end="url(#step26-swap)"/>
+  <text class="s-mono" x="244" y="211" text-anchor="middle">MMIO</text>
+  <path class="s-dash" d="M300 248 L192 248" marker-end="url(#step26-swap)"/>
+  <text class="s-sm" x="244" y="266" text-anchor="middle">中斷</text>
+  <path class="s-arrow" d="M490 230 L555 230 L555 73 L618 73" marker-end="url(#step26-swap)"/>
+  <path class="s-arrow" d="M490 230 L555 230 L555 163 L618 163" marker-end="url(#step26-swap)"/>
+  <path class="s-arrow" d="M490 230 L555 230 L555 258 L618 258" marker-end="url(#step26-swap)"/>
+  <rect class="s-box model" x="300" y="330" width="190" height="44" rx="6"/>
+  <text class="s-lbl" x="395" y="357" text-anchor="middle">RAM</text>
+  <path class="s-arrow" d="M820 296 L820 352 L492 352" marker-end="url(#step26-swap)"/>
+  <text class="s-sm" x="656" y="343" text-anchor="middle">DMA：層紀錄、輸入、輸出</text>
+  <text class="s-key" x="20" y="352">三選一，其他都不動。</text>
+</svg>
+<figcaption>圖 26.1　暫存器、啟動檢查、中斷留在 C++，三種模型共用。</figcaption>
+</figure>
+<figure class="code" data-src="include/bitexact/npu/layer_engine.h" data-start="17" data-end="27" data-rev="WORKTREE"><figcaption><span class="src">include/bitexact/npu/layer_engine.h:17–27</span> — 裝置只認得這個介面，不知道後面是 Verilator<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="17">class LayerEngine {</span><span class="ln" data-n="18">  public:</span><span class="ln" data-n="19">    virtual ~LayerEngine() = default;</span><span class="ln" data-n="20">    // 按下 start：之後第一次 tick() 是這一層的週期 0。正在跑的時候呼叫是錯的（先 reset()）。</span><span class="ln hl" data-n="21">    virtual void start(const LayerConfig&amp; config, uint32_t record_addr, uint32_t in_addr, uint32_t out_addr) = 0;</span><span class="ln" data-n="22">    // 走一個週期；外部記憶體照規格第 9 節計時，搬運的那個週期呼叫 mem。回傳 true 表示這是最後一個週期。</span><span class="ln hl" data-n="23">    virtual bool tick(const ByteAccess&amp; mem) = 0;</span><span class="ln" data-n="24">    virtual bool overflow() const = 0;      // 最後一個週期之後：這一層有累加值超出 int32</span><span class="ln" data-n="25">    virtual bool memory_fault() const = 0;  // 這一層有一次 mem 回傳 false</span><span class="ln" data-n="26">    virtual void reset() = 0;               // 中止正在算的層</span><span class="ln" data-n="27">};</span></code></pre></figure>
+<div class="box tip">
+  <h4>為什麼要隔一層介面</h4>
+  <p>Verilator 產生的標頭又大又慢，而且不是每台機器都裝了 Verilator。隔著這個純虛擬的介面，模擬器的核心不必認得它：
+  建置時加 <code>-DBITEXACT_RTL=OFF</code>，其他功能照樣能用，只有 <code>--npu-model=rtl</code> 會說明這個執行檔沒有編進 RTL。
+  <code>rtl_engine.h</code> 用的是 pImpl：把 Verilator 的型別藏在 <code>.cpp</code> 的 <code>struct Impl</code> 裡。Qt 自己的類別裡那個 <code>d</code> 指標，是同一招。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-step">3　核心走一步，RTL 走一個時脈</h2>
+<figure class="fig" id="fig-26-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="核心走一步，NPU 走一個時脈。寫 START 的那條 store 是第 0 步，RTL 走週期 0。之後核心每執行一條指令，RTL 走一個週期。第 387 個週期 done 舉起來，DONE 設起、中斷線拉高，下一條指令開始前核心就進中斷">
+  <text class="s-lbl" x="20" y="26">核心走一步，RTL 走一個時脈</text>
+  <text class="s-sm" x="20" y="70.5">核心</text>
+  <rect class="s-box" x="90" y="44" width="140" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="160" y="70.5" text-anchor="middle">sw START</text>
+  <rect class="s-box" x="234" y="44" width="140" height="44" rx="6"/>
+  <text class="s-mono" x="304" y="70.5" text-anchor="middle">addi</text>
+  <rect class="s-box" x="378" y="44" width="140" height="44" rx="6"/>
+  <text class="s-mono" x="448" y="70.5" text-anchor="middle">lw</text>
+  <rect class="s-box" x="522" y="44" width="140" height="44" rx="6"/>
+  <text class="s-mono" x="592" y="70.5" text-anchor="middle">…</text>
+  <rect class="s-box" x="666" y="44" width="140" height="44" rx="6"/>
+  <text class="s-mono" x="736" y="70.5" text-anchor="middle">wfi</text>
+  <rect class="s-box" x="810" y="44" width="140" height="44" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="880" y="70.5" text-anchor="middle">（進中斷）</text>
+  <text class="s-sm" x="20" y="118.5">RTL</text>
+  <rect class="s-box" x="90" y="92" width="140" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="160" y="118.5" text-anchor="middle">週期 0</text>
+  <rect class="s-box" x="234" y="92" width="140" height="44" rx="6"/>
+  <text class="s-mono" x="304" y="118.5" text-anchor="middle">週期 1</text>
+  <rect class="s-box" x="378" y="92" width="140" height="44" rx="6"/>
+  <text class="s-mono" x="448" y="118.5" text-anchor="middle">週期 2</text>
+  <rect class="s-box" x="522" y="92" width="140" height="44" rx="6"/>
+  <text class="s-mono" x="592" y="118.5" text-anchor="middle">…</text>
+  <rect class="s-box" x="666" y="92" width="140" height="44" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="736" y="118.5" text-anchor="middle">週期 387</text>
+  <rect class="s-box" x="810" y="92" width="140" height="44" rx="6"/>
+  <text class="s-mono" x="880" y="118.5" text-anchor="middle">閒著</text>
+  <text class="s-ok" x="20" y="170">週期 387：done = 1 → 裝置設起 DONE，中斷線拉高 → 下一條指令開始之前，核心進中斷。</text>
+  <rect class="s-box model" x="20" y="192" width="490" height="110" rx="6"/>
+  <text class="s-lbl" x="34" y="223.5">NpuDevice::tick() 在 RTL 模式做的事</text>
+  <text class="s-mono" x="34" y="242.5">看 RTL 要不要搬 → 要就讀寫 RAM</text>
+  <text class="s-mono" x="34" y="261.5">eval()、clk 拉高、clk 放下</text>
+  <text class="s-mono" x="34" y="280.5">看到 done → 更新暫存器</text>
+  <rect class="s-box npu" x="530" y="192" width="490" height="110" rx="6"/>
+  <text class="s-lbl" x="544" y="223.5">為什麼要一步一步對齊</text>
+  <text class="s-sm" x="544" y="242.5">輪詢幾次、第幾條指令被打斷，都看 NPU 花了幾個週期。</text>
+  <text class="s-sm" x="544" y="261.5">RTL 差一個週期，韌體走的步數就不同，</text>
+  <text class="s-sm" x="544" y="280.5">回歸比的就是這個數字。</text>
+</svg>
+<figcaption>圖 26.2　第 0 層要 388 個週期，也就是 388 步。</figcaption>
+</figure>
+<figure class="code" data-src="src/npu/rtl_engine.cpp" data-start="97" data-end="111" data-rev="WORKTREE"><figcaption><span class="src">src/npu/rtl_engine.cpp:97–111</span> — 一個週期：先看它要什麼，回應，讀輸出，最後才撥時脈<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="97">    bool tick(const ByteAccess&amp; mem) {</span><span class="ln" data-n="98">        dut-&gt;eval();</span><span class="ln hl" data-n="99">        respond(mem);</span><span class="ln" data-n="100">        dut-&gt;eval();</span><span class="ln" data-n="101">        for (size_t i = 0; i &lt; static_cast&lt;size_t&gt;(kArrayN); ++i) {</span><span class="ln" data-n="102">            const size_t at = dut-&gt;acc_addr + i;</span><span class="ln" data-n="103">            if (dut-&gt;acc_valid[i] &amp;&amp; at &lt; acc.size()) acc[at] = static_cast&lt;int64_t&gt;(dut-&gt;acc[i] &lt;&lt; 31) &gt;&gt; 31;  // 33 位元有號數</span><span class="ln" data-n="104">        }</span><span class="ln" data-n="105">        ++cycles;</span><span class="ln" data-n="106">        compute += dut-&gt;stage == kStageCompute;</span><span class="ln hl" data-n="107">        const bool done = dut-&gt;done;</span><span class="ln" data-n="108">        if (done) overflow = dut-&gt;overflow;</span><span class="ln hl" data-n="109">        edge();</span><span class="ln" data-n="110">        if (done) dut-&gt;mem_ack = 0;</span><span class="ln" data-n="111">        return done;</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-dma">4　看得出差別的地方：DMA 的時刻</h2>
+<figure class="fig" id="fig-26-3">
+<svg viewBox="0 0 1040 360" role="img" aria-label="DMA 什麼時候碰 RAM。架構模型在啟動的那一刻一次讀完層紀錄與輸入，在第 388 個週期一次寫完輸出。RTL 在週期 4 到 47 讀層紀錄，48 到 71 讀輸入，308 到 387 寫輸出。韌體如果在啟動之後馬上改輸入，架構模型用舊的，RTL 用新的">
+  <defs><marker id="step26-dma_time" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">第 0 層的 388 個週期（計算那一段畫短了）</text>
+  <text class="s-lbl" x="20" y="78">RTL</text>
+  <rect x="150" y="54" width="67" height="40" rx="3" fill="var(--c-tool)" opacity="0.5"/>
+  <text class="s-sm" x="185" y="79" text-anchor="middle">啟動</text>
+  <text class="s-mono" x="150" y="112">0</text>
+  <rect x="220" y="54" width="167" height="40" rx="3" fill="var(--c-model)" opacity="0.5"/>
+  <text class="s-sm" x="305" y="79" text-anchor="middle">讀紀錄</text>
+  <text class="s-mono" x="220" y="112">4</text>
+  <rect x="390" y="54" width="127" height="40" rx="3" fill="var(--c-model)" opacity="0.5"/>
+  <text class="s-sm" x="455" y="79" text-anchor="middle">讀輸入</text>
+  <text class="s-mono" x="390" y="112">48</text>
+  <rect x="520" y="54" width="257" height="40" rx="3" fill="var(--c-npu)" opacity="0.5"/>
+  <text class="s-sm" x="650" y="79" text-anchor="middle">計算</text>
+  <text class="s-mono" x="520" y="112">72</text>
+  <rect x="780" y="54" width="227" height="40" rx="3" fill="var(--c-model)" opacity="0.5"/>
+  <text class="s-sm" x="895" y="79" text-anchor="middle">寫輸出</text>
+  <text class="s-mono" x="780" y="112">308</text>
+  <text class="s-mono" x="1007" y="112" text-anchor="end">388</text>
+  <text class="s-lbl" x="20" y="164">架構模型</text>
+  <path class="s-arrow" d="M150 160 L1007 160"/>
+  <rect class="s-box model" x="150" y="140" width="130" height="40" rx="6"/>
+  <text class="s-sm" x="215" y="163.5" text-anchor="middle">一次讀完</text>
+  <rect class="s-box model" x="877" y="140" width="130" height="40" rx="6"/>
+  <text class="s-sm" x="942" y="163.5" text-anchor="middle">一次寫完</text>
+  <text class="s-bad" x="20" y="218">韌體在這裡改輸入：</text>
+  <path class="s-arrow" d="M230 206 L230 186" marker-end="url(#step26-dma_time)"/>
+  <text class="s-sm" x="246" y="218">架構模型已經讀完，用舊的；RTL 還沒讀，用新的。答案不同。</text>
+  <rect class="s-box ref" x="20" y="240" width="490" height="96" rx="6"/>
+  <text class="s-lbl" x="34" y="274">所以規格多了一條約定</text>
+  <text class="s-sm" x="34" y="293">BUSY 的時候，軟體不可以改這一層的層紀錄與輸入，</text>
+  <text class="s-sm" x="34" y="312">也不可以去讀輸出區。守約定，兩種做法就分不出來。</text>
+  <rect class="s-box tool" x="530" y="240" width="490" height="96" rx="6"/>
+  <text class="s-lbl" x="544" y="274">真的晶片也有這條規則</text>
+  <text class="s-sm" x="544" y="293">驅動程式的說法是「這塊緩衝區在 DMA 手上」。</text>
+  <text class="s-sm" x="544" y="312">違反時多半不會每次都錯，是最難查的一種。</text>
+</svg>
+<figcaption>圖 26.3　架構模型偷懶的地方，RTL 沒辦法偷懶。</figcaption>
+</figure>
+<p>這個差別由兩個方向相反的測試守住。架構模型的測試：啟動之後改輸入，答案不變。RTL 的測試：第一筆輸入搬走之前改，用新的；搬完才改，用舊的。
+其他 14 個裝置測試一字不改，同一個檔案編兩次，兩種做法都要過。</p>
+<table>
+  <tr><th>還有哪裡不同</th><th>架構模型</th><th>RTL</th></tr>
+  <tr><td>整層放不進緩衝區</td><td>切塊</td><td>回報 <code>ERR_TOO_LARGE</code>，不算出錯的答案</td></tr>
+  <tr><td>溢位時的輸出區</td><td>不寫</td><td>已經寫了（規格說內容不保證）</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-compare">5　誰是誰的標準答案</h2>
+<figure class="fig" id="fig-26-4">
+<svg viewBox="0 0 1040 330" role="img" aria-label="三份實作互相驗證。功能模型和 NumPy 比答案，架構模型和功能模型比答案、和規格公式比週期，RTL 和功能模型比答案、和架構模型比每一層的計算、搬運、等待">
+  <defs><marker id="step26-compare" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="20" y="40" width="200" height="70" rx="6"/>
+  <text class="s-lbl" x="120" y="70.5" text-anchor="middle">NumPy</text>
+  <text class="s-sm" x="120" y="89.5" text-anchor="middle">照規格另外寫的</text>
+  <rect class="s-box ref" x="20" y="190" width="200" height="70" rx="6"/>
+  <text class="s-lbl" x="120" y="220.5" text-anchor="middle">規格的公式</text>
+  <text class="s-sm" x="120" y="239.5" text-anchor="middle">週期、位元組</text>
+  <rect class="s-box model" x="410" y="40" width="200" height="70" rx="6"/>
+  <text class="s-lbl" x="510" y="70.5" text-anchor="middle">功能模型</text>
+  <text class="s-sm" x="510" y="89.5" text-anchor="middle">C++</text>
+  <rect class="s-box model" x="410" y="190" width="200" height="70" rx="6"/>
+  <text class="s-lbl" x="510" y="220.5" text-anchor="middle">架構模型</text>
+  <text class="s-sm" x="510" y="239.5" text-anchor="middle">C++</text>
+  <rect class="s-box npu" x="800" y="115" width="200" height="70" rx="6"/>
+  <text class="s-lbl" x="900" y="145.5" text-anchor="middle">RTL</text>
+  <text class="s-sm" x="900" y="164.5" text-anchor="middle">SystemVerilog</text>
+  <path class="s-arrow" d="M222 75 L408 75" marker-end="url(#step26-compare)"/>
+  <text class="s-sm" x="315" y="66" text-anchor="middle">答案</text>
+  <path class="s-arrow" d="M222 225 L408 225" marker-end="url(#step26-compare)"/>
+  <text class="s-sm" x="315" y="216" text-anchor="middle">週期</text>
+  <path class="s-arrow" d="M510 112 L510 188" marker-end="url(#step26-compare)"/>
+  <text class="s-sm" x="520" y="154">答案</text>
+  <path class="s-arrow" d="M612 75 L700 75 L700 138 L798 138" marker-end="url(#step26-compare)"/>
+  <text class="s-sm" x="706" y="100">答案、累加值</text>
+  <path class="s-arrow" d="M612 225 L700 225 L700 162 L798 162" marker-end="url(#step26-compare)"/>
+  <text class="s-sm" x="706" y="210">每一段的週期</text>
+  <text class="s-sm" x="20" y="296">箭頭是「拿來當標準答案」。RTL 錯了，就往左邊找第一個不同的地方。</text>
+  <text class="s-sm" x="20" y="318">晶片公司的驗證也是這個形狀：C-Model 先寫好，RTL 寫出來之後拿它當參考。</text>
+</svg>
+<figcaption>圖 26.4　第 11 章開始寫的每一個模型，現在都派上用場。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-locate">6　故意改壞：回歸指得出是哪一格嗎</h2>
+<figure class="fig" id="fig-26-5">
+<svg viewBox="0 0 1040 300" role="img" aria-label="突變：把權重當成無號數。權重 −3 存成 8 位元的 253，正確的做法延伸成 −3，錯的延伸成 253。乘上 x 等於 10，得到 −30 或 2530，差 2560。只有負的權重會錯，正的都對">
+  <text class="s-lbl" x="20" y="26">把權重當成無號數：同樣 8 個位元，延伸的方式錯了</text>
+  <text class="s-sm" x="162.5" y="54" text-anchor="middle">權重</text>
+  <text class="s-sm" x="331.5" y="54" text-anchor="middle">8 個位元</text>
+  <text class="s-sm" x="500.5" y="54" text-anchor="middle">延伸之後</text>
+  <text class="s-sm" x="669.5" y="54" text-anchor="middle">變成</text>
+  <text class="s-sm" x="838.5" y="54" text-anchor="middle">× 10</text>
+  <text class="s-sm" x="20" y="88.5">對</text>
+  <rect class="s-box" x="80" y="64" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="162.5" y="88.5" text-anchor="middle">−3</text>
+  <rect class="s-box" x="249" y="64" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="331.5" y="88.5" text-anchor="middle">1111 1101</text>
+  <rect class="s-box" x="418" y="64" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="500.5" y="88.5" text-anchor="middle">…1111 1101</text>
+  <rect class="s-box" x="587" y="64" width="165" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="669.5" y="88.5" text-anchor="middle">−3</text>
+  <rect class="s-box" x="756" y="64" width="165" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="838.5" y="88.5" text-anchor="middle">−30</text>
+  <text class="s-sm" x="20" y="132.5">錯</text>
+  <rect class="s-box" x="80" y="108" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="162.5" y="132.5" text-anchor="middle">−3</text>
+  <rect class="s-box" x="249" y="108" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="331.5" y="132.5" text-anchor="middle">1111 1101</text>
+  <rect class="s-box" x="418" y="108" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="500.5" y="132.5" text-anchor="middle">…0000 1111 1101</text>
+  <rect class="s-box" x="587" y="108" width="165" height="40" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="669.5" y="132.5" text-anchor="middle">253</text>
+  <rect class="s-box" x="756" y="108" width="165" height="40" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="838.5" y="132.5" text-anchor="middle">2530</text>
+  <text class="s-sm" x="20" y="176.5">正數</text>
+  <rect class="s-box" x="80" y="152" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="162.5" y="176.5" text-anchor="middle">3</text>
+  <rect class="s-box" x="249" y="152" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="331.5" y="176.5" text-anchor="middle">0000 0011</text>
+  <rect class="s-box" x="418" y="152" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="500.5" y="176.5" text-anchor="middle">…0000 0011</text>
+  <rect class="s-box" x="587" y="152" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="669.5" y="176.5" text-anchor="middle">3</text>
+  <rect class="s-box" x="756" y="152" width="165" height="40" rx="6"/>
+  <text class="s-mono" x="838.5" y="176.5" text-anchor="middle">30</text>
+  <text class="s-sm" x="20" y="214">每遇到一個負的權重，累加值就多 256 × x。正的權重都對，所以不是每個輸出都錯。</text>
+  <rect class="s-box host" x="20" y="232" width="1000" height="50" rx="6"/>
+  <text class="s-sm" x="34" y="260.5">累加值就已經不同 → 錯在乘加，或搬進來的資料；累加值相同、輸出不同 → 錯在再量化。定位工具就靠這一刀先切一半。</text>
+</svg>
+<figcaption>圖 26.5　改的是 rtl/pe.sv 的一個字：第 22 章的 PE，把權重延伸時少了「有號」。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step26/locate.sh</code></pre></div>
+<div class="out" data-run="step26/locate.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">npu-run：300 張，答對 26 張（8.7%）<span class="mark">①</span></span><span class="ol">RTL（N = 8）：每張 2453 週期（計算 1562），外部記憶體 4190 位元組</span><span class="ol">定位：RTL 和功能模型第一個不同：影像 0 第 0 層 conv2d 座標 (0, 0, 0, 1)：RTL 輸出 -105、累加器 14208；功能模型輸出 -128、累加器 -6272<span class="mark">②</span></span><span class="ol">  累加器就不同：錯在乘加或資料搬運（再量化之前）<span class="mark">③</span></span><span class="ol">  逐步計算（bitexact npu-run … --explain 0,0,0,0,1 --npu-model=rtl）：</span><span class="ol">    輸入 zero point -128；padding 的位置不加（等於填 zero point）</span><span class="ol">    + bias -272 → -6272</span><span class="ol">    累加器 = -6272（模型算的：14208）<span class="mark">④</span></span><span class="ol">    × m（1811001027）、移 s（-9）位（multiply_by_quantized_multiplier）→ -10</span><span class="ol">    + 輸出 zero point -128 → -138</span><span class="ol">    夾在 [-128, 127] → -128（模型算的：-105）</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">300 張只對 26 張，和亂猜差不多。週期數卻一點都沒變：時序是對的，錯的是數值。</li>
+  <li data-m="②">第一個不同的影像、層、座標，兩邊的累加值與輸出。</li>
+  <li data-m="③">累加值就不同，所以不用看再量化。</li>
+  <li data-m="④">照規格一項一項加是 −6272，RTL 算的是 14208。差 20480 = 80 × 256，是 256 的倍數，正是圖 26.5 的樣子。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-wave">7　只錄那一層的波形</h2>
+<p>知道是哪一層之後，用 <code>--explain</code> 指定位置，加上 <code>--wave</code>，只錄那一層。300 張全錄會大到打不開。</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step26/wave.sh</code></pre></div>
+<div class="out" data-run="step26/wave.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">週期    階段  mem_req  mem_ack  mem_write  done</span><span class="ol">   1    啟動        0        0          0     0<span class="mark">①</span></span><span class="ol">   ⋮  （同上 3 個週期）</span><span class="ol">   5  讀紀錄        1        0          0     0</span><span class="ol">   ⋮  （同上 15 個週期）</span><span class="ol">  21  讀紀錄        1        1          0     0</span><span class="ol">  22  讀輸入        1        0          0     0</span><span class="ol">   ⋮  （同上 15 個週期）</span><span class="ol">  38  讀輸入        1        1          0     0</span><span class="ol">   ⋮  （同上 15 個週期）</span><span class="ol">  54    計算        0        0          0     0<span class="mark">②</span></span><span class="ol">   ⋮  （同上 15 個週期）</span><span class="ol">  70  寫輸出        1        0          1     0</span><span class="ol">   ⋮  （同上 15 個週期）</span><span class="ol">  86  寫輸出        1        1          1     0</span><span class="ol">   ⋮  （同上 14 個週期）</span><span class="ol"> 101  寫輸出        1        1          1     1<span class="mark">③</span></span><span class="ol"> 102    閒著        0        0          0     0</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">波形從這一層的第一個週期開始，前面三層不錄。</li>
+  <li data-m="②">ReLU 只算 16 個週期。</li>
+  <li data-m="③">第 101 個週期 <code>done</code>，就是規格 9.1 表上的 101。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-speed">8　代價：慢多少</h2>
+<figure class="fig" id="fig-26-6">
+<svg viewBox="0 0 1040 270" role="img" aria-label="跑 300 張影像要幾秒，Release 建置。功能模型 0.018 秒，架構模型 0.040 秒，RTL 0.55 秒，大約是架構模型的 14 倍">
+  <text class="s-lbl" x="20" y="26">300 張影像，Release 建置（雲端機器，跑 3 次取中間）</text>
+  <text class="s-sm" x="20" y="72">功能模型</text>
+  <rect x="130" y="50" width="23.4" height="32" rx="3" fill="var(--c-model)" opacity="0.6"/>
+  <text class="s-mono" x="163.4" y="72">0.018 秒</text>
+  <text class="s-sm" x="20" y="118">架構模型</text>
+  <rect x="130" y="96" width="52" height="32" rx="3" fill="var(--c-model)" opacity="0.6"/>
+  <text class="s-mono" x="192" y="118">0.04 秒</text>
+  <text class="s-sm" x="20" y="164">RTL</text>
+  <rect x="130" y="142" width="715" height="32" rx="3" fill="var(--c-npu)" opacity="0.6"/>
+  <text class="s-mono" x="855" y="164">0.55 秒</text>
+  <text class="s-sm" x="20" y="214">RTL 約是架構模型的 14 倍：每個週期都要把 64 個 PE、8 個再量化單元全部算一次。</text>
+  <text class="s-sm" x="20" y="238">這還是很小的 NPU，晶片越大差得越多。所以軟體先在 C-Model 上寫，不等 RTL。</text>
+</svg>
+<figcaption>圖 26.6　所以 C-Model 不會因為有了 RTL 就不需要。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>export PATH=$HOME/.local/verilator/bin:$PATH
+scripts/record_runs.py step26
+scripts/regress.sh --only build-gcc,rtl-e2e,rtl-fw</code></pre></div>
+<p>第 7 節的表需要 <code>fst2vcd</code>（<code>sudo apt install gtkwave</code>）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>RTL 的答案偶爾用到新的輸入，C++ 模型用舊的</dd>
+  <dt>後果</dt><dd>軟體在 DMA 還沒搬完時就改了緩衝區</dd>
+  <dt>正解</dt><dd>等 DONE 再動那塊記憶體；兩種模型的時刻不同，寫進規格</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>中止之後再啟動，第一次的答案錯</dd>
+  <dt>後果</dt><dd>C++ 的裝置回到重置值了，RTL 的狀態機還停在半路</dd>
+  <dt>正解</dt><dd>SOFT_RESET 也要給 RTL 一個 rst_n；測試在五段裡各挑幾個週期中止，再跑一次</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>錄第 3 層的波形，前面空了 1400 多個週期（這一步真的踩到）</dd>
+  <dt>後果</dt><dd>模擬的時間從開機一直往前走，波形照那個時間存</dd>
+  <dt>正解</dt><dd>開始錄的時候把時間歸零</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>週期全對、答案全錯，或反過來</dd>
+  <dt>後果</dt><dd>時序和數值是兩件事，各自會錯</dd>
+  <dt>正解</dt><dd>兩個都比；哪一個錯，先縮小一半範圍</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：已經有 C-Model 了，RTL 寫好之後怎麼用它驗證？</p>
+  <p>結論：<strong>同一組輸入兩邊各跑一次，每一層都比，指出第一個不同的地方</strong>。理由：只比最後的答案，錯了不知道從哪裡查；逐層比輸出、累加值和週期，一次就能分出是乘加錯、再量化錯，還是時序錯。我做過一個小 NPU：C-Model 先和 NumPy 比過，RTL 再和 C-Model 比，300 張影像逐層逐位元相同，每一段的週期也相同；最後同一支韌體不改一個位元組，直接驅動 RTL。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結與下一步</h2>
+<ul>
+  <li>介面切在「算一層」，暫存器、中斷、韌體就都不用改。</li>
+  <li>C-Model 可以在一個瞬間讀完輸入，硬體不行；看得出差別的地方要寫進規格。</li>
+  <li>時序和數值分開比，錯了先分清楚是哪一種。</li>
+  <li><strong class="ok">結果：RTL 跑 300 張 × 7 層，和 NumPy 逐位元相同；同一支韌體驅動 RTL 跑 100 張，245300 個 NPU 週期、700 次中斷、8316338 步，都和架構模型相同</strong>。</li>
+</ul>
+<p><strong>Phase 6 完成</strong>：從一個夾值的小模組，到能被韌體驅動的 NPU。<strong>下一步</strong>：Phase 7 換個角度。到目前為止測的都是「我們想得到的」輸入；Step 27 開始讓電腦自己產生程式與網路，並量一量哪些情況從來沒有測到。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼 RTL 模式下，韌體走的步數會和架構模型完全相同？</summary>
+<p>核心走幾步，取決於它等 NPU 等了多久。RTL 每一層的週期和架構模型一樣，輪詢與 wfi 的迴圈就轉一樣多圈。</p></details>
+<details><summary>2. <code>tick()</code> 裡為什麼要先 <code>eval()</code> 一次，再回應，再 <code>eval()</code> 一次？</summary>
+<p>第一次讓 RTL 算出這個週期要什麼（位址、要不要搬）；我們放上資料；第二次讓這些資料走完組合邏輯。都做完才撥時脈。</p></details>
+<details><summary>3. 突變之後週期數沒有變，代表什麼？</summary>
+<p>控制沒有錯，錯在資料。NPU 的控制只看形狀，不看數值，所以數值錯不會影響時間。</p></details>
+<details><summary>4. 如果韌體在 BUSY 時讀輸出區，兩種模型各讀到什麼？</summary>
+<p>架構模型讀到舊內容，直到最後一刻才全部換掉。RTL 在最後 64 個週期一筆一筆寫，可能讀到一半新、一半舊。所以規格說不可以讀。</p></details>
+<details><summary>5. RTL 比架構模型慢 14 倍，為什麼還要跑 300 張？</summary>
+<p>不同的影像走過不同的數值：正負、飽和、捨入的 .5。300 張在 Release 建置下只要半秒，很划算。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step25.html">← Step 25：PPU、DMA 與一整層</a><span class="off">Step 27：隨機指令產生器，和 Spike 比對（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

@@ -16,3 +16,9 @@ target_link_libraries(bitexact_rtl_tests PRIVATE bitexact_rtl bitexact_core GTes
 target_compile_definitions(bitexact_rtl_tests PRIVATE BITEXACT_VECTOR_DIR="${CMAKE_SOURCE_DIR}/test/vectors"
                                                       BITEXACT_MODEL_DIR="${CMAKE_SOURCE_DIR}/models")
 gtest_discover_tests(bitexact_rtl_tests PROPERTIES LABELS rtl)
+
+# NPU 裝置的測試（test/test_npu_device.cpp）再編一次，裡面換成 RTL（Step 26）：同一份規格，同一份測試。
+add_executable(bitexact_rtl_device_tests ../test_npu_device.cpp test_rtl_engine.cpp)
+target_link_libraries(bitexact_rtl_device_tests PRIVATE bitexact_rtl_engine bitexact_core GTest::gtest_main)
+target_compile_definitions(bitexact_rtl_device_tests PRIVATE BITEXACT_TEST_RTL_DEVICE BITEXACT_MODEL_DIR="${CMAKE_SOURCE_DIR}/models")
+gtest_discover_tests(bitexact_rtl_device_tests TEST_PREFIX "Rtl." PROPERTIES LABELS rtl)

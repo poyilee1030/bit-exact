@@ -14,7 +14,8 @@ scripts/regress.sh 在一項失敗之後呼叫它；也可以自己跑。印出�
                           附上 bitexact npu-run --explain 的逐步計算與 NumPy 的再量化
   cycle-vs-functional、e2e-cycle
                           架構模型 vs 功能模型（預設與縮小的緩衝區）：第一個不同的地方，附上逐步計算
-  npu-fw                  韌體收到的 NPU 錯誤碼與第幾張、第幾層；或第一個和功能模型不同的層；或中斷版逾時
+  rtl-e2e                 RTL vs 功能模型：第一個不同的影像、層、座標；累加器相同 → 錯在再量化，不同 → 錯在乘加或搬運
+  npu-fw、rtl-fw          韌體收到的 NPU 錯誤碼與第幾張、第幾層；或第一個和功能模型不同的層；或中斷版逾時
 
 用法：scripts/locate_failure.py <項目> --root <repo> --bitexact <路徑> [--fw-dir <目錄>] [--log <檔案>]
 結束碼：0 = 找到位置；1 = 沒有更細的位置可指（看 log）；2 = 用法錯誤。
@@ -78,13 +79,25 @@ def locate_unit(log, **_):
 
 # ---------- RTL（Step 20） ----------
 
+# RTL 的模組由小到大（後面的把前面的包在裡面）。小模組壞了，包著它的測試全部跟著紅：先指最小的那一個。
+RTL_SMALL_FIRST = ["SatClamp", "SkewDelay", "Requant", "AddrGen", "MacArrayRtl", "GemmRtl", "Ppu", "LayerCompute", "NpuCore"]
+
+
 def locate_rtl_unit(log, **_):
-    """RTL 的測試失敗時會印一行「週期 t、…」或「第一個不同：…」：把它放到第一行，比測試名有用。沒有的話照一般單元測試。"""
+    """RTL 的測試失敗時會印一行「週期 t、…」或「第一個不同：…」：把它放到第一行，比測試名有用。沒有的話照一般單元測試。
+    好幾個模組的測試都紅時，取最小的那個模組的。"""
     lines = locate_unit(log)
     # 測試名取這一行之後的第一個 FAILED：不只一個測試沒過時，兩者才是同一個測試的。
-    m = re.search(r"^(週期 \d+、.*|第一個不同：.*)$[\s\S]*?^\[  FAILED  \] (\S+)", log, re.M)
-    if lines and m:
-        lines[0] = f"定位：{m.group(2)}：{m.group(1)}"
+    found = re.findall(r"^(週期 \d+、.*|第一個不同：.*)$[\s\S]*?^\[  FAILED  \] (\S+)", log, re.M)
+    if lines and found:
+        def size(item):
+            suite = item[1].split(".")[0]
+            return RTL_SMALL_FIRST.index(suite) if suite in RTL_SMALL_FIRST else len(RTL_SMALL_FIRST)
+        line, test = min(found, key=size)  # 一樣小的取第一個（min 保留順序）
+        lines[0] = f"定位：{test}：{line}"
+        check = re.findall(r"(\S+):(\d+): Failure", log[:log.index(line)])
+        if check:  # 沒過的檢查也換成同一個測試的
+            lines[1] = f"  第一個沒過的檢查：{Path(check[-1][0]).name}:{check[-1][1]}"
     return lines
 
 
@@ -214,7 +227,9 @@ def first_between(a, b):
     return None
 
 
-def locate_npu_cycle(bitexact, root, **_):
+def locate_npu_cycle(bitexact, root, name="架構模型", model="cycle", buffers=(None, "8192,256,256", "8192,128,128"), **_):
+    """架構模型（或 RTL：不切塊，只比預設的緩衝區）和功能模型比。"""
+    label = name + (" " if name.isascii() else "")  # 英文和中文之間空一格
     import model as golden
     mp, ip = Path(root) / "models" / "tiny_cnn.bin", Path(root) / "models" / "test_inputs.bin"
     m = golden.parse_model(mp.read_bytes())
@@ -222,13 +237,13 @@ def locate_npu_cycle(bitexact, root, **_):
         if not npu_dump(bitexact, mp, ip, Path(tmp) / "f.bin", ["--count", "100"]):
             return None
         func = golden.parse_dump((Path(tmp) / "f.bin").read_bytes())
-        for buf in (None, "8192,256,256", "8192,128,128"):  # 預設，以及 tests/test_e2e_cycle.sh 用的縮小緩衝區
-            extra = ["--npu-model=cycle"] + ([f"--npu-buffers={buf}"] if buf else [])
+        for buf in buffers:  # 預設，以及 tests/test_e2e_cycle.sh 用的縮小緩衝區
+            extra = [f"--npu-model={model}"] + ([f"--npu-buffers={buf}"] if buf else [])
             r = run([bitexact, "npu-run", str(mp), str(ip), "--dump", str(Path(tmp) / "c.bin"), "--count", "100",
                      *extra])
-            if r.returncode != 0:  # 架構模型本身跑不完（例外、錯誤碼）：這就是位置
+            if r.returncode != 0:  # 模型本身跑不完（例外、錯誤碼）：這就是位置
                 cfg = f"緩衝區 {buf}" if buf else "預設緩衝區"
-                return [f"定位：架構模型（{cfg}）跑不完：{(r.stderr or r.stdout).strip()[:160]}"]
+                return [f"定位：{name}（{cfg}）跑不完：{(r.stderr or r.stdout).strip()[:160]}"]
             hit = first_between(golden.parse_dump((Path(tmp) / "c.bin").read_bytes()), func)
             if hit:
                 break
@@ -238,25 +253,29 @@ def locate_npu_cycle(bitexact, root, **_):
     L = m["layers"][k]
     where_cfg = f"（緩衝區 {buf}）" if buf else ""
     if where is None:
-        return [f"定位：架構模型和功能模型第一個不同{where_cfg}：影像 {i} 第 {k} 層 {L['type']} 的形狀或累加器："
-                f"架構模型 {ao.shape}、功能模型 {bo.shape}"]
-    lines = [f"定位：架構模型和功能模型第一個不同{where_cfg}：影像 {i} 第 {k} 層 {L['type']} 座標 {where}："
-             f"架構模型輸出 {int(ao[where])}" + (f"、累加器 {int(aa[where])}" if aa is not None else "")
+        return [f"定位：{label}和功能模型第一個不同{where_cfg}：影像 {i} 第 {k} 層 {L['type']} 的形狀或累加器："
+                f"{name} {ao.shape}、功能模型 {bo.shape}"]
+    lines = [f"定位：{label}和功能模型第一個不同{where_cfg}：影像 {i} 第 {k} 層 {L['type']} 座標 {where}："
+             f"{label}輸出 {int(ao[where])}" + (f"、累加器 {int(aa[where])}" if aa is not None else "")
              + f"；功能模型輸出 {int(bo[where])}" + (f"、累加器 {int(ba[where])}" if ba is not None else "")]
     lines.append(classify(aa, ba, where, L["type"]))
     lines += explain(bitexact, mp, ip, (i, k, where), extra)
     return lines
 
 
+def locate_rtl_e2e(bitexact, root, **_):
+    return locate_npu_cycle(bitexact, root, name="RTL", model="rtl", buffers=(None,))
+
+
 # ---------- 韌體 ----------
 
-def locate_fw(bitexact, root, fw_dir, **_):
-    """和 tests/test_npu_fw.sh 一樣跑輪詢版、中斷版，各配 NPU 的功能模型與架構模型。"""
+def locate_fw(bitexact, root, fw_dir, modes=(("functional", "NPU 功能模型"), ("cycle", "NPU 架構模型")), **_):
+    """和 tests/test_npu_fw.sh 一樣跑輪詢版、中斷版，各配 NPU 的幾種模型。"""
     if not fw_dir:
         return None
     fw = Path(fw_dir)
     runs = {}
-    for mode, mode_name in (("functional", "NPU 功能模型"), ("cycle", "NPU 架構模型")):
+    for mode, mode_name in modes:
         for ver, ver_name in (("poll", "輪詢版"), ("irq", "中斷版")):
             r = run([bitexact, "run", str(fw / f"npu_demo_{ver}.elf"), f"--npu-model={mode}",
                      "--max-insns", "30000000"])
@@ -283,6 +302,10 @@ def locate_fw(bitexact, root, fw_dir, **_):
     return None
 
 
+def locate_rtl_fw(bitexact, root, fw_dir, **_):
+    return locate_fw(bitexact, root, fw_dir, modes=(("rtl", "NPU 是 RTL"),))
+
+
 HANDLERS = {
     "rtl-lint": locate_rtl_lint,
     "rtl-unit": locate_rtl_unit,
@@ -293,6 +316,8 @@ HANDLERS = {
     "cycle-vs-functional": locate_npu_cycle,
     "e2e-cycle": locate_npu_cycle,
     "npu-fw": locate_fw,
+    "rtl-e2e": locate_rtl_e2e,
+    "rtl-fw": locate_rtl_fw,
 }
 
 

@@ -17,6 +17,7 @@
 #   REGRESS_INNER=1    副本裡跑（tests/test_regress.sh、test_regress_locate.sh）：不跑那兩支測試本身（避免無限遞迴），
 #                      建置與單元測試之後的項目只有 --only 列出時才跑（副本裡沒有子模組的內容）
 #   REGRESS_CMAKE      cmake 的路徑，預設 cmake
+#   REGRESS_CMAKE_ARGS 多給 cmake 的參數（空白隔開），例如 -DBITEXACT_RTL=OFF
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,7 +46,7 @@ ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-
 golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
 AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff fw-apps-tests fw-apps bench-tests
-npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw"
+npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw rtl-e2e rtl-fw"
 SLOW="regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
 if [[ -n "$ONLY" ]]; then
@@ -175,7 +176,7 @@ build() {
     esac
     # C 編譯器跟著換（韌體的 x86 版是 C，Step 9）。
     "$CMAKE" -S "$ROOT" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER="$cxx" \
-        -DCMAKE_C_COMPILER="$cc" &&
+        -DCMAKE_C_COMPILER="$cc" ${REGRESS_CMAKE_ARGS:-} &&
         "$CMAKE" --build "$dir"
 }
 
@@ -285,6 +286,9 @@ else
     # 韌體驅動與中斷（Step 18）：韌體經 MMIO 與中斷跑完 100 張，每層檢查碼與預測 == 功能模型；
     # 輪詢版與中斷版相同；錯的參數讓韌體以非 0 結束；拿掉 NPU 的純 CPU 部分和 Spike 逐指令相同。
     item npu-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW"
+    # RTL 接上模擬器（Step 26）：300 張和 NumPy 逐位元相同、每層的統計 == 架構模型；同一支韌體驅動 RTL 跑 100 張。
+    item rtl-e2e bash "$ROOT/tests/test_rtl_e2e.sh" "$BX"
+    item rtl-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW" --rtl
 fi
 # 回歸腳本本身：結束碼的契約（tests/test_regress.sh），與四種突變的自動定位（tests/test_regress_locate.sh）。
 # 兩項都在副本裡重跑本腳本，很慢：--quick 略過。

@@ -11,17 +11,21 @@
 
 #include "bitexact/bus.h"
 #include "bitexact/device.h"
+#include "bitexact/npu/layer_engine.h"
 #include "bitexact/npu/mac_array.h"
 
 namespace bitexact::npu {
 
 class NpuDevice : public Device {
   public:
-    // Cycle：數值與週期都用架構模型（Step 15、16）；Functional：數值用功能模型，固定 16 個週期完成。
-    enum class Mode { Cycle, Functional };
+    // Cycle：數值與週期都用架構模型（Step 15、16）；Functional：數值用功能模型，固定 16 個週期完成；
+    // Rtl：交給 engine 一個週期一個週期走（Step 26），DMA 在搬運的那個週期讀寫 RAM。
+    enum class Mode { Cycle, Functional, Rtl };
 
+    // engine：只有 Mode::Rtl 用，不能是 nullptr；由呼叫者保管，活得比裝置久。
     // dma：NPU 的 DMA 用來讀寫 RAM 的匯流排；[ram_base, ram_base + ram_size) 是規格 7.2 說的「RAM」。
-    NpuDevice(Bus& dma, uint32_t ram_base, uint32_t ram_size, const NpuConfig& cfg = {}, Mode mode = Mode::Cycle);
+    NpuDevice(Bus& dma, uint32_t ram_base, uint32_t ram_size, const NpuConfig& cfg = {}, Mode mode = Mode::Cycle,
+              LayerEngine* engine = nullptr);
 
     uint32_t size() const override;
     // 只接受對齊的 4 位元組存取，其他回報存取錯誤（規格第 6 節）。
@@ -42,7 +46,8 @@ class NpuDevice : public Device {
         bool write_out = false;   // 完成時寫輸出、OUT_*（成功或溢位）
         uint32_t out_addr = 0;
         Shape out_shape{};
-        std::vector<int8_t> out;  // 要寫回 RAM 的輸出
+        std::vector<int8_t> out;  // 要寫回 RAM 的輸出（Mode::Rtl 是空的：RTL 自己寫）
+        bool engine = false;      // 由 engine 走：做完的那個週期由它說，remaining 改成數走了幾個週期
     };
 
     uint32_t& reg(uint32_t offset);
@@ -58,6 +63,7 @@ class NpuDevice : public Device {
     uint32_t ram_base_, ram_size_;
     NpuConfig cfg_;
     Mode mode_;
+    LayerEngine* engine_;
     std::vector<uint32_t> regs_;  // 每 4 位元組一個（0x000–0x048）
     std::optional<Job> job_;
 };

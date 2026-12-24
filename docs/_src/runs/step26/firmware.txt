@@ -1,0 +1,16 @@
+362333f7dcc45bfa
+== --npu-model=functional
+correct 96/100
+stats npu_cycles 11200
+stats irqs 700
+PASS     npu_demo_irq.elf（8082018 步）
+== --npu-model=cycle
+correct 96/100
+stats npu_cycles 245300
+stats irqs 700
+PASS     npu_demo_irq.elf（8316338 步）
+== --npu-model=rtl
+correct 96/100
+stats npu_cycles 245300
+stats irqs 700
+PASS     npu_demo_irq.elf（8316338 步）
