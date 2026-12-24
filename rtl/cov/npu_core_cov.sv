@@ -31,6 +31,7 @@ module npu_core_cov #(
     input logic        [ npu_pkg::LEN_W-1:0] out_bytes,
     input logic                              mem_req,
     input logic                              mem_ack,
+    input logic                              last_beat,
     input logic        [                2:0] stage
 );
   // 先把要看的東西算成小的數，格子才寫得清楚。
@@ -88,15 +89,16 @@ module npu_core_cov #(
   // 取樣的時刻：Verilator 5.054 在上升緣呼叫 sample() 時，讀到的可能是「更新之後」的正反器（在哪一段被重置，
   // 全部變成「閒著」）。所以上升緣先把這個週期的值記下來，等下降緣、大家都穩定了再取樣。
   logic accepted, finished, was_reset, over_q, gap, moved;
-  logic [2:0] stage_q;
+  logic [2:0] stage_q, stage_seq;
   always_ff @(posedge clk) begin
     accepted  <= rst_n && start && ready;
     finished  <= rst_n && done;
     was_reset <= !rst_n;
     over_q    <= overflow;
     stage_q   <= stage;
+    stage_seq <= rst_n ? stage : 3'd7;  // 重置打斷的不算轉換（從寫輸出被重置成閒著，不是「做完」）
     gap       <= mem_req && !mem_ack && moved;  // 已經搬了幾筆，記憶體又停一下
-    moved     <= rst_n && mem_req && (moved || mem_ack);
+    moved     <= rst_n && mem_req && !last_beat && (moved || mem_ack);  // 換下一次搬運：重新算
   end
 
   covergroup at_done;
@@ -105,7 +107,7 @@ module npu_core_cov #(
 
   // 每個週期：五段的轉換、記憶體搬到一半停一下；在哪一段被重置。
   covergroup every_cycle;
-    stages: coverpoint stage_q {
+    stages: coverpoint stage_seq {
       bins start_layer = (0 => 1);
       bins read_record = (1 => 2);
       bins read_input = (2 => 3);
@@ -133,6 +135,7 @@ module npu_core_cov #(
   every_cycle cg_cycle = new;
   on_reset    cg_reset = new;
   always @(negedge clk) begin
+    cg_cycle.sample();
     if (was_reset) begin
       cg_reset.sample();
     end else begin
@@ -142,7 +145,6 @@ module npu_core_cov #(
         else cg_mac.sample();
       end
       if (finished) cg_done.sample();
-      cg_cycle.sample();
     end
   end
 endmodule

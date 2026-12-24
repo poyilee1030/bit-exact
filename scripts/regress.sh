@@ -2,8 +2,8 @@
 # scripts/regress.sh — 一鍵回歸。本機與 CI（.github/workflows/ci.yml）跑的是同一支。
 #
 # 用法：scripts/regress.sh [--quick] [--only 項目,項目,…]
-#   --quick  開 PR 時用的快速版：只用 GCC 建一次，略過兩項很慢的「回歸腳本本身的測試」
-#            （regress-self-test、regress-locate-tests）。CI 每晚與手動觸發時跑完整版。
+#   --quick  開 PR 時用的快速版：只用 GCC 建一次，略過三項很慢的：「回歸腳本本身的測試」
+#            （regress-self-test、regress-locate-tests）與 RTL 的覆蓋率（rtl-coverage，要另外建一份）。CI 每晚與手動觸發時跑完整版。
 #   --only   只跑列出的項目（名字就是每一行的項目名；要自己列出它依賴的，例如 build-gcc）。
 #
 # 每一項印一行：PASS／FAIL、項目名、細節。失敗時印出 log 的最後幾行，再呼叫 scripts/locate_failure.py

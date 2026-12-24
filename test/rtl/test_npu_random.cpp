@@ -66,6 +66,13 @@ std::string compare(LayerDut& dut, const RandomLayer& r, const Places& where, ui
         if (out.data() != want->out.data()) return "架構模型的輸出和功能模型不同";
         if (want->acc && cycle_acc.data() != want->acc->data()) return "架構模型的累加值和功能模型不同";
     } else {  // 溢位：兩個模型都丟例外；時間不受影響（規格 7.2），所以拿 bias 全 0 的同一層來量
+        bool cycle_too = false;
+        try {
+            npu::run_layer_cycle(r.layer, r.input, npu::NpuConfig{});
+        } catch (const std::overflow_error&) {
+            cycle_too = true;
+        }
+        if (!cycle_too) return "overflow：功能模型溢位，架構模型沒有";
         npu::Layer calm = r.layer;
         std::fill(calm.bias.begin(), calm.bias.end(), 0);
         npu::run_layer_cycle(calm, r.input, npu::NpuConfig{}, &st);
@@ -112,7 +119,11 @@ Places random_places(std::mt19937_64& rng, const npu::LayerConfig& c, size_t inp
 
 uint64_t env(const char* name, uint64_t fallback) {
     const char* v = std::getenv(name);
-    return v ? std::strtoull(v, nullptr, 10) : fallback;
+    if (!v) return fallback;
+    const std::string s(v);
+    if (s.empty() || s.size() > 18 || s.find_first_not_of("0123456789") != std::string::npos)
+        throw std::invalid_argument(std::string(name) + " 要是整數，不是「" + s + "」");
+    return std::stoull(s);
 }
 
 TEST(NpuRandom, SameSeedSameLayer) {
@@ -157,8 +168,9 @@ TEST(NpuRandom, LargestShapes) {
 
 TEST(NpuRandom, ThreeModelsAgree) {
     LayerDut dut("npu_random");  // 同一個電路從頭跑到尾：上一層留下來的狀態不能影響下一層
-    const uint64_t one = env("BITEXACT_RTL_SEED", 0);
-    const uint64_t first = one ? one : env("BITEXACT_RTL_FIRST", 1), layers = one ? 1 : env("BITEXACT_RTL_LAYERS", 1000);
+    const bool one = std::getenv("BITEXACT_RTL_SEED") != nullptr;
+    const uint64_t first = one ? env("BITEXACT_RTL_SEED", 0) : env("BITEXACT_RTL_FIRST", 1), layers = one ? 1 : env("BITEXACT_RTL_LAYERS", 1000);
+    ASSERT_GT(layers, 0U) << "一層都沒跑，不能算通過";
     int kinds[7] = {}, overflows = 0, aborted = 0, stalled = 0;
     uint64_t cycles = 0;
     for (uint64_t seed = first; seed < first + layers; ++seed) {

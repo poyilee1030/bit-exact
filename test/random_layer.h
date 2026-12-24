@@ -89,7 +89,13 @@ class LayerGenerator {
     int in(int lo, int hi) { return lo + static_cast<int>(rng_() % static_cast<uint64_t>(hi - lo + 1)); }
     bool one_in(int n) { return in(1, n) == 1; }
     // 1 到 hi 的大小，一半卡在 N = 8 的倍數附近。
-    int size(int hi) { return one_in(2) ? std::clamp(8 * in(1, std::max(1, hi / 8)) + in(-1, 1), 1, hi) : in(1, hi); }
+    // 兩次亂數分兩行抽：寫在同一個加法的兩邊，C++ 沒有規定先抽哪一個，換編譯器同一個種子就會變成另一層。
+    int size(int hi) {
+        if (!one_in(2)) return in(1, hi);
+        const int blocks = in(1, std::max(1, hi / 8));
+        const int off = in(-1, 1);
+        return std::clamp(8 * blocks + off, 1, hi);
+    }
     int zero_point() { return one_in(3) ? (one_in(2) ? -128 : 127) : in(-128, 127); }
 
     // 啟用函數的上下限：一半不夾（−128 到 127），一半隨便兩個數。

@@ -113,6 +113,8 @@ TEST(Sva, GemmCtrl) {
              {{"start_loads", [](D& d, int t) { if (t == 32) d.start = d.ready = 1; else if (t == 31) d.start = d.ready = 1; }},
               {"load_n_cycles", [&](D& d, int t) { shift(d, t, 9, 1); }},              // 只載入 7 個週期
               {"stream_p_cycles", [&](D& d, int t) { shift(d, t, 12, 1); }},            // 只送 2 個
+              {"stream_not_longer", [&](D& d, int t) { shift(d, t, 13, -1); }},         // 最後一個送了兩次
+              {"requant_not_longer", [&](D& d, int t) { shift(d, t, 30, -1); }},        // 最後一個位置寫了兩次
               {"drain_cycles", [&](D& d, int t) { shift(d, t, 20, 1); }},               // 排空少 1 個
               {"drain_cycles", [&](D& d, int t) { shift(d, t, 20, -1); }},              // 排空多 1 個
               {"requant_p_cycles", [&](D& d, int t) { shift(d, t, 28, 2); d.done = 0; }},  // 只寫 1 個位置

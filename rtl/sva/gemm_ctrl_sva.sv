@@ -28,6 +28,8 @@ module gemm_ctrl_sva #(
   // dim_p 也要放進 $past：最後一個週期的下一個週期，外面可能已經換成下一次的 P。
   stream_p_cycles : assert property (streaming |=> streaming || $past(cnt == dim_p - 1'b1))
     else $error("送輸入應該剛好 P 個週期");
+  stream_not_longer : assert property (streaming && cnt == dim_p - 1'b1 |=> !streaming)
+    else $error("送完 P 個輸入向量還在送");
 
   // 最後一個輸入向量送進去之後，斜著走完陣列還要 2N − 2 個週期。
   drain_cycles : assert property (streaming ##1 !streaming |-> (!loading && !streaming && !requant)[*2*N-2] ##1 loading || requant)
@@ -35,6 +37,8 @@ module gemm_ctrl_sva #(
 
   requant_p_cycles : assert property (requant |=> requant || $past(cnt == dim_p - 1'b1))
     else $error("再量化應該剛好 P 個週期");
+  requant_not_longer : assert property (requant && cnt == dim_p - 1'b1 |=> !requant)
+    else $error("寫完 P 個位置還在再量化");
 
   one_thing_at_a_time : assert property ($onehot0({loading, streaming, requant}))
     else $error("載入、送輸入、再量化同時發生了兩件以上");
