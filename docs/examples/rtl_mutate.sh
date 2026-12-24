@@ -10,6 +10,21 @@ mut_setup() {
     mkdir -p "$M"
     cp -r CMakeLists.txt include src test fw models rtl "$M"
     cmake -S "$M" -B "$M/build" -G Ninja -DCMAKE_BUILD_TYPE=Release > /dev/null
+    mut_build
+    # 還沒改壞之前要全綠；本來就紅的話，後面「抓到了」不算數。
+    "$M/build/test/rtl/bitexact_rtl_tests" --gtest_brief=1 > "$M/clean.log" 2>&1 || {
+        tail -n 20 "$M/clean.log" >&2
+        echo "還沒突變，RTL 的測試就沒有全過" >&2
+        return 1
+    }
+}
+
+mut_build() {  # 平常不出聲；失敗時印出 Verilator 或編譯器說了什麼
+    cmake --build "$M/build" --target bitexact_rtl_tests > "$M/build.log" 2>&1 || {
+        tail -n 30 "$M/build.log" >&2
+        echo "建置失敗（不是「突變沒被抓到」）" >&2
+        return 1
+    }
 }
 
 mutate() {
@@ -23,7 +38,10 @@ if s.count(old) != 1:
     sys.exit(f"突變沒發生：{src} 裡「{old}」出現 {s.count(old)} 次（要剛好 1 次）")
 open(dst, "w", encoding="utf-8").write(s.replace(old, new))
 PY
-    cmake --build "$M/build" --target bitexact_rtl_tests > /dev/null
-    { "$M/build/test/rtl/bitexact_rtl_tests" --gtest_filter="$filter" 2>&1 || true; } | grep -E "$show"
+    mut_build
+    { "$M/build/test/rtl/bitexact_rtl_tests" --gtest_filter="$filter" 2>&1 || true; } | grep -E "$show" || {
+        echo "突變沒被抓到：$what（$filter）" >&2
+        return 1
+    }
     cp "$file" "$M/$file"  # 改回來，下一個突變從乾淨的開始
 }

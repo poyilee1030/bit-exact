@@ -91,6 +91,10 @@ class Array {
         }
     }
     bool cycle(uint64_t t, const std::vector<std::vector<ArrayEvent>>& events) {
+        if (t >= events.size()) {
+            ADD_FAILURE() << "N = " << N << "\n週期 " << t << "、架構模型已經做完了（共 " << events.size() << " 個週期）";
+            return false;
+        }
         dut_.settle();
         std::array<bool, u(N)> leaving{};  // 這個週期第 c 行有沒有結果離開陣列
         std::string diff;

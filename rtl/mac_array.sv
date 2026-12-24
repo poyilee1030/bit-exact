@@ -3,7 +3,8 @@
 // 外面怎麼用（控制在 Step 23 的 gemm_ctrl）：
 //   1. 載入：load = 1 而且 load_row = i，把這一塊權重的第 i 列放在 load_w，共 N 個週期。
 //   2. 流過：in_valid = 1，一個週期放進一整個輸入向量 in_x[0..N−1]。斜切（第 r 列晚 r 個週期）由裡面的 skew_delay 做。
-//   3. 第 p 個向量在第 c 行的結果，在它進來之後第 (N−1) + c 個週期出現在 out_psum[c]，那時 out_valid[c] = 1。
+//   3. 排空：最後一個向量進來之後，再等 2N − 2 個週期才能載入下一塊；太早換權重，還在路上的向量會乘到新的權重。
+//   第 p 個向量在第 c 行的結果，在它進來之後第 (N−1) + c 個週期出現在 out_psum[c]，那時 out_valid[c] = 1。
 module mac_array #(
     parameter  int unsigned N      = npu_pkg::ARRAY_N,  // 要 >= 2
     localparam int unsigned ROW_W  = $clog2(N),
