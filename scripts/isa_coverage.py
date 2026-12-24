@@ -26,6 +26,7 @@ import diff_trace  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 BINS = ROOT / "spec" / "isa_coverage.toml"
 MCAUSE = 0x342
+MEPC = 0x341
 
 
 class SpecError(Exception):
@@ -43,12 +44,13 @@ BRANCH = {0: "beq", 1: "bne", 4: "blt", 5: "bge", 6: "bltu", 7: "bgeu"}
 CSR = {1: "csrrw", 2: "csrrs", 3: "csrrc", 5: "csrrwi", 6: "csrrsi", 7: "csrrci"}
 FORMAT = {**{n: "R" for n in R.values()}, **{n: "I" for n in [*IMM.values(), "jalr"]}, **{n: "shift" for n in ("slli", "srli", "srai")},
           **{n: "load" for n in LOAD.values()}, **{n: "S" for n in STORE.values()}, **{n: "B" for n in BRANCH.values()},
-          "lui": "U", "auipc": "U", "jal": "U", **{n: "csr" for n in CSR.values()}, "fence": "none", "fence.i": "none",
+          "lui": "U", "auipc": "U", "jal": "U", **{n: "csri" if n.endswith("i") else "csr" for n in CSR.values()}, "fence": "none", "fence.i": "none",
           "mret": "none", "wfi": "none", "trap": "trap", "csr": "anycsr"}
 # 每一種格式的條件能用哪些名字：寫了這條指令沒有的欄位（例如 addi 的 rs2）要當成錯誤，不能默默算成 0。
 A, B = {"rs1", "a", "ua", "d1", "p1"}, {"rs2", "b", "ub", "d2", "p2"}
 NAMES = {"R": {"op", "rd"} | A | B, "I": {"op", "rd", "imm"} | A, "shift": {"op", "rd", "shamt"} | A, "load": {"op", "rd", "imm", "addr", "v"} | A,
          "S": {"op", "imm", "addr"} | A | B, "B": {"op", "imm", "taken"} | A | B, "U": {"op", "rd", "imm"}, "csr": {"op", "rd", "csr"} | A,
+         "csri": {"op", "rd", "csr", "uimm"},
          "none": {"op"}, "trap": {"op", "mcause"},
          "anycsr": {"op", "rd", "csr", "writes"}}
 
@@ -127,7 +129,10 @@ def load_bins(path):
                 raise SpecError(f"{what}：不認得指令 {op}")
             for values in product(*each.values()):
                 given = dict(zip(each, values))
-                name = c["name"].format(op=op, **given)
+                try:
+                    name = c["name"].format(op=op, **given)
+                except (KeyError, IndexError, ValueError) as e:
+                    raise SpecError(f"{what}：名字裡的 {{…}} 只能用 op 和 each 的名字，這一條沒有 {str(e).strip(chr(39))}") from None
                 if name in seen:
                     raise SpecError(f"重複的名字：{name}")
                 seen.add(name)
@@ -157,10 +162,12 @@ class Counters:
         expected = None    # 不出例外的話，下一條的 PC
         trapped = False    # 剛進過例外，還沒有人讀 mcause
 
+        mepc = None        # mret 會回到哪裡；紀錄從中間開始、還沒看過寫入時不知道
+
         def hit(op, env):
             if op in self.by_op:
                 index, code = self.by_op[op]
-                for i, yes in zip(index, eval(code, {"__builtins__": {}, "int": int}, env)):
+                for i, yes in zip(index, self.evaluate(index, code, env)):
                     if yes:
                         hits[i] += 1
 
@@ -171,6 +178,7 @@ class Counters:
             # 沒有照順序走 = 中間有一條指令出了例外（出例外的指令不退休，紀錄裡沒有它）。
             if expected is not None and e.pc != expected:
                 trapped = True
+                mepc = expected  # 出例外的就是那一條：硬體把它的位址存進 mepc
             ua, ub = x[rs1], x[rs2]
             a, b = signed(ua), signed(ub)
 
@@ -179,7 +187,7 @@ class Counters:
                 return (n - at, kind) if n - at <= 9 else (0, "")
             (d1, p1), (d2, p2) = back(rs1), back(rs2)
             taken = {"beq": a == b, "bne": a != b, "blt": a < b, "bge": a >= b, "bltu": ua < ub, "bgeu": ua >= ub}.get(op, False)
-            hit(op, {"op": op, "rd": rd, "rs1": rs1, "rs2": rs2, "imm": imm, "shamt": imm, "csr": imm, "a": a, "b": b, "ua": ua, "ub": ub,
+            hit(op, {"op": op, "rd": rd, "rs1": rs1, "rs2": rs2, "imm": imm, "shamt": imm, "csr": imm, "uimm": rs1, "a": a, "b": b, "ua": ua, "ub": ub,
                      "d1": d1, "d2": d2, "p1": p1, "p2": p2, "taken": taken, "addr": e.mem[0] if e.mem else None,
                      "v": self.loaded(op, e.regs.get(rd))})
             if op.startswith("csr"):
@@ -187,7 +195,11 @@ class Counters:
             if op.startswith("csr") and imm == MCAUSE and trapped and rd:
                 hit("trap", {"op": "trap", "mcause": e.regs.get(rd)})
                 trapped = False
-            expected = {"jal": e.pc + imm, "jalr": ua + imm & ~1, "mret": None}.get(op, e.pc + (imm if taken else 4))
+            if op.startswith("csr") and imm == MEPC:
+                src = rs1 if op.endswith("i") else ua
+                old = 0 if mepc is None else mepc
+                mepc = {"w": src, "s": old | src, "c": old & ~src}[op[4]] & ~3 if mepc is not None or op[4] == "w" else None
+            expected = {"jal": e.pc + imm, "jalr": ua + imm & ~1, "mret": mepc}.get(op, e.pc + (imm if taken else 4))
             if expected is not None:
                 expected &= 0xFFFFFFFF
             for r, v in e.regs.items():
@@ -195,6 +207,19 @@ class Counters:
                     x[r] = v
                     writer[r] = (n, "load" if FORMAT[op] == "load" else "muldiv" if op.startswith(("mul", "div", "rem")) else "other")
         return hits
+
+    def evaluate(self, index, code, env):
+        """算這種指令的每個條件。算不下去（查表查不到、除以 0…）是描述檔寫錯：說出是哪一條。"""
+        scope = {"__builtins__": {}, "int": int}
+        try:
+            return eval(code, scope, env)
+        except Exception:  # noqa: BLE001  條件是描述檔寫的，什麼錯都可能
+            for i in index:
+                try:
+                    eval(compile(ast.fix_missing_locations(ast.Expression(self.bins[i].tree)), "<when>", "eval"), scope, env)
+                except Exception as e:  # noqa: BLE001
+                    raise SpecError(f"{self.bins[i].name}：when 算不出來（{type(e).__name__}：{e}）") from None
+            raise
 
     @staticmethod
     def loaded(op, value):
@@ -213,7 +238,8 @@ def report(bins, columns, missing):
     counted = [i for i, b in enumerate(bins) if not b.skip]
     for g in [*dict.fromkeys(b.group for b in bins), "合計"]:
         index = [i for i in counted if g in (bins[i].group, "合計")]
-        cells = [f"{sum(c[i] > 0 for i in index)}（{100 * sum(c[i] > 0 for i in index) / len(index):.1f}%）" for _, c in shown]
+        hit = [sum(c[i] > 0 for i in index) for _, c in shown]
+        cells = [f"{h}（{100 * h / len(index):.1f}%）" if index else "-" for h in hit]  # 整組都不算進分母：-
         out.append(pad(g, 14) + pad(str(len(index)), 8) + "".join(pad(c, 14) for c in cells))
     skipped = [b for b in bins if b.skip]
     if skipped:

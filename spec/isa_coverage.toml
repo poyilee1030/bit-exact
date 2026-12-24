@@ -10,7 +10,7 @@
 #            共同          rd rs1 rs2 imm；d1 d2 = rs1／rs2 是前幾條指令寫的（1 = 上一條；0 = 更早或沒有）；
 #                          p1 p2 = 寫它的那條指令屬於哪一類（"load"、"muldiv"、"other"）
 #            來源的值      a b（有號）、ua ub（無號）
-#            其他          shamt、addr（載入與儲存的位址）、taken（分支有沒有跳）、csr
+#            其他          shamt、addr（載入與儲存的位址）、taken（分支有沒有跳）、csr、uimm（csrrwi 那三條的立即數；它們沒有來源暫存器）
 #          ops = ["csr"] 是六條 CSR 指令合起來；能用 csr、rd、writes（這一條真的會寫）
 #          ops = ["trap"] 是特別的一種：一次例外進到處理程式、讀了 mcause；能用 mcause
 #   skip   不會發生的理由。寫了 skip 的情況照樣列在報告裡，只是不算進分母。
@@ -220,8 +220,15 @@ when = "a < 0 and b != 0 and a % b != 0"
 group = "CSR"
 spec = "Zicsr, CSR Instructions：rs1 = x0（或立即數 0）時不寫"
 name = "{op} 只讀不寫"
-ops = ["csrrs", "csrrc", "csrrsi", "csrrci"]
+ops = ["csrrs", "csrrc"]
 when = "rs1 == 0"
+
+[[cover]]
+group = "CSR"
+spec = "Zicsr, CSR Instructions：rs1 = x0（或立即數 0）時不寫"
+name = "{op} 只讀不寫"
+ops = ["csrrsi", "csrrci"]
+when = "uimm == 0"
 
 [[cover]]
 group = "CSR"

@@ -149,6 +149,15 @@ class Weights(unittest.TestCase):
         self.assertIn("mulh", got)
         self.assertNotIn("mul", got)
 
+    def test_zero_weight_csrrw_stays_out_of_mcycle_too(self):
+        """挑到 mcycle 時也要用抽中的那一條，不能一律用 csrrw。"""
+        kinds = set()
+        for seed in range(1, 60):
+            text = gen.generate(seed, 300, ["csrrw=0"])
+            self.assertNotRegex(text, r"(?m)^ +csrrw ")
+            kinds |= set(re.findall(r"(csrr\w+) x\d+, mcycle", text))
+        self.assertEqual(kinds, {"csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci"})
+
     def test_weights_hold_inside_loops_too(self):
         """在迴圈裡又抽到 loop 時會改挑別的，那一次也要照權重：1000 比 1 的指令，不能變成 50 比 1。"""
         w = ["loop=2000", "alu=1000", "fence=1"] + [f"{c}=0" for c in gen.CLASSES if c not in ("loop", "alu", "fence")]
@@ -200,7 +209,7 @@ class Assembles(unittest.TestCase):
                     self.assertEqual(rc, 0, f"種子 {seed}：{err[:400]}")
 
 
-SEEDS_1_TO_20 = "2cdedce0d76901158661817e39c98ca2e4699b5a5baef1febd7ea14ab48ceda8"
+SEEDS_1_TO_20 = "dfa4c6cc6628c14b1a0867dfa247a14089d8da91549df12b91c672301399ee9e"
 
 if __name__ == "__main__":
     unittest.main()

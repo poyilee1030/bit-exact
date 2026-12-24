@@ -95,9 +95,27 @@ class Traps(unittest.TestCase):
 
     def test_a_taken_branch_and_mret_are_not_traps(self):
         got = count(bins(self.CAUSE), ["0x80000000 (0x00000463)",                  # beq x0, x0, +8
-                                       "0x80000008 (0x30200073)",                  # mret：去哪裡都不算例外
+                                       "0x80000008 (0x30200073)",                  # mret：不知道 mepc（紀錄從中間開始）就不猜
                                        "0x80000100 (0x34202273) x4  0x00000002"])
         self.assertEqual(got, {})
+
+    def test_a_trap_right_after_mret(self):
+        """mret 回去的那一條馬上又出例外：mret 該去的地方（mepc）要自己記著，才看得出沒有照順序走。"""
+        handler = ["0x80000100 (0x34202273) x4  0x0000000b",   # csrr x4, mcause
+                   "0x80000104 (0x341022f3) x5  {at}",         # csrr x5, mepc
+                   "0x80000108 (0x00428293) x5  {back}",       # addi x5, x5, 4
+                   "0x8000010c (0x34129073)",                  # csrw mepc, x5
+                   "0x80000110 (0x30200073)"]                  # mret
+        one = [line.format(at="0x80000004", back="0x80000008") for line in handler]
+        two = [line.format(at="0x80000008", back="0x8000000c") for line in handler]
+        got = count(bins(self.CAUSE), ["0x80000000 (0x00000013)", *one, *two, "0x8000000c (0x00000013)"])  # 0x80000004、08 是兩個 ecall
+        self.assertEqual(got, {"mcause=11": 2})
+
+    def test_mret_goes_back_to_the_instruction_that_trapped(self):
+        """處理程式沒寫 mepc（例如中斷）：回到例外發生的地方，不是另一次例外。"""
+        got = count(bins(self.CAUSE), ["0x80000000 (0x00000013)", "0x80000100 (0x34202273) x4  0x0000000b", "0x80000104 (0x30200073)",
+                                       "0x80000004 (0x00000013)", "0x80000008 (0x34202273) x4  0x0000000b"])
+        self.assertEqual(got, {"mcause=11": 1})
 
 
 class Loads(unittest.TestCase):
@@ -117,6 +135,8 @@ class SpecErrors(unittest.TestCase):
         self.refuse("重複的名字：add", ("a", "add", ["add"], "True"), ("b", "add", ["add"], "True"))
         self.refuse("看不懂", ("a", "x", ["add"], "a <"))
         self.refuse("addi 沒有 rs2", ("a", "x", ["addi"], "rs2 == 0"))
+        self.refuse("csrrwi 沒有 d1", ("a", "x", ["csrrwi"], "d1 == 1"))   # 立即數的那三條沒有來源暫存器
+        self.refuse("名字.*沒有 n", ("a", "{op} {n}", ["add"], "True"))
         self.refuse("沒有 open", ("a", "x", ["add"], "open(1)"))
         self.refuse("不認得指令 addx", ("a", "x", ["addx"], "True"))
         self.refuse("不認得", ("a", "x", ["add"], "True", 'whn = "a"\n'))
@@ -160,6 +180,16 @@ class CommandLine(unittest.TestCase):
             self.assertRegex(r.stdout, r"合計 +3 +1（33.3%） +2（66.7%） +2（66.7%）")
             self.assertIn("另外 1 個不算進分母：\n  某個理由：不可能", r.stdout)
             self.assertIn("還沒發生過：1 個\n  甲｜add（某一節）", r.stdout)
+            # 整組都不算進分母：印得出來；算不下去的條件：結束碼 2，不是一長串 Python 的錯誤。
+            (Path(d) / "s.toml").write_text(COVER.format(g="甲", n="{op}", ops='["addi"]', w="True")
+                                            + COVER.format(g="乙", n="不可能", ops='["add"]', w="True") + 'skip = "理由"\n', encoding="utf-8")
+            r = self.run_tool("--bins", f"{d}/s.toml", "--set", "左", f"{d}/x")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertRegex(r.stdout, r"乙 +0 +-")
+            (Path(d) / "k.toml").write_text(COVER.format(g="甲", n="查表", ops='["addi"]', w='{1: 2}[rd + 100]'), encoding="utf-8")
+            r = self.run_tool("--bins", f"{d}/k.toml", "--set", "左", f"{d}/x")
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("查表", r.stderr)
             (Path(d) / "z").write_text("core   0: 3 0x80000000 (0xffffffff)\n")
             self.assertEqual(self.run_tool("--set", "a", f"{d}/z").returncode, 1)
             self.assertEqual(self.run_tool("--set", "a").returncode, 2)

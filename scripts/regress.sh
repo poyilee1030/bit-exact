@@ -60,6 +60,11 @@ if [[ -n "$ONLY" ]]; then
             exit 2
         fi
     done
+    # isa-coverage 讀 random-isa 這次留下的紀錄：沒有它就只有舊的（或沒有）紀錄可讀。
+    if [[ "$ONLY" == *,isa-coverage,* && "$ONLY" != *,random-isa,* ]]; then
+        echo "（--only 列了 isa-coverage：自動補上 random-isa，用這次產生的紀錄）"
+        ONLY+="random-isa,"
+    fi
     # 建置之後的項目要用這次建出來的 bitexact：清單沒列建置就自動補上，不拿舊的執行檔測。
     for name in ${ONLY//,/ }; do
         if [[ " $(echo $AFTER_BUILD) " == *" $name "* && "$ONLY" != *",build-$FIRST_CC,"* ]]; then

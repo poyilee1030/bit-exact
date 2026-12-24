@@ -17,7 +17,7 @@ Step 28 照覆蓋率補的約束：除法溢位要兩個值同時到，直接安
 位址（與跳躍的目標）偶爾先存進記憶體再讀回來，或先經過乘法，讓「剛載入、剛乘完就拿去用」真的發生。
 
 --weight 改一條指令（sra=0）或一整類（load=5、exception=0）的權重。類別見 CLASSES。
-（權重管的是「挑中這一項」。準備動作用的 li、la、addi、lui 與迴圈收尾的分支不受它控制。）
+（權重管的是「挑中這一項」。準備動作用的 li、la、addi、lui、只讀 CSR 用的 csrr 與迴圈收尾的分支不受它控制。）
 結束碼：0 = 寫好了、2 = 用法錯誤。
 """
 import argparse
@@ -189,7 +189,7 @@ class Program:
             if csr in ("mstatus", "mie", "mtvec") or csr in ("mcause", "mepc", "mtval") and self.r.range(0, 1):
                 self.emit(f"csrr {x(rd)}, {csr}")
             elif csr.startswith("mcycle"):
-                self.emit(f"csrrw {x(rd)}, {csr}, {x(rs1)}")
+                self.emit(f"{name} {x(rd)}, {csr}, {rs1 if name.endswith('i') else x(rs1)}")
                 self.emit(f"li {x(rd)}, {self.value():#x}")
             elif name.endswith("i"):
                 self.emit(f"{name} {x(rd)}, {csr}, {self.r.range(0, 31)}")
