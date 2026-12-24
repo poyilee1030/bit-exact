@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # scripts/diff_spike.sh — 同一個 ELF 給本模型和 Spike 各跑一次，逐指令比對紀錄，指出第一個分歧點。
 #
-# 用法：scripts/diff_spike.sh --bitexact <路徑> [--max-insns N] [--keep <目錄>] [--from-list <檔案>] <elf>...
+# 用法：scripts/diff_spike.sh --bitexact <路徑> [--max-insns N] [--spike-insns N] [--keep <目錄>] [--from-list <檔案>] <elf>...
 #   --bitexact   要比的 bitexact 執行檔
 #   --max-insns  兩邊的步數上限，預設 100000
+#   --spike-insns Spike 的步數上限另外給（預設和 --max-insns 相同）。Spike 每 5000 步算一批，發生例外時
+#                這一批提早結束，上限仍然扣掉 5000：例外多的程式跑不到結尾就被停下（Step 27）
 #   --keep       把兩邊的紀錄留在這個目錄（<elf 名字>.ours.log／.spike.log），方便自己看
 #   --from-list  從檔案讀 ELF 的路徑（一行一個），例如 scripts/run_riscv_tests.sh 寫的 tests.list
 #
@@ -17,6 +19,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ISA="rv32im_zicsr_zicntr"
 BITEXACT=""
 MAX=100000
+SPIKE_MAX=""
 KEEP=""
 ELFS=()
 
@@ -26,6 +29,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --bitexact) [[ $# -ge 2 ]] || die2 "--bitexact 後面要接路徑"; BITEXACT="$2"; shift 2 ;;
         --max-insns) [[ $# -ge 2 ]] || die2 "--max-insns 後面要接數字"; MAX="$2"; shift 2 ;;
+        --spike-insns) [[ $# -ge 2 ]] || die2 "--spike-insns 後面要接數字"; SPIKE_MAX="$2"; shift 2 ;;
         --keep) [[ $# -ge 2 ]] || die2 "--keep 後面要接目錄"; KEEP="$2"; shift 2 ;;
         --from-list)
             [[ $# -ge 2 ]] || die2 "--from-list 後面要接檔案"
@@ -40,6 +44,8 @@ done
 [[ -x "$BITEXACT" ]] || die2 "找不到可執行的 $BITEXACT（先建置）"
 [[ ${#ELFS[@]} -gt 0 ]] || die2 "沒有給 ELF 檔"
 [[ "$MAX" =~ ^[1-9][0-9]*$ ]] || die2 "--max-insns 要是正整數"
+SPIKE_MAX="${SPIKE_MAX:-$MAX}"
+[[ "$SPIKE_MAX" =~ ^[1-9][0-9]*$ ]] || die2 "--spike-insns 要是正整數"
 for t in spike riscv64-unknown-elf-readelf riscv64-unknown-elf-nm python3; do
     command -v "$t" >/dev/null 2>&1 || die2 "找不到 $t（照 docs/setup.md 安裝）"
 done
@@ -70,7 +76,7 @@ for elf in "${ELFS[@]}"; do
     rc=0; "$BITEXACT" run "$elf" --max-insns "$MAX" --trace "$ours" >/dev/null 2>"$WORK/err" || rc=$?
     [[ "$rc" != 2 ]] || die2 "$name：bitexact 沒辦法執行（$(head -1 "$WORK/err")）"
     # stdin 接 /dev/null：Spike 的 UART 會讀終端機的鍵盤，讀到字元時 LSR 的讀值就和本模型不同。
-    rc=0; timeout 120 spike --isa="$ISA" --priv=m --triggers=0 --log-commits --instructions="$MAX" "$elf" \
+    rc=0; timeout 120 spike --isa="$ISA" --priv=m --triggers=0 --log-commits --instructions="$SPIKE_MAX" "$elf" \
         </dev/null >/dev/null 2>"$ref" || rc=$?
     [[ "$rc" != 124 ]] || die2 "$name：Spike 超過 120 秒沒有結束"
     [[ -z "$KEEP" ]] || cp "$ours" "$ref" "$KEEP/"

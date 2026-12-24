@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 27 — 隨機指令產生器，和 Spike 比對 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step26.html">← Step 26：RTL 接上模擬器</a><span class="off">Step 28：指令集的覆蓋率（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 27</span>
+  <h1>隨機指令產生器，和 Spike 比對</h1>
+  <p class="lede">到目前為止的測試，都是「人想得到的情況」。這一章寫一支<strong class="key">隨機指令產生器</strong>：給它一個數字，它產生一支合法、一定會結束的程式。
+同一支程式給我們的模擬器和 Spike 各跑一次，逐條指令比。200 支、107906 條，全部相同；然後故意改壞模擬器，看它抓不抓得到。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-why">2</a>–<a href="#sec-hot">4</a></td><td class="new">scripts/gen_random_rv32.py</td><td>產生器：權重、約束、特別的值</td></tr>
+  <tr><td><a href="#sec-trap">5</a></td><td class="new">test/asm/random_env.S</td><td>程式的外框：開頭、例外的處理程式、結尾</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">scripts/run_random.sh</td><td>一批種子：產生、組譯、和 Spike 比；不同時留下種子與程式</td></tr>
+  <tr><td><a href="#sec-shape">3</a></td><td class="new">tests/test_gen_random_rv32.py、tests/test_run_random.sh</td><td>約束真的成立嗎；抓到不同時，報告對不對</td></tr>
+  <tr><td><a href="#sec-budget">7</a></td><td>scripts/diff_spike.sh</td><td>Spike 的步數上限可以另外給</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td>scripts/regress.sh、scripts/locate_failure.py</td><td>回歸多三項：gen-random-tests、run-random-tests、random-isa</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>產生器負責「想不到的輸入」，參考模型負責「對不對」，兩件事分開。</div>
+  <div><h4>這一章的互動雙方</h4>我們的模擬器 ⇄ Spike，中間是同一支隨機程式。</div>
+  <div><h4>這一步不做</h4>不產生中斷、壓縮指令、浮點；失敗的程式自動縮短，留到 Step 30。</div>
+</div>
+
+<div class="legend"><span class="host">主機上的腳本</span><span class="guest">RV32 程式</span><span class="model">我們的模擬器</span><span class="ref">標準答案：Spike、官方測試</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：200 支程式</h2>
+<figure class="fig" id="fig-27-1">
+<svg viewBox="0 0 1040 300" role="img" aria-label="從一個種子到一個結論。種子 3 經產生器變成組語，組譯成 ELF，同一個檔案給本模擬器和 Spike 各跑一次，兩份逐指令紀錄逐條比對。相同就丟掉，不同就留下種子與程式">
+  <defs><marker id="step27-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box host" x="20" y="110" width="100" height="60" rx="6"/>
+  <text class="s-lbl" x="70" y="135.5" text-anchor="middle">種子 3</text>
+  <text class="s-sm" x="70" y="154.5" text-anchor="middle">一個數字</text>
+  <rect class="s-box host" x="170" y="110" width="170" height="60" rx="6"/>
+  <text class="s-lbl" x="255" y="135.5" text-anchor="middle">產生器</text>
+  <text class="s-mono" x="255" y="154.5" text-anchor="middle">gen_random_rv32</text>
+  <rect class="s-box guest" x="390" y="110" width="130" height="60" rx="6"/>
+  <text class="s-lbl" x="455" y="135.5" text-anchor="middle">ELF</text>
+  <text class="s-sm" x="455" y="154.5" text-anchor="middle">約 540 步</text>
+  <rect class="s-box model" x="580" y="40" width="190" height="60" rx="6"/>
+  <text class="s-lbl" x="675" y="65.5" text-anchor="middle">本模擬器</text>
+  <text class="s-sm" x="675" y="84.5" text-anchor="middle">待測的（DUT）</text>
+  <rect class="s-box ref" x="580" y="180" width="190" height="60" rx="6"/>
+  <text class="s-lbl" x="675" y="205.5" text-anchor="middle">Spike</text>
+  <text class="s-sm" x="675" y="224.5" text-anchor="middle">標準答案</text>
+  <rect class="s-box host" x="850" y="110" width="170" height="60" rx="6"/>
+  <text class="s-lbl" x="935" y="135.5" text-anchor="middle">逐條比對</text>
+  <text class="s-sm" x="935" y="154.5" text-anchor="middle">PC、寫進的值、記憶體</text>
+  <path class="s-arrow" d="M120 140 L168 140" marker-end="url(#step27-flow)"/>
+  <path class="s-arrow" d="M340 140 L388 140" marker-end="url(#step27-flow)"/>
+  <path class="s-arrow" d="M520 140 L550 140 L550 70 L578 70" marker-end="url(#step27-flow)"/>
+  <path class="s-arrow" d="M520 140 L550 140 L550 210 L578 210" marker-end="url(#step27-flow)"/>
+  <path class="s-arrow" d="M770 70 L935 70 L935 108" marker-end="url(#step27-flow)"/>
+  <path class="s-arrow" d="M770 210 L935 210 L935 172" marker-end="url(#step27-flow)"/>
+  <text class="s-sm" x="800" y="62">紀錄</text>
+  <text class="s-sm" x="800" y="202">紀錄</text>
+  <text class="s-key" x="20" y="270">程式自己不檢查答案，所以產生器不必知道答案：它只負責「合法、會結束、常碰到邊界」。</text>
+  <text class="s-sm" x="20" y="291">不同時只要記下種子，任何機器都能重做出同一支程式。</text>
+</svg>
+<figcaption>圖 27.1　產生器不知道答案，也不需要知道。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step27/batch.sh</code></pre></div>
+<div class="out" data-run="step27/batch.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">相同 200、不同 0（共 200 支），相同的程式合計 107906 條指令<span class="mark">①</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">種子 1 到 200。每一條指令的 PC、寫進暫存器的值、記憶體的位址與內容，都和 Spike 相同。回歸每次跑的就是這 200 支。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　為什麼不能直接用亂數</h2>
+<figure class="fig" id="fig-27-2">
+<svg viewBox="0 0 1040 250" role="img" aria-label="直接拿 32 位元的亂數當指令：100 個裡面大約 4 個合法，其他都是非法指令。合法的那 4 個，又有一半是 LUI、AUIPC、JAL">
+  <text class="s-lbl" x="20" y="26">直接拿亂數當指令：100 個裡面大約 4 個合法（實測 100000 個字，合法 4140 個）</text>
+  <rect x="20" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="40" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="60" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="80" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="100" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="120" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="140" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="160" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="180" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="200" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="220" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="240" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="260" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="280" y="44" width="16" height="20" rx="3" fill="var(--ok)" opacity="0.85"/>
+  <rect x="300" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="320" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="340" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="360" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="380" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="400" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="420" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="440" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="460" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="480" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="500" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="520" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="540" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="560" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="580" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="600" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="620" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="640" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="660" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="680" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="700" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="720" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="740" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="760" y="44" width="16" height="20" rx="3" fill="var(--ok)" opacity="0.85"/>
+  <rect x="780" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="800" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="820" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="840" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="860" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="880" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="900" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="920" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="940" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="960" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="980" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="1000" y="44" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="20" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="40" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="60" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="80" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="100" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="120" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="140" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="160" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="180" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="200" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="220" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="240" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="260" y="68" width="16" height="20" rx="3" fill="var(--ok)" opacity="0.85"/>
+  <rect x="280" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="300" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="320" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="340" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="360" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="380" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="400" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="420" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="440" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="460" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="480" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="500" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="520" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="540" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="560" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="580" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="600" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="620" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="640" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="660" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="680" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="700" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="720" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="740" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="760" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="780" y="68" width="16" height="20" rx="3" fill="var(--ok)" opacity="0.85"/>
+  <rect x="800" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="820" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="840" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="860" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="880" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="900" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="920" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="940" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="960" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="980" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect x="1000" y="68" width="16" height="20" rx="3" fill="var(--c-tool)" opacity="0.25"/>
+  <rect class="s-box host" x="20" y="110" width="490" height="110" rx="6"/>
+  <text class="s-lbl" x="34" y="141.5">合法的也沒有用</text>
+  <text class="s-sm" x="34" y="160.5">4140 個裡有 1955 個是 LUI、AUIPC、JAL，</text>
+  <text class="s-sm" x="34" y="179.5">因為它們只看 7 個位元就合法。</text>
+  <text class="s-sm" x="34" y="198.5">乘除法要 7 個位元的 funct7 剛好對，只有 3 個。</text>
+  <rect class="s-box host" x="530" y="110" width="490" height="110" rx="6"/>
+  <text class="s-lbl" x="544" y="141.5">所以要受約束</text>
+  <text class="s-sm" x="544" y="160.5">先挑「哪一種指令」，再替它挑合法的運算元。</text>
+  <text class="s-sm" x="544" y="179.5">每一種出現幾次，由權重決定，</text>
+  <text class="s-sm" x="544" y="198.5">不是由編碼的位元數決定。</text>
+</svg>
+<figcaption>圖 27.2　業界的說法是 constrained random：受約束的隨機。</figcaption>
+</figure>
+<figure class="code" data-src="scripts/gen_random_rv32.py" data-start="28" data-end="43" data-rev="WORKTREE"><figcaption><span class="src">scripts/gen_random_rv32.py:28–43</span> — 每一類的權重：數字越大，越常挑到<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="28">CLASSES = {</span><span class="ln" data-n="29">    &quot;alu&quot;: (10, [&quot;add&quot;, &quot;sub&quot;, &quot;sll&quot;, &quot;slt&quot;, &quot;sltu&quot;, &quot;xor&quot;, &quot;srl&quot;, &quot;sra&quot;, &quot;or&quot;, &quot;and&quot;]),</span><span class="ln" data-n="30">    &quot;alu-imm&quot;: (10, [&quot;addi&quot;, &quot;slti&quot;, &quot;sltiu&quot;, &quot;xori&quot;, &quot;ori&quot;, &quot;andi&quot;]),</span><span class="ln" data-n="31">    &quot;shift-imm&quot;: (10, [&quot;slli&quot;, &quot;srli&quot;, &quot;srai&quot;]),</span><span class="ln" data-n="32">    &quot;upper&quot;: (8, [&quot;lui&quot;, &quot;auipc&quot;]),</span><span class="ln hl" data-n="33">    &quot;muldiv&quot;: (10, [&quot;mul&quot;, &quot;mulh&quot;, &quot;mulhsu&quot;, &quot;mulhu&quot;, &quot;div&quot;, &quot;divu&quot;, &quot;rem&quot;, &quot;remu&quot;]),</span><span class="ln" data-n="34">    &quot;load&quot;: (12, [&quot;lb&quot;, &quot;lh&quot;, &quot;lw&quot;, &quot;lbu&quot;, &quot;lhu&quot;]),</span><span class="ln" data-n="35">    &quot;store&quot;: (12, [&quot;sb&quot;, &quot;sh&quot;, &quot;sw&quot;]),</span><span class="ln" data-n="36">    &quot;branch&quot;: (12, [&quot;beq&quot;, &quot;bne&quot;, &quot;blt&quot;, &quot;bge&quot;, &quot;bltu&quot;, &quot;bgeu&quot;]),</span><span class="ln" data-n="37">    &quot;jump&quot;: (10, [&quot;jal&quot;, &quot;jalr&quot;]),</span><span class="ln" data-n="38">    &quot;loop&quot;: (12, [&quot;loop&quot;]),</span><span class="ln" data-n="39">    &quot;csr&quot;: (4, [&quot;csrrw&quot;, &quot;csrrs&quot;, &quot;csrrc&quot;, &quot;csrrwi&quot;, &quot;csrrsi&quot;, &quot;csrrci&quot;]),</span><span class="ln" data-n="40">    &quot;fence&quot;: (4, [&quot;fence&quot;, &quot;fence.i&quot;]),</span><span class="ln" data-n="41">    &quot;special&quot;: (40, [&quot;li&quot;]),  # 把一個特別的值放進暫存器</span><span class="ln hl" data-n="42">    &quot;exception&quot;: (5, [&quot;ecall&quot;, &quot;ebreak&quot;, &quot;illegal&quot;, &quot;misaligned-load&quot;, &quot;misaligned-store&quot;, &quot;misaligned-jump&quot;]),</span><span class="ln" data-n="43">}</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-shape">3　保證會結束、不亂寫記憶體</h2>
+<figure class="fig" id="fig-27-3">
+<svg viewBox="0 0 1040 430" role="img" aria-label="種子 3 裡的一段程式，旁邊標出每一條約束。迴圈用 gp 倒數，最多 6 圈；分支只往前跳；載入與儲存的位址是 sp 加上 0 到 255；ecall 出例外，處理程式跳過它">
+  <defs><marker id="step27-shape" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-mono" x="40" y="30">li gp, 5</text>
+  <path class="s-dash" d="M250 26 L300 26"/>
+  <text class="s-key" x="310" y="30">圈數先定好，1 到 6；gp 是保留的，別的指令不會寫它</text>
+  <text class="s-mono" x="40" y="55">L1:</text>
+  <text class="s-mono" x="40" y="80">  mul x11, x6, x11</text>
+  <text class="s-mono" x="40" y="105">  div x21, x6, x14</text>
+  <path class="s-dash" d="M250 101 L300 101"/>
+  <text class="s-sm" x="310" y="105">x14 是上一圈最後算的：相依跨過迴圈</text>
+  <text class="s-mono" x="40" y="130">  ecall</text>
+  <path class="s-dash" d="M250 126 L300 126"/>
+  <text class="s-bad" x="310" y="130">故意的例外：處理程式記下 mcause，跳過這一條再回來</text>
+  <text class="s-mono" x="40" y="155">  …</text>
+  <text class="s-mono" x="40" y="180">  bnez gp, L1</text>
+  <path class="s-dash" d="M250 176 L300 176"/>
+  <text class="s-key" x="310" y="180">唯一會往回跳的寫法，gp 每圈減 1，一定會停</text>
+  <text class="s-mono" x="40" y="205">addi x31, sp, -751</text>
+  <path class="s-dash" d="M250 201 L300 201"/>
+  <text class="s-sm" x="310" y="205">先算一個位址</text>
+  <text class="s-mono" x="40" y="230">sw x21, 827(x31)</text>
+  <path class="s-dash" d="M250 226 L300 226"/>
+  <text class="s-key" x="310" y="230">−751 + 827 = 76：落在保留的 256 個位元組裡</text>
+  <text class="s-mono" x="40" y="255">bltu x14, x21, L2</text>
+  <path class="s-dash" d="M250 251 L300 251"/>
+  <text class="s-key" x="310" y="255">其他分支只往前跳 1 到 6 項</text>
+  <text class="s-mono" x="40" y="280">…</text>
+  <text class="s-mono" x="40" y="305">L2:</text>
+  <path class="s-arrow" d="M40 176 L22 176 L22 51 L38 51" marker-end="url(#step27-shape)"/>
+  <path class="s-arrow" d="M190 251 L225 251 L225 301 L75 301" marker-end="url(#step27-shape)"/>
+  <text class="s-sm" x="20" y="352">結束：每一條往回的路都有次數；其他的路只往前。所以不用真的跑，讀程式就證明得出它會停。</text>
+  <text class="s-sm" x="20" y="376">記憶體：位址只有「sp + 位移」與「先 addi、再加位移」兩種寫法，讀程式就算得出落在哪裡。</text>
+  <text class="s-ok" x="20" y="400">這兩件事都寫成測試，1000 個種子一支一支檢查。</text>
+</svg>
+<figcaption>圖 27.3　種子 3 裡真的有的一段。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step27/one.sh</code></pre></div>
+<div class="out" data-run="step27/one.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">再產生一次：逐位元組相同<span class="mark">①</span></span><span class="ol"># scripts/gen_random_rv32.py --seed 3 --length 300</span><span class="ol">#include &quot;random_env.S&quot;</span><span class="ol">    RANDOM_BEGIN</span><span class="ol">    li x1, 0x1000000</span><span class="ol">    li x5, 0x7f</span><span class="ol">    …</span><span class="ol">    mulhsu x13, x17, x11</span><span class="ol">    or x11, x14, x21</span><span class="ol">    li gp, 5<span class="mark">②</span></span><span class="ol">L1:</span><span class="ol">    mul x11, x6, x11</span><span class="ol">    div x21, x6, x14</span><span class="ol">    li x17, 0xfffffffe</span><span class="ol">    ecall<span class="mark">③</span></span><span class="ol">    ori x17, x17, 866</span><span class="ol">    mulhu x14, x13, x5</span><span class="ol">    srl x14, x0, x21</span><span class="ol">    srai x17, x13, 1</span><span class="ol">    addi gp, gp, -1</span><span class="ol">    bnez gp, L1</span><span class="ol">    li x21, 0x7</span><span class="ol">    slti x21, x13, -512</span><span class="ol">    addi x31, sp, -751</span><span class="ol">    sw x21, 827(x31)<span class="mark">④</span></span><span class="ol">    addi x13, sp, -2001</span><span class="ol">    lbu x14, 2027(x13)</span><span class="ol">    srai x17, x14, 0</span><span class="ol">    li x14, 0x0</span><span class="ol">    or x7, x21, x0</span><span class="ol">    bltu x14, x21, L2</span><span class="ol">    auipc x14, 0x7ffff</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">同一個種子，任何機器、任何時候都是同一支程式。亂數用自己寫的 splitmix64，不用 Python 內建的。</li>
+  <li data-m="②">迴圈 5 圈。</li>
+  <li data-m="③">在迴圈裡，所以這個例外會發生 5 次。</li>
+  <li data-m="④">位址 = sp − 751 + 827 = sp + 76。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-hot">4　讓指令撞在一起</h2>
+<p>31 個暫存器平均挑，前後幾條指令多半互不相干。所以每一支程式先挑 5 個<strong class="key">熱門暫存器</strong>，八成的運算元用它們。</p>
+<figure class="fig" id="fig-27-4">
+<svg viewBox="0 0 1040 280" role="img" aria-label="熱門暫存器讓相鄰的指令互相依賴。用到的來源暫存器，是前 1 條寫的占 44%，前 2 條 7%，前 3 條 6%。平均挑暫存器時是 35%、2.4%、2.3%">
+  <text class="s-lbl" x="20" y="26">兩個來源的指令，有多少會用到前幾條剛寫好的值</text>
+  <text class="s-sm" x="20" y="74">前 1 條</text>
+  <rect x="90" y="46" width="566.777" height="22" rx="3" fill="var(--c-host)" opacity="0.8"/>
+  <text class="s-sm" x="662.777" y="62">43.6%　熱門 5 個</text>
+  <rect x="90" y="71" width="455.882" height="22" rx="3" fill="var(--c-tool)" opacity="0.45"/>
+  <text class="s-sm" x="551.882" y="87">35.1%　平均挑</text>
+  <text class="s-sm" x="20" y="132">前 2 條</text>
+  <rect x="90" y="104" width="88.8974" height="22" rx="3" fill="var(--c-host)" opacity="0.8"/>
+  <text class="s-sm" x="184.897" y="120">6.8%　熱門 5 個</text>
+  <rect x="90" y="129" width="31.3176" height="22" rx="3" fill="var(--c-tool)" opacity="0.45"/>
+  <text class="s-sm" x="127.318" y="145">2.4%　平均挑</text>
+  <text class="s-sm" x="20" y="190">前 3 條</text>
+  <rect x="90" y="162" width="76.7235" height="22" rx="3" fill="var(--c-host)" opacity="0.8"/>
+  <text class="s-sm" x="172.723" y="178">5.9%　熱門 5 個</text>
+  <rect x="90" y="187" width="30.4373" height="22" rx="3" fill="var(--c-tool)" opacity="0.45"/>
+  <text class="s-sm" x="126.437" y="203">2.3%　平均挑</text>
+  <text class="s-key" x="20" y="242">隔 2、3 條的相依多了將近 3 倍。Phase 8 的管線最容易錯在這裡：前面的結果還沒寫回，後面就要用。</text>
+  <text class="s-sm" x="20" y="264">前 1 條本來就多，是因為「先算位址再存取」的那一對。</text>
+</svg>
+<figcaption>圖 27.4　兩種挑法各跑 200 支，數真的執行過的指令。</figcaption>
+</figure>
+<p>數值也一樣：有一半的初值從一張表裡挑（0、±1、最大、最小、各種寬度的邊界）。200 支程式的 3911 次除法裡，1179 次是除以 0。</p>
+<figure class="code" data-src="scripts/gen_random_rv32.py" data-start="107" data-end="113" data-rev="WORKTREE"><figcaption><span class="src">scripts/gen_random_rv32.py:107–113</span> — 一半是特別的值，兩成只有一個位元是 1，剩下的才是亂數<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="107">    def value(self):</span><span class="ln" data-n="108">        k = self.r.range(0, 9)</span><span class="ln hl" data-n="109">        if k &lt; 5:</span><span class="ln" data-n="110">            return self.pick(SPECIAL)</span><span class="ln" data-n="111">        if k &lt; 7:</span><span class="ln" data-n="112">            return 1 &lt;&lt; self.r.range(0, 31)</span><span class="ln" data-n="113">        return self.r.next() &amp; 0xFFFFFFFF</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-trap">5　例外也要測</h2>
+<figure class="fig" id="fig-27-5">
+<svg viewBox="0 0 1040 270" role="img" aria-label="一次例外的路。lbu 之後的 .word 是非法指令，核心跳到處理程式，記下 mcause 與 mtval，把 mepc 加 4，mret 回到下一條，程式繼續">
+  <defs><marker id="step27-trap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="30" width="250" height="170" rx="6"/>
+  <text class="s-mono" x="34" y="90">lbu x12, 0(x22)</text>
+  <text class="s-mono" x="34" y="109">.word 0x40001033</text>
+  <text class="s-mono" x="34" y="128">lui x22, 0x80000</text>
+  <text class="s-mono" x="34" y="147">addi gp, gp, -1</text>
+  <rect class="s-box guest" x="480" y="20" width="330" height="190" rx="6"/>
+  <text class="s-lbl" x="494" y="53.5">random_trap</text>
+  <text class="s-mono" x="494" y="72.5">csrr tp, mcause</text>
+  <text class="s-mono" x="494" y="91.5">sw   tp, 256(sp)</text>
+  <text class="s-mono" x="494" y="110.5">csrr tp, mtval …</text>
+  <text class="s-mono" x="494" y="129.5">csrr tp, mepc</text>
+  <text class="s-mono" x="494" y="148.5">addi tp, tp, 4</text>
+  <text class="s-mono" x="494" y="167.5">csrw mepc, tp</text>
+  <text class="s-mono" x="494" y="186.5">mret</text>
+  <path class="s-arrow" d="M272 104 L478 104" marker-end="url(#step27-trap)"/>
+  <text class="s-bad" x="375" y="95" text-anchor="middle">非法指令，mcause = 2</text>
+  <path class="s-arrow" d="M478 180 L380 180 L380 126 L272 126" marker-end="url(#step27-trap)"/>
+  <text class="s-sm" x="300" y="199">回到出事的下一條</text>
+  <text class="s-sm" x="830" y="90">記下原因：錯的 mcause</text>
+  <text class="s-sm" x="830" y="110">也會被 Spike 比出來</text>
+  <text class="s-sm" x="830" y="164">沒有壓縮指令，</text>
+  <text class="s-sm" x="830" y="184">所以下一條一定是 + 4</text>
+  <text class="s-sm" x="20" y="236">200 支程式裡，處理程式一共跑了 2979 次。人手寫的測試，很少會讓例外夾在別的指令中間。</text>
+  <text class="s-sm" x="20" y="258">tp 是保留給處理程式的：它把暫存器改掉也不會弄壞主程式。</text>
+</svg>
+<figcaption>圖 27.5　種子 2 裡的一次非法指令，剛好也在迴圈裡。處理程式就是 test/asm/random_env.S 的 random_trap。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-mut">6　故意改壞：誰抓得到</h2>
+<p>200 支全綠，可能是模擬器對，也可能是這套測試什麼都抓不到。所以在副本裡把 <code>src/hart.cpp</code> 改壞，一次改一個地方，官方測試與 100 支隨機程式各跑一遍。</p>
+<figure class="fig" id="fig-27-6">
+<svg viewBox="0 0 1040 360" role="img" aria-label="六種突變，官方測試與隨機程式各抓到哪些。SLTU、MULHSU、SRA、沒對齊的載入兩邊都抓到，隨機都在第 1 支。SB 拿錯暫存器只有隨機抓到，在第 2 支。DIV 溢位只有官方測試抓到">
+  <text class="s-lbl" x="20" y="26">故意改壞六個地方，誰抓得到</text>
+  <text class="s-sm" x="335" y="54" text-anchor="middle">官方測試</text>
+  <text class="s-sm" x="509" y="54" text-anchor="middle">隨機程式</text>
+  <text class="s-sm" x="20" y="85.5">SLTU 當成有號數比</text>
+  <rect class="s-box" x="250" y="64" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="335" y="85.5" text-anchor="middle">抓到</text>
+  <rect class="s-box" x="424" y="64" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="509" y="85.5" text-anchor="middle">第 1 支</text>
+  <text class="s-sm" x="20" y="123.5">MULHSU 的 rs2 當成有號數</text>
+  <rect class="s-box" x="250" y="102" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="335" y="123.5" text-anchor="middle">抓到</text>
+  <rect class="s-box" x="424" y="102" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="509" y="123.5" text-anchor="middle">第 1 支</text>
+  <text class="s-sm" x="20" y="161.5">SRA 補 0</text>
+  <rect class="s-box" x="250" y="140" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="335" y="161.5" text-anchor="middle">抓到</text>
+  <rect class="s-box" x="424" y="140" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="509" y="161.5" text-anchor="middle">第 1 支</text>
+  <text class="s-sm" x="20" y="199.5">沒對齊的載入，先動了 rd</text>
+  <rect class="s-box" x="250" y="178" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="335" y="199.5" text-anchor="middle">抓到</text>
+  <rect class="s-box" x="424" y="178" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="509" y="199.5" text-anchor="middle">第 1 支</text>
+  <text class="s-sm" x="20" y="237.5">SB 的來源 x16 以上拿錯</text>
+  <rect class="s-box" x="250" y="216" width="170" height="34" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="335" y="237.5" text-anchor="middle">沒抓到</text>
+  <rect class="s-box" x="424" y="216" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="509" y="237.5" text-anchor="middle">第 2 支</text>
+  <text class="s-sm" x="20" y="275.5">DIV 的溢位回傳 0</text>
+  <rect class="s-box" x="250" y="254" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="335" y="275.5" text-anchor="middle">抓到</text>
+  <rect class="s-box" x="424" y="254" width="170" height="34" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="509" y="275.5" text-anchor="middle">100 支都沒抓到</text>
+  <rect class="s-box ref" x="620" y="66" width="400" height="92" rx="6"/>
+  <text class="s-lbl" x="634" y="88.5">官方測試漏掉的</text>
+  <text class="s-sm" x="634" y="107.5">人寫的測試習慣用同樣幾個暫存器：官方測試裡</text>
+  <text class="s-sm" x="634" y="126.5">每一條 SB 存的都是 x1、x2、x10、x13、x14。</text>
+  <text class="s-sm" x="634" y="145.5">沒有人想到要試 x16 以上。</text>
+  <rect class="s-box host" x="620" y="172" width="400" height="92" rx="6"/>
+  <text class="s-lbl" x="634" y="194.5">隨機漏掉的</text>
+  <text class="s-sm" x="634" y="213.5">溢位要「最小的負數 ÷ −1」兩個值同時到。</text>
+  <text class="s-sm" x="634" y="232.5">200 支程式、1866 次有號除法，一次都沒碰到。</text>
+  <text class="s-sm" x="634" y="251.5">而且它不會說自己沒碰到。</text>
+  <text class="s-key" x="20" y="316">兩種測試互相補，不是互相取代。</text>
+  <text class="s-sm" x="20" y="340">「有什麼沒碰到」要另外量，那就是下一章的覆蓋率。</text>
+</svg>
+<figcaption>圖 27.6　左邊是第 6 章的官方測試，右邊是這一章的隨機程式。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step27/mutations.sh</code></pre></div>
+<div class="out" data-run="step27/mutations.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== SLTU 當成有號數比<span class="mark">①</span></span><span class="ol">   官方測試：1 支沒過（rv32ui-p-sltu）</span><span class="ol">   隨機程式：第 1 支就抓到（100 支裡有 77 支不同）</span><span class="ol">     不同：第 183 條（上一條 pc=0x80000354）</span><span class="ol">     pc=0x80000358（0x0095bbb3）</span><span class="ol">     x23：本模型 0x00000000，Spike 0x00000001</span><span class="ol">== MULHSU 的 rs2 當成有號數</span><span class="ol">   官方測試：1 支沒過（rv32um-p-mulhsu）</span><span class="ol">   隨機程式：第 1 支就抓到（100 支裡有 60 支不同）</span><span class="ol">     不同：第 428 條（上一條 pc=0x80000628）</span><span class="ol">     pc=0x8000062c（0x02922633）</span><span class="ol">     x12：本模型 0x003f118c，Spike 0x803f17a8</span><span class="ol">== SRA 補 0 而不是補符號</span><span class="ol">   官方測試：1 支沒過（rv32ui-p-sra）</span><span class="ol">   隨機程式：第 1 支就抓到（100 支裡有 48 支不同）</span><span class="ol">     不同：第 296 條（上一條 pc=0x8000048c）</span><span class="ol">     pc=0x80000490（0x40815fb3）</span><span class="ol">     x31：本模型 0x00000002，Spike 0xfffffffe</span><span class="ol">== 沒對齊的載入：報例外之前先動了 rd</span><span class="ol">   官方測試：1 支沒過（rv32mi-p-ma_addr）</span><span class="ol">   隨機程式：第 1 支就抓到（100 支裡有 39 支不同）</span><span class="ol">     不同：第 408 條（上一條 pc=0x800005f4）</span><span class="ol">     pc／指令：本模型 0x8000060c（0x03a248b3），Spike 0x800005f8（0x341025f3）</span><span class="ol">== SB 的來源暫存器只看編號的低 4 位元（x16 以上會拿錯）</span><span class="ol">   官方測試：0 支沒過<span class="mark">②</span></span><span class="ol">   隨機程式：第 2 支就抓到（100 支裡有 16 支不同）<span class="mark">③</span></span><span class="ol">     不同：第 291 條（上一條 pc=0x800002fc）</span><span class="ol">     pc=0x80000300（0x0fe15a83）</span><span class="ol">     x21：本模型 0x00000300，Spike 0x00000000</span><span class="ol">== DIV 的有號溢位（最小的負數 ÷ −1）回傳 0</span><span class="ol">   官方測試：1 支沒過（rv32um-p-div）</span><span class="ol">   隨機程式：100 支都沒抓到<span class="mark">④</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">前四種突變，第 1 支程式就抓到，還指出是第幾條指令、哪個暫存器、兩邊各是多少。</li>
+  <li data-m="②">官方測試全部通過，但模擬器是壞的。</li>
+  <li data-m="③">隨機程式什麼暫存器都用，很快就碰到 x16 以上。</li>
+  <li data-m="④">隨機也有盲點，而且安安靜靜：它只說「都相同」，不會說「溢位我沒測到」。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-budget">7　工具自己的脾氣</h2>
+<p>第一次跑，第 3 支程式就紅了：Spike 的紀錄在一個 <code>ebreak</code> 之後突然結束。看起來像是我們多跑了，其實兩邊都沒錯。</p>
+<figure class="fig" id="fig-27-7">
+<svg viewBox="0 0 1040 230" role="img" aria-label="Spike 每 5000 步算一批。例外讓這一批提早結束，步數上限卻照樣扣掉 5000。上限 100000 只夠 20 個例外">
+  <text class="s-lbl" x="20" y="26">Spike 的 --instructions=100000，不一定是 100000 條</text>
+  <rect x="20" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="20" y="46" width="9" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="66" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="66" y="46" width="4" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="112" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="112" y="46" width="14" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="158" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="158" y="46" width="6" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="204" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="204" y="46" width="11" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="250" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="250" y="46" width="9" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="296" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="296" y="46" width="4" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="342" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="342" y="46" width="14" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="388" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="388" y="46" width="6" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="434" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="434" y="46" width="11" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="480" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="480" y="46" width="9" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="526" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="526" y="46" width="4" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="572" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="572" y="46" width="14" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="618" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="618" y="46" width="6" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="664" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="664" y="46" width="11" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="710" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="710" y="46" width="9" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="756" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="756" y="46" width="4" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="802" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="802" y="46" width="14" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="848" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="848" y="46" width="6" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <rect x="894" y="46" width="42" height="34" rx="3" fill="var(--c-ref)" opacity="0.18"/>
+  <rect x="894" y="46" width="11" height="34" rx="3" fill="var(--c-ref)" opacity="0.9"/>
+  <text class="s-bad" x="945" y="68">停</text>
+  <text class="s-sm" x="20" y="104">一格是一批 5000 步。發生例外，這一批就提早結束（深色是真的跑掉的），上限照樣扣一整批。</text>
+  <rect class="s-box ref" x="20" y="122" width="490" height="84" rx="6"/>
+  <text class="s-lbl" x="34" y="150">症狀</text>
+  <text class="s-sm" x="34" y="169">第 20 個例外之後，Spike 的紀錄突然沒了，</text>
+  <text class="s-sm" x="34" y="188">看起來像「本模型多跑了 25 條」。</text>
+  <rect class="s-box host" x="530" y="122" width="490" height="84" rx="6"/>
+  <text class="s-lbl" x="544" y="150">修正</text>
+  <text class="s-mono" x="544" y="169">diff_spike.sh --spike-insns 5000000</text>
+  <text class="s-sm" x="544" y="188">Spike 的上限另外給：最多容得下 1000 個例外。</text>
+</svg>
+<figcaption>圖 27.7　官方測試的例外很少，碰不到這個上限，所以前面幾章都沒發現。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>export PATH=$HOME/.local/spike/bin:$PATH
+scripts/run_random.sh --bitexact build/dev/bitexact --count 1000 --seed 5000
+scripts/gen_random_rv32.py --seed 7 --length 20 --weight load=50
+scripts/regress.sh --only gen-random-tests,build-gcc,run-random-tests,random-isa</code></pre></div>
+<p>第一條換成你自己的種子，就是沒有人跑過的程式。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>昨晚紅了，今天重跑是綠的，再也找不到那支程式</dd>
+  <dt>後果</dt><dd>種子用時間產生，又沒有記下來</dd>
+  <dt>正解</dt><dd>種子永遠由參數給，失敗的訊息裡一定印出種子與重現的指令</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>隨機程式偶爾跑不完</dd>
+  <dt>後果</dt><dd>有一條跳躍從外面跳進迴圈，計數的暫存器沒有設好</dd>
+  <dt>正解</dt><dd>迴圈的邊界前，把還沒放的標籤全部放掉；用測試檢查每一個標籤在哪一層</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>跑了一萬支都是綠的，就以為測夠了</dd>
+  <dt>後果</dt><dd>有些情況產生器根本不會產生，跑再多也沒有</dd>
+  <dt>正解</dt><dd>改壞一個地方試試看；再量覆蓋率（下一章）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>比對工具說「Spike 提早結束」（這一步真的踩到）</dd>
+  <dt>後果</dt><dd>第一個念頭是自己的模擬器有錯</dd>
+  <dt>正解</dt><dd>先看最後一條在做什麼、之前有幾個例外；參考模型的工具也有自己的規則</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼驗證一個 CPU 模型？</p>
+  <p>結論：<strong>官方的定向測試加上受約束的隨機測試，兩種都和參考模型逐指令比</strong>。理由：定向測試把規格的邊界一條一條寫出來，但寫的人習慣用同樣的暫存器；隨機測試組合得出人想不到的情況，但機率小的邊界會漏掉。我做過實驗：把 SB 的來源暫存器改壞，官方測試全過，隨機程式第 2 支就抓到；把除法溢位改壞，剛好相反。產生器是自己寫的，業界常用的是 riscv-dv，用 SystemVerilog 與 UVM 寫，想法一樣：權重、約束、種子、參考模型。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>受約束的隨機 = 先決定要什麼，再隨機填細節。</li>
+  <li>一個種子就是一支程式：能重現，才有辦法修。</li>
+  <li>產生器的每一條約束都有測試；故意違反，測試會紅。</li>
+  <li><strong class="ok">結果：200 支、107906 條指令和 Spike 逐條相同；六種突變抓到五種，漏掉的那一種知道原因</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 28 把「該發生的情況」從規格一條一條列出來，再從執行紀錄數哪些發生過。除法溢位那個洞，會自己出現在表上。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 產生器為什麼不把正確答案也算出來，寫進程式裡自己檢查？</summary>
+<p>那等於在 Python 裡再寫一個模擬器，還要保證它是對的。已經有 Spike 當標準答案，逐條比還能指出第一條出錯的指令。</p></details>
+<details><summary>2. 為什麼不用 Python 的 <code>random</code>？</summary>
+<p>我們要「任何機器、任何版本都產生同一支程式」。自己寫的 splitmix64 只有幾行，行為完全由我們決定。測試裡還把前 20 支程式的雜湊寫死，變了就會紅。</p></details>
+<details><summary>3. 權重 <code>sra=0</code> 之後，程式裡還可能出現哪些「沒被挑到」的指令？</summary>
+<p>外框與準備動作用的 <code>li</code>、<code>la</code>、<code>addi</code>、<code>bnez</code>。權重管的是挑中哪一項，不管它前面的準備。</p></details>
+<details><summary>4. 為什麼第 2 條的相依（隔一條）比第 1 條的更值得製造？</summary>
+<p>對這個一次做完一條的模擬器沒有差別。對五級管線有：隔 1、2、3 條要走的是不同的捷徑（forwarding），每一條捷徑都可能接錯。Phase 8 會用同一支產生器去測。</p></details>
+<details><summary>5. SB 的突變，如果把官方測試再跑一百遍，抓得到嗎？</summary>
+<p>抓不到。它每次做的事都一樣。隨機測試多跑幾支，是真的在測新的組合。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step26.html">← Step 26：RTL 接上模擬器</a><span class="off">Step 28：指令集的覆蓋率（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

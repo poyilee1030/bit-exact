@@ -1,0 +1,57 @@
+# test/asm/random_env.S — 隨機指令程式的外框（Step 27）：開頭、trap 處理程式、結尾、資料區。
+#
+# scripts/gen_random_rv32.py 產生的程式長這樣：
+#     #include "random_env.S"
+#     RANDOM_BEGIN            設 mtvec、資料區的指標
+#     …暫存器的初值、隨機的指令…
+#     RANDOM_END              寫 tohost = 1
+#
+# 三個暫存器保留給外框，隨機的指令只會讀、不會寫：
+#   sp（x2）資料區的指標   gp（x3）迴圈的計數   tp（x4）trap 處理程式的暫存
+# 程式不檢查答案：每一條指令寫進的值由 Spike 逐條比（scripts/diff_spike.sh）。
+
+    .macro RANDOM_BEGIN
+    .text
+    .globl _start
+_start:
+    la    tp, random_trap
+    csrw  mtvec, tp
+    la    sp, random_data
+    li    gp, 0
+    li    tp, 0
+    .endm
+
+    .macro RANDOM_END
+    li    t0, 1
+    la    t1, tohost
+    sw    t0, 0(t1)          # tohost = 1：跑完了
+1:  j     1b
+
+# 例外也是測試的一部分：把 mcause 記在資料區後面，跳過出事的那條指令，回去繼續。
+# 出事的指令一定是 4 個位元組（沒有壓縮指令），所以 mepc + 4 就是下一條。
+    .align 2                 # mtvec 要 4 位元組對齊
+random_trap:
+    csrr  tp, mcause
+    sw    tp, 256(sp)
+    csrr  tp, mtval
+    sw    tp, 260(sp)
+    csrr  tp, mepc
+    addi  tp, tp, 4
+    csrw  mepc, tp
+    mret
+
+    .section .tohost, "aw", @progbits
+    .align 6
+    .globl tohost
+tohost:   .dword 0
+    .globl fromhost
+fromhost: .dword 0
+    .endm
+
+# 載入與儲存只碰這 256 個位元組（後面 8 個給 trap 處理程式）。初值由產生器填。
+    .macro RANDOM_DATA
+    .data
+    .align 6
+    .globl random_data
+random_data:
+    .endm
