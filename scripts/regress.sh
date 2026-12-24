@@ -43,7 +43,7 @@ FW="$ROOT/build/regress-$FIRST_CC/fw"
 
 # 全部的項目，照執行的順序（--only 拿它檢查名字；加新項目時兩邊都要加）。
 ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
-golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests isa-coverage-tests rtl-coverage-tests rtl-lint"
+golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases isa-coverage-tests rtl-coverage-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
 AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw rtl-e2e rtl-fw"
@@ -238,6 +238,8 @@ item gen-regs-tests python3 "$ROOT/tests/test_gen_regs.py"
 item gen-random-tests python3 "$ROOT/tests/test_gen_random_rv32.py"
 # 把失敗的程式縮短（Step 30）：刪減的方法本身、還是不是同一種錯。
 item shrink-tests python3 "$ROOT/tests/test_shrink.py"
+# CPU 管線規格的手畫例子（Step 31）：指令字、每一格、總週期都和公式相同；規格裡的圖也是。
+item pipeline-cases python3 "$ROOT/tests/test_pipeline_cases.py"
 # 指令集的覆蓋率（Step 28）：次數和手算的相同，描述檔寫錯會拒收，解碼和 GNU 工具產生的向量相同。
 item isa-coverage-tests python3 "$ROOT/tests/test_isa_coverage.py"
 # RTL 的覆蓋率報告本身（Step 29）：合併、和理由雙向對帳、壞檔。

@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 31 — CPU 的時序規格：什麼時候停，什麼時候作廢 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step30.html">← Step 30：縮小失敗的案例、每晚隨機與覆蓋率門檻</a><span class="off">Step 32：管線模型與資料 hazard（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 31</span>
+  <h1>CPU 的時序規格：什麼時候停，什麼時候作廢</h1>
+  <p class="lede">CPU 的模擬器現在一步做完一條指令，不知道要幾個週期。這一章回到你學過的<strong class="key">五級管線</strong>，
+先不寫程式，只把規則寫死：什麼時候停、什麼時候作廢，寫到兩個人各做一個模型，每一格都會相同。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-stages">2</a>–<a href="#sec-drain">7</a></td><td class="new">docs/cpu-timing-spec.md</td><td>時序規格</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">test/vectors/pipeline_cases.txt</td><td>16 個手畫的例子，機器讀得懂</td></tr>
+  <tr><td><a href="#sec-check">8</a></td><td class="new">scripts/pipeline_cases.py</td><td>用公式把手畫的每一格重算一次，並畫出規格裡的圖</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>值拿不到就停，抓錯了就作廢。</div>
+  <div><h4>這一章的互動雙方</h4>手畫的管線圖 ⇄ 規格的公式。</div>
+  <div><h4>這一步不做</h4>不寫模型（下一章）；沒有快取、不做一次多條、不做亂序。</div>
+</div>
+
+<div class="legend"><span class="ref">規格、IF</span><span class="host">公式、ID</span><span class="npu">模型、EX</span><span class="guest">指令、MEM</span><span class="tool">管線暫存器</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step31/cases.sh</code></pre></div>
+<div class="out" data-run="step31/cases.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== load_use（有 forwarding）</span><span class="ol">                1    2    3    4    5    6    7    8</span><span class="ol">lw x1, 0(x2)    IF   ID   EX   MEM  WB<span class="mark">①</span></span><span class="ol">add x3, x1, x4       IF   ID   ID   EX   MEM  WB<span class="mark">②</span></span><span class="ol">add x5, x1, x1            IF   IF   ID   EX   MEM  WB</span><span class="ol">總週期 8 = 3 + 4 + 資料 1<span class="mark">③</span></span><span class="ol">16 個例子，全部和公式相同<span class="mark">④</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">橫的是週期，直的是指令。這張圖叫<strong>管線圖</strong>。</li>
+  <li data-m="②">兩個 ID：它在 ID 多停了一個週期，等 <code>x1</code>。</li>
+  <li data-m="③">多出來的每一個週期，都說得出原因。</li>
+  <li data-m="④">手算的每一格，公式另外算一次，相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-stages">2　複習：五級各做什麼</h2>
+<figure class="fig" id="fig-31-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="五級管線。IF 抓指令、ID 解碼並讀暫存器、EX 運算、MEM 讀寫記憶體、WB 寫回暫存器。現在的模擬器一步做完這五件事，管線讓五條指令各做一件">
+  <defs><marker id="step31-stages" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box" x="20" y="20" width="176" height="86" rx="6" style="stroke:var(--c-ref)"/>
+  <text class="s-lbl" x="108" y="58.5" text-anchor="middle">IF</text>
+  <text class="s-sm" x="108" y="77.5" text-anchor="middle">用 PC 抓指令</text>
+  <path class="s-arrow" d="M196 63 L224 63" marker-end="url(#step31-stages)"/>
+  <rect class="s-box" x="226" y="20" width="176" height="86" rx="6" style="stroke:var(--c-host)"/>
+  <text class="s-lbl" x="314" y="58.5" text-anchor="middle">ID</text>
+  <text class="s-sm" x="314" y="77.5" text-anchor="middle">解碼、讀暫存器</text>
+  <path class="s-arrow" d="M402 63 L430 63" marker-end="url(#step31-stages)"/>
+  <rect class="s-box" x="432" y="20" width="176" height="86" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="520" y="49" text-anchor="middle">EX</text>
+  <text class="s-sm" x="520" y="68" text-anchor="middle">運算、算位址、</text>
+  <text class="s-sm" x="520" y="87" text-anchor="middle">決定跳不跳</text>
+  <path class="s-arrow" d="M608 63 L636 63" marker-end="url(#step31-stages)"/>
+  <rect class="s-box" x="638" y="20" width="176" height="86" rx="6" style="stroke:var(--c-guest)"/>
+  <text class="s-lbl" x="726" y="58.5" text-anchor="middle">MEM</text>
+  <text class="s-sm" x="726" y="77.5" text-anchor="middle">讀寫記憶體</text>
+  <path class="s-arrow" d="M814 63 L842 63" marker-end="url(#step31-stages)"/>
+  <rect class="s-box" x="844" y="20" width="176" height="86" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="932" y="58.5" text-anchor="middle">WB</text>
+  <text class="s-sm" x="932" y="77.5" text-anchor="middle">寫回暫存器</text>
+  <text class="s-lbl" x="20" y="142">現在的模擬器：一步一條，做完五件事才換下一條</text>
+  <rect x="20" y="156" width="37" height="24" rx="3" fill="var(--c-ref)" opacity="0.5"/>
+  <rect x="60" y="156" width="37" height="24" rx="3" fill="var(--c-host)" opacity="0.5"/>
+  <rect x="100" y="156" width="37" height="24" rx="3" fill="var(--c-model)" opacity="0.5"/>
+  <rect x="140" y="156" width="37" height="24" rx="3" fill="var(--c-guest)" opacity="0.5"/>
+  <rect x="180" y="156" width="37" height="24" rx="3" fill="var(--ok)" opacity="0.5"/>
+  <rect x="220" y="156" width="37" height="24" rx="3" fill="var(--c-ref)" opacity="0.5"/>
+  <rect x="260" y="156" width="37" height="24" rx="3" fill="var(--c-host)" opacity="0.5"/>
+  <rect x="300" y="156" width="37" height="24" rx="3" fill="var(--c-model)" opacity="0.5"/>
+  <rect x="340" y="156" width="37" height="24" rx="3" fill="var(--c-guest)" opacity="0.5"/>
+  <rect x="380" y="156" width="37" height="24" rx="3" fill="var(--ok)" opacity="0.5"/>
+  <rect x="420" y="156" width="37" height="24" rx="3" fill="var(--c-ref)" opacity="0.5"/>
+  <rect x="460" y="156" width="37" height="24" rx="3" fill="var(--c-host)" opacity="0.5"/>
+  <rect x="500" y="156" width="37" height="24" rx="3" fill="var(--c-model)" opacity="0.5"/>
+  <rect x="540" y="156" width="37" height="24" rx="3" fill="var(--c-guest)" opacity="0.5"/>
+  <rect x="580" y="156" width="37" height="24" rx="3" fill="var(--ok)" opacity="0.5"/>
+  <text class="s-sm" x="640" y="173">3 條 = 15 格</text>
+  <text class="s-lbl" x="20" y="218">管線：五條指令同時在不同的級</text>
+  <rect x="20" y="232" width="37" height="24" rx="3" fill="var(--c-ref)" opacity="0.5"/>
+  <rect x="60" y="232" width="37" height="24" rx="3" fill="var(--c-host)" opacity="0.5"/>
+  <rect x="100" y="232" width="37" height="24" rx="3" fill="var(--c-model)" opacity="0.5"/>
+  <rect x="140" y="232" width="37" height="24" rx="3" fill="var(--c-guest)" opacity="0.5"/>
+  <rect x="180" y="232" width="37" height="24" rx="3" fill="var(--ok)" opacity="0.5"/>
+  <rect x="60" y="260" width="37" height="24" rx="3" fill="var(--c-ref)" opacity="0.5"/>
+  <rect x="100" y="260" width="37" height="24" rx="3" fill="var(--c-host)" opacity="0.5"/>
+  <rect x="140" y="260" width="37" height="24" rx="3" fill="var(--c-model)" opacity="0.5"/>
+  <rect x="180" y="260" width="37" height="24" rx="3" fill="var(--c-guest)" opacity="0.5"/>
+  <rect x="220" y="260" width="37" height="24" rx="3" fill="var(--ok)" opacity="0.5"/>
+  <rect x="100" y="288" width="37" height="24" rx="3" fill="var(--c-ref)" opacity="0.5"/>
+  <rect x="140" y="288" width="37" height="24" rx="3" fill="var(--c-host)" opacity="0.5"/>
+  <rect x="180" y="288" width="37" height="24" rx="3" fill="var(--c-model)" opacity="0.5"/>
+  <rect x="220" y="288" width="37" height="24" rx="3" fill="var(--c-guest)" opacity="0.5"/>
+  <rect x="260" y="288" width="37" height="24" rx="3" fill="var(--ok)" opacity="0.5"/>
+  <text class="s-sm" x="320" y="250">3 條 = 7 格：第一條走 5 格，之後每格完成一條</text>
+  <text class="s-key" x="320" y="278">N 條 = N + 4：這是理想。這一章規定什麼時候達不到。</text>
+</svg>
+<figcaption>圖 31.1　每一級一個週期。下面的每一條規則，都是在說什麼時候做不到 N + 4。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-data">3　值還沒寫回：停</h2>
+<figure class="fig" id="fig-31-2">
+<svg viewBox="0 0 1040 400" role="img" aria-label="沒有 forwarding 的例子。add x2 要等 x1 寫回，停在 ID 兩個多週期；隔兩條的 add x6 等一個；隔三條的 add x9 不用等。總共 14 個週期">
+  <defs><marker id="step31-distance" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="20" y="28">週期</text>
+  <text class="s-mono" x="236" y="28" text-anchor="middle">1</text>
+  <text class="s-mono" x="292" y="28" text-anchor="middle">2</text>
+  <text class="s-mono" x="348" y="28" text-anchor="middle">3</text>
+  <text class="s-mono" x="404" y="28" text-anchor="middle">4</text>
+  <text class="s-mono" x="460" y="28" text-anchor="middle">5</text>
+  <text class="s-mono" x="516" y="28" text-anchor="middle">6</text>
+  <text class="s-mono" x="572" y="28" text-anchor="middle">7</text>
+  <text class="s-mono" x="628" y="28" text-anchor="middle">8</text>
+  <text class="s-mono" x="684" y="28" text-anchor="middle">9</text>
+  <text class="s-mono" x="740" y="28" text-anchor="middle">10</text>
+  <text class="s-mono" x="796" y="28" text-anchor="middle">11</text>
+  <text class="s-mono" x="852" y="28" text-anchor="middle">12</text>
+  <text class="s-mono" x="908" y="28" text-anchor="middle">13</text>
+  <text class="s-mono" x="964" y="28" text-anchor="middle">14</text>
+  <text class="s-mono" x="20" y="58">addi x1, x0, 1</text>
+  <rect x="210" y="38" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="236" y="58" text-anchor="middle">IF</text>
+  <rect x="266" y="38" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="292" y="58" text-anchor="middle">ID</text>
+  <rect x="322" y="38" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="348" y="58" text-anchor="middle">EX</text>
+  <rect x="378" y="38" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="404" y="58" text-anchor="middle">MEM</text>
+  <rect x="434" y="38" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="460" y="58" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="94">add x2, x1, x1</text>
+  <rect x="266" y="74" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="292" y="94" text-anchor="middle">IF</text>
+  <rect x="322" y="74" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="348" y="94" text-anchor="middle">ID</text>
+  <rect x="378" y="74" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="404" y="94" text-anchor="middle">ID</text>
+  <rect x="434" y="74" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="460" y="94" text-anchor="middle">ID</text>
+  <rect x="490" y="74" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="516" y="94" text-anchor="middle">EX</text>
+  <rect x="546" y="74" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="572" y="94" text-anchor="middle">MEM</text>
+  <rect x="602" y="74" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="628" y="94" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="130">addi x5, x0, 5</text>
+  <rect x="322" y="110" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.12" stroke="var(--c-ref)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="348" y="130" text-anchor="middle">IF</text>
+  <rect x="378" y="110" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.12" stroke="var(--c-ref)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="404" y="130" text-anchor="middle">IF</text>
+  <rect x="434" y="110" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="460" y="130" text-anchor="middle">IF</text>
+  <rect x="490" y="110" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="516" y="130" text-anchor="middle">ID</text>
+  <rect x="546" y="110" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="572" y="130" text-anchor="middle">EX</text>
+  <rect x="602" y="110" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="628" y="130" text-anchor="middle">MEM</text>
+  <rect x="658" y="110" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="684" y="130" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="166">add x6, x2, x2</text>
+  <rect x="490" y="146" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="516" y="166" text-anchor="middle">IF</text>
+  <rect x="546" y="146" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="572" y="166" text-anchor="middle">ID</text>
+  <rect x="602" y="146" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="628" y="166" text-anchor="middle">ID</text>
+  <rect x="658" y="146" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="684" y="166" text-anchor="middle">EX</text>
+  <rect x="714" y="146" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="740" y="166" text-anchor="middle">MEM</text>
+  <rect x="770" y="146" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="796" y="166" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="202">addi x7, x0, 7</text>
+  <rect x="546" y="182" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.12" stroke="var(--c-ref)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="572" y="202" text-anchor="middle">IF</text>
+  <rect x="602" y="182" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="628" y="202" text-anchor="middle">IF</text>
+  <rect x="658" y="182" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="684" y="202" text-anchor="middle">ID</text>
+  <rect x="714" y="182" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="740" y="202" text-anchor="middle">EX</text>
+  <rect x="770" y="182" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="796" y="202" text-anchor="middle">MEM</text>
+  <rect x="826" y="182" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="852" y="202" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="238">addi x8, x0, 8</text>
+  <rect x="658" y="218" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="684" y="238" text-anchor="middle">IF</text>
+  <rect x="714" y="218" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="740" y="238" text-anchor="middle">ID</text>
+  <rect x="770" y="218" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="796" y="238" text-anchor="middle">EX</text>
+  <rect x="826" y="218" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="852" y="238" text-anchor="middle">MEM</text>
+  <rect x="882" y="218" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="908" y="238" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="274">add x9, x6, x6</text>
+  <rect x="714" y="254" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="740" y="274" text-anchor="middle">IF</text>
+  <rect x="770" y="254" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="796" y="274" text-anchor="middle">ID</text>
+  <rect x="826" y="254" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="852" y="274" text-anchor="middle">EX</text>
+  <rect x="882" y="254" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="908" y="274" text-anchor="middle">MEM</text>
+  <rect x="938" y="254" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="964" y="274" text-anchor="middle">WB</text>
+  <path class="s-arrow" d="M460 68 L460 73" marker-end="url(#step31-distance)"/>
+  <path class="s-arrow" d="M628 104 L628 145" marker-end="url(#step31-distance)"/>
+  <text class="s-sm" x="20" y="310">前半個週期 WB 寫，後半個週期 ID 讀：所以箭頭可以直直往下，同一個週期就讀到。</text>
+  <text class="s-key" x="20" y="336">相隔 1 條：等 2 個；相隔 2 條：等 1 個；相隔 3 條：不用等。</text>
+  <text class="s-sm" x="20" y="362">虛線的格子是停在原地。後面的 IF 也跟著停：前面沒走，它沒有地方去。</text>
+  <text class="s-lbl" x="20" y="388">總週期 14 = 7 條 + 4 + 等值 3</text>
+</svg>
+<figcaption>圖 31.2　沒有 forwarding。例子檔裡的 distance_1_2_3，格子的位置直接讀檔案畫出來。</figcaption>
+</figure>
+<div class="box tip">
+  <h4>為什麼是「相隔 3 條」就沒事？</h4>
+  <p>ID 和 WB 差三級。相隔三條時，前面那條正好在 WB，前半個週期寫、後半個週期讀，剛好接上。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-fwd">4　forwarding：不等寫回，直接拿</h2>
+<figure class="fig" id="fig-31-3">
+<svg viewBox="0 0 1040 360" role="img" aria-label="forwarding：EX 開始時，來源可以直接從 EX 和 MEM 之間、MEM 和 WB 之間的管線暫存器拿，不用等寫回。運算的結果下一條就能用；載入的值 MEM 結束才有，下一條要等一個週期">
+  <defs><marker id="step31-forwarding" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box" x="40" y="60" width="120" height="70" rx="6" style="stroke:var(--c-host)"/>
+  <text class="s-lbl" x="100" y="100" text-anchor="middle">ID</text>
+  <rect class="s-box tool" x="180" y="70" width="90" height="50" rx="6"/>
+  <text class="s-sm" x="225" y="98.5" text-anchor="middle">ID/EX</text>
+  <path class="s-arrow" d="M160 95 L178 95" marker-end="url(#step31-forwarding)"/>
+  <path class="s-arrow" d="M270 95 L288 95" marker-end="url(#step31-forwarding)"/>
+  <rect class="s-box" x="290" y="60" width="120" height="70" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="350" y="100" text-anchor="middle">EX</text>
+  <rect class="s-box tool" x="430" y="70" width="90" height="50" rx="6"/>
+  <text class="s-sm" x="475" y="98.5" text-anchor="middle">EX/MEM</text>
+  <path class="s-arrow" d="M410 95 L428 95" marker-end="url(#step31-forwarding)"/>
+  <path class="s-arrow" d="M520 95 L538 95" marker-end="url(#step31-forwarding)"/>
+  <rect class="s-box" x="540" y="60" width="120" height="70" rx="6" style="stroke:var(--c-guest)"/>
+  <text class="s-lbl" x="600" y="100" text-anchor="middle">MEM</text>
+  <rect class="s-box tool" x="680" y="70" width="90" height="50" rx="6"/>
+  <text class="s-sm" x="725" y="98.5" text-anchor="middle">MEM/WB</text>
+  <path class="s-arrow" d="M660 95 L678 95" marker-end="url(#step31-forwarding)"/>
+  <path class="s-arrow" d="M770 95 L788 95" marker-end="url(#step31-forwarding)"/>
+  <rect class="s-box" x="790" y="60" width="120" height="70" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="850" y="100" text-anchor="middle">WB</text>
+  <path class="s-arrow" d="M475 70 L475 28 L340 28 L340 58" marker-end="url(#step31-forwarding)"/>
+  <text class="s-key" x="408" y="20" text-anchor="middle">上一條剛算好的</text>
+  <path class="s-arrow" d="M725 120 L725 164 L360 164 L360 132" marker-end="url(#step31-forwarding)"/>
+  <text class="s-key" x="545" y="182" text-anchor="middle">再上一條的，或載入的值</text>
+  <text class="s-sm" x="20" y="222">這兩條線要多一組選擇器；兩邊都有同一個暫存器時，拿比較新的（EX/MEM 那一條）。</text>
+  <text class="s-sm" x="260" y="254" text-anchor="middle">沒有 forwarding</text>
+  <text class="s-sm" x="464" y="254" text-anchor="middle">有 forwarding</text>
+  <text class="s-sm" x="20" y="281.5">算完接著用</text>
+  <rect class="s-box" x="160" y="264" width="200" height="26" rx="6"/>
+  <text class="s-mono" x="260" y="281.5" text-anchor="middle">2 個週期</text>
+  <rect class="s-box" x="364" y="264" width="200" height="26" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="464" y="281.5" text-anchor="middle">0</text>
+  <text class="s-sm" x="20" y="311.5">載入完接著用</text>
+  <rect class="s-box" x="160" y="294" width="200" height="26" rx="6"/>
+  <text class="s-mono" x="260" y="311.5" text-anchor="middle">2 個週期</text>
+  <rect class="s-box" x="364" y="294" width="200" height="26" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="464" y="311.5" text-anchor="middle">1 個週期</text>
+  <text class="s-sm" x="20" y="341.5">載入完接著存</text>
+  <rect class="s-box" x="160" y="324" width="200" height="26" rx="6"/>
+  <text class="s-mono" x="260" y="341.5" text-anchor="middle">2 個週期</text>
+  <rect class="s-box" x="364" y="324" width="200" height="26" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="464" y="341.5" text-anchor="middle">1 個週期</text>
+  <text class="s-sm" x="600" y="292">載入的值要到 MEM 結束才有，</text>
+  <text class="s-sm" x="600" y="312">下一條在同一時刻就要用：</text>
+  <text class="s-key" x="600" y="332">時間倒流不了，只能等 1 個。</text>
+</svg>
+<figcaption>圖 31.3　值其實早就算好了，只是還沒放回暫存器檔。拉兩條線過來就行。</figcaption>
+</figure>
+<figure class="fig" id="fig-31-4">
+<svg viewBox="0 0 1040 180" role="img" aria-label="載入後面接使用，有 forwarding。lw 在週期 4 的 MEM 讀到值，add 在 ID 多停一個週期，週期 5 進 EX。再下一條不用等">
+  <defs><marker id="step31-load_use" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="20" y="28">週期</text>
+  <text class="s-mono" x="236" y="28" text-anchor="middle">1</text>
+  <text class="s-mono" x="292" y="28" text-anchor="middle">2</text>
+  <text class="s-mono" x="348" y="28" text-anchor="middle">3</text>
+  <text class="s-mono" x="404" y="28" text-anchor="middle">4</text>
+  <text class="s-mono" x="460" y="28" text-anchor="middle">5</text>
+  <text class="s-mono" x="516" y="28" text-anchor="middle">6</text>
+  <text class="s-mono" x="572" y="28" text-anchor="middle">7</text>
+  <text class="s-mono" x="628" y="28" text-anchor="middle">8</text>
+  <text class="s-mono" x="20" y="58">lw x1, 0(x2)</text>
+  <rect x="210" y="38" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="236" y="58" text-anchor="middle">IF</text>
+  <rect x="266" y="38" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="292" y="58" text-anchor="middle">ID</text>
+  <rect x="322" y="38" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="348" y="58" text-anchor="middle">EX</text>
+  <rect x="378" y="38" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="404" y="58" text-anchor="middle">MEM</text>
+  <rect x="434" y="38" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="460" y="58" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="94">add x3, x1, x4</text>
+  <rect x="266" y="74" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="292" y="94" text-anchor="middle">IF</text>
+  <rect x="322" y="74" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="348" y="94" text-anchor="middle">ID</text>
+  <rect x="378" y="74" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="404" y="94" text-anchor="middle">ID</text>
+  <rect x="434" y="74" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="460" y="94" text-anchor="middle">EX</text>
+  <rect x="490" y="74" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="516" y="94" text-anchor="middle">MEM</text>
+  <rect x="546" y="74" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="572" y="94" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="130">add x5, x1, x1</text>
+  <rect x="322" y="110" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.12" stroke="var(--c-ref)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="348" y="130" text-anchor="middle">IF</text>
+  <rect x="378" y="110" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="404" y="130" text-anchor="middle">IF</text>
+  <rect x="434" y="110" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="460" y="130" text-anchor="middle">ID</text>
+  <rect x="490" y="110" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="516" y="130" text-anchor="middle">EX</text>
+  <rect x="546" y="110" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="572" y="130" text-anchor="middle">MEM</text>
+  <rect x="602" y="110" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="628" y="130" text-anchor="middle">WB</text>
+  <path class="s-arrow" d="M424 68 L440 73" marker-end="url(#step31-load_use)"/>
+  <text class="s-sm" x="760" y="60">週期 4 結束才讀到，</text>
+  <text class="s-sm" x="760" y="80">週期 5 開始就用</text>
+  <text class="s-lbl" x="20" y="168">總週期 8 = 3 條 + 4 + 等值 1</text>
+</svg>
+<figcaption>圖 31.4　唯一省不掉的：載入完馬上用（load-use）。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-control">5　跳躍：抓錯的作廢</h2>
+<figure class="fig" id="fig-31-5">
+<svg viewBox="0 0 1040 312" role="img" aria-label="跳躍的代價。beq 在週期 5 的 EX 才知道要跳，這時 ID、IF 已經放了後面兩條，作廢；週期 6 才從目標抓。沒跳的 bne 不用付代價">
+  <defs><marker id="step31-flush" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="20" y="28">週期</text>
+  <text class="s-mono" x="236" y="28" text-anchor="middle">1</text>
+  <text class="s-mono" x="292" y="28" text-anchor="middle">2</text>
+  <text class="s-mono" x="348" y="28" text-anchor="middle">3</text>
+  <text class="s-mono" x="404" y="28" text-anchor="middle">4</text>
+  <text class="s-mono" x="460" y="28" text-anchor="middle">5</text>
+  <text class="s-mono" x="516" y="28" text-anchor="middle">6</text>
+  <text class="s-mono" x="572" y="28" text-anchor="middle">7</text>
+  <text class="s-mono" x="628" y="28" text-anchor="middle">8</text>
+  <text class="s-mono" x="684" y="28" text-anchor="middle">9</text>
+  <text class="s-mono" x="740" y="28" text-anchor="middle">10</text>
+  <text class="s-mono" x="20" y="58">bne x0, x0, 0x…0c</text>
+  <rect x="210" y="38" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="236" y="58" text-anchor="middle">IF</text>
+  <rect x="266" y="38" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="292" y="58" text-anchor="middle">ID</text>
+  <rect x="322" y="38" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="348" y="58" text-anchor="middle">EX</text>
+  <rect x="378" y="38" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="404" y="58" text-anchor="middle">MEM</text>
+  <rect x="434" y="38" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="460" y="58" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="94">addi x1, x0, 1</text>
+  <rect x="266" y="74" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="292" y="94" text-anchor="middle">IF</text>
+  <rect x="322" y="74" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="348" y="94" text-anchor="middle">ID</text>
+  <rect x="378" y="74" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="404" y="94" text-anchor="middle">EX</text>
+  <rect x="434" y="74" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="460" y="94" text-anchor="middle">MEM</text>
+  <rect x="490" y="74" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="516" y="94" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="130">beq x0, x0, 0x…14</text>
+  <rect x="322" y="110" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="348" y="130" text-anchor="middle">IF</text>
+  <rect x="378" y="110" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="404" y="130" text-anchor="middle">ID</text>
+  <rect x="434" y="110" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="460" y="130" text-anchor="middle">EX</text>
+  <rect x="490" y="110" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="516" y="130" text-anchor="middle">MEM</text>
+  <rect x="546" y="110" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="572" y="130" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="166">（位址 + 4）</text>
+  <rect x="378" y="146" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.12" stroke="var(--c-ref)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="404" y="166" text-anchor="middle">IF</text>
+  <rect x="434" y="146" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="460" y="166" text-anchor="middle">ID</text>
+  <text class="s-bad" x="496" y="166">作廢</text>
+  <text class="s-mono" x="20" y="202">（位址 + 8）</text>
+  <rect x="434" y="182" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.12" stroke="var(--c-ref)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="460" y="202" text-anchor="middle">IF</text>
+  <text class="s-bad" x="496" y="202">作廢</text>
+  <text class="s-mono" x="20" y="238">addi x2, x0, 2</text>
+  <rect x="490" y="218" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="516" y="238" text-anchor="middle">IF</text>
+  <rect x="546" y="218" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="572" y="238" text-anchor="middle">ID</text>
+  <rect x="602" y="218" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="628" y="238" text-anchor="middle">EX</text>
+  <rect x="658" y="218" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="684" y="238" text-anchor="middle">MEM</text>
+  <rect x="714" y="218" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="740" y="238" text-anchor="middle">WB</text>
+  <path class="s-arrow" d="M474 140 L500 217" marker-end="url(#step31-flush)"/>
+  <text class="s-sm" x="20" y="274">bne x0, x0 永遠不成立：照樣往下抓，沒有代價。beq x0, x0 永遠成立：週期 5 才知道，已經抓了 2 條。</text>
+  <text class="s-lbl" x="20" y="300">總週期 10 = 4 條 + 4 + 作廢 2</text>
+</svg>
+<figcaption>圖 31.5　在 EX 才決定，所以錯了就是 2 條。第 34 章用預測來少猜錯。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-both">6　兩個原因一起來，怎麼算</h2>
+<figure class="fig" id="fig-31-6">
+<svg viewBox="0 0 1040 370" role="img" aria-label="兩個原因。上面同時發生：跳躍作廢的兩個週期裡，x1 已經寫回，相依不用再等，只多 2 個。下面前後發生：先等載入一個週期，再作廢兩條，多 3 個">
+  <text class="s-lbl" x="20" y="24">同時發生：只算比較晚的那一個（沒有 forwarding）</text>
+  <text class="s-sm" x="20" y="46">週期</text>
+  <text class="s-mono" x="234" y="46" text-anchor="middle">1</text>
+  <text class="s-mono" x="286" y="46" text-anchor="middle">2</text>
+  <text class="s-mono" x="338" y="46" text-anchor="middle">3</text>
+  <text class="s-mono" x="390" y="46" text-anchor="middle">4</text>
+  <text class="s-mono" x="442" y="46" text-anchor="middle">5</text>
+  <text class="s-mono" x="494" y="46" text-anchor="middle">6</text>
+  <text class="s-mono" x="546" y="46" text-anchor="middle">7</text>
+  <text class="s-mono" x="598" y="46" text-anchor="middle">8</text>
+  <text class="s-mono" x="650" y="46" text-anchor="middle">9</text>
+  <text class="s-mono" x="20" y="76">addi x1, x0, 1</text>
+  <rect x="210" y="56" width="48" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="234" y="76" text-anchor="middle">IF</text>
+  <rect x="262" y="56" width="48" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="286" y="76" text-anchor="middle">ID</text>
+  <rect x="314" y="56" width="48" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="338" y="76" text-anchor="middle">EX</text>
+  <rect x="366" y="56" width="48" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="390" y="76" text-anchor="middle">MEM</text>
+  <rect x="418" y="56" width="48" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="442" y="76" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="112">jal x0, 0x…0c</text>
+  <rect x="262" y="92" width="48" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="286" y="112" text-anchor="middle">IF</text>
+  <rect x="314" y="92" width="48" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="338" y="112" text-anchor="middle">ID</text>
+  <rect x="366" y="92" width="48" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="390" y="112" text-anchor="middle">EX</text>
+  <rect x="418" y="92" width="48" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="442" y="112" text-anchor="middle">MEM</text>
+  <rect x="470" y="92" width="48" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="494" y="112" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="148">add x2, x1, x1</text>
+  <rect x="418" y="128" width="48" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="442" y="148" text-anchor="middle">IF</text>
+  <rect x="470" y="128" width="48" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="494" y="148" text-anchor="middle">ID</text>
+  <rect x="522" y="128" width="48" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="546" y="148" text-anchor="middle">EX</text>
+  <rect x="574" y="128" width="48" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="598" y="148" text-anchor="middle">MEM</text>
+  <rect x="626" y="128" width="48" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="650" y="148" text-anchor="middle">WB</text>
+  <text class="s-sm" x="760" y="86">相隔 2 條本來要等 1 個，</text>
+  <text class="s-key" x="760" y="106">作廢的 2 個週期蓋過它：多 2 個</text>
+  <text class="s-lbl" x="20" y="196">前後發生：相加（有 forwarding）</text>
+  <text class="s-sm" x="20" y="218">週期</text>
+  <text class="s-mono" x="234" y="218" text-anchor="middle">1</text>
+  <text class="s-mono" x="286" y="218" text-anchor="middle">2</text>
+  <text class="s-mono" x="338" y="218" text-anchor="middle">3</text>
+  <text class="s-mono" x="390" y="218" text-anchor="middle">4</text>
+  <text class="s-mono" x="442" y="218" text-anchor="middle">5</text>
+  <text class="s-mono" x="494" y="218" text-anchor="middle">6</text>
+  <text class="s-mono" x="546" y="218" text-anchor="middle">7</text>
+  <text class="s-mono" x="598" y="218" text-anchor="middle">8</text>
+  <text class="s-mono" x="650" y="218" text-anchor="middle">9</text>
+  <text class="s-mono" x="702" y="218" text-anchor="middle">10</text>
+  <text class="s-mono" x="20" y="248">lw x1, 0(x2)</text>
+  <rect x="210" y="228" width="48" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="234" y="248" text-anchor="middle">IF</text>
+  <rect x="262" y="228" width="48" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="286" y="248" text-anchor="middle">ID</text>
+  <rect x="314" y="228" width="48" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="338" y="248" text-anchor="middle">EX</text>
+  <rect x="366" y="228" width="48" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="390" y="248" text-anchor="middle">MEM</text>
+  <rect x="418" y="228" width="48" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="442" y="248" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="284">beq x1, x1, 0x…0c</text>
+  <rect x="262" y="264" width="48" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="286" y="284" text-anchor="middle">IF</text>
+  <rect x="314" y="264" width="48" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="338" y="284" text-anchor="middle">ID</text>
+  <rect x="366" y="264" width="48" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="390" y="284" text-anchor="middle">ID</text>
+  <rect x="418" y="264" width="48" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="442" y="284" text-anchor="middle">EX</text>
+  <rect x="470" y="264" width="48" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="494" y="284" text-anchor="middle">MEM</text>
+  <rect x="522" y="264" width="48" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="546" y="284" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="320">addi x3, x0, 3</text>
+  <rect x="470" y="300" width="48" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="494" y="320" text-anchor="middle">IF</text>
+  <rect x="522" y="300" width="48" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="546" y="320" text-anchor="middle">ID</text>
+  <rect x="574" y="300" width="48" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="598" y="320" text-anchor="middle">EX</text>
+  <rect x="626" y="300" width="48" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="650" y="320" text-anchor="middle">MEM</text>
+  <rect x="678" y="300" width="48" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="702" y="320" text-anchor="middle">WB</text>
+  <text class="s-sm" x="760" y="258">等到值，才知道要不要跳：</text>
+  <text class="s-key" x="760" y="278">1 + 2，多 3 個</text>
+  <text class="s-sm" x="20" y="356">規格寫成一個 max：四個「最早能進 EX 的週期」取最晚的。自然不會加兩次。</text>
+</svg>
+<figcaption>圖 31.6　同時發生取最晚的，前後發生才相加。</figcaption>
+</figure>
+<p>寫成一行就不會算錯：</p>
+<figure class="code" data-src="scripts/pipeline_cases.py" data-start="127" data-end="133" data-rev="WORKTREE"><figcaption><span class="src">scripts/pipeline_cases.py:127–133</span> — 四個「最早能進 EX 的週期」取最晚的<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="127">        free = prev[0] if prev else 3                                  # EX 空出來</span><span class="ln" data-n="128">        front = fetch + 2 if redirected else free                      # 重新抓的話，要走過 IF、ID</span><span class="ln" data-n="129">        data = max((ready.get(x, 0) for x in reads if x), default=0)</span><span class="ln" data-n="130">        drain = prev[1] + 1 if kind == &quot;drain&quot; and prev else 0</span><span class="ln hl" data-n="131">        ex = max(free, front, data, drain)</span><span class="ln" data-n="132">        if_, id_ = (fetch, fetch + 1) if redirected or not out else (out[-1][1], out[-1][2])</span><span class="ln" data-n="133">        mem = ex + latency</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-drain">7　乘除法與 CSR</h2>
+<table>
+  <tr><th style="width:15rem">情況</th><th style="width:22rem">規則</th><th>代價</th></tr>
+  <tr><td>乘法、除法</td><td>佔住 EX 3 個、34 個週期</td><td>後面不管相不相依都過不去：多 2 個、33 個</td></tr>
+  <tr><td>CSR 指令、<code>mret</code>、<code>fence.i</code></td><td>排空：等前面做完，後面不先抓</td><td>最多多 6 個</td></tr>
+  <tr><td>發生例外</td><td>同上，而且自己不算退休</td><td>最多多 7 個</td></tr>
+</table>
+<figure class="fig" id="fig-31-7">
+<svg viewBox="0 0 1040 200" role="img" aria-label="CSR 指令排空。csrrw 在 ID 等到 addi 寫回才進 EX，下一條等它寫回之後才開始抓。三條指令要 13 個週期">
+  <text class="s-sm" x="20" y="28">週期</text>
+  <text class="s-mono" x="276" y="28" text-anchor="middle">1</text>
+  <text class="s-mono" x="332" y="28" text-anchor="middle">2</text>
+  <text class="s-mono" x="388" y="28" text-anchor="middle">3</text>
+  <text class="s-mono" x="444" y="28" text-anchor="middle">4</text>
+  <text class="s-mono" x="500" y="28" text-anchor="middle">5</text>
+  <text class="s-mono" x="556" y="28" text-anchor="middle">6</text>
+  <text class="s-mono" x="612" y="28" text-anchor="middle">7</text>
+  <text class="s-mono" x="668" y="28" text-anchor="middle">8</text>
+  <text class="s-mono" x="724" y="28" text-anchor="middle">9</text>
+  <text class="s-mono" x="780" y="28" text-anchor="middle">10</text>
+  <text class="s-mono" x="836" y="28" text-anchor="middle">11</text>
+  <text class="s-mono" x="892" y="28" text-anchor="middle">12</text>
+  <text class="s-mono" x="948" y="28" text-anchor="middle">13</text>
+  <text class="s-mono" x="20" y="58">addi x1, x0, 8</text>
+  <rect x="250" y="38" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="276" y="58" text-anchor="middle">IF</text>
+  <rect x="306" y="38" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="332" y="58" text-anchor="middle">ID</text>
+  <rect x="362" y="38" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="388" y="58" text-anchor="middle">EX</text>
+  <rect x="418" y="38" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="444" y="58" text-anchor="middle">MEM</text>
+  <rect x="474" y="38" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="500" y="58" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="94">csrrw x2, mscratch, x1</text>
+  <rect x="306" y="74" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="332" y="94" text-anchor="middle">IF</text>
+  <rect x="362" y="74" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="388" y="94" text-anchor="middle">ID</text>
+  <rect x="418" y="74" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="444" y="94" text-anchor="middle">ID</text>
+  <rect x="474" y="74" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="500" y="94" text-anchor="middle">ID</text>
+  <rect x="530" y="74" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="556" y="94" text-anchor="middle">EX</text>
+  <rect x="586" y="74" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="612" y="94" text-anchor="middle">MEM</text>
+  <rect x="642" y="74" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="668" y="94" text-anchor="middle">WB</text>
+  <text class="s-mono" x="20" y="130">add x3, x2, x2</text>
+  <rect x="698" y="110" width="52" height="30" rx="4" fill="var(--c-ref)" fill-opacity="0.45" stroke="var(--c-ref)" stroke-width="1.2"/>
+  <text class="s-mono" x="724" y="130" text-anchor="middle">IF</text>
+  <rect x="754" y="110" width="52" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)" stroke-width="1.2"/>
+  <text class="s-mono" x="780" y="130" text-anchor="middle">ID</text>
+  <rect x="810" y="110" width="52" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)" stroke-width="1.2"/>
+  <text class="s-mono" x="836" y="130" text-anchor="middle">EX</text>
+  <rect x="866" y="110" width="52" height="30" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)" stroke-width="1.2"/>
+  <text class="s-mono" x="892" y="130" text-anchor="middle">MEM</text>
+  <rect x="922" y="110" width="52" height="30" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)" stroke-width="1.2"/>
+  <text class="s-mono" x="948" y="130" text-anchor="middle">WB</text>
+  <text class="s-sm" x="20" y="162">寫 mtvec、mstatus 會改變後面每一條的意思，所以先把前面做完、後面不要偷跑。例外、mret、fence.i 也一樣。</text>
+  <text class="s-lbl" x="20" y="188">總週期 13 = 3 條 + 4 + 排空 6</text>
+</svg>
+<figcaption>圖 31.7　最保守的作法，換來的是規則只有一條。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-check">8　規格沒有程式，怎麼測</h2>
+<figure class="fig" id="fig-31-8">
+<svg viewBox="0 0 1040 280" role="img" aria-label="同一份規格，兩種算法。C++ 一個週期一個週期走管線暫存器；Python 用一條公式直接算每條進 EX 的週期。兩邊的每一格都要相同，才證明兩份都照規格">
+  <defs><marker id="step31-two_ways" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box ref" x="20" y="90" width="220" height="90" rx="6"/>
+  <text class="s-lbl" x="130" y="121" text-anchor="middle">這一章的規格</text>
+  <text class="s-sm" x="130" y="140" text-anchor="middle">16 個手畫的例子</text>
+  <text class="s-sm" x="130" y="159" text-anchor="middle">每一格都是手算的</text>
+  <rect class="s-box host" x="340" y="20" width="320" height="90" rx="6"/>
+  <text class="s-lbl" x="500" y="51" text-anchor="middle">公式（這一章）</text>
+  <text class="s-mono" x="500" y="70" text-anchor="middle">EX = max(空出來, 走得到,</text>
+  <text class="s-mono" x="500" y="89" text-anchor="middle">         拿得到, 排空完)</text>
+  <rect class="s-box model" x="340" y="160" width="320" height="90" rx="6"/>
+  <text class="s-lbl" x="500" y="200.5" text-anchor="middle">逐週期的模型（下一章，C++）</text>
+  <text class="s-sm" x="500" y="219.5" text-anchor="middle">五個管線暫存器，每個週期往前推</text>
+  <path class="s-arrow" d="M240 120 L290 120 L290 65 L338 65" marker-end="url(#step31-two_ways)"/>
+  <path class="s-arrow" d="M240 150 L290 150 L290 205 L338 205" marker-end="url(#step31-two_ways)"/>
+  <rect class="s-box ref" x="760" y="90" width="260" height="90" rx="6"/>
+  <text class="s-lbl" x="890" y="121" text-anchor="middle">每一格都相同</text>
+  <text class="s-sm" x="890" y="140" text-anchor="middle">做法不同、結果相同，</text>
+  <text class="s-sm" x="890" y="159" text-anchor="middle">才證明規格寫得夠清楚</text>
+  <path class="s-arrow" d="M660 65 L710 65 L710 120 L758 120" marker-end="url(#step31-two_ways)"/>
+  <path class="s-arrow" d="M660 205 L710 205 L710 150 L758 150" marker-end="url(#step31-two_ways)"/>
+</svg>
+<figcaption>圖 31.8　和第 14 章 NPU 的規格同一個標準。</figcaption>
+</figure>
+<p>例子檔長這樣，一行一條指令，中間五個數字是第一次進到 IF、ID、EX、MEM、WB 的週期：</p>
+<figure class="code" data-src="test/vectors/pipeline_cases.txt" data-start="49" data-end="54" data-rev="WORKTREE"><figcaption><span class="src">test/vectors/pipeline_cases.txt:49–54</span> — 圖 31.4 的那個例子<span class="lang">text</span></figcaption><pre><code><span class="ln" data-n="49">case load_use forwarding=on</span><span class="ln" data-n="50">note 載入的值 MEM 結束才有：緊接著用的要等 1 個週期，再下一條不用</span><span class="ln" data-n="51">80000000 00012083 1 2 3 4 5 lw x1, 0(x2)</span><span class="ln" data-n="52">80000004 004081b3 2 3 5 6 7 add x3, x1, x4</span><span class="ln" data-n="53">80000008 001082b3 3 5 6 7 8 add x5, x1, x1</span><span class="ln" data-n="54">total 8 = 3 + 4 + data 1 + control 0 + drain 0 + multi 0</span></code></pre></figure>
+<p>故意把一格寫錯，看它抓不抓得到：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step31/wrong.sh</code></pre></div>
+<div class="out" data-run="step31/wrong.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">16 個例子，有不同：</span><span class="ol">load_use：add x3, x1, x4：手畫的是 (2, 3, 4, 5, 6)，公式算的是 (2, 3, 5, 6, 7)<span class="mark">①</span></span><span class="ol">cpu-timing-spec.md 裡的圖和例子檔不同：跑 scripts/pipeline_cases.py --write</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">說得出是哪個例子、哪一條、差在哪一級。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/pipeline_cases.py
+python3 tests/test_pipeline_cases.py</code></pre></div>
+<p>最好的練習：拿一張紙，把 <code>distance_1_2_3</code> 自己畫一次，再和圖 31.2 對。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>有 forwarding 就以為永遠不用停</dd>
+  <dt>後果</dt><dd>load-use 拿到舊的值</dd>
+  <dt>正解</dt><dd>載入的值 MEM 結束才有，下一條一定要等 1 個</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>停頓與作廢各算各的，再加起來</dd>
+  <dt>後果</dt><dd>重疊的部分算兩次，總週期太多</dd>
+  <dt>正解</dt><dd>取最晚的那一個（max）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>用指令字的 bit 15–19 判斷相依，不看是哪種指令</dd>
+  <dt>後果</dt><dd><code>lui</code> 的立即數被當成 rs1，多等</dd>
+  <dt>正解</dt><dd>先看格式，再看有沒有這個欄位；<code>x0</code> 也不算</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>規格寫「必要時停頓」</dd>
+  <dt>後果</dt><dd>兩個人做出兩種週期數，都說自己對</dd>
+  <dt>正解</dt><dd>寫成「等幾個週期」，再附一張畫得出來的圖</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：五級管線有哪些 hazard？各要付多少代價？</p>
+  <p>結論：<strong>資料 hazard 靠 forwarding 解決，只剩 load-use 要停 1 個週期；控制 hazard 看分支在哪一級決定，在 EX 就是作廢 2 條</strong>。理由：運算的結果在 EX 結束就有，可以直接接到下一條的 EX；載入要到 MEM 結束，下一條在同一時刻就要用，所以省不掉。我自己的例子：我先寫了一份時序規格與 16 個手畫的例子，再用公式重算每一格；其中一個例子是「跳躍作廢的兩個週期，蓋過了本來要等的一個」，說明停頓不能直接相加，要取最晚的。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結與下一步</h2>
+<ul>
+  <li>沒有停頓時，N 條指令 N + 4 個週期。</li>
+  <li>沒有 forwarding：相隔 1、2、3 條，等 2、1、0 個；有的話只剩 load-use 的 1 個。</li>
+  <li>跳了就作廢 2 條；乘除法佔住 EX；CSR 與例外排空。</li>
+  <li>同時發生取最晚的，前後發生才相加。</li>
+  <li><strong class="ok">結果：16 個手畫的例子，每一格都和公式算的相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：第 32 章照這份規格寫 C++ 的管線模型：五個管線暫存器，一個週期一個週期往前推。先做沒有 forwarding 的版本，這 16 個例子就是它的測試。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 100 條互不相依的指令，沒有跳躍，要幾個週期？</summary>
+<p>104。第一條 5 個，之後每個週期完成一條。</p></details>
+<details><summary>2. 有 forwarding，<code>lw x1</code> 後面接一條不相干的，再接用 x1 的，要停嗎？</summary>
+<p>不用。隔了一條，值已經在 MEM/WB 之間的管線暫存器裡，接過來就好。編譯器常這樣排來避開 load-use。</p></details>
+<details><summary>3. <code>sw x1, 0(x1)</code> 緊接在 <code>lw x1</code> 後面，停幾個？</summary>
+<p>1 個。位址和資料都要 x1，但是是同一次等待，不會變成 2。</p></details>
+<details><summary>4. 分支改在 ID 決定，代價變多少？有什麼壞處？</summary>
+<p>作廢 1 條。但是比較的值要在 ID 就拿到，剛算好的還在 EX，反而要多停。</p></details>
+<details><summary>5. 為什麼要用公式再算一次手畫的例子？</summary>
+<p>手畫會錯，下一章的模型也會錯。如果例子本身錯了，照著改模型只會把錯抄進去。兩種做法得到同樣的數字，才敢拿來當標準。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step30.html">← Step 30：縮小失敗的案例、每晚隨機與覆蓋率門檻</a><span class="off">Step 32：管線模型與資料 hazard（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

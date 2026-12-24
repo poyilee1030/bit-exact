@@ -1,0 +1,3 @@
+16 個例子，有不同：
+load_use：add x3, x1, x4：手畫的是 (2, 3, 4, 5, 6)，公式算的是 (2, 3, 5, 6, 7)
+cpu-timing-spec.md 裡的圖和例子檔不同：跑 scripts/pipeline_cases.py --write
