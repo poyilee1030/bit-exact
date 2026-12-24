@@ -33,8 +33,8 @@ int main(void) {
 
     static char pred[NPU_DEMO_IMAGES + 1];
     uint32_t correct = 0;
-    uint32_t instret0, instret1;
-    __asm__ volatile("csrr %0, minstret" : "=r"(instret0));
+    /* 從 0 數起，不是記下起點再相減：起點和 Spike 差 5（它的開機碼），差值存進堆疊的時候逐指令比就會不同。 */
+    __asm__ volatile("csrw minstret, zero");
     for (uint32_t n = 0; n < NPU_DEMO_IMAGES; ++n) {
         uint32_t best;
         err = cnn_infer(n, npu_run, &best);
@@ -42,7 +42,8 @@ int main(void) {
         pred[n] = (char)('0' + best % 10);
         correct += best == cnn_label(n);
     }
-    __asm__ volatile("csrr %0, minstret" : "=r"(instret1));
+    uint32_t instret;
+    __asm__ volatile("csrr %0, minstret" : "=r"(instret));
     cnn_report(pred, correct, NPU_DEMO_IMAGES);
 #ifndef NPU_DEMO_CPU_ONLY
     fw_puts("stats npu_cycles ");
@@ -52,7 +53,7 @@ int main(void) {
     fw_putchar('\n');
 #endif
     fw_puts("stats core_instret ");
-    fw_print_udec(instret1 - instret0);
+    fw_print_udec(instret);
     fw_putchar('\n');
     return 0;
 }
