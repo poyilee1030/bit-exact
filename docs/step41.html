@@ -306,7 +306,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 41.2　從「每個週期被叫一次」變成「排一個未來的事件」。</figcaption>
 </figure>
-<figure class="code" data-src="tlm/npu_tlm.cpp" data-start="24" data-end="27" data-rev="WORKTREE"><figcaption><span class="src">tlm/npu_tlm.cpp:24–27</span> — 寫 START 的那一刻排好；中途被重設就取消<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="24">    if (!was_busy &amp;&amp; npu_.busy())  // START：這一步就是第 1 個週期</span><span class="ln hl" data-n="25">        step_.notify(sc_core::sc_time::from_value(npu_.cycles_to_event() * period_.value() - period_.value() / 2));</span><span class="ln" data-n="26">    else if (was_busy &amp;&amp; !npu_.busy())  // SOFT_RESET：正在算的層中止</span><span class="ln" data-n="27">        step_.cancel();</span></code></pre></figure>
+<figure class="code" data-src="tlm/npu_tlm.cpp" data-start="24" data-end="27" data-rev="39d7eaa81f8bd80daa5bcd7b3a21d6ae040fc724"><figcaption><span class="src">tlm/npu_tlm.cpp:24–27</span> — 寫 START 的那一刻排好；中途被重設就取消<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="24">    if (!was_busy &amp;&amp; npu_.busy())  // START：這一步就是第 1 個週期</span><span class="ln hl" data-n="25">        step_.notify(sc_core::sc_time::from_value(npu_.cycles_to_event() * period_.value() - period_.value() / 2));</span><span class="ln" data-n="26">    else if (was_busy &amp;&amp; !npu_.busy())  // SOFT_RESET：正在算的層中止</span><span class="ln" data-n="27">        step_.cancel();</span></code></pre></figure>
 <p>減掉的那半個週期是故意的：</p>
 <figure class="fig" id="fig-41-3">
 <svg viewBox="0 0 1040 290" role="img" aria-label="核心在每個週期的開頭走一步；裝置的事件排在兩步的正中間。所以裝置改變中斷線一定在下一步之前，兩邊不會在同一個時刻動作">
@@ -452,7 +452,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 41.4　黃色在做原本的事，青色已經看到中斷。</figcaption>
 </figure>
-<figure class="code" data-src="tlm/cpu_tlm.cpp" data-start="45" data-end="48" data-rev="WORKTREE"><figcaption><span class="src">tlm/cpu_tlm.cpp:45–48</span> — tlm_quantumkeeper 記著自己跑在前面多少，滿 Q 步才真的 wait()<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="45">        keeper_.set(bus.local_time);  // 交易花掉的時間；裝置要求對時的話，它已經等過，local_time 是 0</span><span class="ln" data-n="46">        keeper_.inc(period_);</span><span class="ln" data-n="47">        if (s.waiting) sleep();</span><span class="ln hl" data-n="48">        else if (keeper_.need_sync()) keeper_.sync();</span></code></pre></figure>
+<figure class="code" data-src="tlm/cpu_tlm.cpp" data-start="45" data-end="48" data-rev="39d7eaa81f8bd80daa5bcd7b3a21d6ae040fc724"><figcaption><span class="src">tlm/cpu_tlm.cpp:45–48</span> — tlm_quantumkeeper 記著自己跑在前面多少，滿 Q 步才真的 wait()<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="45">        keeper_.set(bus.local_time);  // 交易花掉的時間；裝置要求對時的話，它已經等過，local_time 是 0</span><span class="ln" data-n="46">        keeper_.inc(period_);</span><span class="ln" data-n="47">        if (s.waiting) sleep();</span><span class="ln hl" data-n="48">        else if (keeper_.need_sync()) keeper_.sync();</span></code></pre></figure>
 
 <!-- ============================================================ -->
 <h2 id="sec-poll">4　問裝置之前，先等它追上來</h2>
@@ -478,7 +478,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 41.5　數字是舉例。</figcaption>
 </figure>
-<figure class="code" data-src="tlm/target_access.cpp" data-start="35" data-end="39" data-rev="WORKTREE"><figcaption><span class="src">tlm/target_access.cpp:35–39</span> — 整個機制就這三行<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="35">void sync_to_caller(sc_core::sc_time&amp; delay) {</span><span class="ln" data-n="36">    if (delay == sc_core::SC_ZERO_TIME) return;</span><span class="ln" data-n="37">    sc_core::wait(delay);</span><span class="ln" data-n="38">    delay = sc_core::SC_ZERO_TIME;</span><span class="ln" data-n="39">}</span></code></pre></figure>
+<figure class="code" data-src="tlm/target_access.cpp" data-start="35" data-end="39" data-rev="39d7eaa81f8bd80daa5bcd7b3a21d6ae040fc724"><figcaption><span class="src">tlm/target_access.cpp:35–39</span> — 整個機制就這三行<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="35">void sync_to_caller(sc_core::sc_time&amp; delay) {</span><span class="ln" data-n="36">    if (delay == sc_core::SC_ZERO_TIME) return;</span><span class="ln" data-n="37">    sc_core::wait(delay);</span><span class="ln" data-n="38">    delay = sc_core::SC_ZERO_TIME;</span><span class="ln" data-n="39">}</span></code></pre></figure>
 
 <!-- ============================================================ -->
 <h2 id="sec-cost">5　換到多少，付出什麼</h2>
