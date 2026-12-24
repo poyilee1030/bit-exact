@@ -44,13 +44,14 @@
 
 <!-- ============================================================ -->
 <h2 id="sec-run">1　先跑一次：7 層，2453 個週期</h2>
-<!--@@run {"file": "step25/tests.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuCore.*:Ppu.*' --gtest_print_time=0 | grep -E 'OK|第 . 層|合計|略過'", "marks": {"第 0 層": 1, "第 3 層": 2, "合計": 3, "EveryTransferLength": 4, "最大 502": 5}}@@-->
+<!--@@run {"file": "step25/tests.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuCore.*:Ppu.*' --gtest_print_time=0 | grep -E 'OK|第 . 層|合計|略過'", "marks": {"第 0 層": 1, "第 3 層": 2, "合計": 3, "EveryTransferLength": 4, "UnevenMemory": 5, "最大 502": 6}}@@-->
 <ol class="marks">
   <li data-m="①">「搬」的三個數字是層紀錄、輸入、輸出。層紀錄用的是模型檔裡真正的位元組。</li>
   <li data-m="②">ReLU 只有 16 個計算週期，搬運和等待卻要 85 個。小層的時間都花在搬資料。</li>
   <li data-m="③">規格 9.1 的表：2453 個週期、4190 個位元組。5 張影像都是。</li>
   <li data-m="④">輸出 1 到 17 個位元組各搬一次，輸出區後面的位元組一個都不能動到。</li>
-  <li data-m="⑤">1311 個隨機的池化與 ReLU，和功能模型逐位元相同。</li>
+  <li data-m="⑤">換一塊快慢不定的外部記憶體：答案與搬的內容都不變，只有總週期不同（第 3 節）。</li>
+  <li data-m="⑥">1311 個隨機的池化與 ReLU，和功能模型逐位元相同。</li>
 </ol>
 <!--@@fig {"name": "layers", "no": "25.1", "cap": "每一層都有 52 個週期在等：啟動 4 個，加上三次搬運各等 16 個。"}@@-->
 
