@@ -22,7 +22,8 @@ void BusTlm::b_transport(int, ::tlm::tlm_generic_payload& trans, sc_core::sc_tim
     delay += latency_;
     for (size_t i = 0; i < regions_.size(); ++i) {
         const Region& r = regions_[i];
-        if (addr < r.base || addr + trans.get_data_length() > r.end) continue;
+        // 用減的：位址是 64 位元，加上長度可能繞回 0。
+        if (addr < r.base || addr >= r.end || trans.get_data_length() > r.end - addr) continue;
         trans.set_address(addr - r.base);  // 裝置只看到相對位移
         out[static_cast<int>(i)]->b_transport(trans, delay);
         trans.set_address(addr);  // 封包是 initiator 的：還回去的時候要和收到的一樣

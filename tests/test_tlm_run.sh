@@ -57,8 +57,14 @@ if compare "$FW/crc32-O2.elf" --max-insns 1000 && [[ "$(cat "$WORK/b.rc")" == 1 
 run_one a "$BX" "$WORK/none.elf"; run_one b "$TLM" "$WORK/none.elf"
 if cmp -s "$WORK/a.err" "$WORK/b.err" && [[ "$(cat "$WORK/a.rc") $(cat "$WORK/b.rc")" == "2 2" ]]; then
     pass "檔案不存在：同樣的訊息、結束碼 2"; else fail "檔案不存在：$(cat "$WORK/b.err")"; fi
-rc=0; "$TLM" run "$FW/crc32-O2.elf" --max-insns -1 > /dev/null 2>&1 || rc=$?
-if [[ "$rc" == 2 ]]; then pass "錯的參數：結束碼 2"; else fail "錯的參數：結束碼 $rc"; fi
+bad=""
+for args in "--max-insns -1" "--max-insns 5 --max-insns 9" "--stats --stats" "--trace" "--nope"; do
+    for bin in "$BX" "$TLM"; do
+        rc=0; "$bin" run "$FW/crc32-O2.elf" $args > /dev/null 2>&1 || rc=$?
+        [[ "$rc" == 2 ]] || bad+="$(basename "$bin") $args：結束碼 $rc；"
+    done
+done
+if [[ -z "$bad" ]]; then pass "錯的參數、同一個選項給兩次：都是結束碼 2"; else fail "錯的參數：$bad"; fi
 
 echo "$PASSED 個通過、$FAILED 個失敗"
 [[ "$FAILED" == 0 ]]

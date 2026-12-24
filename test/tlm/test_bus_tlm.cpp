@@ -97,6 +97,7 @@ TEST(TlmBus, ResponseStatusSaysWhatWentWrong) {
     EXPECT_EQ(send(0x2000, 4, TLM_WRITE_COMMAND), TLM_GENERIC_ERROR_RESPONSE);
     EXPECT_EQ(send(0x1000, 8, TLM_READ_COMMAND), TLM_BURST_ERROR_RESPONSE);  // 裝置一次最多 4 個位元組
     EXPECT_EQ(send(0x1'0000'1000, 4, TLM_READ_COMMAND), TLM_ADDRESS_ERROR_RESPONSE);  // 位址是 64 位元，不能截斷
+    EXPECT_EQ(send(0xFFFF'FFFF'FFFF'FFFE, 4, TLM_READ_COMMAND), TLM_ADDRESS_ERROR_RESPONSE);  // 加上長度會繞回 0
     unsigned char enable = 0xFF;
     p.set_byte_enable_ptr(&enable);
     p.set_byte_enable_length(1);

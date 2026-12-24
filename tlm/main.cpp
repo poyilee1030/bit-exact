@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
 
 #include "bitexact/cli.h"
@@ -36,11 +37,13 @@ int run(int argc, char** argv) {
     uint64_t max_steps = 1'000'000;
     const char* trace_path = nullptr;
     bool stats = false;
+    std::set<std::string> seen;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
+        if (!seen.insert(a.substr(0, a.find('='))).second) return usage();  // 同一個選項給兩次
         if (a == "--stats") {
             stats = true;
-        } else if (a == "--trace" && i + 1 < argc) {
+        } else if (a == "--trace" && i + 1 < argc && *argv[i + 1] != '\0') {
             trace_path = argv[++i];
         } else if (a == "--max-insns" && i + 1 < argc) {
             const auto n = bitexact::parse_count(argv[++i]);

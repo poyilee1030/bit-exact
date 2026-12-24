@@ -203,7 +203,7 @@ details summary { cursor: pointer; color: var(--head); }
 <div class="out" data-run="step40/same.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS     build/dev/fw/sort-O2.elf（138992 步）</span><span class="ol">bitexact：138992 行，md5 8e2dd8edf950</span><span class="ol">PASS     build/dev/fw/sort-O2.elf（138992 步）</span><span class="ol">bitexact-tlm：138992 行，md5 8e2dd8edf950</span></code></pre></div>
 <p>全部的官方測試與 C 程式都這樣比過：</p>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step40/tests.sh</code></pre></div>
-<div class="out" data-run="step40/tests.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS  官方測試 67 支：輸出、結束碼、逐指令紀錄（20245 行）都相同<span class="mark">①</span></span><span class="ol">PASS  C 程式 6 支：輸出、結束碼、逐指令紀錄（1169018 行）都相同</span><span class="ol">PASS  步數用完：同一條指令停下、同樣的訊息<span class="mark">②</span></span><span class="ol">PASS  檔案不存在：同樣的訊息、結束碼 2</span><span class="ol">PASS  錯的參數：結束碼 2</span><span class="ol">5 個通過、0 個失敗</span></code></pre></div>
+<div class="out" data-run="step40/tests.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS  官方測試 67 支：輸出、結束碼、逐指令紀錄（20245 行）都相同<span class="mark">①</span></span><span class="ol">PASS  C 程式 6 支：輸出、結束碼、逐指令紀錄（1169018 行）都相同</span><span class="ol">PASS  步數用完：同一條指令停下、同樣的訊息<span class="mark">②</span></span><span class="ol">PASS  檔案不存在：同樣的訊息、結束碼 2</span><span class="ol">PASS  錯的參數、同一個選項給兩次：都是結束碼 2</span><span class="ol">5 個通過、0 個失敗</span></code></pre></div>
 <ol class="marks">
   <li data-m="①">印的字、結束碼、每一條指令的紀錄，都逐位元組相同。</li>
   <li data-m="②">出錯的時候說的話也一樣。</li>
@@ -282,7 +282,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 40.2　數字取自單元測試：匯流排 3 奈秒、RAM 5 奈秒。</figcaption>
 </figure>
-<figure class="code" data-src="tlm/bus_tlm.cpp" data-start="26" data-end="28" data-rev="WORKTREE"><figcaption><span class="src">tlm/bus_tlm.cpp:26–28</span> — 匯流排只有這三行是重點<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="26">        trans.set_address(addr - r.base);  // 裝置只看到相對位移</span><span class="ln" data-n="27">        out[static_cast&lt;int&gt;(i)]-&gt;b_transport(trans, delay);</span><span class="ln" data-n="28">        trans.set_address(addr);  // 封包是 initiator 的：還回去的時候要和收到的一樣</span></code></pre></figure>
+<figure class="code" data-src="tlm/bus_tlm.cpp" data-start="27" data-end="29" data-rev="WORKTREE"><figcaption><span class="src">tlm/bus_tlm.cpp:27–29</span> — 匯流排只有這三行是重點<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="27">        trans.set_address(addr - r.base);  // 裝置只看到相對位移</span><span class="ln" data-n="28">        out[static_cast&lt;int&gt;(i)]-&gt;b_transport(trans, delay);</span><span class="ln" data-n="29">        trans.set_address(addr);  // 封包是 initiator 的：還回去的時候要和收到的一樣</span></code></pre></figure>
 <figure class="fig" id="fig-40-3">
 <svg viewBox="0 0 1040 330" role="img" aria-label="封包的欄位：命令、位址、資料指標、長度由發起的人填，回應狀態由裝置填。匯流排只能暫時改位址，回來之前要換回去">
   <text class="s-lbl" x="330" y="24" text-anchor="middle">發起的人（核心）</text>
