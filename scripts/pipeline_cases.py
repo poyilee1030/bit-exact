@@ -18,9 +18,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "golden"))
+from pipeline import CAUSES, Formula, fields  # noqa: E402
+
 CASES = ROOT / "test" / "vectors" / "pipeline_cases.txt"
 SPEC = ROOT / "docs" / "cpu-timing-spec.md"
-CAUSES = ("data", "control", "drain", "multi")
 STAGES = ("IF", "ID", "EX", "MEM", "WB")
 TOTAL = re.compile(r"^total (\d+) = (\d+) \+ 4" + "".join(rf" \+ {c} (\d+)" for c in CAUSES) + "$")
 
@@ -89,66 +91,12 @@ def load(path=CASES):
     return cases
 
 
-# ---------- 規格第 5 節的公式 ----------
-def fields(insn):
-    """讀哪些暫存器、寫哪個、屬於哪一類（規格第 3 節的表）。"""
-    op, rd, f3, rs1, rs2, f7 = insn & 0x7F, insn >> 7 & 31, insn >> 12 & 7, insn >> 15 & 31, insn >> 20 & 31, insn >> 25
-    if op == 0x33:
-        return {rs1, rs2}, rd, ("div" if f3 >= 4 else "mul") if f7 == 1 else "alu"
-    if op == 0x03:
-        return {rs1}, rd, "load"
-    if op == 0x23:
-        return {rs1, rs2}, 0, "store"
-    if op == 0x63:
-        return {rs1, rs2}, 0, "jump"
-    if op == 0x67:
-        return {rs1}, rd, "jump"
-    if op == 0x6F:
-        return set(), rd, "jump"
-    if op == 0x13:
-        return {rs1}, rd, "alu"
-    if op in (0x37, 0x17):
-        return set(), rd, "alu"
-    if op == 0x0F and f3 == 0:
-        return set(), 0, "alu"
-    return set(), 0, "drain"  # CSR、mret、wfi、fence.i：等前面全部寫回，來源一定拿得到
-
-
+# ---------- 規格第 5 節的公式（scripts/golden/pipeline.py） ----------
 def formula(case, forwarding):
-    """規格第 5 節。回傳 (每條的五個週期, 總週期, 退休幾條, 各種原因)。"""
-    out, causes, retired = [], dict.fromkeys(CAUSES, 0), 0
-    ready = {}      # 暫存器 → 它的值最早能讓誰在哪個週期進 EX
-    prev = None     # 上一條：(MEM, WB)
-    fetch = 1       # 這一條最早能在哪個週期進 IF（作廢之後才比上一條晚很多）
-    redirected = None
-    for i, r in enumerate(case.rows):
-        reads, rd, kind = (set(), 0, "drain") if r.trap else fields(r.insn)
-        latency = {"mul": case.mul, "div": case.div}.get(kind, 1)
-        free = prev[0] if prev else 3                                  # EX 空出來
-        front = fetch + 2 if redirected else free                      # 重新抓的話，要走過 IF、ID
-        data = max((ready.get(x, 0) for x in reads if x), default=0)
-        drain = prev[1] + 1 if kind == "drain" and prev else 0
-        ex = max(free, front, data, drain)
-        if_, id_ = (fetch, fetch + 1) if redirected or not out else (out[-1][1], out[-1][2])
-        mem = ex + latency
-        out.append((if_, id_, ex, mem, mem + 1))
-        # 停頓分給原因：先算重新抓的，剩下的才算在等值或排空上；同時發生的只算一次。
-        if redirected:
-            causes[redirected] += front - free
-        causes["drain" if kind == "drain" else "data"] += ex - max(free, front)
-        causes["multi"] += latency - 1
-        causes["drain"] += r.trap
-        retired += not r.trap
-        if rd:
-            ready[rd] = mem + 2 if not forwarding else mem + (kind == "load")
-        nxt = case.rows[i + 1].pc if i + 1 < len(case.rows) else None
-        redirected, fetch = None, None
-        if kind == "drain":
-            redirected, fetch = "drain", mem + 2
-        elif kind == "jump" and nxt is not None and nxt != r.pc + 4:
-            redirected, fetch = "control", mem
-        prev = (mem, mem + 1)
-    return out, prev[1], retired, causes
+    """回傳 (每條的五個週期, 總週期, 退休幾條, 各種原因)。"""
+    f = Formula(forwarding, case.mul, case.div)
+    times = list(f.times((r.pc, r.insn, r.trap) for r in case.rows))
+    return times, f.total, f.retired, f.causes
 
 
 # ---------- 畫圖 ----------

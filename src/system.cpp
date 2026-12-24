@@ -77,11 +77,12 @@ void System::load(const ElfImage& image) {
     loaded_ = true;
 }
 
-RunResult System::run(uint64_t max_steps, std::FILE* trace) {
+RunResult System::run(uint64_t max_steps, std::FILE* trace, PipelineModel* pipeline) {
     RunResult r;
     while (!tohost_.done() && r.steps < max_steps) {
         const uint32_t pc = hart_.pc();
         const StepResult s = hart_.step();
+        if (pipeline) pipeline->push(slot_of(pc, s, hart_.last_commit()));
         npu_.tick();  // 這一步（退休一條指令或一次 trap）NPU 走一個週期：寫 START 的那一步就是第 1 個週期
         hart_.set_external_interrupt(npu_.irq());  // 中斷線是位準：下一步開始時核心看到的是這一步走完的狀態
         ++r.steps;
@@ -98,6 +99,7 @@ RunResult System::run(uint64_t max_steps, std::FILE* trace) {
             std::fprintf(trace, "%s\n", format_commit(hart_.last_commit()).c_str());
         }
     }
+    if (pipeline) pipeline->finish();
     r.tohost_value = tohost_.value();
     r.test_number = tohost_.test_number();
     switch (tohost_.state()) {

@@ -1,0 +1,9 @@
+PASS     /tmp/step32/small.elf（33 步）
+PIPELINE 週期 71 = 退休 33 + 4 + 資料 26 + 控制 8 + 排空 0，CPI 2.152
+                     7    8    9    10   11   12   13   14   15   16   17   18   19   20   21   22
+80000010  lw         IF   ID   EX   MEM  WB
+80000014  add             IF   ID   ID   ID   EX   MEM  WB
+80000018  addi                 IF   IF   IF   ID   EX   MEM  WB
+8000001c  addi                                IF   ID   EX   MEM  WB
+80000020  bne                                      IF   ID   ID   ID   EX   MEM  WB
+80000010  lw                                                                IF   ID   EX   MEM  WB
