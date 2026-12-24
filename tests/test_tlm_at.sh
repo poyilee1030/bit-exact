@@ -19,9 +19,28 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 PASSED=0; FAILED=0
 pass() { echo "PASS  $1"; PASSED=$((PASSED + 1)); }
 fail() { echo "FAIL  $1"; FAILED=$((FAILED + 1)); }
-at() { # 名字 ELF 其他參數…
-    local n="$1" e="$2"; shift 2
-    rc=0; "$TLM" run "$FW/$e.elf" --max-insns "$MAX" --bus=at --stats "$@" > "$WORK/$n.out" 2> "$WORK/$n.err" || rc=$?
+JOBS="$(nproc)"
+start() { # 背景跑，同時最多 JOBS 個；最後的 wait 等全部跑完
+    while (( $(jobs -rp | wc -l) >= JOBS )); do wait -n || true; done
+    "$@" &
+}
+at() { # 名字 ELF 其他參數…：.out、.err、.rc
+    local n="$1" e="$2" rc=0; shift 2
+    "$TLM" run "$FW/$e.elf" --max-insns "$MAX" --bus=at --stats "$@" > "$WORK/$n.out" 2> "$WORK/$n.err" || rc=$?
+    echo "$rc" > "$WORK/$n.rc"
+}
+hashed() { # 名字 指令…：跑，逐指令紀錄邊寫邊算雜湊（有幾百 MB），寫進 名字.sha
+    local n="$1"; shift
+    mkfifo "$WORK/$n.fifo"
+    sha256sum < "$WORK/$n.fifo" > "$WORK/$n.sha" & local hash=$!
+    local hold; exec {hold}<> "$WORK/$n.fifo"  # 沒開紀錄檔就結束的話，還是有人關掉它
+    "$@" --trace "$WORK/$n.fifo"
+    exec {hold}>&-; wait "$hash"; rm "$WORK/$n.fifo"
+}
+plain() { # 名字 ELF 其他參數…：bitexact run
+    local n="$1" e="$2" rc=0; shift 2
+    "$BX" run "$FW/$e.elf" --max-insns "$MAX" "$@" > "$WORK/$n.out" 2> "$WORK/$n.err" || rc=$?
+    echo "$rc" > "$WORK/$n.rc"
 }
 answers() { grep -E '^(layer|pred|correct|background ok)' "$1" || true; }
 npu_cycles() { sed -n 's/^stats npu_cycles //p' "$1"; }
@@ -30,25 +49,33 @@ field() { # 檔案 master 樣式：匯流排那幾行裡的一個數字
 }
 total() { field "$1" '匯流排' '[0-9]+ 個週期'; }
 
+# 全部一起跑，跑完再看。
+QUIET="npu_demo_irq npu_demo_bad two_tasks"  # 沒有人搶
+BUSY="npu_demo_poll npu_rtos_bg"             # 有人搶
+for e in $QUIET; do start hashed "$e.a" plain "$e.a" "$e"; start hashed "$e.b" at "$e.b" "$e"; done
+for e in $BUSY; do
+    start plain "$e.a" "$e"
+    for p in fixed rr; do for w in 4 8 16; do start at "$e.$p$w" "$e" --bus-policy=$p --bus-width=$w; done; done
+done
+for w in 4 8 16; do start at "irq$w" npu_demo_irq --bus-width=$w; done
+wait
+
 # 1. 沒有人搶：和 bitexact run 一個字都不差（統計另外印在 stderr，不比）。
-for e in npu_demo_irq npu_demo_bad two_tasks; do
-    a=0; "$BX" run "$FW/$e.elf" --max-insns "$MAX" --trace >(sha256sum > "$WORK/a.sha") > "$WORK/a.out" 2> "$WORK/a.err" || a=$?
-    at b "$e" --trace >(sha256sum > "$WORK/b.sha")
-    for _ in $(seq 50); do [[ -s "$WORK/a.sha" && -s "$WORK/b.sha" ]] && break; sleep 0.1; done  # 等算雜湊的那兩個寫完
-    grep -v '^STATS' "$WORK/b.err" > "$WORK/b.msg" || true
-    if [[ "$a" == "$rc" && -s "$WORK/a.sha" ]] && cmp -s "$WORK/a.sha" "$WORK/b.sha" && cmp -s "$WORK/a.out" "$WORK/b.out" &&
-       cmp -s "$WORK/a.err" "$WORK/b.msg" && [[ "$(field "$WORK/b.err" '核心' '等了 [0-9]+')" == 0 && "$(field "$WORK/b.err" 'DMA' '等了 [0-9]+')" == 0 ]]; then
-        pass "$e：沒有人搶，和原本逐指令相同（核心 $(field "$WORK/b.err" '核心' '[0-9]+ 筆') 筆、DMA $(field "$WORK/b.err" 'DMA' '[0-9]+ 筆') 筆，都沒有等）"
+for e in $QUIET; do
+    a="$WORK/$e.a"; b="$WORK/$e.b"
+    grep -v '^STATS' "$b.err" > "$b.msg" || true
+    if cmp -s "$a.rc" "$b.rc" && [[ -s "$a.sha" ]] && cmp -s "$a.sha" "$b.sha" && cmp -s "$a.out" "$b.out" &&
+       cmp -s "$a.err" "$b.msg" && [[ "$(field "$b.err" '核心' '等了 [0-9]+')" == 0 && "$(field "$b.err" 'DMA' '等了 [0-9]+')" == 0 ]]; then
+        pass "$e：沒有人搶，和原本逐指令相同（核心 $(field "$b.err" '核心' '[0-9]+ 筆') 筆、DMA $(field "$b.err" 'DMA' '[0-9]+ 筆') 筆，都沒有等）"
     else
-        fail "$e：應該沒有人搶：$(grep -E '核心|DMA' "$WORK/b.err")"
+        fail "$e：應該沒有人搶：$(grep -E '核心|DMA' "$b.err")"
     fi
 done
 
 # 2. 有人搶。公式：寬 8 時就是原本的 CYCLES；寬 4、16 時多（少）的剛好是佔用的週期差，用中斷版（沒有人搶）量。
 declare -A formula
-for w in 4 8 16; do at "irq$w" npu_demo_irq --bus-width=$w; formula[$w]="$(npu_cycles "$WORK/irq$w.out")"; done
-"$BX" run "$FW/npu_demo_irq.elf" --max-insns "$MAX" > "$WORK/ref.out" 2> /dev/null
-if [[ "${formula[8]}" == "$(npu_cycles "$WORK/ref.out")" ]] &&
+for w in 4 8 16; do formula[$w]="$(npu_cycles "$WORK/irq$w.out")"; done
+if [[ "${formula[8]}" == "$(npu_cycles "$WORK/npu_demo_irq.a.out")" ]] &&
    (( formula[4] - formula[8] == $(field "$WORK/irq4.err" DMA '佔 [0-9]+') - $(field "$WORK/irq8.err" DMA '佔 [0-9]+') )) &&
    (( formula[8] - formula[16] == $(field "$WORK/irq8.err" DMA '佔 [0-9]+') - $(field "$WORK/irq16.err" DMA '佔 [0-9]+') )); then
     pass "寬 4、8、16：NPU 週期 ${formula[4]}、${formula[8]}、${formula[16]}，差別就是搬運的週期"
@@ -56,20 +83,19 @@ else
     fail "寬度：${formula[4]}、${formula[8]}、${formula[16]}"
 fi
 
-for e in npu_demo_poll npu_rtos_bg; do
-    "$BX" run "$FW/$e.elf" --max-insns "$MAX" > "$WORK/ref.out" 2> /dev/null
-    answers "$WORK/ref.out" > "$WORK/ref.ans"
+for e in $BUSY; do
+    answers "$WORK/$e.a.out" > "$WORK/ref.ans"
     for p in fixed rr; do
         bad=""; line=""
         for w in 4 8 16; do
-            at x "$e" --bus-policy=$p --bus-width=$w
-            answers "$WORK/x.out" > "$WORK/x.ans"
-            cw="$(field "$WORK/x.err" '核心' '等了 [0-9]+')"; dw="$(field "$WORK/x.err" DMA '等了 [0-9]+')"
+            x="$WORK/$e.$p$w"; rc="$(cat "$x.rc")"
+            answers "$x.out" > "$WORK/x.ans"
+            cw="$(field "$x.err" '核心' '等了 [0-9]+')"; dw="$(field "$x.err" DMA '等了 [0-9]+')"
             [[ "$rc" == 0 && -s "$WORK/ref.ans" ]] && cmp -s "$WORK/ref.ans" "$WORK/x.ans" || bad+=" 寬 $w 的答案不同（結束碼 $rc）"
-            if [[ -z "$cw" || -z "$dw" ]]; then bad+=" 寬 $w：沒有印統計（結束碼 $rc：$(head -1 "$WORK/x.err")）"; continue; fi
+            if [[ -z "$cw" || -z "$dw" ]]; then bad+=" 寬 $w：沒有印統計（結束碼 $rc：$(head -1 "$x.err")）"; continue; fi
             (( cw > 0 && dw > 0 )) || bad+=" 寬 $w：應該有人等（核心 $cw、DMA $dw）"
-            (( $(npu_cycles "$WORK/x.out") == formula[$w] + dw )) || bad+=" 寬 $w：CYCLES $(npu_cycles "$WORK/x.out") ≠ ${formula[$w]} + $dw"
-            if [[ "$p" == rr ]] && (( $(field "$WORK/x.err" DMA '最久一次 [0-9]+') > 1 )); then bad+=" 寬 $w：輪流時 DMA 等了超過 1 個週期"; fi
+            (( $(npu_cycles "$x.out") == formula[$w] + dw )) || bad+=" 寬 $w：CYCLES $(npu_cycles "$x.out") ≠ ${formula[$w]} + $dw"
+            if [[ "$p" == rr ]] && (( $(field "$x.err" DMA '最久一次 [0-9]+') > 1 )); then bad+=" 寬 $w：輪流時 DMA 等了超過 1 個週期"; fi
             line+="；寬 $w：核心等 $cw、DMA 等 $dw"
         done
         if [[ -z "$bad" ]]; then pass "$e（$p）：答案相同，CYCLES = 公式 + 等待$line"; else fail "$e（$p）：$bad"; fi
@@ -77,9 +103,8 @@ for e in npu_demo_poll npu_rtos_bg; do
 done
 
 # 輪詢版做的事固定，所以總時間不會比沒有人搶時短。
-at x npu_demo_poll
-lt="$("$BX" run "$FW/npu_demo_poll.elf" --max-insns "$MAX" 2>&1 >/dev/null | grep -oE '[0-9]+ 步' | head -1 | tr -dc 0-9)"
-if (( $(total "$WORK/x.err") >= lt )); then pass "輪詢版的總時間 $(total "$WORK/x.err") ≥ 沒有人搶的 $lt"; else fail "總時間 $(total "$WORK/x.err") < $lt"; fi
+lt="$(grep -oE '[0-9]+ 步' "$WORK/npu_demo_poll.a.err" | head -1 | tr -dc 0-9)"; now="$(total "$WORK/npu_demo_poll.fixed8.err")"
+if (( now >= lt && lt > 0 )); then pass "輪詢版的總時間 $now ≥ 沒有人搶的 $lt"; else fail "總時間 $now < $lt"; fi
 
 bad=""
 for args in "--bus=at --quantum 10" "--bus=at --npu-model=rtl" "--bus=at --npu-model=functional" "--bus-width=4" "--bus=at --bus-width=5" "--bus=at --bus-policy=x"; do
