@@ -45,6 +45,7 @@ std::string diff(const LayerRun& r, const npu::LayerConfig& c, const Tensor<int8
         {false, LayerDut::kInput, static_cast<uint32_t>(c.in_bytes), (c.in_bytes + 7) / 8},
         {true, LayerDut::kOutput, static_cast<uint32_t>(c.out_bytes), (c.out_bytes + 7) / 8}};
     if (!r.memory_error.empty()) return "外部記憶體：" + r.memory_error;
+    if (!r.finished) return "一直沒有做完（done 沒有舉起來）";
     for (size_t i = 0; i < 3; ++i) {
         const char* names[] = {"讀層紀錄", "讀輸入", "寫輸出"};
         if (i >= r.transfers.size()) return std::string("沒有") + names[i];
@@ -124,6 +125,44 @@ TEST(NpuCore, TwentyBytes) {
 TEST(NpuCore, EveryTransferLength) {
     LayerDut dut("core_Lengths");
     for (int n = 1; n <= 17; ++n) ASSERT_EQ(relu_layer(dut, n), "") << "第一個不同：" << n << " 個位元組";
+}
+
+// 換一塊快慢不定的記憶體：RTL 一個字不改，答案、搬運的內容與筆數都不變，只有總週期不同（決策 D108）。
+TEST(NpuCore, UnevenMemory) {
+    const auto model = npu::Model::load(kModels + "/tiny_cnn.bin");
+    const auto images = npu::load_test_images(kModels + "/test_inputs.bin");
+    const auto recs = records();
+    LayerDut dut("core_UnevenMemory");
+    for (uint32_t seed = 1; seed <= 20; ++seed) {
+        Tensor<int8_t> input = images.images[seed];
+        const auto golden = model.run(input);
+        for (size_t l = 0; l < 7; ++l) {
+            const npu::Layer& L = model.layers()[l];
+            const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, input));
+            npu::LayerStats st;
+            npu::run_layer_cycle(L, input, npu::NpuConfig{}, &st);
+            const LayerRun r = dut.run(c, recs[l], input.data(), 20000, seed);
+            st.total_cycles = r.cycles;  // 總週期看記憶體的快慢，這裡不比；計算週期照比
+            const std::string d = diff(r, c, golden[l].out, st);
+            ASSERT_TRUE(d.empty()) << "第一個不同：影像 " << seed << "、第 " << l << " 層、" << d;
+            input = golden[l].out;
+        }
+    }
+}
+
+// 輸出位置比累加器的列數多很多的池化與 ReLU：整層照樣放得進緩衝區。
+TEST(NpuCore, LargeRelu) {
+    LayerDut dut("core_LargeRelu");
+    npu::Layer L;
+    L.type = npu::LayerType::Relu;
+    L.relu_zero_point = 3;
+    Tensor<int8_t> input(Shape{1, 32, 32, 8});
+    for (size_t i = 0; i < input.data().size(); ++i) input.data()[i] = static_cast<int8_t>(i * 7);
+    npu::LayerStats st;
+    const Tensor<int8_t> want = npu::run_layer_cycle(L, input, npu::NpuConfig{}, &st);
+    const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, input));
+    EXPECT_EQ(c.dim_p, 1);
+    EXPECT_EQ(diff(dut.run(c, std::vector<uint8_t>(8, 0xEE), input.data(), 20000), c, want, st), "");
 }
 
 // 溢位不提早結束（規格 7.2）：總週期不變，done 時 overflow = 1；接著的池化層不受影響。

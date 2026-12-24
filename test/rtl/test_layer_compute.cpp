@@ -79,9 +79,10 @@ bool matches(LayerDut& dut, const npu::Layer& L, const Tensor<int8_t>& input, co
                       << "；int8 RTL " << int{r.out[i]} << "，模型 " << int{out[i]} << "；寫了 " << r.writes[i] << " 次" << shape;
         return false;
     }
-    if (r.compute != cycles || r.overflow || r.stray || !r.memory_error.empty()) {
+    if (r.compute != cycles || r.overflow || r.stray || !LayerDut::clean(r)) {
         ADD_FAILURE() << "第一個不同：計算週期 RTL " << r.compute << "，公式 " << cycles << "；overflow = " << r.overflow
-                      << "；寫到輸出範圍以外 " << r.stray << " 次；外部記憶體：" << r.memory_error << shape;
+                      << "；寫到輸出範圍以外 " << r.stray << " 次；做完了嗎 " << r.finished << "；外部記憶體：" << r.memory_error
+                      << (r.guard == std::vector<uint8_t>(8, 0xCC) ? "" : "（寫超過輸出區的結尾）") << shape;
         return false;
     }
     return true;

@@ -3,7 +3,9 @@
 
 #include <Vnpu_core.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -40,9 +42,10 @@ struct Transfer {
 };
 
 // 規格第 9 節的外部記憶體：每次搬運先等 16 個週期，之後每個週期一筆 8 個位元組，從任何位址開始都可以。
+// stall_seed 不是 0 時換成一塊快慢不定的記憶體：先等 0–20 個週期，每一筆之間再隨機停 0–3 個週期。
 class ExternalMemory {
   public:
-    explicit ExternalMemory(size_t size) : bytes(size, 0) {}
+    explicit ExternalMemory(size_t size, uint32_t stall_seed = 0) : bytes(size, 0), stall_(stall_seed != 0), rng_(stall_seed) {}
     std::vector<uint8_t> bytes;
     std::vector<Transfer> transfers;
     std::string error;  // 第一個不合約定的地方
@@ -62,7 +65,7 @@ class ExternalMemory {
             transfers.push_back({static_cast<bool>(d.mem_write), d.mem_addr, d.mem_bytes, 0});
             left_ = d.mem_bytes;
             next_ = d.mem_addr;
-            wait_ = 16;
+            wait_ = stall_ ? static_cast<int>(rng_() % 21) : 16;
             if (left_ == 0) fail("要求搬 0 個位元組");
         }
         if (wait_ > 0) {
@@ -81,6 +84,7 @@ class ExternalMemory {
         ++transfers.back().beats;
         next_ += 8;
         left_ = left_ > 8 ? left_ - 8 : 0;
+        if (stall_ && left_ > 0) wait_ = static_cast<int>(rng_() % 4);
     }
 
   private:
@@ -89,10 +93,13 @@ class ExternalMemory {
     }
     uint32_t left_ = 0, next_ = 0;
     int wait_ = 0;
+    bool stall_;
+    std::mt19937 rng_;
 };
 
 struct LayerRun {
     uint64_t cycles = 0, compute = 0;  // 一層的總週期；其中的計算週期
+    bool finished = false;  // 在期限內看到 done
     bool overflow = false;
     std::vector<Transfer> transfers;
     std::string memory_error;
@@ -114,9 +121,12 @@ class LayerDut {
         dut_.tick();
         dut_->rst_n = 1;
     }
+    // 做完了，而且輸出區後面的記號還在。
+    static bool clean(const LayerRun& r) { return r.finished && r.memory_error.empty() && r.guard == std::vector<uint8_t>(8, 0xCC); }
     // record：整筆層紀錄。limit：超過這麼多週期還沒 done 就停，不讓壞掉的 RTL 卡住測試。
-    LayerRun run(const npu::LayerConfig& c, const std::vector<uint8_t>& record, const std::vector<int8_t>& input, uint64_t limit) {
-        ExternalMemory mem(0x10000);
+    LayerRun run(const npu::LayerConfig& c, const std::vector<uint8_t>& record, const std::vector<int8_t>& input, uint64_t limit,
+                 uint32_t stall_seed = 0) {
+        ExternalMemory mem(0x10000, stall_seed);
         mem.put(kRecord, record);
         mem.put(kInput, {input.begin(), input.end()});
         const auto out_bytes = static_cast<size_t>(c.out_bytes);
@@ -128,7 +138,7 @@ class LayerDut {
         dut_->start = 1;
         dut_.tick();
         dut_->start = 0;
-        for (bool done = false; !done && r.cycles < limit; ++r.cycles) {
+        for (; !r.finished && r.cycles < limit; ++r.cycles) {
             dut_.settle();  // 先看它要什麼，再回應（同一個週期）
             mem.respond(*dut_);
             dut_.settle();
@@ -144,7 +154,7 @@ class LayerDut {
             }
             r.compute += dut_->stage == 4;  // COMPUTE
             r.overflow = dut_->overflow;
-            done = dut_->done;
+            r.finished = dut_->done;
             dut_.tick();
         }
         dut_->mem_ack = 0;

@@ -8,10 +8,12 @@ LayerConfig layer_config(const Layer& L, const LayerGeometry& g) {
     const bool dw = L.type == LayerType::Depthwise, fc = L.type == LayerType::FullyConnected;
     const bool mac = dw || fc || L.type == LayerType::Conv2d;
     LayerConfig c;
-    c.dim_p = g.oh * g.ow;
-    c.dim_k = g.fh * g.fw * (dw ? 1 : g.cin);  // 全連接的幾何是 1 × 1 × K 的輸入、1 × 1 的濾波器
-    c.dim_m = dw ? g.mult : g.cout;
-    c.groups = dw ? g.cin : 1;
+    if (mac) {  // 池化、ReLU 不用陣列：留 1（它們的輸出位置可以比累加器的列數多，放不進 dim_p 的接腳）
+        c.dim_p = g.oh * g.ow;
+        c.dim_k = g.fh * g.fw * (dw ? 1 : g.cin);  // 全連接的幾何是 1 × 1 × K 的輸入、1 × 1 的濾波器
+        c.dim_m = dw ? g.mult : g.cout;
+        c.groups = dw ? g.cin : 1;
+    }
     c.in_h = g.h;
     c.in_w = g.w;
     c.out_w = g.ow;
