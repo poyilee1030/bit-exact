@@ -1748,7 +1748,7 @@ mret 回去的那一條馬上又出例外時，舊版看不出來：它不知道
 ## 2026-12-24 — Step 31：CPU 的時序規格
 
 - `docs/cpu-timing-spec.md` 1.0；`test/vectors/pipeline_cases.txt` 16 個例子，每一格、總週期、停頓的原因都和第 5 節的公式相同，指令字和 GNU 組譯器相同。
-- 測試：`tests/test_pipeline_cases.py` 7 個；回歸多一項 `pipeline-cases`。
+- 測試：`tests/test_pipeline_cases.py` 11 個；回歸多一項 `pipeline-cases`。
 - 只有規格，沒有 C++ 程式。
 
 ### 預期與實際不同的地方
@@ -1757,3 +1757,4 @@ mret 回去的那一條馬上又出例外時，舊版看不出來：它不知道
 |---|---|
 | `jal`、`jalr` 一律當成跳了 | 目標剛好是下一條時，已經抓進來的就是對的。改成一條規則：看下一條是不是 PC + 4 |
 | 停頓加起來就是總週期 | 跳躍作廢的 2 個週期會蓋過等值的 1 個；公式寫成 max，再規定先算誰 |
+| （自審）第 5 節的公式就是全部 | 漏寫 IF、ID 怎麼算，只在 Python 裡有；補進規格 |

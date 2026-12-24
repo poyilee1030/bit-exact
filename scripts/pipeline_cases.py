@@ -184,7 +184,7 @@ def section(cases):
 def assemble(rows):
     """GNU 組譯器對同樣的組合語言給出的指令字。絕對位址的目標靠 .org 對齊。"""
     with tempfile.TemporaryDirectory() as d:
-        src = "".join(f".org {r.pc - 0x80000000:#x}\n{re.sub(r'0x8([0-9a-f]{7})$', lambda m: '_start + ' + str(int(m[1], 16)), r.asm)}\n" for r in rows)
+        src = "".join(f".org {r.pc - 0x80000000:#x}\n{re.sub(r'0x8([0-9a-f]{7})$', lambda m: '_start + ' + str(int(m[1], 16)), r.asm)}\n" for r in sorted({r.pc: r for r in rows}.values(), key=lambda r: r.pc))  # 迴圈裡同一條會出現好幾次
         (Path(d) / "a.s").write_text(".option norelax\n.globl _start\n_start:\n" + src)
         cmds = (["riscv64-unknown-elf-as", "-march=rv32im_zicsr_zifencei", "-mabi=ilp32", "-o", f"{d}/a.o", f"{d}/a.s"],
                 ["riscv64-unknown-elf-ld", "-melf32lriscv", "-Ttext=0x80000000", "-o", f"{d}/a.elf", f"{d}/a.o"],
@@ -237,9 +237,11 @@ def main(argv):
         want = section(cases)
         if args.write and not wrong:
             Path(args.spec).write_text(text[:m.start(2)] + "\n" + want + "\n" + text[m.end(2):], encoding="utf-8")
+        elif args.write:
+            wrong.append(f"{Path(args.spec).name} 沒有改：先把例子檔改對，再跑一次 --write")
         elif m[2].strip() != want.strip():
             wrong.append(f"{Path(args.spec).name} 裡的圖和例子檔不同：跑 scripts/pipeline_cases.py --write")
-    except (Bad, OSError) as e:
+    except (Bad, OSError, UnicodeDecodeError) as e:
         print(f"無法檢查：{e}", file=sys.stderr)
         return 2
     for c in cases:
