@@ -100,7 +100,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 33 — Forwarding、load-use 與多週期運算
 - [x] Step 34 — 分支預測與 CPI 報告
 - [x] Step 35 — CLINT：計時器、軟體中斷與真的會停的 wfi
-- [ ] Step 36 — 自己寫一個最小的工作切換
+- [x] Step 36 — 自己寫一個最小的工作切換
 - [ ] Step 37 — FreeRTOS 移植
 - [ ] Step 38 — FreeRTOS 上的 NPU 推論
 - [ ] Step 39 — SystemC 起步

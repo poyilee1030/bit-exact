@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 36 — 自己寫一個最小的工作切換 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step35.html">← Step 35：CLINT</a><span class="off">Step 37：FreeRTOS 移植（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 36</span>
+  <h1>自己寫一個最小的工作切換</h1>
+  <p class="lede">一顆 CPU，兩個都不肯停的程式，怎麼「同時」跑？答案是 100 多行：時間到了就把 A 整個收起來，把 B 攤開。
+<strong class="key">這就是 RTOS 的心臟</strong>；看懂它，下一章的 FreeRTOS 就不是黑盒子。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-switch">2</a>、<a href="#sec-all">4</a></td><td class="new">fw/minirtos/switch.S</td><td>存、換、還原</td></tr>
+  <tr><td><a href="#sec-first">3</a></td><td class="new">fw/minirtos/sched.c、sched.h</td><td>建立工作、選下一個、設時間</td></tr>
+  <tr><td><a href="#sec-every">5</a>、<a href="#sec-shared">6</a></td><td class="new">fw/apps/two_tasks.c、reg_task.S</td><td>示範與檢查</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>沒在跑的工作只是記憶體裡的一份存檔；換工作就是換 <code>sp</code>。</div>
+  <div><h4>這一章的互動雙方</h4>工作 A ⇄ 工作 B，中間隔著計時器中斷。</div>
+  <div><h4>這一步不做</h4>沒有優先權、佇列、睡眠：那些是 FreeRTOS 的事。</div>
+</div>
+
+<div class="legend"><span class="model">工作 A</span><span class="guest">工作 B</span><span class="host">中斷與排程</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<!--@@run {"file": "step36/two.txt", "cmd": "bash docs/examples/step36/two.sh", "marks": {"registers": 1, "letters": 2, "unsafe": 3, "^safe": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">換了 12691 次，每一個暫存器都沒有壞。</li>
+  <li data-m="②">兩個工作各印 40 個字母。誰都沒有讓位，是計時器把它們切開的。</li>
+  <li data-m="③">兩個工作把同一個變數各加 2000 次：少了一千多（第 6 節）。</li>
+  <li data-m="④">保護之後，一次都沒有少。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-switch">2　換工作：換的是 sp</h2>
+<!--@@fig {"name": "switch", "no": "36.1", "cap": "每個工作有自己的堆疊。STM32 上的 RTOS 也是這樣，只是有一半的暫存器由硬體幫忙存。"}@@-->
+<!--@@excerpt {"src": "fw/minirtos/switch.S", "from": "    mv    a0, sp", "to": "    csrw  mstatus, t0", "hl": ["    mv    sp, a0"], "cap": "前後各有一排 sw 與 lw。中間這一條 mv 就是換工作", "lang": "asm"}@@-->
+<!--@@excerpt {"src": "fw/minirtos/sched.c", "from": "    CLINT_MSIP = 0;", "to": "    return current == MAIN", "cap": "sched_switch：記下舊的 sp，回傳新的", "lang": "c"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-first">3　第一次：假造一份存檔</h2>
+<!--@@fig {"name": "frame", "no": "36.2", "cap": "綠色是有特別意義的格子。"}@@-->
+<!--@@excerpt {"src": "fw/minirtos/sched.c", "from": "    frame[0] =", "to": "    __asm__ volatile(\"mv %0, gp\"", "cap": "task_create 填的四格", "lang": "c"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-all">4　為什麼 16 個不夠</h2>
+<!--@@fig {"name": "sixteen", "no": "36.3", "cap": "這個約定寫在 psABI：s0–s11 由被呼叫的函式負責還原，其他由呼叫的人自己存。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-every">5　每一條指令都被打斷過</h2>
+<p>跑一次沒壞，可能只是切換點剛好落在好的地方。所以時間片從 100 步到 200 步各跑一次，再從紀錄裡確認：檢查用的迴圈有 31 條指令，每一條都被打斷過。</p>
+<p>反過來也要確認：真的壞了，測試說得出是誰。把 <code>switch.S</code> 存 <code>x9</code> 的那一行刪掉：</p>
+<!--@@run {"file": "step36/skip.txt", "cmd": "bash docs/examples/step36/skip.sh 9", "marks": {"bad x9": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">30 個暫存器各刪一次，30 次都指對。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-shared">6　兩個人改同一個變數</h2>
+<!--@@fig {"name": "lost", "no": "36.4", "cap": "數字取自這支程式的執行紀錄。你在 C++ 用 mutex 保護的，就是同一件事。"}@@-->
+<!--@@excerpt {"src": "fw/apps/two_tasks.c", "from": "        const uint32_t old = irq_save();", "to": "        irq_restore(old);", "cap": "還原成原本的樣子，不是直接打開：外面可能本來就關著", "lang": "c"}@@-->
+<div class="box warn">
+  <h4>少掉的次數，什麼都沒改也會變</h4>
+  <p>同一個 ELF 在 Spike 上少的次數不同：它每 5000 條指令才看一次時間。寫這一章時，我改了排程器裡幾行不相干的程式，Spike 上少的次數就從 28 變成 1972。真的韌體也是這樣：可能幾個月才撞到一次，而且一加上除錯的程式就不見了。</p>
+</div>
+<!--@@run {"file": "step36/spike.txt", "cmd": "bash docs/examples/step36/spike.sh", "marks": {"unsafe": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">和時間有關的三行不同，<code>registers</code> 與 <code>safe</code> 相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "cmake --build build/dev\nbash docs/examples/step36/two.sh\nbash docs/examples/step36/skip.sh 20   # 換成 1、3 到 31 任何一個\nbash tests/test_minirtos.sh build/dev/bitexact build/dev/fw"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>拿中斷處理程式的入口來換工作</dd>
+  <dt>後果</dt><dd><code>s0</code>–<code>s11</code> 變成別人的值</dd>
+  <dt>正解</dt><dd>全部存</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>新工作一還原就跳到位址 0</dd>
+  <dt>後果</dt><dd>存檔沒有先假造</dd>
+  <dt>正解</dt><dd><code>mepc</code> 填函式的位址，<code>ra</code> 填結束時要去的地方</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>時間片設得很短，想要反應快</dd>
+  <dt>後果</dt><dd>換一次要 140 條指令：時間片 100 步的話，大半時間都在換</dd>
+  <dt>正解</dt><dd>時間片要比換一次的成本大很多。短到比 <code>mret</code> 之前那 58 條還短，就誰都做不了事：<code>sched_run</code> 最少給 100 步</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>工作關著中斷就 <code>return</code>，整個系統停住</dd>
+  <dt>後果</dt><dd>讓出 CPU 靠的是中斷，關著就換不走</dd>
+  <dt>正解</dt><dd><code>task_exit</code> 自己把中斷打開</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>while (!done) wfi</code> 永遠出不來</dd>
+  <dt>後果</dt><dd>編譯器以為沒有人會改 <code>done</code>，只讀一次</dd>
+  <dt>正解</dt><dd>告訴它記憶體會變：<code>volatile</code>，或 <code>asm</code> 加上 <code>"memory"</code></dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：RTOS 的 context switch 做了哪些事？和一般的中斷處理差在哪裡？</p>
+  <p>結論：<strong>把全部暫存器、<code>mepc</code>、<code>mstatus</code> 存到目前工作的堆疊，換成另一個工作的 <code>sp</code>，再從那邊還原，<code>mret</code></strong>。理由：一般的中斷會回到同一段程式，被呼叫端保存的暫存器有 C 函式負責還原，只要存 16 個；換工作時中間跑的是別人，約定不成立，要全部存。新的工作沒有存檔，就先假造一份。我自己的例子：我寫過一個最小版，把時間片從 100 掃到 200 步，用執行紀錄確認迴圈的 31 條指令每一條都被打斷過；再把每個暫存器各漏存一次，30 次測試都說得出是哪一個。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>換工作 = 存全部 → 換 <code>sp</code> → 還原全部 → <code>mret</code>。</li>
+  <li>第一次沒有存檔，就假造一份。</li>
+  <li>共用的變數，讀到寫之間不能換人。</li>
+  <li><strong class="ok">結果：切換 12691 次，暫存器都沒有壞；本模擬器與 Spike 的結果相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：把 FreeRTOS 搬上來。它的移植層裡，有一段和這一章的 <code>switch.S</code> 做一樣的事。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼存檔放在工作自己的堆疊，不放在一個全域陣列？</summary>
+<p>兩種都行。放堆疊的好處是不用另外配記憶體，排程器只要記一個 <code>sp</code>；FreeRTOS 也這樣做。</p></details>
+<details><summary>2. <code>x1</code> 已經存了，為什麼還要存 <code>mepc</code>？它們不都是「要回去的地方」嗎？</summary>
+<p><code>x1</code> 是目前的函式 return 要去的地方；<code>mepc</code> 是被打斷的那一條指令。中斷可以落在任何地方，不是呼叫。</p></details>
+<details><summary>3. 工作的函式 return 之後會怎樣？</summary>
+<p>走到存檔裡假造的 <code>ra</code>，也就是 <code>task_exit</code>：標記自己做完，讓出 CPU，再也不會輪到它。</p></details>
+<details><summary>4. 用兩個工作各加 2000 次，共用計數器最少可能是多少？</summary>
+<p>2。A 讀到 0 停住；B 做完 1999 次；A 寫回 1；B 讀到 1 停住；A 做完剩下的 1999 次；B 寫回 2。</p></details>
+<details><summary>5. 為什麼進入點要重設 <code>gp</code>？</summary>
+<p>排程器的 C 程式用 <code>gp</code> 找全域變數。被打斷的工作要是拿 <code>gp</code> 去放別的東西（檢查用的迴圈就這樣做），不重設就會讀到錯的地方。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step35.html">← Step 35：CLINT</a><span class="off">Step 37：FreeRTOS 移植（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>
