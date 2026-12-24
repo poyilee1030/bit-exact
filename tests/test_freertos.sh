@@ -56,9 +56,12 @@ if [[ -z "$odd" && "$total" -gt 2000 ]]; then pass "$total 條指令都在 RV32I
 if [[ "$SPIKE" == 1 ]]; then
     same=1
     for v in ok stack assert trap; do
-        timeout 60 spike --isa=rv32im_zicsr_zicntr --priv=m -m0x80000000:0x1000000 "$FW/rtos_queue_$v.elf" > "$WORK/$v.spike" 2> /dev/null || true
-        [[ -s "$WORK/$v.spike" ]] && diff <(grep -v '^stats' "$WORK/$v.out") <(grep -v '^stats' "$WORK/$v.spike") > "$WORK/diff" ||
-            { same=0; fail "$v：Spike 的輸出不同：$(head -4 "$WORK/diff")"; }
+        rc=0; timeout 60 spike --isa=rv32im_zicsr_zicntr --priv=m -m0x80000000:0x1000000 "$FW/rtos_queue_$v.elf" > "$WORK/$v.spike" 2> "$WORK/$v.spike.err" || rc=$?
+        if [[ ! -s "$WORK/$v.spike" ]]; then
+            same=0; fail "$v：Spike 什麼都沒印（結束碼 $rc；124 是逾時）：$(head -2 "$WORK/$v.spike.err")"
+        elif ! diff <(grep -v '^stats' "$WORK/$v.out") <(grep -v '^stats' "$WORK/$v.spike") > "$WORK/diff"; then
+            same=0; fail "$v：Spike 的輸出不同：$(head -4 "$WORK/diff")"
+        fi
     done
     [[ "$same" == 0 ]] || pass "四支程式在 Spike 上的輸出都相同（和時間有關的 stats 行不比）"
 fi

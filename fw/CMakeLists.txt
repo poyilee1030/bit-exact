@@ -97,6 +97,8 @@ add_custom_command(
 set(RTOS_SRC ${PROJECT_SOURCE_DIR}/third_party/FreeRTOS-Kernel)
 set(RTOS_PORT ${RTOS_SRC}/portable/GCC/RISC-V)
 set(RTOS_ELFS)
+# 事後才抓子模組的話，下一次建置要自動重新設定。
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${RTOS_SRC})
 if(NOT EXISTS ${RTOS_SRC}/tasks.c)
     message(WARNING "third_party/FreeRTOS-Kernel 是空的，不建 FreeRTOS 的韌體；要的話跑 git submodule update --init third_party/FreeRTOS-Kernel")
 else()
