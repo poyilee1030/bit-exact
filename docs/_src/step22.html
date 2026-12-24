@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 22 — PE 與 MAC 陣列的 RTL：64 個乘加單元，每個週期都對得上 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step21.html">← Step 21：再量化單元的 RTL</a><span class="off">Step 23：矩陣乘法引擎：控制、累加器與再量化（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 22</span>
+  <h1>PE 與 MAC 陣列的 RTL：64 個乘加單元，每個週期都對得上</h1>
+  <p class="lede">第 15 章用 C++ 模擬了一個 N×N 的乘加陣列。這一章用 SystemVerilog 把它真的接出來：先寫一個 <strong class="key">PE</strong>（一次乘加、三個暫存器），再用 <code>generate</code> 複製成 64 個、接成一張網。
+  驗收比第 21 章更嚴：<strong class="key">每一個週期、每一個 PE</strong> 手上的部分和，都要和架構模型相同。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-pe">3</a></td><td class="new">rtl/pe.sv</td><td>一個 PE</td></tr>
+  <tr><td><a href="#sec-array">4</a>、<a href="#sec-width">5</a>、<a href="#sec-valid">6</a></td><td class="new">rtl/mac_array.sv</td><td>N×N 個 PE、斜切、有效訊號</td></tr>
+  <tr><td><a href="#sec-test">7</a></td><td class="new">test/rtl/test_mac_array.cpp</td><td>逐週期、逐 PE 和架構模型比</td></tr>
+  <tr><td><a href="#sec-test">7</a></td><td>include/bitexact/npu/mac_array.h、src/npu/mac_array.cpp</td><td>架構模型的事件多記一個欄位：部分和的值</td></tr>
+  <tr><td><a href="#sec-mutate">8</a></td><td class="new">docs/examples/rtl_mutate.sh</td><td>之後各章共用的突變示範工具</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>陣列沒有「控制」：資料每個週期往右、往下各走一格，走對了，答案自己會在底下出現。</div>
+  <div><h4>這一章的互動雙方</h4>測試照規格的順序餵權重與輸入 ⇄ <code>Vmac_array</code>。架構模型在旁邊跑同一題，交出每個週期的事件。</div>
+  <div><h4>這一步不做</h4>沒有累加器、沒有狀態機：什麼時候載入、什麼時候送輸入，先由測試決定（Step 23）。</div>
+</div>
+
+<div class="legend"><span class="npu">RTL：我們寫的硬體</span><span class="model">我們寫的 C++（模型與測試）</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：三種大小的陣列，各 1000 題</h2>
+<!--@@run {"file": "step22/tests.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='MacArrayRtl.*' --gtest_print_time=0 | grep OK", "marks": {"ExampleA": 1, "RandomN8": 2, "LargestPartialSums": 3, "SecondBlock": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">規格 4.3 的手算例子，N = 2：表上每一格都相同（圖 22.3）。</li>
+  <li data-m="②">N = 2、4、8 各 1000 個隨機矩陣，每個週期每個 PE 都比。</li>
+  <li data-m="③">最大的乘積，整行都是：看部分和的寬度夠不夠。</li>
+  <li data-m="④">連續兩塊，第二塊不能受第一塊留下的值影響。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-map">2　陣列長什麼樣子</h2>
+<!--@@fig {"name": "array", "no": "22.1", "cap": "N = 2 的陣列與例子 A 的權重。輸入往右、部分和往下，中間都隔一個正反器。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pe">3　一個 PE：一次乘加，三個暫存器</h2>
+<!--@@excerpt {"src": "rtl/pe.sv", "from": "  logic signed [npu_pkg::INT8_W-1:0] w;", "to": "endmodule", "hl": ["  assign mac = psum_in", "      if (load) w <= w_in;", "      psum_out <= mac;"], "cap": "PE 的全部內容：一行組合邏輯，三個正反器", "lang": "systemverilog"}@@-->
+<table>
+  <tr><th style="width:16rem">第 15 章的 C++</th><th style="width:18rem">這裡</th><th>說明</th></tr>
+  <tr><td><code>x_new[i] = xv;</code></td><td><code>x_out &lt;= x_in;</code></td><td>輸入往右傳，下一個週期右邊才看得到</td></tr>
+  <tr><td><code>s_new[i] = psum_in + w * xv;</code></td><td><code>mac = …; psum_out &lt;= mac;</code></td><td>先算、下一個週期才往下交</td></tr>
+  <tr><td>最後的 <code>swap</code></td><td>（不用寫）</td><td>所有 <code>&lt;=</code> 在同一個上升緣一起換上</td></tr>
+  <tr><td><code>w[…] = W[…]</code></td><td><code>if (load) w &lt;= w_in;</code></td><td>沒有 <code>else</code>：<code>load</code> 是 0 時就保持原值。在 <code>always_ff</code> 裡這是對的寫法；第 20 章說「每個 if 都要有 else」指的是 <code>always_comb</code></td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-array">4　用 generate 複製 64 份，再接起來</h2>
+<!--@@excerpt {"src": "rtl/mac_array.sv", "from": "  // PE 之間的線", "to_nth": 2, "to": "  end", "hl": ["  logic signed [npu_pkg::XOFF_W-1:0] x[N][N+1];", "          .load    (load &&"], "cap": "兩層 generate 迴圈，每一圈放一個 PE", "lang": "systemverilog"}@@-->
+<!--@@fig {"name": "wires", "no": "22.2", "cap": "x 多一行、psum 多一列。每個 PE 都是「從自己的索引進，從下一個索引出」。"}@@-->
+<p><code>.clk,</code> 這種只有名字的寫法，意思是「接到同名的線」，等於 <code>.clk(clk)</code>。</p>
+<h3>例子 A 的 7 個週期</h3>
+<!--@@fig {"name": "timeline", "no": "22.3", "cap": "規格 4.3 的那張表，換成「哪個 PE、哪個週期」的樣子。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-width">5　部分和要幾個位元：算出來，不要猜</h2>
+<!--@@fig {"name": "width", "no": "22.4", "cap": "寬度由最壞的情形決定。C++ 用 int64_t 就不必想；硬體的每一個位元都是 64 個 PE 各一個正反器。"}@@-->
+<!--@@excerpt {"src": "rtl/mac_array.sv", "from": "    // 一行最多累加 N 個", "to": "PSUM_W = 16", "hl": ["PSUM_W = 16"], "cap": "寬度跟著參數 N 走：換一個 N，寬度自己會對", "lang": "systemverilog"}@@-->
+<p><code>$clog2(N)</code> 是「log₂ 無條件進位」，在產生電路時就算好。<code>localparam</code> 是不能從外面改的參數，像 C++ 的 <code>static constexpr</code>。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-valid">6　哪一個值算數：讓「有效」跟著資料走</h2>
+<!--@@fig {"name": "valid", "no": "22.5", "cap": "舊值留在原地沒關係，只要沒有人把它當真。"}@@-->
+<!--@@excerpt {"src": "rtl/mac_array.sv", "from": "  // 「有效」跟著資料", "to_nth": 2, "to": "  end", "hl": ["    else valid_q <= {"], "cap": "一條 1 位元的延遲線；{a, b} 是把兩段位元接在一起", "lang": "systemverilog"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-test">7　逐週期比對：兩邊的「週期 t」要對得上</h2>
+<table>
+  <tr><th style="width:12rem"></th><th style="width:22rem">架構模型（C++）</th><th>RTL</th></tr>
+  <tr><td>週期 t 的值</td><td><code>gemm()</code> 迴圈第 t 圈算出來的 <code>s_new</code></td><td>第 t 個上升緣<strong>之前</strong>讀到的 <code>mac</code></td></tr>
+  <tr><td>怎麼交出來</td><td>回呼函式：一個事件一筆（種類、週期、列、行、第幾個向量、部分和）</td><td><code>mac[r][c]</code> 是輸出腳，測試每個週期讀一次</td></tr>
+</table>
+<!--@@excerpt {"src": "test/rtl/test_mac_array.cpp", "from": "    bool cycle(uint64_t t,", "to": "                       std::to_string(got)", "hl": ["        dut_.settle();", "            if (got != e.psum)"], "cap": "先讓電路算到穩定，再拿這個週期的每一個事件去比", "lang": "c++"}@@-->
+<p>沒有用到的輸入腳，測試故意放很大的值而不是 0：陣列要是在不該看的時候看了，數字會馬上不對。放 0 的話，這種錯會剛好被蓋住。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-mutate">8　改壞它：同一種錯，兩邊各指到哪裡</h2>
+<h3>先跑一次：三種突變</h3>
+<!--@@run {"file": "step22/mutate.txt", "cmd": "bash docs/examples/step22/mutate.sh", "marks": {"PE(1, 0)": 1, "PE(5, 0)": 2, "PE(0, 1)": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">斜切少一個週期：第一個受影響的就是第 1 列。9 ＝ 1×1 ＋ 2×4：第 0 個向量的部分和，碰到了第 1 個向量的輸入 4。</li>
+  <li data-m="②">少 1 位元：第 4 列（從 0 數）存進暫存器的值變了號，第 5 列拿到時才看得出來，和圖 22.4 算的一樣。</li>
+  <li data-m="③">w = −1 被當成 255。右上角的權重是例子 A 裡唯一的負數。</li>
+</ol>
+<p>第 15 章在 C++ 模型裡做過第一種突變。同一個錯，看得到多少，取決於比什麼：</p>
+<table>
+  <tr><th style="width:16rem"></th><th style="width:22rem">第 15 章：比最後的答案</th><th>這一章：比每個週期</th></tr>
+  <tr><td>指到哪裡</td><td>輸出座標 (0, 0, 0)，累加器 −289，應該是 1186</td><td>週期 3、PE(1, 0)</td></tr>
+  <tr><td>接下來要做的事</td><td>回頭想：這個輸出加了幾十個乘積，哪一個錯了？</td><td>直接看第 1 列的輸入為什麼早到</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<p>在這一章釘住的 commit、repo 根目錄，Verilator 在 PATH 裡：</p>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/verilator/bin:$PATH\nscripts/record_runs.py step22"}@@-->
+<p>想看波形，跑 <code>BITEXACT_WAVES=/tmp/waves ./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter=MacArrayRtl.ExampleA</code>，再用 GTKWave 打開。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>答案全錯，但週期數剛好對</dd>
+  <dt>後果</dt><dd>斜切差一個週期：部分和碰到別的向量的輸入</dd>
+  <dt>正解</dt><dd>不要只比週期數；逐 PE 比部分和</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>小測試都對，實際的層偶爾整個變號</dd>
+  <dt>後果</dt><dd>部分和的寬度是猜的</dd>
+  <dt>正解</dt><dd>用最壞的輸入算寬度，再寫一個剛好走到最壞情形的測試</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>第一塊對，第二塊開始錯</dd>
+  <dt>後果</dt><dd>把上一塊留下的值當成新的</dd>
+  <dt>正解</dt><dd>有效訊號跟著資料走同樣多個週期</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>N = 2 對，N = 8 錯</dd>
+  <dt>後果</dt><dd>某個寬度或延遲寫死了</dd>
+  <dt>正解</dt><dd>全部由參數 N 算出來，而且真的用不同的 N 測</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：systolic array 為什麼要把輸入斜著送？</p>
+  <p>結論：<strong>讓同一個向量的部分和與它的下一個元素，在同一個週期到同一個 PE</strong>。理由：部分和每往下一列要一個週期，所以第 r 列的輸入也要晚 r 個週期。我用 SystemVerilog 寫過 8×8 的 weight-stationary 陣列，並且把每個週期、每個 PE 的部分和拿去和 C++ 的週期模型比；把斜切少做一個週期，測試直接指出「週期 3、PE(1, 0)」。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼決定一條資料路徑要幾個位元？</p>
+  <p>結論：<strong>從輸入的範圍往後推最壞的情形</strong>。例：int8 權重乘上減過 zero point 的 9 位元輸入，絕對值最大 128 × 255 = 32640，要 16 位元有號數；8 個加起來再多 3 位元，所以是 19。然後寫一個會走到那個極端的測試：我把寬度少 1 位元試過，部分和加到第 5 個乘積就變號，測試抓得到。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結與下一步</h2>
+<ul>
+  <li>PE ＝ 一次乘加加三個暫存器；陣列 ＝ 用 <code>generate</code> 複製、讓線多一行一列。</li>
+  <li>寬度用最壞的情形算，跟著參數走。</li>
+  <li>舊資料不用清，帶一個有效位元就好。</li>
+  <li><strong class="ok">結果：例子 A 的 7 個週期逐格相同；N = 2、4、8 各 1000 個隨機矩陣，每個週期、每個 PE 都和架構模型相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：現在是測試在決定每個週期做什麼。Step 23 把這件事變成硬體自己的狀態機，再加上累加器與第 21 章的再量化，做完一整次矩陣乘法。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 例子 A 裡，第 2 個向量（5, 6）在哪個週期到 PE(1, 1)？</summary>
+<p>週期 s + p + r + c = 2 + 2 + 1 + 1 = 6。圖 22.3 右下角那一格。</p></details>
+<details><summary>2. N = 16 時部分和要幾個位元？</summary>
+<p>16 + log₂ 16 = 20。</p></details>
+<details><summary>3. <code>if (load) w &lt;= w_in;</code> 沒有 else，為什麼不會變成鎖存器？</summary>
+<p>它在 <code>always_ff</code> 裡，本來就是正反器：沒有被指定時保持原值，是正反器該做的事。鎖存器的問題只出現在 <code>always_comb</code>。</p></details>
+<details><summary>4. 載入權重的時候，陣列裡的 PE 有在算嗎？</summary>
+<p>有。電路一直在動，只是那時候的 <code>out_valid</code> 是 0，沒有人把結果當真。</p></details>
+<details><summary>5. 測試把沒用到的輸入設成 0，會漏掉哪種錯？</summary>
+<p>「在不該看的時候看了輸入」：加上 0 等於沒加，數字剛好還是對的。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step21.html">← Step 21：再量化單元的 RTL</a><span class="off">Step 23：矩陣乘法引擎：控制、累加器與再量化（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

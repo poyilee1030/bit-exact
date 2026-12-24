@@ -77,7 +77,7 @@ uint64_t MacArray::gemm(int P, int K, int M, const std::vector<int32_t>& X, cons
                         x_new[i] = xv;
                         tag_new[i] = tag;
                         s_new[i] = psum_in + int64_t{w[i]} * xv;
-                        if (tag >= 0) emit({ArrayEvent::Mac, t, r, c, tag});
+                        if (tag >= 0) emit({ArrayEvent::Mac, t, r, c, tag, s_new[i]});
                     }
                 }
                 // 最下面一列交出結果：第 c 行、第 p 個向量（超出 M 的行不寫）。
@@ -87,7 +87,7 @@ uint64_t MacArray::gemm(int P, int K, int M, const std::vector<int32_t>& X, cons
                     const int m = mt * n + c;
                     if (m >= M) continue;
                     acc[static_cast<size_t>(tag_new[i]) * M_ + static_cast<size_t>(m)] += s_new[i];
-                    emit({ArrayEvent::Output, t, -1, c, tag_new[i]});
+                    emit({ArrayEvent::Output, t, -1, c, tag_new[i], s_new[i]});
                 }
                 x_reg.swap(x_new);
                 s_reg.swap(s_new);

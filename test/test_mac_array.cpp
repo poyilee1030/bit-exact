@@ -65,6 +65,13 @@ TEST(MacArray, ExampleAFollowsTheSpecTable) {
     };
     EXPECT_EQ(got, want);
     EXPECT_EQ(ev.size(), want.size()) << "同一件事記了兩次";
+    // 部分和的值（Step 22）：手算。第 0 列是 x[0]·w[0][c]；第 1 列再加 x[1]·w[1][c]，就是 Y。離開陣列的值等於最下面一列。
+    const int64_t row0[3][2] = {{1, -1}, {3, -3}, {5, -5}}, y[3][2] = {{5, 1}, {11, 1}, {17, 1}};
+    for (const auto& e : ev) {
+        if (e.kind != ArrayEvent::Mac && e.kind != ArrayEvent::Output) continue;
+        const bool first_row = e.kind == ArrayEvent::Mac && e.row == 0;
+        EXPECT_EQ(e.psum, (first_row ? row0 : y)[e.p][e.col]) << "PE(" << e.row << ", " << e.col << ")，p = " << e.p;
+    }
 }
 
 TEST(MacArray, ExampleBPadsRowsAndColumnsWithZeros) {

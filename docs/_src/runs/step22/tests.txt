@@ -1,0 +1,6 @@
+[       OK ] MacArrayRtl.ExampleA
+[       OK ] MacArrayRtl.RandomN2
+[       OK ] MacArrayRtl.RandomN4
+[       OK ] MacArrayRtl.RandomN8
+[       OK ] MacArrayRtl.LargestPartialSums
+[       OK ] MacArrayRtl.SecondBlockIgnoresLeftovers

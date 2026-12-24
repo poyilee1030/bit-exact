@@ -3,6 +3,7 @@ find_package(GTest 1.11 REQUIRED)
 include(GoogleTest)
 
 add_executable(bitexact_rtl_tests
+    test_mac_array.cpp
     test_requant.cpp
     test_sat_clamp.cpp
     test_skew_delay.cpp)
