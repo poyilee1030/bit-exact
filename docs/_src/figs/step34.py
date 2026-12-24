@@ -1,4 +1,6 @@
 """第 34 章的圖（分支預測）。"""
+from pathlib import Path
+
 from svgkit import Fig
 
 
@@ -80,11 +82,23 @@ def btb():
     return f
 
 
+def report():
+    """runs/step34/report.txt → [(程式, 三列的四種停頓, 三個 CPI, 三個猜對率)]。圖和章裡的輸出是同一份數字。"""
+    out = []
+    for line in (Path(__file__).resolve().parent.parent / "runs" / "step34" / "report.txt").read_text(encoding="utf-8").splitlines():
+        words = line.split()
+        if words[1:2] == ["預測"]:
+            out.append((words[0], [], [], []))
+        elif len(words) == 8:  # 預測器 CPI 資料 控制 排空 多週期 開頭 猜對
+            out[-1][1].append([float(w) for w in words[2:6]])
+            out[-1][2].append(words[1])
+            out[-1][3].append(f"{float(words[7][:-1]):.0f}%")
+    return out
+
+
 def cpi():
     f = Fig(330, "三支程式在三種作法下的 CPI。迴圈多的 crc32 與 matmul 幾乎全部猜對，排序只對四分之三")
-    data = [("crc32-O2", ((0.049, 0.268, 0.092), (0.049, 0.141, 0.092), (0.049, 0.007, 0.092)), ("1.409", "1.282", "1.148"), ("12%", "97%", "98%")),
-            ("sort-O2", ((0.001, 0.285, 0.041), (0.001, 0.229, 0.041), (0.001, 0.111, 0.041)), ("1.327", "1.271", "1.153"), ("37%", "74%", "75%")),
-            ("matmul-O2", ((0.002, 0.288, 0.234), (0.002, 0.161, 0.234), (0.002, 0.018, 0.234)), ("1.524", "1.396", "1.253"), ("12%", "94%", "95%"))]
+    data = report()
     parts = (("每條 1 個", "var(--ok)"), ("等值", "var(--bad)"), ("作廢", "var(--key)"), ("乘除法", "var(--c-host)"))
     for i, (n, c) in enumerate(parts):
         rect(f, 240 + i * 120, 8, 18, 18, c)
@@ -96,7 +110,7 @@ def cpi():
         for k, (row, label) in enumerate(zip(rows, ("不預測", "BHT", "+ BTB"))):
             x = 240
             f.text(180, y + 18 + k * 28, label, "sm", "middle")
-            for (n, c), v in zip(parts, (1, *row)):
+            for (n, c), v in zip(parts, (1, row[0], row[1], row[3])):
                 if v * unit > 3:
                     rect(f, x, y + k * 28, v * unit - 2, 23, c)
                 x += v * unit

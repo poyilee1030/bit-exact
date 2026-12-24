@@ -6,5 +6,5 @@ mkdir -p /tmp/step32
 for p in crc32 sort matmul; do
     echo "== $p-O2"
     build/dev/bitexact run "build/dev/fw/$p-O2.elf" --cpu-model=pipeline --no-forwarding --trace "/tmp/step32/$p.log" 2>&1 >/dev/null | grep PIPELINE
-    python3 scripts/golden/pipeline.py --forwarding off --trace "/tmp/step32/$p.log"
+    python3 scripts/golden/pipeline.py --forwarding off --trace "/tmp/step32/$p.log" | grep PIPELINE
 done

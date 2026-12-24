@@ -33,8 +33,10 @@ std::vector<Case> load_cases() {
             for (std::string o; in >> o;) {
                 if (o.rfind("forwarding=", 0) == 0)
                     c.forwarding = o.substr(11);
-                else if (o.rfind("predictor=", 0) == 0)
-                    c.config.predictor = o == "predictor=bht" ? PredictorKind::Bht : PredictorKind::Btb;
+                else if (o == "predictor=none" || o == "predictor=bht" || o == "predictor=btb")
+                    c.config.predictor = o.back() == 'e' ? PredictorKind::None : o.back() == 't' ? PredictorKind::Bht : PredictorKind::Btb;
+                else if (o.rfind("mul=", 0) != 0 && o.rfind("div=", 0) != 0)
+                    ADD_FAILURE() << "看不懂的選項：" << o;
                 else  // mul=3、div=5
                     (o[0] == 'm' ? c.config.mul : c.config.div) = static_cast<unsigned>(std::stoul(o.substr(4)));
             }

@@ -15,8 +15,9 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail=0
 
-# 四種設定：forwarding 開、關，與開著時的兩種分支預測。
-CONFIGS="on:none off:none on:bht on:btb"
+# 六種設定：forwarding 開、關 × 三種分支預測。
+CONFIGS="on:none on:bht on:btb off:none off:bht off:btb"
+FW_CONFIGS="on:none on:btb off:none off:bht"  # C 程式的紀錄長，只挑四種；六種全部由隨機程式涵蓋
 # 一支 ELF：先比沒開模型時的紀錄與輸出；再每一種設定比 C++ 與公式印的兩行。相同就印出來。
 one() {
     local elf="$1" d="$WORK/$2" rc=0 c f p opt
@@ -53,7 +54,7 @@ export BIN ROOT WORK CONFIGS
 
 # 三支 C 程式的 O2、O0，加上一支有中斷與 wfi 的組語。
 names=(fw/{crc32,sort,matmul}-O{2,0} test/asm/npu_irq)
-printf '%s\n' "${names[@]}" | xargs -P "$(nproc)" -I{} bash -c 'one "$1/$2.elf" "$(basename "$2")"' _ "$BUILD" {} >"$WORK/fw.txt" || fail=1
+printf '%s\n' "${names[@]}" | CONFIGS="$FW_CONFIGS" xargs -P "$(nproc)" -I{} bash -c 'one "$1/$2.elf" "$(basename "$2")"' _ "$BUILD" {} >"$WORK/fw.txt" || fail=1
 cat "$WORK/fw.txt"
 seq 1 "$COUNT" | xargs -P "$(nproc)" -I{} bash -c 'random_one "$1"' _ {} >"$WORK/random.txt" || fail=1
 grep -A4 '^FAIL' "$WORK/random.txt" || true
