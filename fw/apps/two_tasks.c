@@ -65,8 +65,7 @@ static void regs(void) {
         tohost = (1u << 1) | 1;
         for (;;) {
         }
-    }
-    irq_restore(8);
+    } /* 關著中斷就 return：排程器要處理得了 */
 }
 
 static void add_unsafe(void) {
@@ -91,6 +90,7 @@ static uint32_t run_regs(uint32_t slice, uint32_t loops) {
 int main(void) {
     uint32_t switches = 0;
     for (uint32_t slice = 100; slice <= 200; ++slice) switches += run_regs(slice, 60);
+    switches += run_regs(1, 60);     /* 太短的時間片：會被換成最小的，不是卡死 */
     switches += run_regs(100, 5000); /* Spike 每 5000 條指令才看一次時間，要夠長才會被打斷 */
     fw_puts("registers ok\n");
     fw_puts("stats switches ");

@@ -58,6 +58,7 @@ uint32_t sched_switches(void) { return switches; }
 static void task_exit(void) {
     tasks[current].done = 1;
     task_yield();
+    __asm__ volatile("csrs mstatus, %0" ::"r"(MSTATUS_MIE)); /* 工作可能關著中斷就 return：不開，就永遠換不走 */
     for (;;) __asm__ volatile("wfi"); /* 再也不會輪到它 */
 }
 
@@ -100,22 +101,27 @@ uint32_t* sched_switch(uint32_t* sp, uint32_t mcause) {
     CLINT_MSIP = 0;
     if (current == MAIN) main_sp = sp;
     else tasks[current].sp = sp;
-    current = next_task();
-    ++switches;
+    const int next = next_task();
+    switches += next != current;
+    current = next;
     set_timer(now() + slice_steps);
     return current == MAIN ? main_sp : tasks[current].sp;
 }
 
 void sched_run(uint32_t slice) {
-    slice_steps = slice;
+    uint32_t old_mtvec;
+    const uint32_t old_mie = irq_save();
+    slice_steps = slice < SCHED_MIN_SLICE ? SCHED_MIN_SLICE : slice;
     switches = 0;
-    __asm__ volatile("csrw mtvec, %0" ::"r"(sched_trap_entry));
-    set_timer(now() + slice);
+    __asm__ volatile("csrrw %0, mtvec, %1" : "=r"(old_mtvec) : "r"(sched_trap_entry));
+    set_timer(now() + slice_steps);
     __asm__ volatile("csrs mie, %0" ::"r"(MIE_MSIE | MIE_MTIE));
     task_yield();
     __asm__ volatile("csrs mstatus, %0" ::"r"(MSTATUS_MIE)); /* 從這裡被換出去，全部做完才回來 */
     while (next_task() != MAIN) __asm__ volatile("wfi" ::: "memory"); /* 回來時 tasks 已經被改過，要重讀 */
     __asm__ volatile("csrc mstatus, %0" ::"r"(MSTATUS_MIE));
     __asm__ volatile("csrc mie, %0" ::"r"(MIE_MSIE | MIE_MTIE));
+    __asm__ volatile("csrw mtvec, %0" ::"r"(old_mtvec));
+    irq_restore(old_mie);
     count = 0;
 }

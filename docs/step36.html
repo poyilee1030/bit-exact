@@ -192,14 +192,14 @@ details summary { cursor: pointer; color: var(--head); }
   <div><h4>這一步不做</h4>沒有優先權、佇列、睡眠：那些是 FreeRTOS 的事。</div>
 </div>
 
-<div class="legend"><span class="npu">工作 A</span><span class="guest">工作 B</span><span class="tool">中斷與排程</span></div>
+<div class="legend"><span class="model">工作 A</span><span class="guest">工作 B</span><span class="host">中斷與排程</span></div>
 
 <!-- ============================================================ -->
 <h2 id="sec-run">1　先看結果</h2>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step36/two.sh</code></pre></div>
-<div class="out" data-run="step36/two.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">registers ok<span class="mark">①</span></span><span class="ol">switches 12800</span><span class="ol">letters AAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAAABBBBBBBBBBBBAAAAAABBBBBB<span class="mark">②</span></span><span class="ol">unsafe 2784<span class="mark">③</span></span><span class="ol">safe 4000<span class="mark">④</span></span><span class="ol">PASS     build/dev/fw/two_tasks.elf（2925125 步）</span></code></pre></div>
+<div class="out" data-run="step36/two.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">registers ok<span class="mark">①</span></span><span class="ol">switches 12691</span><span class="ol">letters AAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAAABBBBBBBBBBBBAAAAAABBBBBB<span class="mark">②</span></span><span class="ol">unsafe 2784<span class="mark">③</span></span><span class="ol">safe 4000<span class="mark">④</span></span><span class="ol">PASS     build/dev/fw/two_tasks.elf（2944456 步）</span></code></pre></div>
 <ol class="marks">
-  <li data-m="①">換了 12800 次，每一個暫存器都沒有壞。</li>
+  <li data-m="①">換了 12691 次，每一個暫存器都沒有壞。</li>
   <li data-m="②">兩個工作各印 40 個字母。誰都沒有讓位，是計時器把它們切開的。</li>
   <li data-m="③">兩個工作把同一個變數各加 2000 次：少了一千多（第 6 節）。</li>
   <li data-m="④">保護之後，一次都沒有少。</li>
@@ -241,7 +241,7 @@ details summary { cursor: pointer; color: var(--head); }
 <figcaption>圖 36.1　每個工作有自己的堆疊。STM32 上的 RTOS 也是這樣，只是有一半的暫存器由硬體幫忙存。</figcaption>
 </figure>
 <figure class="code" data-src="fw/minirtos/switch.S" data-start="55" data-end="62" data-rev="WORKTREE"><figcaption><span class="src">fw/minirtos/switch.S:55–62</span> — 前後各有一排 sw 與 lw。中間這一條 mv 就是換工作<span class="lang">asm</span></figcaption><pre><code><span class="ln" data-n="55">    mv    a0, sp</span><span class="ln" data-n="56">    csrr  a1, mcause</span><span class="ln" data-n="57">    call  sched_switch</span><span class="ln hl" data-n="58">    mv    sp, a0                 # 換工作</span><span class="ln" data-n="59">    lw    t0, 0(sp)</span><span class="ln" data-n="60">    csrw  mepc, t0</span><span class="ln" data-n="61">    lw    t0, 8(sp)</span><span class="ln" data-n="62">    csrw  mstatus, t0            # MPIE、MPP：mret 之後回到 M 模式、中斷打開</span></code></pre></figure>
-<figure class="code" data-src="fw/minirtos/sched.c" data-start="100" data-end="106" data-rev="WORKTREE"><figcaption><span class="src">fw/minirtos/sched.c:100–106</span> — sched_switch：記下舊的 sp，回傳新的<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="100">    CLINT_MSIP = 0;</span><span class="ln" data-n="101">    if (current == MAIN) main_sp = sp;</span><span class="ln" data-n="102">    else tasks[current].sp = sp;</span><span class="ln" data-n="103">    current = next_task();</span><span class="ln" data-n="104">    ++switches;</span><span class="ln" data-n="105">    set_timer(now() + slice_steps);</span><span class="ln" data-n="106">    return current == MAIN ? main_sp : tasks[current].sp;</span></code></pre></figure>
+<figure class="code" data-src="fw/minirtos/sched.c" data-start="101" data-end="108" data-rev="WORKTREE"><figcaption><span class="src">fw/minirtos/sched.c:101–108</span> — sched_switch：記下舊的 sp，回傳新的<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="101">    CLINT_MSIP = 0;</span><span class="ln" data-n="102">    if (current == MAIN) main_sp = sp;</span><span class="ln" data-n="103">    else tasks[current].sp = sp;</span><span class="ln" data-n="104">    const int next = next_task();</span><span class="ln" data-n="105">    switches += next != current;</span><span class="ln" data-n="106">    current = next;</span><span class="ln" data-n="107">    set_timer(now() + slice_steps);</span><span class="ln" data-n="108">    return current == MAIN ? main_sp : tasks[current].sp;</span></code></pre></figure>
 
 <!-- ============================================================ -->
 <h2 id="sec-first">3　第一次：假造一份存檔</h2>
@@ -335,7 +335,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 36.2　綠色是有特別意義的格子。</figcaption>
 </figure>
-<figure class="code" data-src="fw/minirtos/sched.c" data-start="70" data-end="73" data-rev="WORKTREE"><figcaption><span class="src">fw/minirtos/sched.c:70–73</span> — task_create 填的四格<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="70">    frame[0] = (uint32_t)(uintptr_t)func;      /* mepc */</span><span class="ln" data-n="71">    frame[1] = (uint32_t)(uintptr_t)task_exit; /* ra */</span><span class="ln" data-n="72">    frame[2] = MSTATUS_FIRST;                  /* mstatus */</span><span class="ln" data-n="73">    __asm__ volatile(&quot;mv %0, gp&quot; : &quot;=r&quot;(frame[3])); /* 全部的工作用同一個 gp */</span></code></pre></figure>
+<figure class="code" data-src="fw/minirtos/sched.c" data-start="71" data-end="74" data-rev="WORKTREE"><figcaption><span class="src">fw/minirtos/sched.c:71–74</span> — task_create 填的四格<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="71">    frame[0] = (uint32_t)(uintptr_t)func;      /* mepc */</span><span class="ln" data-n="72">    frame[1] = (uint32_t)(uintptr_t)task_exit; /* ra */</span><span class="ln" data-n="73">    frame[2] = MSTATUS_FIRST;                  /* mstatus */</span><span class="ln" data-n="74">    __asm__ volatile(&quot;mv %0, gp&quot; : &quot;=r&quot;(frame[3])); /* 全部的工作用同一個 gp */</span></code></pre></figure>
 
 <!-- ============================================================ -->
 <h2 id="sec-all">4　為什麼 16 個不夠</h2>
@@ -407,13 +407,13 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 36.4　數字取自這支程式的執行紀錄。你在 C++ 用 mutex 保護的，就是同一件事。</figcaption>
 </figure>
-<figure class="code" data-src="fw/apps/two_tasks.c" data-start="78" data-end="80" data-rev="WORKTREE"><figcaption><span class="src">fw/apps/two_tasks.c:78–80</span> — 還原成原本的樣子，不是直接打開：外面可能本來就關著<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="78">        const uint32_t old = irq_save();</span><span class="ln" data-n="79">        shared++;</span><span class="ln" data-n="80">        irq_restore(old);</span></code></pre></figure>
+<figure class="code" data-src="fw/apps/two_tasks.c" data-start="77" data-end="79" data-rev="WORKTREE"><figcaption><span class="src">fw/apps/two_tasks.c:77–79</span> — 還原成原本的樣子，不是直接打開：外面可能本來就關著<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="77">        const uint32_t old = irq_save();</span><span class="ln" data-n="78">        shared++;</span><span class="ln" data-n="79">        irq_restore(old);</span></code></pre></figure>
 <div class="box warn">
-  <h4>少掉的次數，換一台機器就不同</h4>
-  <p>同一個 ELF 在 Spike 上只少 28 次：它每 5000 條指令才看一次時間，換得少，撞到的機會就少。真的韌體也是這樣，可能幾個月才撞到一次。</p>
+  <h4>少掉的次數，什麼都沒改也會變</h4>
+  <p>同一個 ELF 在 Spike 上少的次數不同：它每 5000 條指令才看一次時間。寫這一章時，我改了排程器裡幾行不相干的程式，Spike 上少的次數就從 28 變成 1972。真的韌體也是這樣：可能幾個月才撞到一次，而且一加上除錯的程式就不見了。</p>
 </div>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step36/spike.sh</code></pre></div>
-<div class="out" data-run="step36/spike.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">registers ok</span><span class="ol">switches 336</span><span class="ol">letters AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB</span><span class="ol">unsafe 3972<span class="mark">①</span></span><span class="ol">safe 4000</span></code></pre></div>
+<div class="out" data-run="step36/spike.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">registers ok</span><span class="ol">switches 339</span><span class="ol">letters AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB</span><span class="ol">unsafe 2028<span class="mark">①</span></span><span class="ol">safe 4000</span></code></pre></div>
 <ol class="marks">
   <li data-m="①">和時間有關的三行不同，<code>registers</code> 與 <code>safe</code> 相同。</li>
 </ol>
@@ -435,8 +435,11 @@ bash tests/test_minirtos.sh build/dev/bitexact build/dev/fw</code></pre></div>
   <dt>後果</dt><dd>存檔沒有先假造</dd>
   <dt>正解</dt><dd><code>mepc</code> 填函式的位址，<code>ra</code> 填結束時要去的地方</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>時間片設得很短，想要反應快</dd>
-  <dt>後果</dt><dd>換一次要 138 條指令：時間片 100 步的話，大半時間都在換</dd>
-  <dt>正解</dt><dd>時間片要比換一次的成本大很多</dd></dl></div>
+  <dt>後果</dt><dd>換一次要 140 條指令：時間片 100 步的話，大半時間都在換</dd>
+  <dt>正解</dt><dd>時間片要比換一次的成本大很多。短到比 <code>mret</code> 之前那 58 條還短，就誰都做不了事：<code>sched_run</code> 最少給 100 步</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>工作關著中斷就 <code>return</code>，整個系統停住</dd>
+  <dt>後果</dt><dd>讓出 CPU 靠的是中斷，關著就換不走</dd>
+  <dt>正解</dt><dd><code>task_exit</code> 自己把中斷打開</dd></dl></div>
   <div><dl><dt>症狀</dt><dd><code>while (!done) wfi</code> 永遠出不來</dd>
   <dt>後果</dt><dd>編譯器以為沒有人會改 <code>done</code>，只讀一次</dd>
   <dt>正解</dt><dd>告訴它記憶體會變：<code>volatile</code>，或 <code>asm</code> 加上 <code>"memory"</code></dd></dl></div>
@@ -454,7 +457,7 @@ bash tests/test_minirtos.sh build/dev/bitexact build/dev/fw</code></pre></div>
   <li>換工作 = 存全部 → 換 <code>sp</code> → 還原全部 → <code>mret</code>。</li>
   <li>第一次沒有存檔，就假造一份。</li>
   <li>共用的變數，讀到寫之間不能換人。</li>
-  <li><strong class="ok">結果：切換 12800 次，暫存器都沒有壞；本模擬器與 Spike 的結果相同</strong>。</li>
+  <li><strong class="ok">結果：切換 12691 次，暫存器都沒有壞；本模擬器與 Spike 的結果相同</strong>。</li>
 </ul>
 <p><strong>下一步</strong>：把 FreeRTOS 搬上來。它的移植層裡，有一段和這一章的 <code>switch.S</code> 做一樣的事。</p>
 

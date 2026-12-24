@@ -36,13 +36,13 @@
   <div><h4>這一步不做</h4>沒有優先權、佇列、睡眠：那些是 FreeRTOS 的事。</div>
 </div>
 
-<div class="legend"><span class="npu">工作 A</span><span class="guest">工作 B</span><span class="tool">中斷與排程</span></div>
+<div class="legend"><span class="model">工作 A</span><span class="guest">工作 B</span><span class="host">中斷與排程</span></div>
 
 <!-- ============================================================ -->
 <h2 id="sec-run">1　先看結果</h2>
 <!--@@run {"file": "step36/two.txt", "cmd": "bash docs/examples/step36/two.sh", "marks": {"registers": 1, "letters": 2, "unsafe": 3, "^safe": 4}}@@-->
 <ol class="marks">
-  <li data-m="①">換了 12800 次，每一個暫存器都沒有壞。</li>
+  <li data-m="①">換了 12691 次，每一個暫存器都沒有壞。</li>
   <li data-m="②">兩個工作各印 40 個字母。誰都沒有讓位，是計時器把它們切開的。</li>
   <li data-m="③">兩個工作把同一個變數各加 2000 次：少了一千多（第 6 節）。</li>
   <li data-m="④">保護之後，一次都沒有少。</li>
@@ -77,8 +77,8 @@
 <!--@@fig {"name": "lost", "no": "36.4", "cap": "數字取自這支程式的執行紀錄。你在 C++ 用 mutex 保護的，就是同一件事。"}@@-->
 <!--@@excerpt {"src": "fw/apps/two_tasks.c", "from": "        const uint32_t old = irq_save();", "to": "        irq_restore(old);", "cap": "還原成原本的樣子，不是直接打開：外面可能本來就關著", "lang": "c"}@@-->
 <div class="box warn">
-  <h4>少掉的次數，換一台機器就不同</h4>
-  <p>同一個 ELF 在 Spike 上只少 28 次：它每 5000 條指令才看一次時間，換得少，撞到的機會就少。真的韌體也是這樣，可能幾個月才撞到一次。</p>
+  <h4>少掉的次數，什麼都沒改也會變</h4>
+  <p>同一個 ELF 在 Spike 上少的次數不同：它每 5000 條指令才看一次時間。寫這一章時，我改了排程器裡幾行不相干的程式，Spike 上少的次數就從 28 變成 1972。真的韌體也是這樣：可能幾個月才撞到一次，而且一加上除錯的程式就不見了。</p>
 </div>
 <!--@@run {"file": "step36/spike.txt", "cmd": "bash docs/examples/step36/spike.sh", "marks": {"unsafe": 1}}@@-->
 <ol class="marks">
@@ -99,8 +99,11 @@
   <dt>後果</dt><dd>存檔沒有先假造</dd>
   <dt>正解</dt><dd><code>mepc</code> 填函式的位址，<code>ra</code> 填結束時要去的地方</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>時間片設得很短，想要反應快</dd>
-  <dt>後果</dt><dd>換一次要 138 條指令：時間片 100 步的話，大半時間都在換</dd>
-  <dt>正解</dt><dd>時間片要比換一次的成本大很多</dd></dl></div>
+  <dt>後果</dt><dd>換一次要 140 條指令：時間片 100 步的話，大半時間都在換</dd>
+  <dt>正解</dt><dd>時間片要比換一次的成本大很多。短到比 <code>mret</code> 之前那 58 條還短，就誰都做不了事：<code>sched_run</code> 最少給 100 步</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>工作關著中斷就 <code>return</code>，整個系統停住</dd>
+  <dt>後果</dt><dd>讓出 CPU 靠的是中斷，關著就換不走</dd>
+  <dt>正解</dt><dd><code>task_exit</code> 自己把中斷打開</dd></dl></div>
   <div><dl><dt>症狀</dt><dd><code>while (!done) wfi</code> 永遠出不來</dd>
   <dt>後果</dt><dd>編譯器以為沒有人會改 <code>done</code>，只讀一次</dd>
   <dt>正解</dt><dd>告訴它記憶體會變：<code>volatile</code>，或 <code>asm</code> 加上 <code>"memory"</code></dd></dl></div>
@@ -118,7 +121,7 @@
   <li>換工作 = 存全部 → 換 <code>sp</code> → 還原全部 → <code>mret</code>。</li>
   <li>第一次沒有存檔，就假造一份。</li>
   <li>共用的變數，讀到寫之間不能換人。</li>
-  <li><strong class="ok">結果：切換 12800 次，暫存器都沒有壞；本模擬器與 Spike 的結果相同</strong>。</li>
+  <li><strong class="ok">結果：切換 12691 次，暫存器都沒有壞；本模擬器與 Spike 的結果相同</strong>。</li>
 </ul>
 <p><strong>下一步</strong>：把 FreeRTOS 搬上來。它的移植層裡，有一段和這一章的 <code>switch.S</code> 做一樣的事。</p>
 

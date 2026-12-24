@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BX="$1"; ELF="$2/two_tasks.elf"; SPIKE=1
 [[ "${3:-}" == "--no-spike" ]] && SPIKE=0
 [[ -x "$BX" && -f "$ELF" ]] || { echo "無法量測：找不到 $BX 或 $ELF（先建置）" >&2; exit 2; }
-tools=(riscv64-unknown-elf-gcc riscv64-unknown-elf-nm)
+tools=(riscv64-unknown-elf-gcc riscv64-unknown-elf-nm riscv64-unknown-elf-objdump)
 [[ "$SPIKE" == 0 ]] || tools+=(spike)
 for t in "${tools[@]}"; do command -v "$t" >/dev/null 2>&1 || { echo "無法量測：找不到 $t" >&2; exit 2; }; done
 
@@ -41,7 +41,7 @@ sym() { riscv64-unknown-elf-nm "$ELF" | awk -v s="$1" '$3 == s {print $1}'; }
 loop="$(riscv64-unknown-elf-objdump -d --start-address="0x$(sym reg_loop)" "$ELF" |
     awk '$3 == "bnez" && !done {split($4, a, ","); print a[2], $1; done = 1}')"
 read -r first last <<<"$loop"; last="${last%:}"
-grep -F '(0x341022f3)' "$WORK/trace" | awk '{print $7}' | sort -u > "$WORK/points"
+{ grep -F '(0x341022f3)' "$WORK/trace" || true; } | awk '{print $7}' | sort -u > "$WORK/points"
 hit="$(awk -v a="0x$first" -v b="0x$last" '$1 >= a && $1 <= b' "$WORK/points" | wc -l)"
 want=$(( (0x$last - 0x$first) / 4 + 1 ))
 if [[ "$hit" == "$want" && "$want" == 31 ]]; then

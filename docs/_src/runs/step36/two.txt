@@ -1,6 +1,6 @@
 registers ok
-switches 12800
+switches 12691
 letters AAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAAABBBBBBBBBBBBAAAAAABBBBBB
 unsafe 2784
 safe 4000
-PASS     build/dev/fw/two_tasks.elf（2925125 步）
+PASS     build/dev/fw/two_tasks.elf（2944456 步）
