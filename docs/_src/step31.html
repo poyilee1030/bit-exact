@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 31 — CPU 的時序規格：什麼時候停，什麼時候作廢 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step30.html">← Step 30：縮小失敗的案例、每晚隨機與覆蓋率門檻</a><span class="off">Step 32：管線模型與資料 hazard（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 31</span>
+  <h1>CPU 的時序規格：什麼時候停，什麼時候作廢</h1>
+  <p class="lede">CPU 的模擬器現在一步做完一條指令，不知道要幾個週期。這一章回到你學過的<strong class="key">五級管線</strong>，
+先不寫程式，只把規則寫死：什麼時候停、什麼時候作廢，寫到兩個人各做一個模型，每一格都會相同。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-stages">2</a>–<a href="#sec-drain">7</a></td><td class="new">docs/cpu-timing-spec.md</td><td>時序規格</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">test/vectors/pipeline_cases.txt</td><td>16 個手畫的例子，機器讀得懂</td></tr>
+  <tr><td><a href="#sec-check">8</a></td><td class="new">scripts/pipeline_cases.py</td><td>用公式把手畫的每一格重算一次，並畫出規格裡的圖</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>值拿不到就停，抓錯了就作廢。</div>
+  <div><h4>這一章的互動雙方</h4>手畫的管線圖 ⇄ 規格的公式。</div>
+  <div><h4>這一步不做</h4>不寫模型（下一章）；沒有快取、不做一次多條、不做亂序。</div>
+</div>
+
+<div class="legend"><span class="ref">規格、IF</span><span class="host">公式、ID</span><span class="npu">模型、EX</span><span class="guest">指令、MEM</span><span class="tool">管線暫存器</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<!--@@run {"file": "step31/cases.txt", "cmd": "bash docs/examples/step31/cases.sh", "marks": {"lw x1": 1, "add x3": 2, "總週期 8 = 3": 3, "全部和公式相同": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">橫的是週期，直的是指令。這張圖叫<strong>管線圖</strong>。</li>
+  <li data-m="②">兩個 ID：它在 ID 多停了一個週期，等 <code>x1</code>。</li>
+  <li data-m="③">多出來的每一個週期，都說得出原因。</li>
+  <li data-m="④">手算的每一格，公式另外算一次，相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-stages">2　複習：五級各做什麼</h2>
+<!--@@fig {"name": "stages", "no": "31.1", "cap": "每一級一個週期。下面的每一條規則，都是在說什麼時候做不到 N + 4。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-data">3　值還沒寫回：停</h2>
+<!--@@fig {"name": "distance", "no": "31.2", "cap": "沒有 forwarding。例子檔裡的 distance_1_2_3，格子的位置直接讀檔案畫出來。"}@@-->
+<div class="box tip">
+  <h4>為什麼是「相隔 3 條」就沒事？</h4>
+  <p>ID 和 WB 差三級。相隔三條時，前面那條正好在 WB，前半個週期寫、後半個週期讀，剛好接上。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-fwd">4　forwarding：不等寫回，直接拿</h2>
+<!--@@fig {"name": "forwarding", "no": "31.3", "cap": "值其實早就算好了，只是還沒放回暫存器檔。拉兩條線過來就行。"}@@-->
+<!--@@fig {"name": "load_use", "no": "31.4", "cap": "唯一省不掉的：載入完馬上用（load-use）。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-control">5　跳躍：抓錯的作廢</h2>
+<!--@@fig {"name": "flush", "no": "31.5", "cap": "在 EX 才決定，所以錯了就是 2 條。第 34 章用預測來少猜錯。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-both">6　兩個原因一起來，怎麼算</h2>
+<!--@@fig {"name": "overlap", "no": "31.6", "cap": "同時發生取最晚的，前後發生才相加。"}@@-->
+<p>寫成一行就不會算錯：</p>
+<!--@@excerpt {"src": "scripts/pipeline_cases.py", "from": "        free = prev[0] if prev else 3", "to": "        mem = ex + latency", "hl": ["        ex = max(free, front, data, drain)"], "cap": "四個「最早能進 EX 的週期」取最晚的", "lang": "python"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-drain">7　乘除法與 CSR</h2>
+<table>
+  <tr><th style="width:15rem">情況</th><th style="width:22rem">規則</th><th>代價</th></tr>
+  <tr><td>乘法、除法</td><td>佔住 EX 3 個、34 個週期</td><td>後面不管相不相依都過不去：多 2 個、33 個</td></tr>
+  <tr><td>CSR 指令、<code>mret</code>、<code>fence.i</code></td><td>排空：等前面做完，後面不先抓</td><td>最多多 6 個</td></tr>
+  <tr><td>發生例外</td><td>同上，而且自己不算退休</td><td>最多多 7 個</td></tr>
+</table>
+<!--@@fig {"name": "drain", "no": "31.7", "cap": "最保守的作法，換來的是規則只有一條。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-check">8　規格沒有程式，怎麼測</h2>
+<!--@@fig {"name": "two_ways", "no": "31.8", "cap": "和第 14 章 NPU 的規格同一個標準。"}@@-->
+<p>例子檔長這樣，一行一條指令，中間五個數字是第一次進到 IF、ID、EX、MEM、WB 的週期：</p>
+<!--@@excerpt {"src": "test/vectors/pipeline_cases.txt", "from": "case load_use forwarding=on", "to": "total 8 = 3", "cap": "圖 31.4 的那個例子", "lang": "text"}@@-->
+<p>故意把一格寫錯，看它抓不抓得到：</p>
+<!--@@run {"file": "step31/wrong.txt", "cmd": "bash docs/examples/step31/wrong.sh", "rc": 1, "marks": {"load_use：add x3": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">說得出是哪個例子、哪一條、差在哪一級。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/pipeline_cases.py\npython3 tests/test_pipeline_cases.py"}@@-->
+<p>最好的練習：拿一張紙，把 <code>distance_1_2_3</code> 自己畫一次，再和圖 31.2 對。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>有 forwarding 就以為永遠不用停</dd>
+  <dt>後果</dt><dd>load-use 拿到舊的值</dd>
+  <dt>正解</dt><dd>載入的值 MEM 結束才有，下一條一定要等 1 個</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>停頓與作廢各算各的，再加起來</dd>
+  <dt>後果</dt><dd>重疊的部分算兩次，總週期太多</dd>
+  <dt>正解</dt><dd>取最晚的那一個（max）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>用指令字的 bit 15–19 判斷相依，不看是哪種指令</dd>
+  <dt>後果</dt><dd><code>lui</code> 的立即數被當成 rs1，多等</dd>
+  <dt>正解</dt><dd>先看格式，再看有沒有這個欄位；<code>x0</code> 也不算</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>規格寫「必要時停頓」</dd>
+  <dt>後果</dt><dd>兩個人做出兩種週期數，都說自己對</dd>
+  <dt>正解</dt><dd>寫成「等幾個週期」，再附一張畫得出來的圖</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：五級管線有哪些 hazard？各要付多少代價？</p>
+  <p>結論：<strong>資料 hazard 靠 forwarding 解決，只剩 load-use 要停 1 個週期；控制 hazard 看分支在哪一級決定，在 EX 就是作廢 2 條</strong>。理由：運算的結果在 EX 結束就有，可以直接接到下一條的 EX；載入要到 MEM 結束，下一條在同一時刻就要用，所以省不掉。我自己的例子：我先寫了一份時序規格與 16 個手畫的例子，再用公式重算每一格；其中一個例子是「跳躍作廢的兩個週期，蓋過了本來要等的一個」，說明停頓不能直接相加，要取最晚的。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結與下一步</h2>
+<ul>
+  <li>沒有停頓時，N 條指令 N + 4 個週期。</li>
+  <li>沒有 forwarding：相隔 1、2、3 條，等 2、1、0 個；有的話只剩 load-use 的 1 個。</li>
+  <li>跳了就作廢 2 條；乘除法佔住 EX；CSR 與例外排空。</li>
+  <li>同時發生取最晚的，前後發生才相加。</li>
+  <li><strong class="ok">結果：16 個手畫的例子，每一格都和公式算的相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：第 32 章照這份規格寫 C++ 的管線模型：五個管線暫存器，一個週期一個週期往前推。先做沒有 forwarding 的版本，這 16 個例子就是它的測試。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 100 條互不相依的指令，沒有跳躍，要幾個週期？</summary>
+<p>104。第一條 5 個，之後每個週期完成一條。</p></details>
+<details><summary>2. 有 forwarding，<code>lw x1</code> 後面接一條不相干的，再接用 x1 的，要停嗎？</summary>
+<p>不用。隔了一條，值已經在 MEM/WB 之間的管線暫存器裡，接過來就好。編譯器常這樣排來避開 load-use。</p></details>
+<details><summary>3. <code>sw x1, 0(x1)</code> 緊接在 <code>lw x1</code> 後面，停幾個？</summary>
+<p>1 個。位址和資料都要 x1，但是是同一次等待，不會變成 2。</p></details>
+<details><summary>4. 分支改在 ID 決定，代價變多少？有什麼壞處？</summary>
+<p>作廢 1 條。但是比較的值要在 ID 就拿到，剛算好的還在 EX，反而要多停。</p></details>
+<details><summary>5. 為什麼要用公式再算一次手畫的例子？</summary>
+<p>手畫會錯，下一章的模型也會錯。如果例子本身錯了，照著改模型只會把錯抄進去。兩種做法得到同樣的數字，才敢拿來當標準。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step30.html">← Step 30：縮小失敗的案例、每晚隨機與覆蓋率門檻</a><span class="off">Step 32：管線模型與資料 hazard（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

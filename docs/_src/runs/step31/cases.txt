@@ -1,0 +1,7 @@
+== load_use（有 forwarding）
+                1    2    3    4    5    6    7    8
+lw x1, 0(x2)    IF   ID   EX   MEM  WB
+add x3, x1, x4       IF   ID   ID   EX   MEM  WB
+add x5, x1, x1            IF   IF   ID   EX   MEM  WB
+總週期 8 = 3 + 4 + 資料 1
+16 個例子，全部和公式相同
