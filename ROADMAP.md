@@ -87,7 +87,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL ─────────�
 - [x] Step 20 — SystemVerilog 與 Verilator 起步
 - [x] Step 21 — 再量化單元的 RTL
 - [x] Step 22 — PE 與 MAC 陣列的 RTL
-- [ ] Step 23 — 矩陣乘法引擎：控制、累加器與再量化
+- [x] Step 23 — 矩陣乘法引擎：控制、累加器與再量化
 - [ ] Step 24 — 緩衝區與位址產生：conv2d、depthwise、全連接
 - [ ] Step 25 — PPU、DMA 與一整層
 - [ ] Step 26 — RTL 接上模擬器：同一支韌體驅動真的 NPU
