@@ -79,10 +79,10 @@ def locate_unit(log, **_):
 # ---------- RTL（Step 20） ----------
 
 def locate_rtl_unit(log, **_):
-    """RTL 的測試失敗時會印「週期 t、第 r 列：…」：把它放到第一行，比測試名有用。沒有的話照一般單元測試。"""
+    """RTL 的測試失敗時會印一行「週期 t、…」或「第一個不同：…」：把它放到第一行，比測試名有用。沒有的話照一般單元測試。"""
     lines = locate_unit(log)
     # 測試名取這一行之後的第一個 FAILED：不只一個測試沒過時，兩者才是同一個測試的。
-    m = re.search(r"^(週期 \d+、.*)$[\s\S]*?^\[  FAILED  \] (\S+)", log, re.M)
+    m = re.search(r"^(週期 \d+、.*|第一個不同：.*)$[\s\S]*?^\[  FAILED  \] (\S+)", log, re.M)
     if lines and m:
         lines[0] = f"定位：{m.group(2)}：{m.group(1)}"
     return lines

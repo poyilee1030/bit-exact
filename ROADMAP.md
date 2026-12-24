@@ -85,7 +85,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL ─────────�
 - [x] Step 18 — 韌體驅動與中斷
 - [x] Step 19 — 一鍵回歸與問題定位
 - [x] Step 20 — SystemVerilog 與 Verilator 起步
-- [ ] Step 21 — 再量化單元的 RTL
+- [x] Step 21 — 再量化單元的 RTL
 - [ ] Step 22 — PE 與 MAC 陣列的 RTL
 - [ ] Step 23 — 矩陣乘法引擎：控制、累加器與再量化
 - [ ] Step 24 — 緩衝區與位址產生：conv2d、depthwise、全連接

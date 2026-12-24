@@ -9,6 +9,7 @@
   <!--@@ref {...}@@-->      內文引用某一行的行號，附 data-expect 讓 check_book.py 核對
   <!--@@run {...}@@-->      一條指令與它錄下來的實跑輸出（docs/_src/runs/ 底下的檔案）
   <!--@@cmd {...}@@-->      只有指令、沒有輸出
+  <!--@@fig {...}@@-->      圖：docs/_src/figs/<章名>.py 裡同名的函式畫的（docs/_src/figs/svgkit.py，Step 21 起）
 
 「章停在當時」：docs/_src/revs.json 記著每一章釘住的 commit（{"step01": "<hash>"}）。
 有釘的章，節錄用 `git show <hash>:<路徑>` 取；沒釘的章（PR 進行中）讀工作目錄。
@@ -24,6 +25,7 @@
 from __future__ import annotations
 
 import html
+import importlib
 import json
 import re
 import subprocess
@@ -161,6 +163,24 @@ def render_run(args: dict) -> str:
     return "\n".join(parts)
 
 
+def render_fig(args: dict, chapter: str) -> str:
+    """{"name": 函式名, "no": 圖號（例如 "21.1"）, "cap": 圖說（可以有 HTML）}。沒有 no 時只放圖，不加圖說。"""
+    figs = str(SRC / "figs")
+    if figs not in sys.path:
+        sys.path.insert(0, figs)
+    sys.dont_write_bytecode = True  # 不要在 docs/_src/figs/ 留下 __pycache__
+    import svgkit
+    try:
+        fig = getattr(importlib.import_module(chapter), args["name"])()
+    except (ImportError, AttributeError, svgkit.FigError) as e:
+        raise TemplateError(f"{chapter}：圖 {args['name']}：{e}")
+    svg = fig.svg(f"{chapter}-{args['name']}")
+    if "no" not in args:
+        return f'<figure class="fig">\n{svg}\n</figure>'
+    return (f'<figure class="fig" id="fig-{args["no"].replace(".", "-")}">\n{svg}\n'
+            f'<figcaption>圖 {args["no"]}　{args["cap"]}</figcaption>\n</figure>')
+
+
 def build_chapter(name: str, revs: dict[str, str]) -> str:
     tpl = (SRC / f"{name}.html").read_text(encoding="utf-8")
     rev = revs.get(name)
@@ -183,6 +203,8 @@ def build_chapter(name: str, revs: dict[str, str]) -> str:
             return render_ref(args, rev)
         if kind == "run":
             return render_run(args)
+        if kind == "fig":
+            return render_fig(args, name)
         if kind == "cmd":
             return cmd_block(args["cmd"], args.get("where", "repo 根目錄"))
         raise TemplateError(f"{name}：不認得的指令 @@{kind}")
