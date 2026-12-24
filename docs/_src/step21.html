@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 21 — 再量化單元的 RTL：把兩種四捨五入做成一塊電路 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step20.html">← Step 20：SystemVerilog 與 Verilator 起步</a><span class="off">Step 22：PE 與 MAC 陣列的 RTL（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 21</span>
+  <h1>再量化單元的 RTL：把兩種四捨五入做成一塊電路</h1>
+  <p class="lede">第 11 章把累加值變回 int8 的規則寫成了 C++。這一章把同一條規則寫成<strong class="key">一塊組合邏輯</strong>：乘法、兩種不同的四捨五入、夾值，全部在一個週期內完成。
+  標準答案有兩份：10 萬組入庫的向量，加上 100 萬組隨機輸入，每一組都要和 C++ 逐位元相同。寫的時候真的錯了一次，錯的原因很值得記住。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-stages">2</a>–<a href="#sec-signed">5</a></td><td class="new">rtl/requant.sv</td><td>再量化單元：四段組合邏輯</td></tr>
+  <tr><td><a href="#sec-test">6</a></td><td class="new">test/rtl/test_requant.cpp</td><td>手算例子、極端值、10 萬組向量、100 萬組隨機</td></tr>
+  <tr><td><a href="#sec-test">6</a></td><td>scripts/locate_failure.py</td><td>失敗時的「定位：」認得「第一個不同：…」這一行</td></tr>
+  <tr><td>—</td><td>rtl/CMakeLists.txt</td><td>頂層用到的其他模組，到 rtl/ 找同名的檔案</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>C++ 幫你決定的兩件事，寬度和正負號，在硬體裡都要自己寫；寫錯了，工具不一定會說。</div>
+  <div><h4>這一章的互動雙方</h4>測試（同時持有 C++ 的 <code>requantize</code>）⇄ Verilator 產生的 <code>Vrequant</code>。沒有時脈：給輸入、<code>eval()</code>、讀輸出。</div>
+  <div><h4>這一步不做</h4>不切管線、不量時脈能跑多快（那要合成工具與元件庫）。</div>
+</div>
+
+<div class="legend"><span class="npu">RTL：我們寫的硬體</span><span class="model">我們寫的 C++（模型與測試）</span><span class="ref">標準答案</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：111 萬組輸入，兩秒多</h2>
+<!--@@run {"file": "step21/tests.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='Requant.*' --gtest_print_time=0 | grep OK", "marks": {"HandExamples": 1, "Corners": 2, "CommittedVectors": 3, "RandomMillion": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">第 11 章的手算例子：兩種 .5 的規則各有幾個。</li>
+  <li data-m="②">4725 組極端值：最大、最小、±1、位移的兩端，兩兩組合。</li>
+  <li data-m="③">10 萬組入庫的向量，同時和 C++、NumPy 兩份答案比。</li>
+  <li data-m="④">100 萬組隨機輸入，活化範圍也隨機。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-stages">2　四段，每一段都看得到</h2>
+<!--@@fig {"name": "pipeline", "no": "21.1", "cap": "累加值走過四段變成 int8。這組數字取自第 6 節的隨機測試。"}@@-->
+<!--@@excerpt {"src": "rtl/requant.sv", "from": "module requant (", "to": "  sat_clamp #(.IN_W(62)", "hl": ["  assign wide = 62'(acc) <<< left;", "  sat_clamp #(.IN_W(62)"], "cap": "腳位、位移拆成左右兩個量、第 1 段", "lang": "systemverilog"}@@-->
+<p>第 1 段直接用了第 20 章的夾值器，只是換了寬度。<strong>模組放進另一個模組</strong>的寫法是「模組名 #(參數) 這一份的名字 (.腳位(接到哪條線), …)」：</p>
+<table>
+  <tr><th style="width:18rem">C++</th><th style="width:26rem">SystemVerilog</th><th>差在哪裡</th></tr>
+  <tr><td><code>sat_clamp&lt;62, 32&gt;(…)</code> 呼叫一次</td><td><code>sat_clamp #(.IN_W(62), .OUT_W(32)) u_sat_left (…);</code></td><td>不是呼叫，是<strong>多做一塊電路</strong>。第 1 段和第 4 段各放一個，晶片上就真的有兩個夾值器</td></tr>
+  <tr><td><code>int64_t</code> 左移再夾</td><td>62 位元的線</td><td>左移最多 30 位：32 ＋ 30 ＝ 62 位元就夠，不用湊到 64</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-srdhm">3　SRDHM：硬體沒有「除」，用移位加補 1</h2>
+<p>規格要的是 <code>(積 ＋ nudge) ÷ 2³¹</code>，÷ 是 C++ 的整數除法。第 11 章的程式註解警告過不能換成 <code>&gt;&gt; 31</code>；硬體裡偏偏只有移位便宜。差別只出現在負數：</p>
+<!--@@fig {"name": "truncate", "no": "21.2", "cap": "負數而且除不盡時，移位的結果比規格小 1，補回來就對了。"}@@-->
+<!--@@excerpt {"src": "rtl/requant.sv", "from": "  logic signed [63:0] product, nudged;", "to": "    high = (shifted == INT32_MIN", "hl": ["    product = 64'(shifted) * 64'(mult);", "    if (nudged < 0 && nudged[30:0] != 0)"], "cap": "第 2 段：乘、加 nudge、移位、補 1、飽和", "lang": "systemverilog"}@@-->
+<table>
+  <tr><th style="width:22rem">這一行</th><th>為什麼要這樣寫</th></tr>
+  <tr><td><code>64'(shifted) * 64'(mult)</code></td><td>乘之前先延伸。跟 C++ 的 <code>static_cast&lt;int64_t&gt;(a) * b</code> 同一個理由：先乘再延伸，高半部已經丟了</td></tr>
+  <tr><td><code>nudged[63:31]</code></td><td>「右移 31 位」在硬體裡是<strong>接線</strong>：取第 31 到 63 條線就好，不用任何邏輯閘</td></tr>
+  <tr><td><code>nudged[30:0] != 0</code></td><td>被丟掉的 31 條線有沒有任何一條是 1，也就是「有沒有除盡」</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-rdbpot">4　RDBPOT：右移量是變數，用遮罩和門檻四捨五入</h2>
+<!--@@fig {"name": "rounding", "no": "21.3", "cap": "同樣是 .5，正數要進位、負數不進位，兩邊才都「遠離 0」。"}@@-->
+<!--@@excerpt {"src": "rtl/requant.sv", "from": "  // 第 3 段 RDBPOT", "to": "  sat_clamp u_sat_act", "hl": ["    threshold = (mask >> 1)", "    scaled = (high >>> right)"], "cap": "第 3、4 段", "lang": "systemverilog"}@@-->
+<p>第 2 段的 .5 往 +∞、第 3 段的 .5 遠離 0，兩條規則不同（第 11 章）。硬體照抄規格，連「不一致」也要一致。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-signed">5　真的踩到的坑：一個無號數，讓整行變成無號</h2>
+<p>第一版的最後一行沒有 <code>$signed()</code>。靜態檢查全過，測試卻紅了一大片，而且每次都指在第 3 段：</p>
+<!--@@fig {"name": "signed", "no": "21.4", "cap": "錯的那一版，−68 右移 2 位變成 1073741807。和圖 21.1 是同一組輸入。"}@@-->
+<div class="box tip">
+  <h4>C++ 也有同一個坑</h4>
+  <p><code>int</code> 和 <code>unsigned</code> 相加，<code>int</code> 會先變成 <code>unsigned</code>。C++ 裡它發生在兩個運算元之間；SystemVerilog 裡它會<strong>一路傳到整個運算式</strong>，連已經寫好的 <code>&gt;&gt;&gt;</code> 都被改掉。
+  對策有兩個：每一個有號的運算式裡，不是有號的項都包 <code>$signed()</code>；或者拆成兩行，讓移位自己佔一行。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">6　改壞三個細節：錯幾組、錯在哪一段</h2>
+<h3>先跑一次：三種突變</h3>
+<!--@@run {"file": "step21/mutate.txt", "cmd": "bash docs/examples/step21/mutate.sh", "marks": {"== 向 0": 1, "== .5": 2, "== 漏掉": 3, "RTL 1073741807": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">補 1 拿掉：大約一半的輸入在 SRDHM 差 1（負的幾乎都錯）。但看第 3 段：捨入之後兩邊又相同了。只比最後的 int8，會少抓到很多。</li>
+  <li data-m="②">負數的門檻不多 1：100 萬組只錯 5853 組，千分之六。測 100 組很可能全過。</li>
+  <li data-m="③">第 5 節的那個錯，重現一次。</li>
+  <li data-m="④">中間值直接說出是哪一段：SRDHM 還相同，RDBPOT 就不同了。</li>
+</ol>
+<table>
+  <tr><th style="width:18rem">錯得多還是錯得少</th><th>靠什麼抓</th></tr>
+  <tr><td>一半的輸入都錯</td><td>比中間值的話，任何測試都抓得到</td></tr>
+  <tr><td>千分之幾的輸入才錯</td><td>手算例子（刻意選 .5）和大量隨機，兩個都要有：前者保證碰得到，後者碰到沒想到的</td></tr>
+</table>
+<h3>測試怎麼說出「錯在哪一段」</h3>
+<!--@@excerpt {"src": "test/rtl/test_requant.cpp", "from": "Stages model(const Input& in) {", "to": "    return s;", "hl": ["    s.high = npu::saturating"], "cap": "標準答案那一邊：用第 11 章的三個函式，算出同樣的四個中間值", "lang": "c++"}@@-->
+<p>兩邊都交出四個中間值，從前面往後比，第一個不同的就是寫錯的那一段。整批只印第一組不同的細節，其他的只計數：突變時動輒錯幾十萬組，全部印出來沒有人看得完。
+回歸裡的 <code>rtl-unit</code> 紅了的時候，「定位：」那一行就是這裡的「第一個不同：…」。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-cycle">7　為什麼可以「一個週期做完」</h2>
+<!--@@fig {"name": "onecycle", "no": "21.5", "cap": "規格 4.2 說再量化一個週期處理一個輸出位置，所以這裡照上面的寫法。"}@@-->
+<p>兩種寫法<strong>算出來的數字完全相同</strong>，不同的是「時脈能多快」與「第一個答案晚幾個週期出來」。這個 repo 沒有合成工具，量不出時脈，所以只照規格做，不宣稱它跑得多快。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<p>在這一章釘住的 commit、repo 根目錄，環境檢查全過而且 Verilator 在 PATH 裡：</p>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/verilator/bin:$PATH\nscripts/record_runs.py step21"}@@-->
+<p>它把章裡每一條「貼上執行」的指令照順序再跑一次。亂數種子是固定的，所以錯幾組、第一組是誰，都應該一模一樣。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>負數右移之後變成十億多的正數</dd>
+  <dt>後果</dt><dd>同一個運算式裡有無號數，<code>&gt;&gt;&gt;</code> 變成補 0</dd>
+  <dt>正解</dt><dd>無號的項包 <code>$signed()</code>，或把移位拆成自己的一行</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>兩個 32 位元的數相乘，大的時候全錯</dd>
+  <dt>後果</dt><dd>先乘再延伸，高 32 位元已經丟掉</dd>
+  <dt>正解</dt><dd>乘之前先延伸：<code>64'(a) * 64'(b)</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>負的結果都剛好少 1</dd>
+  <dt>後果</dt><dd>拿移位當除法用</dd>
+  <dt>正解</dt><dd>負數而且被丟掉的位元不全是 0 時加 1</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>隨便測了幾十組全過，換一批輸入才發現差 1</dd>
+  <dt>後果</dt><dd>.5 的情形太少見，隨機碰不到幾次</dd>
+  <dt>正解</dt><dd>刻意造出剛好 .5 的手算例子，正負各幾個</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：定點數的四捨五入在硬體裡怎麼做？</p>
+  <p>結論：<strong>右移，再看被移掉的位元決定要不要加 1</strong>。理由：除以 2 的次方就是取高位元，不花邏輯閘；捨入只要一個比較器和一個加 1。要注意的是 .5 的規則：TFLite 的再量化兩段用了兩種不同的規則，一段往 +∞、一段遠離 0。我把它寫成 RTL 時，中間值全部拉出來和 C++ 模型比，111 萬組逐位元相同；把其中一條 .5 規則改錯，100 萬組裡只有約 5900 組會不同，所以手算的邊界例子和大量隨機兩個都要有。</p>
+</div>
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：說一個你在 SystemVerilog 踩過的坑。</p>
+  <p>結論：<strong>運算式裡混進一個無號數，整個運算式都變成無號，算術右移變成邏輯右移</strong>。我寫 <code>(x &gt;&gt;&gt; n) + (a &gt; b)</code>，比較的結果是無號，負數就錯了；lint 沒有警告，正數也都對。是和 C++ 參考模型逐段比中間值才馬上定位到那一段。修正是把那一項包 <code>$signed()</code>。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>除以 2 的次方 ＝ 接線；向 0 截斷 ＝ 移位再補 1；四捨五入 ＝ 比餘數與門檻。</li>
+  <li>寬度和正負號都要自己寫，而且有些錯工具不會提醒。</li>
+  <li>把中間值拉成輸出腳，分歧時直接知道是哪一段。</li>
+  <li><strong class="ok">結果：4725 組極端值、10 萬組向量、100 萬組隨機，每一段都和 C++ 逐位元相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 22 寫 PE 和 N×N 的 MAC 陣列。從那裡開始有時間：不只最後的答案要對，每個週期、每個 PE 手上的部分和都要和架構模型相同。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼左移那一段要 62 位元，不是 32？</summary>
+<p>規格要先算出完整的 x × 2^left 再夾值。左移最多 30 位，32 ＋ 30 ＝ 62。只用 32 位元，超出的部分在夾值之前就丟掉了，會把「很大」誤認成別的數。</p></details>
+<details><summary>2. nudged = −5、除以 4，移位和向 0 截斷各是多少？</summary>
+<p>移位（向下取整）是 −2，向 0 截斷是 −1。−5 的低兩個位元是 11，不全是 0，所以要補 1。</p></details>
+<details><summary>3. 除以 2 而且 x = −5，RDBPOT 是多少？門檻是多少？</summary>
+<p>mask = 1，餘數 = 1，門檻 = 0 ＋ 1 = 1，餘數沒有大於門檻，不進位：−5 右移 1 位是 −3。−2.5 遠離 0 就是 −3。</p></details>
+<details><summary>4. 只用正數測，第 5 節的錯會被抓到嗎？</summary>
+<p>不會。正數的最高位元是 0，補 0 和補符號位元一樣。</p></details>
+<details><summary>5. 切成四級管線之後，這一章的測試要改什麼？</summary>
+<p>標準答案不變，但輸出會晚幾個週期：測試要記住「這個答案是哪一個週期送進去的輸入」，就像第 20 章的延遲線。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step20.html">← Step 20：SystemVerilog 與 Verilator 起步</a><span class="off">Step 22：PE 與 MAC 陣列的 RTL（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

@@ -51,6 +51,11 @@ class FromLogs(unittest.TestCase):
                "[  FAILED  ] SatClamp.AroundTheBounds\n[  FAILED  ] SkewDelay.RandomStream\n")
         self.assertTrue(lf.locate_rtl_unit(log)[0].startswith("定位：SkewDelay.RandomStream：週期 2、"))
 
+    def test_rtl_unit_takes_the_first_difference_line(self):
+        log = ("/x/test_requant.cpp:80: Failure\nFailed\n第一個不同：再量化錯在「RDBPOT」，acc=-68\n  RDBPOT： RTL 1，模型 0\n"
+               "[  FAILED  ] Requant.RandomMillion (9 ms)\n[  FAILED  ] Requant.RandomMillion\n")
+        self.assertEqual(lf.locate_rtl_unit(log)[0], "定位：Requant.RandomMillion：第一個不同：再量化錯在「RDBPOT」，acc=-68")
+
     def test_rtl_unit_without_a_cycle_falls_back_to_the_test_name(self):
         log = "/x/test_sat_clamp.cpp:9: Failure\n[  FAILED  ] SatClamp.AroundTheBounds\n"
         self.assertEqual(lf.locate_rtl_unit(log)[0], "定位：1 個單元測試沒過，第一個是 SatClamp.AroundTheBounds")

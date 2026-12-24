@@ -1,0 +1,4 @@
+[       OK ] Requant.HandExamplesStageByStage
+[       OK ] Requant.Corners
+[       OK ] Requant.CommittedVectors
+[       OK ] Requant.RandomMillion
