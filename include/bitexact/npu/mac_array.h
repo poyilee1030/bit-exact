@@ -36,6 +36,7 @@ struct ArrayEvent {
     int row = -1;  // LoadRow：載入第幾列；Mac：PE 的列
     int col = -1;  // Mac：PE 的行；Output：第幾行
     int p = -1;    // Mac、Output、Requant：第幾個輸入向量（輸出位置）
+    int64_t psum = 0;  // Mac：這個 PE 這個週期算出來的部分和；Output：離開陣列的部分和（Step 22：和 RTL 逐週期比）
 };
 
 // N×N 的 weight-stationary 陣列（規格第 4 節）。

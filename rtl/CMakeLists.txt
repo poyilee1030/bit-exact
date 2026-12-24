@@ -23,13 +23,22 @@ add_library(bitexact_rtl STATIC)
 # 每個頂層模組一次 verilate()：-Wall 把可疑的寫法（寬度不合、該用 <= 卻用 =）都當錯誤；
 # -y：頂層用到的其他模組（例如 requant 用 sat_clamp）到這個目錄找同名的檔案；
 # TRACE_FST 讓測試可以錄波形（預設不錄，見 test/rtl/dut.h）。
-foreach(top sat_clamp skew_delay requant)
+foreach(top sat_clamp skew_delay requant mac_array)
     verilate(bitexact_rtl
         PREFIX V${top}
         TOP_MODULE ${top}
         TRACE_FST
         SOURCES npu_pkg.sv ${top}.sv
         VERILATOR_ARGS -Wall -y ${CMAKE_CURRENT_SOURCE_DIR})
+endforeach()
+# MAC 陣列另外編成 N = 2 與 N = 4：手算例子是 N = 2，而且寬度與延遲都由 N 算出來，要用不同的 N 驗。
+foreach(n 2 4)
+    verilate(bitexact_rtl
+        PREFIX Vmac_array_n${n}
+        TOP_MODULE mac_array
+        TRACE_FST
+        SOURCES npu_pkg.sv mac_array.sv
+        VERILATOR_ARGS -Wall -y ${CMAKE_CURRENT_SOURCE_DIR} -GN=${n})
 endforeach()
 # 用它的人（test/rtl/）把產生的標頭當成系統標頭：不對別人的標頭開警告。
 get_target_property(rtl_includes bitexact_rtl INCLUDE_DIRECTORIES)
