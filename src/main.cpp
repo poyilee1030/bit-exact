@@ -14,6 +14,7 @@
 // --stats：結果之後多印指令數、秒數、MIPS 與解碼快取的命中次數（stats.h；scripts/bench.sh 用它量速度）。
 // --no-decode-cache：關掉解碼快取（量「沒有快取」的速度、懷疑快取時對照用）。
 // --cpu-model=pipeline：同一串指令再走一次五級管線（docs/cpu-timing-spec.md），多印週期數、CPI 與停頓的原因。
+//   這一步還沒有 forwarding，乘除法也先當成 1 個週期（規格的預設是有、3、34；Step 33 補）。
 //   只看不改：執行的結果、--trace 的內容都和沒開時相同；NPU 的時間也還是照「一步一個週期」。
 // --pipeline-view A:B：再印第 A 到 B 條的管線圖（從 1 數，最多 200 條；例外也佔一條）。
 // run 的 --npu-model：匯流排上 NPU（0x1001_0000）用哪個模型；預設 cycle（架構模型），functional 固定 16 個週期完成，
@@ -216,6 +217,7 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
         std::fprintf(stderr, "%s\n", bitexact::format_stats({r.steps, elapsed.count()}).c_str());
         // 寫逐指令紀錄比模擬本身慢得多：這時的 MIPS 不是模擬速度。
         if (trace_path) std::fprintf(stderr, "STATS    （同時寫了 --trace：時間包含寫逐指令紀錄，不代表模擬速度）\n");
+        if (pipeline_on) std::fprintf(stderr, "STATS    （同時開了 --cpu-model=pipeline：時間包含管線模型，不代表模擬速度）\n");
         const bitexact::Hart& h = sys.hart();
         std::fprintf(stderr, "%s\n",
                      bitexact::format_cache_stats(h.decode_cache_hits(), h.decode_cache_misses()).c_str());

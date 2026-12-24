@@ -27,7 +27,7 @@ one() {
     grep '^PIPELINE' "$d/on.err" >"$d/cxx" || { echo "FAIL $2：沒有印 PIPELINE"; return 1; }
     python3 "$ROOT/scripts/golden/pipeline.py" --trace "$d/on.log" >"$d/py" 2>&1 || true
     cmp -s "$d/cxx" "$d/py" || { echo "FAIL $2：C++ 和公式不同"; cat "$d/cxx" "$d/py"; return 1; }
-    echo "same $2  $(cat "$d/cxx")"
+    echo "same $2  $(cat "$d/cxx")；mret $(grep -c '(0x30200073)' "$d/on.log" || true) 次"
     rm -rf "$d"
 }
 random_one() {
@@ -48,7 +48,8 @@ sort "$WORK/fw.txt"
 seq 1 "$COUNT" | xargs -P "$(nproc)" -I{} bash -c 'random_one "$1"' _ {} >"$WORK/random.txt" || fail=1
 grep -v '^same' "$WORK/random.txt" || true
 echo "隨機程式：$COUNT 支，$(grep -c '^same' "$WORK/random.txt" || true) 支相同"
-grep -q '排空 [1-9]' "$WORK/random.txt" || { echo "FAIL 隨機程式裡沒有任何排空：沒有測到 trap"; fail=1; }
+# 排空也可能只是 CSR 指令；真的從 trap 回來過，才算測到「從紀錄裡找 trap」。
+grep -q 'mret [1-9]' "$WORK/random.txt" || { echo "FAIL 隨機程式裡沒有任何 mret：沒有測到 trap"; fail=1; }
 
 # 命令列
 check() {  # check <說明> <預期結束碼> <要出現的字> <參數…>
@@ -60,7 +61,9 @@ check() {  # check <說明> <預期結束碼> <要出現的字> <參數…>
     fi
 }
 elf="$BUILD/fw/crc32-O2.elf"
-check "第 1 條從週期 1 開始" 0 "IF   ID   EX   MEM  WB" run "$elf" --cpu-model=pipeline --pipeline-view 1:3
+check "第 1 條從週期 1 開始" 0 $'  1    2    3    4    5' run "$elf" --cpu-model=pipeline --pipeline-view 1:3
+check "第 1 條就是入口" 0 $'\n80000000  ' run "$elf" --cpu-model=pipeline --pipeline-view 1:1
+check "開著模型時，--stats 說時間不能當模擬速度" 0 "不代表模擬速度" run "$elf" --cpu-model=pipeline --stats
 check "超出範圍有說" 0 "沒有第 4000000 條" run "$elf" --cpu-model=pipeline --pipeline-view 4000000:4000001
 check "只有 --pipeline-view" 2 "用法" run "$elf" --pipeline-view 1:3
 check "範圍反過來" 2 "用法" run "$elf" --cpu-model=pipeline --pipeline-view 3:1
