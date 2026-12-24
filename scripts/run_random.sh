@@ -95,8 +95,8 @@ if [[ ${#bad[@]} -gt 0 ]]; then
     echo "程式留在 $KEEP/seed$first.S，兩邊的紀錄是同目錄的 seed$first.elf.{ours,spike}.log"
     echo "重現：scripts/run_random.sh --bitexact $BITEXACT --seed $first --count 1 --length $LENGTH ${WEIGHTS[*]}"
     echo "不同的種子：${bad[*]}"
-    # 自動縮成最短的（Step 30）。縮不成不影響上面的結果。
-    if small="$(timeout 120 python3 "$ROOT/scripts/shrink.py" "$KEEP/seed$first.S" --bitexact "$BITEXACT" 2>&1)"; then
+    # 自動縮成最短的（Step 30）。縮不成不影響上面的結果；100 秒到了就拿目前最短的。
+    if small="$(timeout 180 python3 "$ROOT/scripts/shrink.py" "$KEEP/seed$first.S" --bitexact "$BITEXACT" --seconds 100 2>&1)"; then
         echo "縮短：$small"
         sed -n '/RANDOM_ZERO/,/RANDOM_END/p' "$KEEP/seed$first.small.S" | sed '1d;$d'
     else

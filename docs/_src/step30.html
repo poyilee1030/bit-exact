@@ -94,7 +94,7 @@
 <!--@@fig {"name": "night", "no": "30.5", "cap": "種子由日期算出來，所以昨晚的失敗，今天在自己的電腦上能重跑同一批。"}@@-->
 <!--@@run {"file": "step30/nightly.txt", "cmd": "scripts/nightly_random.sh --day 20261224 --minutes 1", "marks": {"種子從": 1, "相同的": 2}}@@-->
 <ol class="marks">
-  <li data-m="①">日期後面接六位數的流水號。</li>
+  <li data-m="①">日期，兩位數的「今天第幾次」，再接六位數的流水號。</li>
   <li data-m="②">這是在開發機上跑 1 分鐘。CI 每晚跑 10 分鐘。</li>
 </ol>
 

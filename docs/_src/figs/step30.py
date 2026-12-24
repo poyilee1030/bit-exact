@@ -9,7 +9,7 @@ def rect(f, x, y, w, h, color, op=0.6):
 def night():
     f = Fig(330, "每晚的流程。日期決定種子，跑指令程式和隨機層；不同時自動縮短，印出種子與重現的指令；人修好之後，把縮短的案例放進 repo，之後每個 PR 都跑")
     f.box(20, 30, 170, 70, ("lbl", "日期"), ("mono", "20261224"), kind="host", center=True)
-    f.box(250, 30, 230, 70, ("lbl", "今晚的種子"), ("mono", "20261224000000 起"), kind="host", center=True)
+    f.box(250, 30, 230, 70, ("lbl", "今晚的種子"), ("mono", "2026122400000000 起"), kind="host", center=True)
     f.box(540, 30, 220, 70, ("lbl", "比對"), ("sm", "指令程式對 Spike、隨機層三個模型"), kind="ref", center=True)
     f.box(820, 30, 200, 70, ("ok", "相同：再跑一批"), ("sm", "10 分鐘到了就停"), center=True)
     f.arrow((190, 65), (248, 65)).arrow((480, 65), (538, 65)).arrow((760, 65), (818, 65))

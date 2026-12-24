@@ -84,6 +84,24 @@ class Program(unittest.TestCase):
             shrink.split_program("    nop\n")
 
 
+class Kind(unittest.TestCase):
+    """哪一種錯：diff_trace.py 的輸出 → 一句話。"""
+    LOG = "core   0: 3 0x80000100 (0x002081b3) x3  0x00000003\ncore   0: 3 0x80000200 (0x00208463)\n"
+
+    def test_same_place_different_value(self):
+        out = "不同：第 9 條（上一條 pc=0x80000100）\n  pc=0x80000104（0x4020d1b3）\n  x3：本模型 0x1，Spike 0x2"
+        self.assertEqual(shrink.kind_of(out, self.LOG), "sra 的結果不同")
+
+    def test_only_one_side_traps(self):
+        """lw 在本模型進了 trap：紀錄裡看不到它，但 Spike 那邊有。錯的是 lw，不是前面的 add。"""
+        out = "不同：第 9 條（上一條 pc=0x80000100）\n  pc／指令：本模型 0x80000800（0x34011173），Spike 0x80000104（0x0000a183）"
+        self.assertEqual(shrink.kind_of(out, self.LOG), "lw 只有一邊進了 trap")
+
+    def test_branch_goes_the_wrong_way(self):
+        out = "不同：第 9 條（上一條 pc=0x80000200）\n  pc／指令：本模型 0x80000204（0x00000013），Spike 0x80000208（0x00000013）"
+        self.assertEqual(shrink.kind_of(out, self.LOG), "beq 之後走到不同的地方")
+
+
 class CommandLine(unittest.TestCase):
     """假的 bitexact 與比對腳本：比對腳本直接看程式裡有哪些指令。"""
 
@@ -113,6 +131,13 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.body(), ["li x1, 0x5", "sra x4, x3, x1"])
         self.assertRegex(out, r"5 條 → 2 條.*sra")
+
+    def test_time_is_up(self):
+        """時間到：拿目前最短的，照樣寫出來，並說還沒縮到底。"""
+        rc, out = self.run_tool("if 'sra' in text: print('sra'); sys.exit(1)\n", "--seconds", "0")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("時間到", out)
+        self.assertEqual(len(self.body()), 6)  # 5 條加一個標籤：一條都還沒刪
 
     def test_a_program_that_does_not_fail(self):
         rc, out = self.run_tool("sys.exit(0)\n")

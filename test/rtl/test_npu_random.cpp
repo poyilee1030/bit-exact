@@ -136,11 +136,12 @@ std::string kind_of(const std::string& d) {
 }
 
 // 一個形狀、一組數值，單獨跑：新的電路、固定的位址、照規格的記憶體。回傳不同在哪裡；相同是空字串。
-std::string run_alone(const bitexact::test::ShrunkLayer& s, std::string* what = nullptr, bool quiet = false) {
+// name 是波形與覆蓋率的檔名：每一層要不同，不然後面的蓋掉前面的。
+std::string run_alone(const bitexact::test::ShrunkLayer& s, const std::string& name, std::string* what = nullptr, bool quiet = false) {
     const RandomLayer r = LayerGenerator(s.values).fill(s.plan);
     if (npu::plan_tiles(r.geometry, npu::NpuConfig{}).tiles.size() != 1) throw npu::NpuError(0, "放不進緩衝區");
     if (what) *what = bitexact::test::describe(r);
-    LayerDut dut("npu_shrink");
+    LayerDut dut(name);
     if (quiet) dut.ignore_assertions();
     bool overflowed = false;
     return compare(dut, r, Places{0, LayerDut::kRecord, LayerDut::kInput, LayerDut::kOutput}, 0, overflowed);
@@ -150,10 +151,13 @@ std::string run_alone(const bitexact::test::ShrunkLayer& s, std::string* what = 
 std::string shrink(const LayerPlan& plan, const std::string& d) {
     bitexact::test::ShrunkLayer best{plan, 0};
     std::string found;
+    // 形狀變小，運算量不一定變小（stride 變 1，輸出就變多）：比原本還慢、又超過產生器上限的不試。
+    const int64_t limit = std::max(LayerGenerator::kMaxSteps, LayerGenerator::steps(LayerGenerator(1).fill(plan).geometry));
     const auto fails = [&](const LayerPlan& p) {
         for (uint64_t v = 1; v <= 8; ++v) {
             try {
-                const std::string e = run_alone({p, v}, nullptr, true);
+                if (LayerGenerator::steps(LayerGenerator(v).fill(p).geometry) > limit) return false;
+                const std::string e = run_alone({p, v}, "npu_shrink", nullptr, true);
                 if (!e.empty() && kind_of(e) == kind_of(d)) {
                     best = {p, v}, found = e;
                     return true;
@@ -169,7 +173,7 @@ std::string shrink(const LayerPlan& plan, const std::string& d) {
     if (!fails(plan)) return "沒有縮短：單獨跑這一層（記憶體照規格、固定的位址）不會錯，和前一層、記憶體的快慢或位址有關";
     bitexact::test::shrink_plan(plan, fails);
     std::string what;
-    run_alone(best, &what, true);
+    run_alone(best, "npu_shrink", &what, true);
     return "縮短：" + what + "\n    " + found + "\n    只跑它：BITEXACT_RTL_PLAN='" + to_text(best) +
            "' build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuRandom.Shrunk*'";
 }
@@ -197,9 +201,10 @@ TEST(NpuRandom, ShrunkLayers) {
             if (!l.empty() && l[0] != '#') lines.push_back(l);
     }
     ASSERT_FALSE(lines.empty());
-    for (const std::string& l : lines) {
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const std::string& l = lines[i];
         std::string what;
-        const std::string d = run_alone(bitexact::test::parse_layer(l), &what);
+        const std::string d = run_alone(bitexact::test::parse_layer(l), "npu_shrunk_" + std::to_string(i + 1), &what);
         EXPECT_TRUE(d.empty()) << "第一個不同：" << d << "\n  " << what << "\n  " << l;
     }
 }

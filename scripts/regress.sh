@@ -236,8 +236,9 @@ item model-reproducible python3 "$ROOT/scripts/export_model.py" --check
 item gen-regs-tests python3 "$ROOT/tests/test_gen_regs.py"
 # 隨機指令產生器（Step 27）：約束真的成立（會結束、不亂寫記憶體），1,000 個種子都組譯得過。
 item gen-random-tests python3 "$ROOT/tests/test_gen_random_rv32.py"
-# 指令集的覆蓋率（Step 28）：次數和手算的相同，描述檔寫錯會拒收，解碼和 GNU 工具產生的向量相同。
+# 把失敗的程式縮短（Step 30）：刪減的方法本身、還是不是同一種錯。
 item shrink-tests python3 "$ROOT/tests/test_shrink.py"
+# 指令集的覆蓋率（Step 28）：次數和手算的相同，描述檔寫錯會拒收，解碼和 GNU 工具產生的向量相同。
 item isa-coverage-tests python3 "$ROOT/tests/test_isa_coverage.py"
 # RTL 的覆蓋率報告本身（Step 29）：合併、和理由雙向對帳、壞檔。
 item rtl-coverage-tests python3 "$ROOT/tests/test_rtl_coverage.py"

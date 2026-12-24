@@ -301,7 +301,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 30.2　種子 3 的真實過程。這個方法叫 delta debugging。</figcaption>
 </figure>
-<figure class="code" data-src="scripts/shrink.py" data-start="46" data-end="56" data-rev="WORKTREE"><figcaption><span class="src">scripts/shrink.py:46–56</span> — 核心只有這幾行：切成 n 段，少一段還會錯就留下，都不行就切細<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="46">        size = -(-len(items) // n)</span><span class="ln" data-n="47">        # 從後面刪起：前面的多半是準備動作，後面的才靠它。</span><span class="ln" data-n="48">        for start in reversed(range(0, len(items), size)):</span><span class="ln" data-n="49">            rest = items[:start] + items[start + size:]</span><span class="ln hl" data-n="50">            if ask(rest):</span><span class="ln" data-n="51">                items, n = rest, max(n - 1, 2)</span><span class="ln" data-n="52">                break</span><span class="ln" data-n="53">        else:</span><span class="ln" data-n="54">            if size == 1:</span><span class="ln" data-n="55">                break</span><span class="ln" data-n="56">            n = min(n * 2, len(items))</span></code></pre></figure>
+<figure class="code" data-src="scripts/shrink.py" data-start="47" data-end="57" data-rev="WORKTREE"><figcaption><span class="src">scripts/shrink.py:47–57</span> — 核心只有這幾行：切成 n 段，少一段還會錯就留下，都不行就切細<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="47">        size = -(-len(items) // n)</span><span class="ln" data-n="48">        # 從後面刪起：前面的多半是準備動作，後面的才靠它。</span><span class="ln" data-n="49">        for start in reversed(range(0, len(items), size)):</span><span class="ln" data-n="50">            rest = items[:start] + items[start + size:]</span><span class="ln hl" data-n="51">            if ask(rest):</span><span class="ln" data-n="52">                items, n = rest, max(n - 1, 2)</span><span class="ln" data-n="53">                break</span><span class="ln" data-n="54">        else:</span><span class="ln" data-n="55">            if size == 1:</span><span class="ln" data-n="56">                break</span><span class="ln" data-n="57">            n = min(n * 2, len(items))</span></code></pre></figure>
 <div class="box tip">
   <h4>刪掉一條，分支要跳去哪裡？</h4>
   <p>標籤不刪，只刪標籤之間的指令，所以分支永遠有地方跳。縮完之後，沒有人用的標籤再拿掉。
@@ -348,7 +348,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 30.3　第一版真的縮成這樣。越短不一定越好，要短而且還是原來的錯。</figcaption>
 </figure>
-<figure class="code" data-src="scripts/shrink.py" data-start="109" data-end="113" data-rev="WORKTREE"><figcaption><span class="src">scripts/shrink.py:109–113</span> — 「哪一種錯」：同一個 PC 寫出不同的值，還是走到不同的地方；再加上是哪種指令<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="109">    if same_pc:</span><span class="ln" data-n="110">        return f&quot;{op(same_pc[1])} 的結果不同&quot;</span><span class="ln" data-n="111">    prev = re.search(r&quot;上一條 pc=0x([0-9a-f]+)）&quot;, out)</span><span class="ln" data-n="112">    insn = prev and re.search(rf&quot;0x{prev[1]} \(0x([0-9a-f]+)\)&quot;, log)</span><span class="ln" data-n="113">    return f&quot;{op(insn[1])} 之後走到不同的地方&quot; if insn else &quot;一邊提早結束&quot;</span></code></pre></figure>
+<figure class="code" data-src="scripts/shrink.py" data-start="115" data-end="123" data-rev="WORKTREE"><figcaption><span class="src">scripts/shrink.py:115–123</span> — 「哪一種錯」：同一個 PC 寫出不同的值，還是走到不同的地方；再加上是哪種指令<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="115">    if same_pc:</span><span class="ln" data-n="116">        return f&quot;{op(same_pc[1])} 的結果不同&quot;</span><span class="ln" data-n="117">    prev = re.search(r&quot;上一條 pc=0x([0-9a-f]+)）&quot;, out)</span><span class="ln" data-n="118">    insn = prev and re.search(rf&quot;0x{prev[1]} \(0x([0-9a-f]+)\)&quot;, log)</span><span class="ln" data-n="119">    if insn and int(insn[1], 16) &amp; 0x7F not in (0x63, 0x67, 0x6F, 0x73):  # 分支、jalr、jal、mret：下一條本來就不一定是 PC + 4</span><span class="ln" data-n="120">        for pc, word in re.findall(r&quot;0x([0-9a-f]{8})（0x([0-9a-f]+)）&quot;, out):</span><span class="ln" data-n="121">            if int(pc, 16) == int(prev[1], 16) + 4:</span><span class="ln" data-n="122">                return f&quot;{op(word)} 只有一邊進了 trap&quot;</span><span class="ln" data-n="123">    return f&quot;{op(insn[1])} 之後走到不同的地方&quot; if insn else &quot;一邊提早結束&quot;</span></code></pre></figure>
 
 <!-- ============================================================ -->
 <h2 id="sec-layer">4　NPU 的層也縮</h2>
@@ -424,7 +424,7 @@ details summary { cursor: pointer; color: var(--head); }
   <text class="s-mono" x="105" y="79.5" text-anchor="middle">20261224</text>
   <rect class="s-box host" x="250" y="30" width="230" height="70" rx="6"/>
   <text class="s-lbl" x="365" y="60.5" text-anchor="middle">今晚的種子</text>
-  <text class="s-mono" x="365" y="79.5" text-anchor="middle">20261224000000 起</text>
+  <text class="s-mono" x="365" y="79.5" text-anchor="middle">2026122400000000 起</text>
   <rect class="s-box ref" x="540" y="30" width="220" height="70" rx="6"/>
   <text class="s-lbl" x="650" y="60.5" text-anchor="middle">比對</text>
   <text class="s-sm" x="650" y="79.5" text-anchor="middle">指令程式對 Spike、隨機層三個模型</text>
@@ -457,9 +457,9 @@ details summary { cursor: pointer; color: var(--head); }
 <figcaption>圖 30.5　種子由日期算出來，所以昨晚的失敗，今天在自己的電腦上能重跑同一批。</figcaption>
 </figure>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/nightly_random.sh --day 20261224 --minutes 1</code></pre></div>
-<div class="out" data-run="step30/nightly.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">種子從 20261224000000 開始，最多 1 分鐘<span class="mark">①</span></span><span class="ol">相同的：800 支程式（558343 條指令）、20000 個隨機層（28216621 個 NPU 週期）<span class="mark">②</span></span></code></pre></div>
+<div class="out" data-run="step30/nightly.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">種子從 2026122400000000 開始，最多 1 分鐘<span class="mark">①</span></span><span class="ol">相同的：800 支程式（557744 條指令）、20000 個隨機層（28547337 個 NPU 週期）<span class="mark">②</span></span></code></pre></div>
 <ol class="marks">
-  <li data-m="①">日期後面接六位數的流水號。</li>
+  <li data-m="①">日期，兩位數的「今天第幾次」，再接六位數的流水號。</li>
   <li data-m="②">這是在開發機上跑 1 分鐘。CI 每晚跑 10 分鐘。</li>
 </ol>
 

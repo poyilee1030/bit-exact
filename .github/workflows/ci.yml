@@ -71,8 +71,9 @@ jobs:
         run: scripts/regress.sh
 
       - name: Random (new seeds every night)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: scripts/nightly_random.sh --minutes 10
+        # !cancelled()：上一步的回歸紅了也照樣跑，不然 main 紅幾天就幾天沒有新種子。
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        run: scripts/nightly_random.sh --minutes 10 --run $((GITHUB_RUN_NUMBER % 100))
 
       - name: Upload regression logs
         if: failure()

@@ -7,7 +7,7 @@
 #   --floor          和 spec/coverage_floor.toml 的下限比，低於就回傳 1（只對預設的種子與數目有意義）
 #
 # 官方測試的清單由 scripts/run_riscv_tests.sh 寫出（沒有就先跑一次）。沒發生過的情況逐條列在最後。
-# 結束碼：0 = 算好了、1 = 紀錄讀不懂或隨機程式和 Spike 不同、2 = 無法量測。
+# 結束碼：0 = 算好了、1 = 紀錄讀不懂或隨機程式和 Spike 不同，或低於下限、2 = 無法量測。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

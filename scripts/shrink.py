@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -84,6 +85,7 @@ def instructions(body):
 def spike_check(bitexact, length):
     """回傳函式：程式檔 → (結束碼, 哪一種錯或原因)。和 Spike 逐條比，第一條不同的是哪種指令。"""
     # 迴圈的計數被刪掉時程式可能不會結束：上限抓緊，當成「沒有錯」丟掉。Spike 每個例外少算 5000 步。
+    # Spike 的上限和 run_random.sh 同一個算法：一項可能在 6 圈的迴圈裡，每圈一次例外。
     limit = length * 100 + 10000
 
     def check(path):
@@ -94,7 +96,7 @@ def spike_check(bitexact, length):
             if r.returncode:
                 return 2, "組譯失敗：" + r.stderr.strip()[:200]
             r = subprocess.run(["bash", str(ROOT / "scripts" / "diff_spike.sh"), "--bitexact", bitexact, "--max-insns", str(limit),
-                                "--spike-insns", str(limit + length * 5000), "--keep", d, elf], capture_output=True, text=True)
+                                "--spike-insns", str(limit + length * 30000), "--keep", d, elf], capture_output=True, text=True)
             if r.returncode != 1:
                 return r.returncode, (r.stdout + r.stderr).strip()[-300:]
             return 1, kind_of(r.stdout, Path(d, "p.elf.ours.log").read_text())
@@ -102,7 +104,11 @@ def spike_check(bitexact, length):
 
 
 def kind_of(out, log):
-    """diff_spike.sh 的輸出 → 哪一種錯：同一個 PC 寫出不同的值，或走到不同的地方（那就看上一條）。"""
+    """diff_spike.sh 的輸出 → 哪一種錯：同一個 PC 寫出不同的值，或走到不同的地方。
+
+    走到不同的地方有兩種。有一邊照順序走到上一條的 PC + 4：那一條在另一邊進了 trap（trap 的指令不在紀錄裡），錯的是它。
+    否則是上一條自己跳錯了。
+    """
     def op(insn):
         return isa_coverage.decode(int(insn, 16))[0] or "認不得的指令"
     same_pc = re.search(r"不同：第 \d+ 條.*\n\s+pc=0x[0-9a-f]+（0x([0-9a-f]+)）", out)
@@ -110,6 +116,10 @@ def kind_of(out, log):
         return f"{op(same_pc[1])} 的結果不同"
     prev = re.search(r"上一條 pc=0x([0-9a-f]+)）", out)
     insn = prev and re.search(rf"0x{prev[1]} \(0x([0-9a-f]+)\)", log)
+    if insn and int(insn[1], 16) & 0x7F not in (0x63, 0x67, 0x6F, 0x73):  # 分支、jalr、jal、mret：下一條本來就不一定是 PC + 4
+        for pc, word in re.findall(r"0x([0-9a-f]{8})（0x([0-9a-f]+)）", out):
+            if int(pc, 16) == int(prev[1], 16) + 4:
+                return f"{op(word)} 只有一邊進了 trap"
     return f"{op(insn[1])} 之後走到不同的地方" if insn else "一邊提早結束"
 
 
@@ -120,14 +130,17 @@ def command_check(command):
     return check
 
 
-def shrink(text, check, workdir):
-    """回傳 (縮短後的程式, 哪一種錯, 縮之前幾條, 縮之後幾條, 試了幾次)。"""
+def shrink(text, check, workdir, seconds=float("inf")):
+    """回傳 (縮短後的程式, 哪一種錯, 縮之前幾條, 縮之後幾條, 試了幾次, 有沒有縮到底)。時間到就停，拿目前最短的。"""
     head, body, tail = split_program(text)
     path = Path(workdir) / "try.S"
-    runs = 0
+    runs, done, end = 0, True, time.monotonic() + seconds
 
     def run(lines):  # 用現在的 tail（下面會換）
-        nonlocal runs
+        nonlocal runs, done
+        if runs and time.monotonic() > end:
+            done = False
+            return 0, "時間到"
         runs += 1
         path.write_text(join_program(head, lines, tail), encoding="utf-8")
         return check(path)
@@ -152,7 +165,7 @@ def shrink(text, check, workdir):
         tail[words[0]] = f"    .zero {4 * len(words)}"
         if run(left) != (1, kind):
             tail = full
-    return join_program(head, left, tail), kind, instructions(body), instructions(left), runs
+    return join_program(head, left, tail), kind, instructions(body), instructions(left), runs, done
 
 
 def main(argv):
@@ -161,19 +174,20 @@ def main(argv):
     ap.add_argument("--bitexact", required=True)
     ap.add_argument("--check")
     ap.add_argument("-o", "--output", type=Path)
+    ap.add_argument("--seconds", type=float, default=float("inf"))
     args = ap.parse_args(argv)
     try:
         text = args.program.read_text(encoding="utf-8")
         check = command_check(args.check) if args.check else spike_check(args.bitexact, text.count("\n"))
         with tempfile.TemporaryDirectory() as d:
-            small, kind, before, after, runs = shrink(text, check, d)
+            small, kind, before, after, runs, done = shrink(text, check, d, args.seconds)
         out = args.output or args.program.with_suffix(".small.S")
         first, _, rest = small.partition("\n")
         out.write_text(f"{first}\n# 縮短：scripts/shrink.py，{before} 條 → {after} 條；原本的錯：{kind}\n{rest}", encoding="utf-8")
     except (OSError, Unusable) as e:
         print(f"無法縮短：{e}", file=sys.stderr)
         return 2
-    print(f"{before} 條 → {after} 條（試了 {runs} 次），還是同一種錯：{kind}")
+    print(f"{before} 條 → {after} 條（試了 {runs} 次），還是同一種錯：{kind}" + ("" if done else "（時間到，還可以再短）"))
     print(f"寫到 {out}")
     return 0
 
