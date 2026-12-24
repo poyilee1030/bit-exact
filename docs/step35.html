@@ -193,13 +193,13 @@ details summary { cursor: pointer; color: var(--head); }
   <div><h4>這一步不做</h4>不做外部中斷的控制器（PLIC）：外部中斷仍然只有 NPU。</div>
 </div>
 
-<div class="legend"><span class="ref">Spike</span><span class="npu">核心、CSR</span><span class="guest">中斷處理程式、NPU</span><span class="tool">裝置</span></div>
+<div class="legend"><span class="ref">Spike</span><span class="model">核心、CSR</span><span class="guest">中斷處理程式、NPU</span><span class="tool">裝置</span></div>
 
 <!-- ============================================================ -->
 <h2 id="sec-run">1　先看結果</h2>
 <p>同一支推論韌體，等 NPU 的時候睡覺：</p>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step35/npu.sh</code></pre></div>
-<div class="out" data-run="step35/npu.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">correct 96/100<span class="mark">①</span></span><span class="ol">stats npu_cycles 245300</span><span class="ol">stats irqs 700</span><span class="ol">stats core_instret 8044342</span><span class="ol">PASS     build/dev/fw/npu_demo_irq.elf（8318238 步）</span><span class="ol">STATS    停在 wfi 241100 步（2.9 %）<span class="mark">②</span></span></code></pre></div>
+<div class="out" data-run="step35/npu.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">correct 96/100<span class="mark">①</span></span><span class="ol">stats npu_cycles 245300</span><span class="ol">stats irqs 700</span><span class="ol">stats core_instret 7660333</span><span class="ol">PASS     build/dev/fw/npu_demo_irq.elf（7934436 步）</span><span class="ol">STATS    停在 wfi 241100 步（3.0 %）<span class="mark">②</span></span></code></pre></div>
 <ol class="marks">
   <li data-m="①">結果和之前相同。</li>
   <li data-m="②">以前這 24 萬步都在繞圈查旗標，現在一條指令都沒有做。</li>
@@ -374,7 +374,7 @@ details summary { cursor: pointer; color: var(--head); }
 </figure>
 <p>用計時器把中斷放在 1 到 40 步之後，每個位置各試一次：</p>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step35/race.sh</code></pre></div>
-<div class="out" data-run="step35/race.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== wfi_race</span><span class="ol">PASS     build/dev/test/asm/wfi_race.elf（1471 步）<span class="mark">①</span></span><span class="ol">STATS    停在 wfi 561 步（38.1 %）</span><span class="ol">== wfi_race_bad</span><span class="ol">TIMEOUT  build/dev/test/asm/wfi_race_bad.elf：跑了 100000 步還沒寫 tohost</span><span class="ol">  停在 wfi（pc=0x8000004c），等不到致能的中斷<span class="mark">②</span></span><span class="ol">  中斷 6 次（不算在 trap 裡）<span class="mark">③</span></span><span class="ol">STATS    停在 wfi 99891 步（99.9 %）</span></code></pre></div>
+<div class="out" data-run="step35/race.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== wfi_race</span><span class="ol">PASS     build/dev/test/asm/wfi_race.elf（1471 步）<span class="mark">①</span></span><span class="ol">STATS    停在 wfi 561 步（38.1 %）</span><span class="ol">== wfi_race_bad</span><span class="ol">TIMEOUT  build/dev/test/asm/wfi_race_bad.elf：跑了 100000 步還沒寫 tohost</span><span class="ol">  停在 wfi（pc=0x8000004c），步數用完時還沒有致能的中斷進來<span class="mark">②</span></span><span class="ol">  中斷 6 次（不算在 trap 裡）<span class="mark">③</span></span><span class="ol">STATS    停在 wfi 99891 步（99.9 %）</span></code></pre></div>
 <ol class="marks">
   <li data-m="①">對的寫法：40 個位置都醒得來。</li>
   <li data-m="②">錯的寫法：說得出停在哪一條 <code>wfi</code>。</li>

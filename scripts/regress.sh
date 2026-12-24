@@ -277,7 +277,7 @@ else
     # 再加上 M 擴充的掃描程式（Step 8）：2592 個乘除法結果逐一和 Spike 比；
     # console 的每一個暫存器（Step 9，console_regs）；以及韌體的三支 C 程式
     # （Step 9，-O0／-O2 各一份，最長約 38 萬條指令，所以上限放寬到一百萬）；
-    # 自己改寫自己的程式（Step 10，selfmod：解碼快取要看到新的指令）。
+    # 自己改寫自己的程式（Step 10，selfmod：解碼快取要看到新的指令）；開機與寫入時的 mip（Step 35，mip）。
     # 量速度的 bench-O2.elf（約 4800 萬條）不放進來：Spike 逐指令紀錄太久。
     # 韌體清單和 run_fw_apps.sh 一樣從 *-O0.elf 來：之後新增的程式自動包含，bench 只有 -O2 所以不在內。
     FW_ELFS=()
@@ -287,6 +287,7 @@ else
         "$ROOT/build/regress-$FIRST_CC/test/asm/muldiv_sweep.elf" \
         "$ROOT/build/regress-$FIRST_CC/test/asm/console_regs.elf" \
         "$ROOT/build/regress-$FIRST_CC/test/asm/selfmod.elf" \
+        "$ROOT/build/regress-$FIRST_CC/test/asm/mip.elf" \
         ${FW_ELFS[@]+"${FW_ELFS[@]}"}
     # 隨機指令程式（Step 27）：跑它的腳本本身的測試；固定的 200 個種子，每一支和 Spike 逐指令相同。
     item run-random-tests bash "$ROOT/tests/test_run_random.sh" "$BX"

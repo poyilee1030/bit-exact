@@ -1834,6 +1834,7 @@ mret 回去的那一條馬上又出例外時，舊版看不出來：它不知道
 - 單元測試：`test_clint.cpp` 8 個（含 3 個整台機器的）、`test_interrupt.cpp` 多 4 個（`wfi` 停住與醒來、`mepc`、三種中斷的優先序）；全部 293 個通過。
 - `test/asm/wfi_race.S`：計時器設在 1 到 40 步之後各一輪，40 輪都醒得來（1471 步，停住 561 步）。`wfi_race_bad.S`（開著中斷查旗標）在第 6 輪睡死，`bitexact run` 印出停在哪一條 `wfi`。
 - 同一支會睡死的程式在 Spike 上照樣通過：Spike 每 5000 條指令才看一次中斷，碰不到那個空隙。
+- `test/asm/mip.S`：開機時的 `mip`（MTIP = 1）、寫 `mip`、設好 `mtimecmp` 之後的 `mip`，19 條指令和 Spike 逐指令相同；加進 spike-diff。
 - NPU 的韌體（100 張）：每層檢查碼與預測和之前相同。
 
 | 中斷版韌體 | 之前（`wfi` 是 nop） | 現在 |

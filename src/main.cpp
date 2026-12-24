@@ -214,7 +214,7 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
         case Outcome::Timeout:
             std::fprintf(stderr, "TIMEOUT  %s：跑了 %llu 步還沒寫 tohost\n", path.c_str(), steps);
             if (r.ended_waiting)
-                std::fprintf(stderr, "  停在 wfi（pc=0x%08x），等不到致能的中斷\n", sys.hart().pc());
+                std::fprintf(stderr, "  停在 wfi（pc=0x%08x），步數用完時還沒有致能的中斷進來\n", sys.hart().pc());
             break;
     }
     if (rc != 0) print_traps(r);

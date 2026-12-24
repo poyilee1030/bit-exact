@@ -61,7 +61,7 @@ TEST_F(InterruptTest, MeipShowsInMipAndSoftwareCannotChangeIt) {
 
 TEST_F(InterruptTest, WritingMipIsLoggedLikeSpike) {
     // Spike 的逐指令紀錄印出對 mip 的寫入（寫完讀回的值），所以這裡也要印，比對時才不會少一項。
-    // （值本身不能和 Spike 比：Spike 有計時器，mtimecmp 預設 0，MTIP 一直是 1；本模型沒有計時器。）
+    // 這裡只有核心，沒有接 CLINT，所以是 0；接上之後的值和 Spike 逐指令比（test/asm/mip.S）。
     ASSERT_FALSE(exec(csrrw(0, csr::kMip, t0)).trapped);
     ASSERT_EQ(hart.last_commit().csr_count, 1);
     EXPECT_EQ(hart.last_commit().csr[0].addr, csr::kMip);

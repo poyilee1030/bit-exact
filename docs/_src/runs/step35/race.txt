@@ -3,6 +3,6 @@ PASS     build/dev/test/asm/wfi_race.elf（1471 步）
 STATS    停在 wfi 561 步（38.1 %）
 == wfi_race_bad
 TIMEOUT  build/dev/test/asm/wfi_race_bad.elf：跑了 100000 步還沒寫 tohost
-  停在 wfi（pc=0x8000004c），等不到致能的中斷
+  停在 wfi（pc=0x8000004c），步數用完時還沒有致能的中斷進來
   中斷 6 次（不算在 trap 裡）
 STATS    停在 wfi 99891 步（99.9 %）
