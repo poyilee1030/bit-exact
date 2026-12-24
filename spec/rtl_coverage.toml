@@ -1,0 +1,180 @@
+# RTL 的覆蓋率裡不會發生的點，和它為什麼不會發生（Step 29，scripts/rtl_coverage.py 對帳）。
+#
+#   kind   line（行）、toggle（翻轉）、covergroup（情況）
+#   file   檔名的樣式；省略 = 每個檔案都算（同一條線經過好幾層模組，名字都一樣）
+#   name   名字的樣式。翻轉：訊號的名字，不含位元與陣列的編號
+#   bits   哪幾個位元；item = 陣列的第幾個；edge = 只有這個方向不會發生（這三個翻轉才有）
+#   constant = true   值固定。是 1 的位元在接上電路的那一刻從 0 變成 1 一次，不算「發生了」
+#
+# 寫在這裡的點真的發生了，或這裡的名字對不到任何訊號，都算錯：理由不會放到過期。
+
+# ---------- 數值到不了：上限不是 2 的次方，或剛好是 2 的次方 ----------
+[[never]]
+kind = "toggle"
+name = "dim_k|filter_c|fc|k_base"
+bits = "13"
+why = "K 最多 8180（權重 8180 位元組 + 一個通道的參數 12 位元組 = 8192）；k_base 是一塊的起點，更小"
+
+[[never]]
+kind = "toggle"
+name = "dim_m|m_base|groups|group|group_out"
+bits = "10"
+why = "一塊最多 630 個輸出通道：WBUF 8192 ÷ (1 個權重 + 12 個位元組的參數)"
+
+[[never]]
+kind = "toggle"
+name = "weight_dk"
+bits = "10-12"
+why = "conv2d 是 1，depthwise 是通道數，最多 630"
+
+[[never]]
+kind = "toggle"
+name = "out_channels"
+bits = "11-12"
+why = "通道最多 1024（規格 5）；13 位元是為了和位址直接相加"
+
+[[never]]
+kind = "toggle"
+name = "cnt"
+file = "(gemm|gemm_ctrl|npu_compute)\\.sv"
+bits = "8"
+why = "數到 P − 1，P 最多 256"
+
+[[never]]
+kind = "toggle"
+name = "ox"
+file = "addr_gen\\.sv"
+bits = "8-10"
+why = "有乘加的層一塊最多 256 個輸出位置（累加器的列數），x 最多 255；池化與 ReLU 用的是 ppu.sv 的 ox"
+
+[[never]]
+kind = "toggle"
+name = "ox|oy|fy|c0"
+file = "ppu\\.sv"
+bits = "10"
+why = "從 0 數到 1023"
+
+[[never]]
+kind = "toggle"
+name = "g_lane.half"
+bits = "13-21"
+why = "格數的一半，最多 4096；和 22 位元的總和相加，寬度跟著它"
+
+[[never]]
+kind = "toggle"
+name = "mask|remainder|threshold"
+file = "requant\\.sv"
+bits = "31"
+why = "右移最多 31 位：遮罩最多 2^31 − 1"
+
+# ---------- 寬度留得比需要的多 ----------
+[[never]]
+kind = "toggle"
+name = "filter_w|stride_h|stride_w"
+bits = "11-13"
+why = "濾波器與 stride 最多 1024，11 位元就夠。宣告成和 K 一樣的 14 位元，是寬度留太多"
+
+[[never]]
+kind = "toggle"
+name = "fx|lane_fx|lane_fy"
+bits = "10-13"
+why = "窗口裡的座標最多 1023，10 位元就夠；跟著 filter_w 宣告成 14 位元"
+
+[[never]]
+kind = "toggle"
+name = "fy"
+file = "addr_gen\\.sv"
+bits = "11-13"
+why = "同上；它在最後會多數一次，到 1024"
+
+# ---------- 對齊：永遠是某個數的倍數 ----------
+[[never]]
+kind = "toggle"
+name = "k_base|m_base|c0"
+bits = "0-2"
+why = "一塊一塊往前，每次加 8（N）"
+
+[[never]]
+kind = "toggle"
+name = "weight_m"
+bits = "0-2"
+why = "一塊的第 0 行的通道編號，每次加 8（N）"
+
+[[never]]
+kind = "toggle"
+name = "weights_at|param_at"
+bits = "0-1"
+why = "每個通道的參數是 12 個位元組"
+
+[[never]]
+kind = "toggle"
+name = "header_bytes|seg_skip|skip"
+bits = "0-1,6-13"
+why = "層紀錄的檔頭只有幾種固定的長度，都是 4 的倍數、不到 64"
+
+[[never]]
+kind = "toggle"
+name = "at"
+file = "dma\\.sv"
+bits = "0-2"
+why = "每一筆 8 個位元組"
+
+[[never]]
+kind = "toggle"
+name = "buf_addr|dma_addr"
+file = "(dma|npu_core)\\.sv"
+bits = "0-1"
+why = "已搬的（8 的倍數）減掉檔頭（4 的倍數）"
+
+[[never]]
+kind = "toggle"
+name = "obuf_rd_addr"
+bits = "0-1"
+constant = true
+why = "第 i 個位元組的位址 = 4 的倍數 + i：低兩個位元就是 i 的低兩個位元，不會變"
+
+[[never]]
+kind = "toggle"
+name = "g_byte.pos"
+file = "dma\\.sv"
+bits = "0-2"
+constant = true
+why = "已搬的（8 的倍數）+ i：低三個位元就是 i"
+
+[[never]]
+kind = "toggle"
+name = "g_byte.pos"
+file = "dma\\.sv"
+bits = "14"
+why = "多留一個進位的位元；一次最多搬 8 + 44 + 8192 個位元組，用不到"
+
+# ---------- 常數 ----------
+[[never]]
+kind = "toggle"
+name = "hi|lo"
+file = "sat_clamp\\.sv"
+bits = "8-31"
+constant = true
+why = "32 位元的那一份檢查累加值有沒有超出 int32，上下限接的是常數；8 位元的那些沒有這幾個位元"
+
+[[never]]
+kind = "toggle"
+name = "mult"
+file = "(gemm|npu_compute)\\.sv"
+item = "0"
+bits = "30-31"
+constant = true
+why = "規格 3：乘數在 2^30 到 2^31 − 1，最高兩個位元永遠是 01。只有第 0 行一定有用到；超出 M 的行讀到的是權重，不是乘數"
+
+[[never]]
+kind = "toggle"
+name = "row_on|col_on"
+bits = "0"
+constant = true
+why = "K、M 至少是 1：第 0 列、第 0 行一定有用到"
+
+[[never]]
+kind = "line"
+file = "npu_core\\.sv"
+name = ".*（case）：default: next = IDLE;"
+why = "狀態是 3 個位元，6 和 7 沒有用到：default 只是讓電路萬一跑進去時回得來"

@@ -67,6 +67,7 @@ struct RtlEngine::Impl {
         dut->rst_n = 0;
         edge();
         dut->rst_n = 1;
+        dut->mem_ack = 0;  // 搬到一半被重置：這次搬運不算了，回應也要收回（rtl/sva/dma_sva.sv 的 ack_needs_req 抓到的）
         left = 0;
         overflow = fault = false;
     }

@@ -211,7 +211,7 @@ CMakeLists.txt  scripts/regress.sh（isa-coverage）
 ```text
 start 之後下一個週期 busy；done 只亮一個週期；done 時 busy 已放下
 載入權重的狀態剛好 N 個週期
-超出 M 的行，累加器與 OBUF 的寫入致能必須是 0
+超出 M 的行，OBUF 的寫入致能必須是 0（累加器會寫，但沒有人讀：決策 D136）
 DMA 的請求在被接受之前，位址與長度不能變
 ```
 
@@ -228,7 +228,7 @@ test/rtl/test_npu_random.cpp:
 
 ```text
 rtl/sva/npu_core_sva.sv  rtl/cov/npu_core_cov.sv
-test/rtl/{random_layer.h,test_npu_random.cpp}
+test/random_layer.h  test/rtl/test_npu_random.cpp
 ```
 
 ### 驗證

@@ -28,7 +28,8 @@ set(OBJCACHE_ENABLED OFF CACHE BOOL "不讓 verilate() 把 ccache 套到整個�
 # verilate() 只在參數改變時重新列出「產生了哪些 C++ 檔」；RTL 改了之後要是多產生一個檔案（例如常數表 V*__ConstPool），
 # 增量建置就會少編它，連結時找不到符號。所以 .sv 的內容一變，就刪掉每個模組的那份清單，讓 verilate() 重列一次。
 # 內容沒變的 C++ 檔 Verilator 不會重寫，不會多花編譯時間。
-file(GLOB rtl_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.sv)
+file(GLOB rtl_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.sv ${CMAKE_CURRENT_SOURCE_DIR}/sva/*.sv
+     ${CMAKE_CURRENT_SOURCE_DIR}/cov/*.sv)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rtl_files})
 set(rtl_hash "")
 foreach(f ${rtl_files})
@@ -44,6 +45,20 @@ if(NOT rtl_hash STREQUAL "$CACHE{BITEXACT_RTL_HASH}")
 endif()
 
 add_library(bitexact_rtl STATIC)
+
+# 斷言（Step 29）：rtl/sva/ 用 bind 掛上去，和設計一起編；--assert 讓它們每個週期都檢查。違規時印出是哪一條，
+# 模擬器裡的 RTL（--npu-model=rtl）會直接停下來，測試則記成失敗（test/rtl/dut.h）。
+set(sva_gemm sva/gemm_ctrl_sva.sv sva/gemm_sva.sv sva/bind_gemm.sv)
+set(sva_npu_core ${sva_gemm} sva/dma_sva.sv sva/npu_core_sva.sv sva/bind_npu.sv)
+
+# RTL 的覆蓋率（Step 29，scripts/rtl_coverage.sh）：行、翻轉、covergroup（rtl/cov/）。多出很多計數器，慢好幾倍，平常不開。
+option(BITEXACT_RTL_COVERAGE "RTL 的行、翻轉、功能覆蓋率" OFF)
+set(rtl_cov "")
+if(BITEXACT_RTL_COVERAGE)
+    set(rtl_cov --coverage-line --coverage-toggle --coverage-user)
+    list(APPEND sva_npu_core cov/npu_core_cov.sv cov/gemm_ctrl_cov.sv cov/bind_cov.sv)
+endif()
+
 # 每個頂層模組一次 verilate()：-Wall 把可疑的寫法（寬度不合、該用 <= 卻用 =）都當錯誤；
 # -y：頂層用到的其他模組（例如 requant 用 sat_clamp）到這個目錄找同名的檔案；
 # TRACE_FST 讓測試可以錄波形（預設不錄，見 test/rtl/dut.h）。
@@ -53,8 +68,8 @@ foreach(top sat_clamp skew_delay requant mac_array gemm addr_gen ppu npu_core)
         TOP_MODULE ${top}
         TRACE_FST
         ${rtl_opt}
-        SOURCES npu_pkg.sv ${top}.sv
-        VERILATOR_ARGS -Wall -y ${CMAKE_CURRENT_SOURCE_DIR})
+        SOURCES npu_pkg.sv ${top}.sv ${sva_${top}}
+        VERILATOR_ARGS -Wall --assert ${rtl_cov} -y ${CMAKE_CURRENT_SOURCE_DIR})
 endforeach()
 # 有參數 N 的模組另外編成小的 N：規格的手算例子是 N = 2，而且寬度與延遲都由 N 算出來，要用不同的 N 驗。
 foreach(variant mac_array:2 mac_array:4 gemm:2)
@@ -66,9 +81,22 @@ foreach(variant mac_array:2 mac_array:4 gemm:2)
         TOP_MODULE ${top}
         TRACE_FST
         ${rtl_opt}
-        SOURCES npu_pkg.sv ${top}.sv
-        VERILATOR_ARGS -Wall -y ${CMAKE_CURRENT_SOURCE_DIR} -GN=${n})
+        SOURCES npu_pkg.sv ${top}.sv ${sva_${top}}
+        VERILATOR_ARGS -Wall --assert -y ${CMAKE_CURRENT_SOURCE_DIR} -GN=${n})
+endforeach()
+# 檢查模組自己也各編一份，當成頂層：測試直接撥它的輸入，故意違規，確認每一條斷言真的會叫（test/rtl/test_sva.cpp）。
+foreach(top dma_sva gemm_ctrl_sva gemm_sva npu_core_sva)
+    verilate(bitexact_rtl
+        PREFIX V${top}
+        TOP_MODULE ${top}
+        TRACE_FST
+        ${rtl_opt}
+        SOURCES npu_pkg.sv sva/${top}.sv
+        VERILATOR_ARGS -Wall --assert)
 endforeach()
 # 用它的人（test/rtl/）把產生的標頭當成系統標頭：不對別人的標頭開警告。
 get_target_property(rtl_includes bitexact_rtl INCLUDE_DIRECTORIES)
+if(BITEXACT_RTL_COVERAGE)
+    target_compile_definitions(bitexact_rtl INTERFACE BITEXACT_RTL_COVERAGE)
+endif()
 target_include_directories(bitexact_rtl SYSTEM INTERFACE ${rtl_includes})

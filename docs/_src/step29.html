@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 29 — NPU 的隨機測試、斷言與 RTL 覆蓋率 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step28.html">← Step 28：指令集的覆蓋率</a><span class="off">Step 30：縮小失敗的案例、每晚隨機與覆蓋率門檻（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 29</span>
+  <h1>NPU 的隨機測試、斷言與 RTL 覆蓋率</h1>
+  <p class="lede">第 27、28 章的「隨機＋參考模型＋覆蓋率」，這一章用在 NPU 的 RTL 上：1000 個隨機的層，三個模型都相同。另外多一樣新東西：
+<strong class="key">斷言</strong>，把規格的一句話放在 RTL 旁邊，違規的那個週期就叫，不用等答案算完。覆蓋率則指出一個大洞：隨機的層從來沒改過啟用函數的上限。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-random">2</a></td><td class="new">test/random_layer.h、test/rtl/test_npu_random.cpp</td><td>種子 → 一層；三個模型一起跑</td></tr>
+  <tr><td><a href="#sec-sva">3</a></td><td class="new">rtl/sva/</td><td>4 個檢查模組，與掛上去的 bind 檔</td></tr>
+  <tr><td><a href="#sec-sva">3</a></td><td class="new">test/rtl/test_sva.cpp</td><td>每一條斷言故意違規一次，確認它會叫</td></tr>
+  <tr><td><a href="#sec-cover">5</a></td><td class="new">rtl/cov/</td><td>covergroup：哪些情況發生過</td></tr>
+  <tr><td><a href="#sec-toggle">6</a></td><td class="new">scripts/rtl_coverage.sh、scripts/rtl_coverage.py</td><td>行、翻轉、情況三張表，和理由對帳</td></tr>
+  <tr><td><a href="#sec-toggle">6</a></td><td class="new">spec/rtl_coverage.toml</td><td>不會發生的點，各寫一條理由</td></tr>
+  <tr><td><a href="#sec-sva">3</a></td><td>rtl/CMakeLists.txt、test/rtl/dut.h</td><td>打開斷言；斷言叫了就算測試失敗</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>比對說「答案錯了」，斷言說「第幾個週期、哪一條規矩被破壞」。</div>
+  <div><h4>這一章的互動雙方</h4>RTL ⇄ 掛在它身上、只看不動手的檢查模組。</div>
+  <div><h4>這一步不做</h4>不用 UVM；不做形式驗證（不跑模擬、直接證明斷言永遠成立）。</div>
+</div>
+
+<div class="legend"><span class="ref">比對、規格</span><span class="model">我們寫的 C++（模型）</span><span class="npu">RTL</span><span class="tool">掛在 RTL 上的檢查</span><span class="host">主機上的程式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看整體：多了三樣東西</h2>
+<!--@@fig {"name": "parts", "no": "29.1", "cap": "隨機負責丟東西進去，比對與斷言負責對不對，覆蓋率負責有沒有測到。"}@@-->
+<!--@@run {"file": "step29/random.txt", "cmd": "build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuRandom.*' | grep -v -E '^Running|^Note|^$'", "marks": {"LargestShapes (": 1, "隨機 1000": 2, "PASSED": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">每一種大小的上限，直接寫出來測。隨機碰到「剛好 1024」的機會太小。</li>
+  <li data-m="②">1000 層都是同一個電路，一層接一層：上一層留下的狀態不能影響下一層。其中 112 次做到一半被重置，再從頭跑。</li>
+  <li data-m="③">三個模型的輸出、累加值、週期數、搬的位元組，全部相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-random">2　隨機的一層</h2>
+<!--@@excerpt {"src": "test/random_layer.h", "from": "    // 1 到 hi 的大小", "to": "    int zero_point()", "hl": ["    int size(int hi)"], "cap": "約束寫在這種小函式裡：一半的大小卡在 8 的倍數附近", "lang": "cpp"}@@-->
+<p>失敗時印出種子，和整組參數：</p>
+<!--@@cmd {"cmd": "BITEXACT_RTL_SEED=489 build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuRandom.*'"}@@-->
+<div class="box trap">
+  <h4>第一次紅，錯的是測試</h4>
+  <p>開發時種子 489 真的紅過：bias 讀到奇怪的數。原因是測試把輸入放進記憶體時，留的位置比整張圖小（valid padding 時最後幾列用不到，RTL 不搬），
+  圖的尾巴蓋掉了後面的 bias。隨機測試第一次紅，先懷疑測試自己。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-sva">3　斷言：把規格的一句話放在 RTL 旁邊</h2>
+<p>斷言（assertion）和 C++ 的 <code>assert</code> 同一個意思，多了「時間」：可以說<strong>下一個週期</strong>、<strong>連續 8 個週期</strong>。</p>
+<!--@@fig {"name": "implication", "no": "29.2", "cap": "左邊的 a 不成立時，整條不檢查：沒有 start，就不管 busy。"}@@-->
+<!--@@excerpt {"src": "rtl/sva/gemm_ctrl_sva.sv", "from": "  load_n_cycles : assert property", "to": "    else $error(\"載入權重應該剛好 N 個週期，接著就送輸入\");", "hl": ["  load_n_cycles : assert property"], "cap": "「載入權重剛好 N 個週期」翻成斷言；else 後面是違規時印的話", "lang": "verilog"}@@-->
+<!--@@fig {"name": "bound", "no": "29.3", "cap": "(.*) 的意思是同名的都接起來。"}@@-->
+<!--@@excerpt {"src": "test/rtl/test_sva.cpp", "from": "              {\"load_n_cycles\"", "to": "              {\"stream_p_cycles\"", "cap": "測斷言本身：把合法的時間表從某個週期起移一格，該叫的那一條要叫，別條不能叫", "lang": "cpp"}@@-->
+<p>沒有這一份測試，「斷言從來沒叫過」有兩種可能：設計是對的，或斷言寫錯了、永遠不會叫。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-early">4　早多少發現</h2>
+<!--@@fig {"name": "earlier", "no": "29.4", "cap": "種子 1 的那一層。越早叫，要看的波形越短。"}@@-->
+<!--@@run {"file": "step29/mutate.txt", "cmd": "bash docs/examples/step29/mutate.sh", "marks": {"accumulate_before_requant": 1, "RTL 315": 2, "DMA 少搬最後一筆": 3, "hold_until_ack": 4, "部分和的暫存器": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">再量化已經開始，部分和還在寫：直接說出是哪兩件事撞在一起。</li>
+  <li data-m="②">比對只知道總共少了 7 個週期，原因要自己找。</li>
+  <li data-m="③">斷言沒有叫：沒有人寫「長度要搬滿」這條規矩。比對抓到了。</li>
+  <li data-m="④">第 7 個週期就叫。沒有斷言時，這一層會一直跑到期限。</li>
+  <li data-m="⑤">時間都對、只有數值錯，要有參考模型才看得出來。1 到 18 號種子都沒碰到，第 19 層才紅。</li>
+</ol>
+<div class="box tip">
+  <h4>斷言一打開就抓到的真錯</h4>
+  <p>模擬器那一側的程式（<code>src/npu/rtl_engine.cpp</code>）在搬到一半被重置時，忘了收回 <code>mem_ack</code>：沒有人要求，外部記憶體還在回應。
+  RTL 剛好不看它，答案都對，Step 26 的測試全過。斷言 <code>ack_needs_req</code> 檢查的是兩邊的約定，第一次跑完整回歸就紅了。</p>
+</div>
+<div class="box trap">
+  <h4>斷言也會寫錯</h4>
+  <p>這一步的斷言誤報過兩次，設計都是對的。一次是重置（圖 29.5）；一次是拿「現在的 P」去比上一個週期的計數，而外面在做完的下一個週期已經換成下一次的 P。</p>
+</div>
+<!--@@fig {"name": "false_alarm", "no": "29.5", "cap": "$changed、$rose、$past 都會看「上一個週期」，重置剛放開時，上一個週期是重置之前的事。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-cover">5　covergroup：規格的情況發生過幾次</h2>
+<!--@@excerpt {"src": "rtl/cov/npu_core_cov.sv", "from": "  covergroup mac_layer;", "to": "  endgroup", "hl": ["    k_m: cross k, m;"], "cap": "和第 28 章的描述檔同一個想法，語法換成 SystemVerilog 內建的", "lang": "verilog"}@@-->
+<!--@@fig {"name": "cross", "no": "29.6", "cap": "每一格是一種「最後一塊的形狀」。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-toggle">6　翻轉：哪一根線從來沒動過</h2>
+<p>RTL 多一種 C++ 沒有的覆蓋率：每個訊號的每個位元，0 → 1 和 1 → 0 各發生過沒有。一直不動的線，接錯了也不會有人發現。</p>
+<!--@@fig {"name": "toggles", "no": "29.7", "cap": "一格一個位元。左邊的紅格多半是產生器的洞，右邊剩下的是真的不會動。"}@@-->
+<!--@@run {"file": "step29/coverage.txt", "cmd": "scripts/rtl_coverage.sh", "marks": {"翻轉": 1, "情況": 2, "不會發生的": 3, "沒碰到、也沒有理由": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">產生器第一版時，連固定的測試一起算，合併只有 93.3%。</li>
+  <li data-m="②">固定的測試缺的 17 格，隨機的層全部補上。</li>
+  <li data-m="③">寫明理由，不算進分母。</li>
+  <li data-m="④">不是 0 就是紅的，會列出訊號和位元。</li>
+</ol>
+<!--@@fig {"name": "reasons", "no": "29.8", "cap": "「寬度留太多」是真的發現：這幾條線在電路裡是白放的。"}@@-->
+<!--@@excerpt {"src": "spec/rtl_coverage.toml", "from": "name = \"filter_w|stride_h|stride_w\"", "to": "why = \"濾波器與 stride", "cap": "一條理由：哪些訊號、哪些位元、為什麼", "lang": "toml"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/verilator/bin:$PATH\ncmake --build build/dev --target bitexact_rtl_tests\nBITEXACT_RTL_FIRST=5000 BITEXACT_RTL_LAYERS=300 build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuRandom.*'\nscripts/rtl_coverage.sh\nscripts/regress.sh --only rtl-coverage-tests,rtl-lint,rtl-unit"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>1000 層全部相同；但把 act_max 寫死成 127，也會全部相同</dd>
+  <dt>後果</dt><dd>三個模型都沒用到那個值，比對當然一樣</dd>
+  <dt>正解</dt><dd>看翻轉覆蓋率：act_max 從沒動過，回去改產生器</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>「在哪一段被重置」量出來全部是「閒著」（這一步真的踩到）</dd>
+  <dt>後果</dt><dd>上升緣取樣，讀到的是已經更新過的值</dd>
+  <dt>正解</dt><dd>上升緣先記下來，下降緣大家都穩定了再取樣</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>coverpoint 量的訊號叫 <code>start</code>，次數怎麼看都不對</dd>
+  <dt>後果</dt><dd>covergroup 自己有一個叫 start 的方法，抓到的是它，而且沒有警告</dd>
+  <dt>正解</dt><dd>換個名字：start、stop、sample 都不要用</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>理由寫「不會發生」，就再也沒有人看</dd>
+  <dt>後果</dt><dd>設計改了，理由過期，洞被藏起來</dd>
+  <dt>正解</dt><dd>雙向對帳：它真的發生了，報告就紅</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：已經有參考模型比對最後的答案，為什麼還要寫斷言？</p>
+  <p>結論：<strong>比對告訴你錯了，斷言告訴你錯在哪一個週期、哪一條規矩，兩個抓到的錯也不完全一樣</strong>。理由：斷言在違規的當下就叫，除錯要看的波形短很多；但它只知道寫下來的規矩，數值錯要靠參考模型。我自己的例子：把控制器的排空少等一個週期，斷言在第 163 個週期就指出再量化和累加撞在一起，比對要到第 493 個週期做完整層才知道不同；反過來，部分和少 1 個位元，斷言一條都沒叫，是比對抓到的。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>斷言是「有時間的 assert」，用 bind 掛上去，不改設計。</li>
+  <li>每一條斷言都要故意違規一次，證明它會叫。</li>
+  <li>翻轉覆蓋率專門抓「從來沒動過的線」，這次抓到產生器忘了隨機化 act_max。</li>
+  <li>不會發生的寫理由，而且理由也要被檢查。</li>
+  <li><strong class="ok">結果：1000 個隨機層與 16 個極端形狀，三個模型全部相同；RTL 的行、翻轉、情況扣掉有理由的 747 個點，全部碰到</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 30 讓這些每天晚上換新的種子自己跑，失敗時自動縮成最短的案例，覆蓋率只能升不能降。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. <code>a |-> b</code> 和 <code>a |=> b</code> 差在哪？</summary>
+<p>前者看同一個週期，後者看 a 成立的下一個週期。</p></details>
+<details><summary>2. a 從來沒有成立過，斷言會怎樣？</summary>
+<p>不會叫，看起來像通過了。所以要另外確認 a 真的發生過：用覆蓋率，或故意違規的測試。</p></details>
+<details><summary>3. 斷言要不要跟著設計一起做成電路？</summary>
+<p>通常不要，它只在模擬時用。用 bind 分開放，合成時不帶那幾個檔就好。</p></details>
+<details><summary>4. 翻轉覆蓋率 100%，代表每根線都接對了嗎？</summary>
+<p>不代表。它只說線動過。接錯的線也會動，要靠比對與斷言才知道對不對。</p></details>
+<details><summary>5. 找到「stride 的最高 3 個位元用不到」，要不要馬上把寬度改小？</summary>
+<p>要先看改了影響哪裡：它宣告成和 K 一樣寬，是為了直接相加。這裡先寫進理由；真的要省面積時，這份清單就是起點。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step28.html">← Step 28：指令集的覆蓋率</a><span class="off">Step 30：縮小失敗的案例、每晚隨機與覆蓋率門檻（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

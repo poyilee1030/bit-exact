@@ -83,6 +83,22 @@ class FromLogs(unittest.TestCase):
                "[  FAILED  ] Requant.RandomMillion (9 ms)\n[  FAILED  ] Requant.RandomMillion\n")
         self.assertEqual(lf.locate_rtl_unit(log)[0], "定位：Requant.RandomMillion：第一個不同：再量化錯在「RDBPOT」，acc=-68")
 
+    def test_rtl_unit_shows_the_first_assertion_of_the_same_test(self):
+        """斷言在違規的那個週期就叫，比最後的比對早：附在第二行。前面通過的測試（故意違規的 Sva）印的不算。"""
+        log = ("[ RUN      ] Sva.DmaRules\n[25] %Error: dma_sva.sv:24: Assertion failed in TOP.dma_sva.hold_until_ack: 故意的\n[       OK ] Sva.DmaRules (0 ms)\n"
+               "[ RUN      ] NpuRandom.ThreeModelsAgree\n[38905] %Error: gemm_ctrl_sva.sv:36: Assertion failed in TOP.npu_core.u_compute.u_gemm.u_ctrl.u_sva.drain_cycles: 排空應該剛好 2N − 2 個週期\n"
+               "[38905] %Error: gemm_ctrl_sva.sv:40: Assertion failed in TOP.x: 第二條\n/x/test_npu_random.cpp:143: Failure\n第一個不同：種子 1：累加值\n[  FAILED  ] NpuRandom.ThreeModelsAgree (3 ms)\n")
+        lines = lf.locate_rtl_unit(log)
+        self.assertEqual(lines[0], "定位：NpuRandom.ThreeModelsAgree：第一個不同：種子 1：累加值")
+        self.assertEqual(lines[1], "  更早叫的斷言：週期 3890，gemm_ctrl_sva.sv:36 drain_cycles：排空應該剛好 2N − 2 個週期")
+
+    def test_rtl_unit_stopped_by_an_assertion(self):
+        """模擬器裡的 RTL（RtlEngine）遇到斷言會直接停掉整個程式：沒有 FAILED 那一行，也要說得出是哪個測試、哪一條。"""
+        log = ("[ RUN      ] NpuDevice.A\n[       OK ] NpuDevice.A (0 ms)\n[ RUN      ] NpuDevice.SoftReset\n"
+               "[12285] %Error: dma_sva.sv:33: Assertion failed in TOP.npu_core.u_dma.u_sva.ack_needs_req: 沒有人要求\n"
+               "%Error: /r/rtl/sva/dma_sva.sv:33: Verilog $stop\nAborting...\n")
+        self.assertEqual(lf.locate_rtl_unit(log), ["定位：NpuDevice.SoftReset：斷言在週期 1228 叫了：dma_sva.sv:33 ack_needs_req：沒有人要求"])
+
     def test_rtl_unit_without_a_cycle_falls_back_to_the_test_name(self):
         log = "/x/test_sat_clamp.cpp:9: Failure\n[  FAILED  ] SatClamp.AroundTheBounds\n"
         self.assertEqual(lf.locate_rtl_unit(log)[0], "定位：1 個單元測試沒過，第一個是 SatClamp.AroundTheBounds")

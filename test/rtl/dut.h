@@ -4,12 +4,17 @@
 // 它自己不會動時間；什麼時候換輸入、什麼時候撥時脈，全部由測試程式決定。
 #pragma once
 
+#include <gtest/gtest.h>
 #include <verilated.h>
 #include <verilated_fst_c.h>
+#ifdef BITEXACT_RTL_COVERAGE
+#include <verilated_cov.h>
+#endif
 
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -28,8 +33,11 @@ template <class Model>
 class ClockedDut {
   public:
     // 環境變數 BITEXACT_WAVES 是一個目錄時，把整段波形錄成 <目錄>/<name>.fst（用 GTKWave 看）。
-    explicit ClockedDut(const std::string& name) {
+    explicit ClockedDut(const std::string& name) : name_(name) {
         ctx_.traceEverOn(true);
+        // 斷言（rtl/sva/）違規時：印出訊息、繼續跑，由下面的 tick() 記成測試失敗。預設是整個程式停掉。
+        ctx_.fatalOnError(false);
+        ctx_.errorLimit(std::numeric_limits<int>::max());
         model_ = std::make_unique<Model>(&ctx_);
         if (const char* dir = std::getenv("BITEXACT_WAVES")) {
             wave_ = std::make_unique<VerilatedFstC>();
@@ -45,6 +53,13 @@ class ClockedDut {
     ~ClockedDut() {
         dump();  // 最後一個週期放下 clk 之後的樣子
         model_->final();
+#ifdef BITEXACT_RTL_COVERAGE
+        // 環境變數 BITEXACT_RTL_COV 是一個目錄時，把這個模組的覆蓋率寫成 <目錄>/<name>.dat（scripts/rtl_coverage.sh）。
+        if (const char* dir = std::getenv("BITEXACT_RTL_COV")) {
+            std::filesystem::create_directories(dir);
+            ctx_.coveragep()->write(std::string(dir) + "/" + name_ + ".dat");
+        }
+#endif
         if (wave_) wave_->close();
     }
     ClockedDut(const ClockedDut&) = delete;
@@ -68,12 +83,21 @@ class ClockedDut {
         ctx_.timeInc(5);
         model_->clk = 0;
         model_->eval();
+        if (ctx_.errorCount() > errors_ && !expect_errors) ADD_FAILURE() << "斷言違規：是哪一條、第幾個時間單位，寫在上面 %Error 那一行（rtl/sva/）";
+        errors_ = ctx_.errorCount();
     }
+    // 從建好到現在幾個週期。斷言的訊息開頭 [38905] 是時間，一個週期 10：週期 3890。
+    uint64_t now() const { return ctx_.time() / 10; }
+    // 斷言叫了幾次。故意違規的測試把 expect_errors 設成 true，自己數。
+    int errors() const { return errors_; }
+    bool expect_errors = false;
 
   private:
     void dump() {
         if (wave_) wave_->dump(ctx_.time());
     }
+    std::string name_;
+    int errors_ = 0;
     VerilatedContext ctx_;
     std::unique_ptr<Model> model_;
     std::unique_ptr<VerilatedFstC> wave_;

@@ -1,0 +1,44 @@
+// rtl/gemm_ctrl.sv 的斷言：每個狀態停留幾個週期（docs/npu-spec.md 4.1、4.2）。讀法見 rtl/sva/dma_sva.sv 的開頭。
+module gemm_ctrl_sva #(
+    parameter int unsigned N   = npu_pkg::ARRAY_N,
+    parameter int unsigned P_W = npu_pkg::P_W
+) (
+    input logic           clk,
+    input logic           rst_n,
+    input logic           start,
+    input logic           ready,
+    input logic           done,
+    input logic [P_W-1:0] dim_p,
+    input logic           loading,
+    input logic           streaming,
+    input logic           requant,
+    input logic [P_W-1:0] cnt
+);
+  default clocking @(posedge clk); endclocking
+  default disable iff (!rst_n);
+
+  start_loads : assert property (start && ready |=> loading && cnt == 0)
+    else $error("start 之後的下一個週期應該開始載入第 0 列權重");
+
+  // a ##1 b：a 成立，而且下一個週期 b 成立；a[*N]：a 連續成立 N 個週期。
+  // 開頭寫「!loading ##1 loading」而不用 $rose(loading)：重置放開的那個週期才不會拿重置之前的值來比。
+  load_n_cycles : assert property (!loading ##1 loading |-> loading[*N] ##1 !loading && streaming)
+    else $error("載入權重應該剛好 N 個週期，接著就送輸入");
+
+  // dim_p 也要放進 $past：最後一個週期的下一個週期，外面可能已經換成下一次的 P。
+  stream_p_cycles : assert property (streaming |=> streaming || $past(cnt == dim_p - 1'b1))
+    else $error("送輸入應該剛好 P 個週期");
+
+  // 最後一個輸入向量送進去之後，斜著走完陣列還要 2N − 2 個週期。
+  drain_cycles : assert property (streaming ##1 !streaming |-> (!loading && !streaming && !requant)[*2*N-2] ##1 loading || requant)
+    else $error("排空應該剛好 2N − 2 個週期");
+
+  requant_p_cycles : assert property (requant |=> requant || $past(cnt == dim_p - 1'b1))
+    else $error("再量化應該剛好 P 個週期");
+
+  one_thing_at_a_time : assert property ($onehot0({loading, streaming, requant}))
+    else $error("載入、送輸入、再量化同時發生了兩件以上");
+
+  done_is_last_requant : assert property (done |-> requant && cnt == dim_p - 1'b1)
+    else $error("done 應該只在再量化的最後一個週期");
+endmodule

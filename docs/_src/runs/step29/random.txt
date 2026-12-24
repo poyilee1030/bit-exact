@@ -1,0 +1,14 @@
+[==========] Running 3 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 3 tests from NpuRandom
+[ RUN      ] NpuRandom.SameSeedSameLayer
+[       OK ] NpuRandom.SameSeedSameLayer (0 ms)
+[ RUN      ] NpuRandom.LargestShapes
+[       OK ] NpuRandom.LargestShapes (675 ms)
+[ RUN      ] NpuRandom.ThreeModelsAgree
+隨機 1000 層（種子 1 起）：conv2d 253、depthwise 120、max 134、avg 144、relu 178、全連接 171；溢位 20、中止再跑 112、記憶體快慢不定 259；1506779 個週期
+[       OK ] NpuRandom.ThreeModelsAgree (20718 ms)
+[----------] 3 tests from NpuRandom (21395 ms total)
+[----------] Global test environment tear-down
+[==========] 3 tests from 1 test suite ran. (21395 ms total)
+[  PASSED  ] 3 tests.
