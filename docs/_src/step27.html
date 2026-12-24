@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 27 — 隨機指令產生器，和 Spike 比對 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step26.html">← Step 26：RTL 接上模擬器</a><span class="off">Step 28：指令集的覆蓋率（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 27</span>
+  <h1>隨機指令產生器，和 Spike 比對</h1>
+  <p class="lede">到目前為止的測試，都是「人想得到的情況」。這一章寫一支<strong class="key">隨機指令產生器</strong>：給它一個數字，它產生一支合法、一定會結束的程式。
+同一支程式給我們的模擬器和 Spike 各跑一次，逐條指令比。200 支、107906 條，全部相同；然後故意改壞模擬器，看它抓不抓得到。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-why">2</a>–<a href="#sec-hot">4</a></td><td class="new">scripts/gen_random_rv32.py</td><td>產生器：權重、約束、特別的值</td></tr>
+  <tr><td><a href="#sec-trap">5</a></td><td class="new">test/asm/random_env.S</td><td>程式的外框：開頭、例外的處理程式、結尾</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">scripts/run_random.sh</td><td>一批種子：產生、組譯、和 Spike 比；不同時留下種子與程式</td></tr>
+  <tr><td><a href="#sec-shape">3</a></td><td class="new">tests/test_gen_random_rv32.py、tests/test_run_random.sh</td><td>約束真的成立嗎；抓到不同時，報告對不對</td></tr>
+  <tr><td><a href="#sec-budget">7</a></td><td>scripts/diff_spike.sh</td><td>Spike 的步數上限可以另外給</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td>scripts/regress.sh、scripts/locate_failure.py</td><td>回歸多三項：gen-random-tests、run-random-tests、random-isa</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>產生器負責「想不到的輸入」，參考模型負責「對不對」，兩件事分開。</div>
+  <div><h4>這一章的互動雙方</h4>我們的模擬器 ⇄ Spike，中間是同一支隨機程式。</div>
+  <div><h4>這一步不做</h4>不產生中斷、壓縮指令、浮點；失敗的程式自動縮短，留到 Step 30。</div>
+</div>
+
+<div class="legend"><span class="host">主機上的腳本</span><span class="guest">RV32 程式</span><span class="model">我們的模擬器</span><span class="ref">標準答案：Spike、官方測試</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：200 支程式</h2>
+<!--@@fig {"name": "flow", "no": "27.1", "cap": "產生器不知道答案，也不需要知道。"}@@-->
+<!--@@run {"file": "step27/batch.txt", "cmd": "bash docs/examples/step27/batch.sh", "marks": {"相同 200": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">種子 1 到 200。每一條指令的 PC、寫進暫存器的值、記憶體的位址與內容，都和 Spike 相同。回歸每次跑的就是這 200 支。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　為什麼不能直接用亂數</h2>
+<!--@@fig {"name": "raw_bits", "no": "27.2", "cap": "業界的說法是 constrained random：受約束的隨機。"}@@-->
+<!--@@excerpt {"src": "scripts/gen_random_rv32.py", "from": "CLASSES = {", "to": "}", "hl": ["    \"muldiv\"", "    \"exception\""], "cap": "每一類的權重：數字越大，越常挑到", "lang": "python"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-shape">3　保證會結束、不亂寫記憶體</h2>
+<!--@@fig {"name": "shape", "no": "27.3", "cap": "種子 3 裡真的有的一段。"}@@-->
+<!--@@run {"file": "step27/one.txt", "cmd": "bash docs/examples/step27/one.sh", "marks": {"逐位元組相同": 1, "li gp, 5": 2, "    ecall": 3, "sw x21, 827(x31)": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">同一個種子，任何機器、任何時候都是同一支程式。亂數用自己寫的 splitmix64，不用 Python 內建的。</li>
+  <li data-m="②">迴圈 5 圈。</li>
+  <li data-m="③">在迴圈裡，所以這個例外會發生 5 次。</li>
+  <li data-m="④">位址 = sp − 751 + 827 = sp + 76。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-hot">4　讓指令撞在一起</h2>
+<p>31 個暫存器平均挑，前後幾條指令多半互不相干。所以每一支程式先挑 5 個<strong class="key">熱門暫存器</strong>，八成的運算元用它們。</p>
+<!--@@fig {"name": "hot", "no": "27.4", "cap": "兩種挑法各跑 200 支，數真的執行過的指令。"}@@-->
+<p>數值也一樣：有一半的初值從一張表裡挑（0、±1、最大、最小、各種寬度的邊界）。200 支程式的 3911 次除法裡，1179 次是除以 0。</p>
+<!--@@excerpt {"src": "scripts/gen_random_rv32.py", "from": "    def value(self):", "to": "        return self.r.next() & 0xFFFFFFFF", "hl": ["        if k < 5:"], "cap": "一半是特別的值，兩成只有一個位元是 1，剩下的才是亂數", "lang": "python"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-trap">5　例外也要測</h2>
+<!--@@fig {"name": "trap", "no": "27.5", "cap": "種子 2 裡的一次非法指令，剛好也在迴圈裡。處理程式就是 test/asm/random_env.S 的 random_trap。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-mut">6　故意改壞：誰抓得到</h2>
+<p>200 支全綠，可能是模擬器對，也可能是這套測試什麼都抓不到。所以在副本裡把 <code>src/hart.cpp</code> 改壞，一次改一個地方，官方測試與 100 支隨機程式各跑一遍。</p>
+<!--@@fig {"name": "both", "no": "27.6", "cap": "左邊是第 6 章的官方測試，右邊是這一章的隨機程式。"}@@-->
+<!--@@run {"file": "step27/mutations.txt", "cmd": "bash docs/examples/step27/mutations.sh", "marks": {"== SLTU": 1, "官方測試：0 支沒過": 2, "第 2 支就抓到": 3, "100 支都沒抓到": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">前四種突變，第 1 支程式就抓到，還指出是第幾條指令、哪個暫存器、兩邊各是多少。</li>
+  <li data-m="②">官方測試全部通過，但模擬器是壞的。</li>
+  <li data-m="③">隨機程式什麼暫存器都用，很快就碰到 x16 以上。</li>
+  <li data-m="④">隨機也有盲點，而且安安靜靜：它只說「都相同」，不會說「溢位我沒測到」。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-budget">7　工具自己的脾氣</h2>
+<p>第一次跑，第 3 支程式就紅了：Spike 的紀錄在一個 <code>ebreak</code> 之後突然結束。看起來像是我們多跑了，其實兩邊都沒錯。</p>
+<!--@@fig {"name": "quantum", "no": "27.7", "cap": "官方測試的例外很少，碰不到這個上限，所以前面幾章都沒發現。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/spike/bin:$PATH\nscripts/run_random.sh --bitexact build/dev/bitexact --count 1000 --seed 5000\nscripts/gen_random_rv32.py --seed 7 --length 20 --weight load=50\nscripts/regress.sh --only gen-random-tests,build-gcc,run-random-tests,random-isa"}@@-->
+<p>第一條換成你自己的種子，就是沒有人跑過的程式。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>昨晚紅了，今天重跑是綠的，再也找不到那支程式</dd>
+  <dt>後果</dt><dd>種子用時間產生，又沒有記下來</dd>
+  <dt>正解</dt><dd>種子永遠由參數給，失敗的訊息裡一定印出種子與重現的指令</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>隨機程式偶爾跑不完</dd>
+  <dt>後果</dt><dd>有一條跳躍從外面跳進迴圈，計數的暫存器沒有設好</dd>
+  <dt>正解</dt><dd>迴圈的邊界前，把還沒放的標籤全部放掉；用測試檢查每一個標籤在哪一層</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>跑了一萬支都是綠的，就以為測夠了</dd>
+  <dt>後果</dt><dd>有些情況產生器根本不會產生，跑再多也沒有</dd>
+  <dt>正解</dt><dd>改壞一個地方試試看；再量覆蓋率（下一章）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>比對工具說「Spike 提早結束」（這一步真的踩到）</dd>
+  <dt>後果</dt><dd>第一個念頭是自己的模擬器有錯</dd>
+  <dt>正解</dt><dd>先看最後一條在做什麼、之前有幾個例外；參考模型的工具也有自己的規則</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼驗證一個 CPU 模型？</p>
+  <p>結論：<strong>官方的定向測試加上受約束的隨機測試，兩種都和參考模型逐指令比</strong>。理由：定向測試把規格的邊界一條一條寫出來，但寫的人習慣用同樣的暫存器；隨機測試組合得出人想不到的情況，但機率小的邊界會漏掉。我做過實驗：把 SB 的來源暫存器改壞，官方測試全過，隨機程式第 2 支就抓到；把除法溢位改壞，剛好相反。產生器是自己寫的，業界常用的是 riscv-dv，用 SystemVerilog 與 UVM 寫，想法一樣：權重、約束、種子、參考模型。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>受約束的隨機 = 先決定要什麼，再隨機填細節。</li>
+  <li>一個種子就是一支程式：能重現，才有辦法修。</li>
+  <li>產生器的每一條約束都有測試；故意違反，測試會紅。</li>
+  <li><strong class="ok">結果：200 支、107906 條指令和 Spike 逐條相同；六種突變抓到五種，漏掉的那一種知道原因</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 28 把「該發生的情況」從規格一條一條列出來，再從執行紀錄數哪些發生過。除法溢位那個洞，會自己出現在表上。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 產生器為什麼不把正確答案也算出來，寫進程式裡自己檢查？</summary>
+<p>那等於在 Python 裡再寫一個模擬器，還要保證它是對的。已經有 Spike 當標準答案，逐條比還能指出第一條出錯的指令。</p></details>
+<details><summary>2. 為什麼不用 Python 的 <code>random</code>？</summary>
+<p>我們要「任何機器、任何版本都產生同一支程式」。自己寫的 splitmix64 只有幾行，行為完全由我們決定。測試裡還把前 20 支程式的雜湊寫死，變了就會紅。</p></details>
+<details><summary>3. 權重 <code>sra=0</code> 之後，程式裡還可能出現哪些「沒被挑到」的指令？</summary>
+<p>外框與準備動作用的 <code>li</code>、<code>la</code>、<code>addi</code>、<code>bnez</code>。權重管的是挑中哪一項，不管它前面的準備。</p></details>
+<details><summary>4. 為什麼第 2 條的相依（隔一條）比第 1 條的更值得製造？</summary>
+<p>對這個一次做完一條的模擬器沒有差別。對五級管線有：隔 1、2、3 條要走的是不同的捷徑（forwarding），每一條捷徑都可能接錯。Phase 8 會用同一支產生器去測。</p></details>
+<details><summary>5. SB 的突變，如果把官方測試再跑一百遍，抓得到嗎？</summary>
+<p>抓不到。它每次做的事都一樣。隨機測試多跑幾支，是真的在測新的組合。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step26.html">← Step 26：RTL 接上模擬器</a><span class="off">Step 28：指令集的覆蓋率（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

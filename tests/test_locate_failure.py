@@ -36,6 +36,14 @@ class FromLogs(unittest.TestCase):
         self.assertEqual(lines[0], "定位：rv32ui-p-sltu 和 Spike 逐指令比：第 57 條 pc=0x8000018c（指令 0x00b6b733）")
         self.assertIn("x14：本模型 0x00000000，Spike 0x00000001", lines[2])
 
+    def test_random_program_is_named_by_its_seed(self):
+        log = ("DIFF     種子 17（第 17 支程式）\n    不同：第 57 條（上一條 pc=0x80000188）\n"
+               "      pc=0x8000018c（0x00b6b733）\n      x14：本模型 0x00000000，Spike 0x00000001\n程式留在 build/random-fail/seed17.S\n")
+        self.assertIs(lf.HANDLERS["random-isa"], lf.locate_spike_diff)
+        lines = lf.locate_spike_diff(log)
+        self.assertEqual(lines[0], "定位：種子 17 和 Spike 逐指令比：第 57 條 pc=0x8000018c（指令 0x00b6b733）")
+        self.assertIn("x14：本模型 0x00000000，Spike 0x00000001", lines[2])
+
     def test_rtl_unit_puts_the_cycle_and_the_row_first(self):
         log = ("/x/test/rtl/test_skew_delay.cpp:62: Failure\nExpected equality of these values:\n  out[r]\n"
                "    Which is: 23\n  want\n    Which is: 13\n週期 2、第 2 列：應該晚 2 個週期，實際只晚 1 個（早了 1 個）\n\n"

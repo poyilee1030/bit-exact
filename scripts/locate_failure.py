@@ -10,6 +10,7 @@ scripts/regress.sh 在一項失敗之後呼叫它；也可以自己跑。印出�
   rtl-unit                RTL 的測試：第幾個週期、第幾列、早了或晚了幾個週期；或第一組不同的輸入與錯在哪一段
   riscv-tests             哪一個官方測試沒過，再拿它和 Spike 逐指令比（scripts/diff_spike.sh），指出第一條分歧的指令
   spike-diff              log 裡第一個和 Spike 不同的 ELF 與指令
+  random-isa              第一個和 Spike 不同的種子與指令（怎麼重現寫在 log 裡）
   e2e-cnn、npu-run-tests  C++ 功能模型 vs NumPy：第一個不同的影像、層、座標；累加器相同 → 錯在再量化，不同 → 錯在乘加；
                           附上 bitexact npu-run --explain 的逐步計算與 NumPy 的再量化
   cycle-vs-functional、e2e-cycle
@@ -152,7 +153,7 @@ def locate_riscv(log, bitexact, root, **_):
 
 
 def locate_spike_diff(log, **_):
-    m = re.search(r"^DIFF +(\S+)", log, re.M)
+    m = re.search(r"^DIFF +(種子 \d+|\S+)", log, re.M)  # 種子：隨機程式（scripts/run_random.sh）
     if not m:
         return None
     head, detail = spike_lines(log[m.end():])
@@ -321,6 +322,7 @@ HANDLERS = {
     "rtl-unit": locate_rtl_unit,
     "riscv-tests": locate_riscv,
     "spike-diff": locate_spike_diff,
+    "random-isa": locate_spike_diff,
     "e2e-cnn": locate_npu_functional,
     "npu-run-tests": locate_npu_functional,
     "cycle-vs-functional": locate_npu_cycle,

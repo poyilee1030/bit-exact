@@ -91,7 +91,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 24 — 緩衝區與位址產生：conv2d、depthwise、全連接
 - [x] Step 25 — PPU、DMA 與一整層
 - [x] Step 26 — RTL 接上模擬器：同一支韌體驅動真的 NPU
-- [ ] Step 27 — 隨機指令產生器，和 Spike 比對
+- [x] Step 27 — 隨機指令產生器，和 Spike 比對
 - [ ] Step 28 — 指令集的覆蓋率
 - [ ] Step 29 — NPU 的隨機測試、斷言與 RTL 覆蓋率
 - [ ] Step 30 — 縮小失敗的案例、每晚隨機與覆蓋率門檻

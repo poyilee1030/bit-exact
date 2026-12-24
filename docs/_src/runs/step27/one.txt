@@ -1,0 +1,32 @@
+再產生一次：逐位元組相同
+# scripts/gen_random_rv32.py --seed 3 --length 300
+#include "random_env.S"
+    RANDOM_BEGIN
+    li x1, 0x1000000
+    li x5, 0x7f
+    …
+    mulhsu x13, x17, x11
+    or x11, x14, x21
+    li gp, 5
+L1:
+    mul x11, x6, x11
+    div x21, x6, x14
+    li x17, 0xfffffffe
+    ecall
+    ori x17, x17, 866
+    mulhu x14, x13, x5
+    srl x14, x0, x21
+    srai x17, x13, 1
+    addi gp, gp, -1
+    bnez gp, L1
+    li x21, 0x7
+    slti x21, x13, -512
+    addi x31, sp, -751
+    sw x21, 827(x31)
+    addi x13, sp, -2001
+    lbu x14, 2027(x13)
+    srai x17, x14, 0
+    li x14, 0x0
+    or x7, x21, x0
+    bltu x14, x21, L2
+    auipc x14, 0x7ffff
