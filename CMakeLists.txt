@@ -44,6 +44,7 @@ endif()
 add_library(bitexact_core STATIC
     src/branch_predictor.cpp
     src/bus.cpp
+    src/cli.cpp
     src/clint.cpp
     src/console.cpp
     src/csr.cpp

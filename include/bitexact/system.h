@@ -40,6 +40,27 @@ struct RunResult {
     bool ended_waiting = false;  // 跑滿步數時還停在 wfi：多半是等不到中斷
 };
 
+// 一步一步記下 RunResult（主迴圈在 System::run；TLM 平台的在 tlm/cpu_tlm.cpp，Step 40）。
+class RunLog {
+  public:
+    // pc：這一步開始時的 PC。退休的指令寫一行到 trace（可以是 nullptr）。
+    void record(uint32_t pc, const StepResult& s, const Commit& commit, std::FILE* trace);
+    RunResult finish(const ToHost& tohost);
+    uint64_t steps() const { return r_.steps; }
+
+  private:
+    RunResult r_;
+};
+
+// 載入之後的 RAM：tohost 的 8 個位元組在中間，前後各是一塊裝置（空的就是 nullptr）。
+struct LoadedImage {
+    std::unique_ptr<Device> low, high;
+    uint32_t tohost_base = 0;
+    uint32_t high_base() const { return tohost_base + 8; }
+};
+// 檢查 ELF 放得進 RAM、寫進去，回傳怎麼接上匯流排。放不下、沒有 tohost：丟 ElfError，RAM 不動。
+LoadedImage load_image(const ElfImage& image, uint32_t ram_base, Ram& ram, ToHost& tohost);
+
 class System {
   public:
     static constexpr uint32_t kRamBase = 0x80000000u;
@@ -69,12 +90,11 @@ class System {
 
   private:
     void sample_devices();
-    class RamView;  // RAM 的一段視窗（定義在 system.cpp）
     Ram ram_;
     ToHost tohost_;
     Console console_;
     Clint clint_;
-    std::unique_ptr<RamView> low_, high_;
+    LoadedImage ram_parts_;
     SystemBus bus_;
     npu::NpuDevice npu_;  // 它的 DMA 經 bus_ 讀寫 RAM（匯流排的第二個 master）
     Hart hart_;

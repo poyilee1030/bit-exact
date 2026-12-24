@@ -7,6 +7,11 @@ target_link_libraries(systemc_apt INTERFACE ${SYSTEMC_LIBRARY})
 # SC_INCLUDE_DYNAMIC_PROCESSES：sc_spawn（延遲線每一格一個程序）。
 target_compile_definitions(systemc_apt INTERFACE SC_CPLUSPLUS=201703L SC_INCLUDE_DYNAMIC_PROCESSES)
 
+# 平台本身是一個函式庫：執行檔與單元測試用同一份。
+add_library(bitexact_tlm STATIC bus_tlm.cpp cpu_tlm.cpp device_tlm.cpp platform.cpp)
+target_include_directories(bitexact_tlm PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(bitexact_tlm PUBLIC systemc_apt bitexact_core)
+
 add_executable(bitexact-tlm main.cpp demo.cpp)
-target_link_libraries(bitexact-tlm PRIVATE systemc_apt bitexact_core)
+target_link_libraries(bitexact-tlm PRIVATE bitexact_tlm)
 set_target_properties(bitexact-tlm PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

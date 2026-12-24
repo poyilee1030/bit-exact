@@ -45,7 +45,7 @@ FW="$ROOT/build/regress-$FIRST_CC/fw"
 ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
 golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases golden-pipeline report-cpi-tests isa-coverage-tests rtl-coverage-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
-AFTER_BUILD="rtl-unit tlm-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
+AFTER_BUILD="rtl-unit tlm-unit tlm-run runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos freertos npu-rtos rtl-e2e rtl-fw"
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
@@ -296,6 +296,8 @@ else
         "$ROOT/build/regress-$FIRST_CC/test/asm/selfmod.elf" \
         "$ROOT/build/regress-$FIRST_CC/test/asm/mip.elf" \
         ${FW_ELFS[@]+"${FW_ELFS[@]}"}
+    # TLM 平台（Step 40）：官方測試與 C 程式，輸出與逐指令紀錄都和 bitexact run 逐位元組相同（清單由 riscv-tests 寫出）。
+    item tlm-run bash "$ROOT/tests/test_tlm_run.sh" "$BX" "$ROOT/build/regress-$FIRST_CC/bitexact-tlm" "$FW"
     # 隨機指令程式（Step 27）：跑它的腳本本身的測試；固定的 200 個種子，每一支和 Spike 逐指令相同。
     item run-random-tests bash "$ROOT/tests/test_run_random.sh" "$BX"
     item random-isa bash "$ROOT/scripts/run_random.sh" --bitexact "$BX" --count 200 --seed 1 \

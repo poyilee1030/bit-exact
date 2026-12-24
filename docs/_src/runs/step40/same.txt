@@ -1,0 +1,4 @@
+PASS     build/dev/fw/sort-O2.elf（138992 步）
+bitexact：138992 行，md5 8e2dd8edf950
+PASS     build/dev/fw/sort-O2.elf（138992 步）
+bitexact-tlm：138992 行，md5 8e2dd8edf950

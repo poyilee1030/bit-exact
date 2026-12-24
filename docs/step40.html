@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 40 — TLM 匯流排：核心、RAM、console、tohost · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step39.html">← Step 39：SystemC 起步</a><span class="off">Step 41：NPU、CLINT 與中斷接上 TLM（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 40</span>
+  <h1>TLM 匯流排：核心、RAM、console、tohost</h1>
+  <p class="lede">每家公司的模型，匯流排介面都不一樣，接不起來。<strong class="key">TLM-2.0</strong> 是大家講好的那一種：
+一次函式呼叫，就是一筆完整的讀或寫。這一章把整個模擬器的連線換成它，並證明什麼都沒變。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-trip">3</a></td><td class="new">tlm/bus_tlm.h、.cpp</td><td>查位址表、轉送</td></tr>
+  <tr><td><a href="#sec-wrap">2</a></td><td class="new">tlm/device_tlm.h、.cpp</td><td>把任何一個裝置包成 TLM 的</td></tr>
+  <tr><td><a href="#sec-wrap">2</a></td><td class="new">tlm/cpu_tlm.h、.cpp</td><td>把 <code>Hart</code> 包起來：呼叫變封包</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">tlm/platform.h、main.cpp</td><td>接起來；<code>bitexact-tlm run</code></td></tr>
+  <tr><td><a href="#sec-wrap">2</a></td><td>src/system.cpp、src/cli.cpp</td><td>載入、記錄、印結果的部分搬出來，兩個執行檔共用</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>舊的模型不動，外面包一層標準介面。</div>
+  <div><h4>這一章的互動雙方</h4>發起交易的人（initiator，核心）⇄ 回應的人（target，RAM 這些裝置）。</div>
+  <div><h4>這一步不做</h4>NPU、CLINT 還沒接（下一章）。不做 DMI：直接給記憶體指標的捷徑，先有基線再說。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的模型</span><span class="guest">封包</span><span class="host">SystemC 換人</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<p>同一個 ELF，原本的模擬器和 TLM 平台各跑一次，逐指令紀錄的指紋相同：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step40/same.sh</code></pre></div>
+<div class="out" data-run="step40/same.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS     build/dev/fw/sort-O2.elf（138992 步）</span><span class="ol">bitexact：138992 行，md5 8e2dd8edf950</span><span class="ol">PASS     build/dev/fw/sort-O2.elf（138992 步）</span><span class="ol">bitexact-tlm：138992 行，md5 8e2dd8edf950</span></code></pre></div>
+<p>全部的官方測試與 C 程式都這樣比過：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step40/tests.sh</code></pre></div>
+<div class="out" data-run="step40/tests.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS  官方測試 67 支：輸出、結束碼、逐指令紀錄（20245 行）都相同<span class="mark">①</span></span><span class="ol">PASS  C 程式 6 支：輸出、結束碼、逐指令紀錄（1169018 行）都相同</span><span class="ol">PASS  步數用完：同一條指令停下、同樣的訊息<span class="mark">②</span></span><span class="ol">PASS  檔案不存在：同樣的訊息、結束碼 2</span><span class="ol">PASS  錯的參數、同一個選項給兩次：都是結束碼 2</span><span class="ol">5 個通過、0 個失敗</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">印的字、結束碼、每一條指令的紀錄，都逐位元組相同。</li>
+  <li data-m="②">出錯的時候說的話也一樣。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-wrap">2　包起來，不改寫</h2>
+<figure class="fig" id="fig-40-1">
+<svg viewBox="0 0 1040 350" role="img" aria-label="原本：Hart 直接呼叫匯流排的 read，匯流排呼叫裝置。TLM：Hart 還是呼叫 read，但是後面換成 BusPort，它把呼叫變成封包，經過 BusTlm 與 DeviceTlm，最後呼叫的還是同一個裝置">
+  <defs><marker id="step40-wrap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">原本</text>
+  <rect class="s-box" x="20" y="40" width="150" height="54" rx="6"/>
+  <text class="s-lbl" x="95" y="72" text-anchor="middle">Hart</text>
+  <rect class="s-box" x="410" y="40" width="200" height="54" rx="6"/>
+  <text class="s-lbl" x="510" y="62.5" text-anchor="middle">SystemBus</text>
+  <text class="s-sm" x="510" y="81.5" text-anchor="middle">查位址表</text>
+  <rect class="s-box" x="870" y="40" width="150" height="54" rx="6"/>
+  <text class="s-lbl" x="945" y="72" text-anchor="middle">Ram</text>
+  <path class="s-arrow" d="M172 67 L408 67" marker-end="url(#step40-wrap)"/>
+  <text class="s-mono" x="290" y="58" text-anchor="middle">read(位址)</text>
+  <path class="s-arrow" d="M612 67 L868 67" marker-end="url(#step40-wrap)"/>
+  <text class="s-mono" x="740" y="58" text-anchor="middle">read(位移)</text>
+  <text class="s-lbl" x="20" y="140">TLM</text>
+  <rect class="s-box" x="20" y="154" width="150" height="54" rx="6"/>
+  <text class="s-lbl" x="95" y="186" text-anchor="middle">Hart</text>
+  <rect class="s-box" x="230" y="154" width="130" height="54" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="295" y="186" text-anchor="middle">BusPort</text>
+  <rect class="s-box" x="440" y="154" width="140" height="54" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="510" y="176.5" text-anchor="middle">BusTlm</text>
+  <text class="s-sm" x="510" y="195.5" text-anchor="middle">查位址表</text>
+  <rect class="s-box" x="660" y="154" width="140" height="54" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="730" y="186" text-anchor="middle">DeviceTlm</text>
+  <rect class="s-box" x="870" y="154" width="150" height="54" rx="6"/>
+  <text class="s-lbl" x="945" y="186" text-anchor="middle">Ram</text>
+  <path class="s-arrow" d="M172 181 L228 181" marker-end="url(#step40-wrap)"/>
+  <text class="s-mono" x="200" y="172" text-anchor="middle">read</text>
+  <path class="s-arrow" d="M362 181 L438 181" marker-end="url(#step40-wrap)"/>
+  <text class="s-key" x="400" y="172" text-anchor="middle">封包</text>
+  <path class="s-arrow" d="M582 181 L658 181" marker-end="url(#step40-wrap)"/>
+  <text class="s-key" x="620" y="172" text-anchor="middle">封包</text>
+  <path class="s-arrow" d="M802 181 L868 181" marker-end="url(#step40-wrap)"/>
+  <text class="s-mono" x="835" y="172" text-anchor="middle">read</text>
+  <text class="s-lbl" x="20" y="254">黃色是新寫的；頭尾兩個完全沒有改，所以結果一定拿得來比。</text>
+  <text class="s-sm" x="20" y="284">中間那一段是業界的標準介面：別家公司的 DMA、CPU 模型，只要也講 TLM-2.0，接上 BusTlm 就能用。</text>
+  <text class="s-key" x="20" y="320">這種「包一層、換介面」的寫法叫 adapter。好處是舊的東西還在，隨時可以對答案。</text>
+</svg>
+<figcaption>圖 40.1　上下兩排的頭尾是同一份程式。</figcaption>
+</figure>
+<figure class="code" data-src="tlm/cpu_tlm.cpp" data-start="6" data-end="16" data-rev="WORKTREE"><figcaption><span class="src">tlm/cpu_tlm.cpp:6–16</span> — BusPort：一次 read 或 write 變成一個封包<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="6">    trans_.set_command(cmd);</span><span class="ln" data-n="7">    trans_.set_address(addr);</span><span class="ln" data-n="8">    trans_.set_data_ptr(data);</span><span class="ln" data-n="9">    trans_.set_data_length(size);</span><span class="ln" data-n="10">    trans_.set_streaming_width(size);</span><span class="ln" data-n="11">    trans_.set_byte_enable_ptr(nullptr);</span><span class="ln" data-n="12">    trans_.set_dmi_allowed(false);</span><span class="ln" data-n="13">    // 每一筆都要重設：沒有人接手的話，回來的就是「還沒有人處理」，不會是上一筆留下的 OK。</span><span class="ln" data-n="14">    trans_.set_response_status(::tlm::TLM_INCOMPLETE_RESPONSE);</span><span class="ln hl" data-n="15">    socket-&gt;b_transport(trans_, delay_);</span><span class="ln" data-n="16">    return trans_.is_response_ok() ? MemResult::Ok : MemResult::AccessFault;</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-trip">3　一筆交易的來回</h2>
+<figure class="fig" id="fig-40-2">
+<svg viewBox="0 0 1040 300" role="img" aria-label="一筆讀取的來回：核心發出位址 0x80001004、延遲 0；匯流排加 3 奈秒、換成位移；RAM 加 5 奈秒、填資料與 OK；回到核心時延遲是 8 奈秒">
+  <defs><marker id="step40-trip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box" x="10" y="20" width="200" height="40" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="110" y="45" text-anchor="middle">BusPort</text>
+  <path d="M110 62 V240" stroke="var(--line)" stroke-dasharray="4 3"/>
+  <rect class="s-box" x="320" y="20" width="200" height="40" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="420" y="45" text-anchor="middle">BusTlm</text>
+  <path d="M420 62 V240" stroke="var(--line)" stroke-dasharray="4 3"/>
+  <rect class="s-box" x="630" y="20" width="200" height="40" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="730" y="45" text-anchor="middle">DeviceTlm（RAM）</text>
+  <path d="M730 62 V240" stroke="var(--line)" stroke-dasharray="4 3"/>
+  <path class="s-arrow" d="M110 100 L420 100" marker-end="url(#step40-trip)"/>
+  <text class="s-sm" x="265" y="92" text-anchor="middle">0x8000_1004、已花 0 ns</text>
+  <path class="s-arrow" d="M420 136 L730 136" marker-end="url(#step40-trip)"/>
+  <text class="s-sm" x="575" y="128" text-anchor="middle">0x1004、已花 3 ns</text>
+  <path class="s-arrow" d="M730 176 L420 176" marker-end="url(#step40-trip)"/>
+  <text class="s-ok" x="575" y="168" text-anchor="middle">OK、資料、已花 8 ns</text>
+  <path class="s-arrow" d="M420 212 L110 212" marker-end="url(#step40-trip)"/>
+  <text class="s-sm" x="265" y="204" text-anchor="middle">位址換回 0x8000_1004</text>
+  <text class="s-key" x="744" y="162">+5 ns</text>
+  <text class="s-key" x="440" y="122">+3 ns</text>
+  <text class="s-key" x="20" y="270">b_transport 就是一個函式呼叫：回來的時候整筆做完了。時間只是帶著走的一個數字，誰都還沒有真的等。</text>
+</svg>
+<figcaption>圖 40.2　數字取自單元測試：匯流排 3 奈秒、RAM 5 奈秒。</figcaption>
+</figure>
+<figure class="code" data-src="tlm/bus_tlm.cpp" data-start="27" data-end="29" data-rev="WORKTREE"><figcaption><span class="src">tlm/bus_tlm.cpp:27–29</span> — 匯流排只有這三行是重點<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="27">        trans.set_address(addr - r.base);  // 裝置只看到相對位移</span><span class="ln" data-n="28">        out[static_cast&lt;int&gt;(i)]-&gt;b_transport(trans, delay);</span><span class="ln" data-n="29">        trans.set_address(addr);  // 封包是 initiator 的：還回去的時候要和收到的一樣</span></code></pre></figure>
+<figure class="fig" id="fig-40-3">
+<svg viewBox="0 0 1040 330" role="img" aria-label="封包的欄位：命令、位址、資料指標、長度由發起的人填，回應狀態由裝置填。匯流排只能暫時改位址，回來之前要換回去">
+  <text class="s-lbl" x="330" y="24" text-anchor="middle">發起的人（核心）</text>
+  <text class="s-lbl" x="580" y="24" text-anchor="middle">匯流排</text>
+  <text class="s-lbl" x="820" y="24" text-anchor="middle">裝置</text>
+  <text class="s-lbl" x="20" y="56">命令</text>
+  <text class="s-sm" x="20" y="74">讀或寫</text>
+  <rect class="s-box" x="215" y="40" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="332.5" y="62.5" text-anchor="middle">填</text>
+  <rect class="s-box" x="460" y="40" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="577.5" y="62.5" text-anchor="middle">看</text>
+  <rect class="s-box" x="705" y="40" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="822.5" y="62.5" text-anchor="middle">看</text>
+  <text class="s-lbl" x="20" y="104">位址</text>
+  <text class="s-sm" x="20" y="122">0x8000_1004</text>
+  <rect class="s-box" x="215" y="88" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="332.5" y="110.5" text-anchor="middle">填</text>
+  <rect class="s-box" x="460" y="88" width="235" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-sm" x="577.5" y="110.5" text-anchor="middle">暫時換成位移</text>
+  <rect class="s-box" x="705" y="88" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="822.5" y="110.5" text-anchor="middle">看到 0x1004</text>
+  <text class="s-lbl" x="20" y="152">資料指標、長度</text>
+  <text class="s-sm" x="20" y="170">4 個位元組</text>
+  <rect class="s-box" x="215" y="136" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="332.5" y="158.5" text-anchor="middle">填；記憶體是它的</text>
+  <rect class="s-box" x="460" y="136" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="577.5" y="158.5" text-anchor="middle">不碰</text>
+  <rect class="s-box" x="705" y="136" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="822.5" y="158.5" text-anchor="middle">寫入或讀出內容</text>
+  <text class="s-lbl" x="20" y="200">回應狀態</text>
+  <text class="s-sm" x="20" y="218">OK？</text>
+  <rect class="s-box" x="215" y="184" width="235" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-sm" x="332.5" y="206.5" text-anchor="middle">先填「還沒處理」</text>
+  <rect class="s-box" x="460" y="184" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="577.5" y="206.5" text-anchor="middle">找不到裝置時填</text>
+  <rect class="s-box" x="705" y="184" width="235" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-sm" x="822.5" y="206.5" text-anchor="middle">做完時填</text>
+  <text class="s-lbl" x="20" y="248">花了多久</text>
+  <text class="s-sm" x="20" y="266">delay（不在封包裡）</text>
+  <rect class="s-box" x="215" y="232" width="235" height="38" rx="6"/>
+  <text class="s-sm" x="332.5" y="254.5" text-anchor="middle">從 0 開始</text>
+  <rect class="s-box" x="460" y="232" width="235" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-sm" x="577.5" y="254.5" text-anchor="middle">加上自己的</text>
+  <rect class="s-box" x="705" y="232" width="235" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-sm" x="822.5" y="254.5" text-anchor="middle">加上自己的</text>
+  <text class="s-key" x="20" y="316">封包是發起的人的，會重複使用。誰偷偷留著它、或改了不該改的欄位，下一筆交易就會出怪事。</text>
+</svg>
+<figcaption>圖 40.3　黃框是容易弄錯的地方。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-errors">4　出錯怎麼說</h2>
+<figure class="fig" id="fig-40-4">
+<svg viewBox="0 0 1040 270" role="img" aria-label="四種出錯的情況，封包的回應狀態不同；到了 Hart 都是存取錯誤的例外">
+  <defs><marker id="step40-errors" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="150" y="22" text-anchor="middle">情況</text>
+  <text class="s-sm" x="420" y="22" text-anchor="middle">誰發現的</text>
+  <text class="s-sm" x="620" y="22" text-anchor="middle">回應狀態</text>
+  <rect class="s-box" x="20" y="34" width="320" height="36" rx="6"/>
+  <text class="s-sm" x="180" y="55.5" text-anchor="middle">位址沒有裝置</text>
+  <rect class="s-box" x="370" y="34" width="100" height="36" rx="6"/>
+  <text class="s-sm" x="420" y="55.5" text-anchor="middle">匯流排</text>
+  <rect class="s-box" x="520" y="34" width="200" height="36" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-mono" x="620" y="55.5" text-anchor="middle">ADDRESS_ERROR</text>
+  <path class="s-arrow" d="M342 52 L368 52" marker-end="url(#step40-errors)"/>
+  <path class="s-arrow" d="M472 52 L518 52" marker-end="url(#step40-errors)"/>
+  <path class="s-arrow" d="M722 52 L816 120" marker-end="url(#step40-errors)"/>
+  <rect class="s-box" x="20" y="80" width="320" height="36" rx="6"/>
+  <text class="s-sm" x="180" y="101.5" text-anchor="middle">跨過兩個裝置的邊界</text>
+  <rect class="s-box" x="370" y="80" width="100" height="36" rx="6"/>
+  <text class="s-sm" x="420" y="101.5" text-anchor="middle">匯流排</text>
+  <rect class="s-box" x="520" y="80" width="200" height="36" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-mono" x="620" y="101.5" text-anchor="middle">ADDRESS_ERROR</text>
+  <path class="s-arrow" d="M342 98 L368 98" marker-end="url(#step40-errors)"/>
+  <path class="s-arrow" d="M472 98 L518 98" marker-end="url(#step40-errors)"/>
+  <path class="s-arrow" d="M722 98 L816 120" marker-end="url(#step40-errors)"/>
+  <rect class="s-box" x="20" y="126" width="320" height="36" rx="6"/>
+  <text class="s-sm" x="180" y="147.5" text-anchor="middle">裝置不接受（寫唯讀的暫存器）</text>
+  <rect class="s-box" x="370" y="126" width="100" height="36" rx="6"/>
+  <text class="s-sm" x="420" y="147.5" text-anchor="middle">裝置</text>
+  <rect class="s-box" x="520" y="126" width="200" height="36" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-mono" x="620" y="147.5" text-anchor="middle">GENERIC_ERROR</text>
+  <path class="s-arrow" d="M342 144 L368 144" marker-end="url(#step40-errors)"/>
+  <path class="s-arrow" d="M472 144 L518 144" marker-end="url(#step40-errors)"/>
+  <path class="s-arrow" d="M722 144 L816 120" marker-end="url(#step40-errors)"/>
+  <rect class="s-box" x="20" y="172" width="320" height="36" rx="6"/>
+  <text class="s-sm" x="180" y="193.5" text-anchor="middle">一次 8 個位元組，裝置只收 1、2、4</text>
+  <rect class="s-box" x="370" y="172" width="100" height="36" rx="6"/>
+  <text class="s-sm" x="420" y="193.5" text-anchor="middle">裝置</text>
+  <rect class="s-box" x="520" y="172" width="200" height="36" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-mono" x="620" y="193.5" text-anchor="middle">BURST_ERROR</text>
+  <path class="s-arrow" d="M342 190 L368 190" marker-end="url(#step40-errors)"/>
+  <path class="s-arrow" d="M472 190 L518 190" marker-end="url(#step40-errors)"/>
+  <path class="s-arrow" d="M722 190 L816 120" marker-end="url(#step40-errors)"/>
+  <rect class="s-box" x="820" y="94" width="200" height="54" rx="6"/>
+  <text class="s-lbl" x="920" y="116.5" text-anchor="middle">AccessFault</text>
+  <text class="s-sm" x="920" y="135.5" text-anchor="middle">Hart 變成例外</text>
+  <text class="s-key" x="20" y="254">用回應狀態，不丟 C++ 的例外：封包可能經過好幾家的模型，不能假設大家都會接。</text>
+</svg>
+<figcaption>圖 40.4　前兩種由匯流排回答，裝置根本不知道有人來過。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-cost">5　標準介面的代價</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step40/speed.sh</code></pre></div>
+<div class="out" data-run="step40/speed.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">bitexact：47860413 條指令、0.790 秒、60.61 MIPS</span><span class="ol">bitexact-tlm：47860413 條指令、5.652 秒、8.47 MIPS</span></code></pre></div>
+<figure class="fig" id="fig-40-5">
+<svg viewBox="0 0 1040 250" role="img" aria-label="跑一條指令的時間：原本 16 奈秒；改成封包之後 31 奈秒；每條指令都讓出一次 CPU 之後 117 奈秒">
+  <text class="s-lbl" x="20" y="48">原本的模擬器</text>
+  <rect x="180.0" y="24" width="99.4" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="231.2" y="48" text-anchor="middle">16</text>
+  <text class="s-sm" x="292.4" y="48">63 MIPS</text>
+  <text class="s-lbl" x="20" y="102">＋ 封包</text>
+  <rect x="180.0" y="78" width="99.4" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="231.2" y="102" text-anchor="middle">16</text>
+  <rect x="282.4" y="78" width="93.0" height="36" rx="4" fill="var(--c-guest)" fill-opacity="0.5" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="330.4" y="102" text-anchor="middle">15</text>
+  <text class="s-sm" x="388.4" y="102">32 MIPS</text>
+  <text class="s-lbl" x="20" y="156">＋ 每條都 wait()</text>
+  <rect x="180.0" y="132" width="99.4" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="231.2" y="156" text-anchor="middle">16</text>
+  <rect x="282.4" y="132" width="93.0" height="36" rx="4" fill="var(--c-guest)" fill-opacity="0.5" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="330.4" y="156" text-anchor="middle">15</text>
+  <rect x="378.4" y="132" width="547.4" height="36" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="653.6" y="156" text-anchor="middle">86</text>
+  <text class="s-sm" x="938.8" y="156">8.5 MIPS</text>
+  <text class="s-key" x="20" y="210">單位是奈秒（這台電腦的時間，不是模擬的時間）。最貴的不是封包，是每走一步就換一次人。</text>
+  <text class="s-sm" x="20" y="236">一次多走幾步再換，就省下來了：下一章的 quantum。</text>
+</svg>
+<figcaption>圖 40.5　中間那一列是暫時拿掉 wait() 量的。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">6　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake --build build/dev
+scripts/run_riscv_tests.sh --bitexact build/dev/bitexact   # 官方測試的清單
+bash docs/examples/step40/same.sh
+bash docs/examples/step40/tests.sh
+cmake -S . -B build/rel -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build build/rel
+bash docs/examples/step40/speed.sh</code></pre></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">7　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>重複用同一個封包，沒有重設回應狀態</dd>
+  <dt>後果</dt><dd>沒有人處理的交易，看起來是上一筆的 OK</dd>
+  <dt>正解</dt><dd>每次都先設成 <code>TLM_INCOMPLETE_RESPONSE</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>匯流排換了位址，沒有換回去</dd>
+  <dt>後果</dt><dd>發起的人拿封包裡的位址去印錯誤訊息，印出來的是位移</dd>
+  <dt>正解</dt><dd>還回去的時候要和收到的一樣</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>裝置忽略看不懂的欄位（例如 byte enable）</dd>
+  <dt>後果</dt><dd>回了 OK，其實寫錯</dd>
+  <dt>正解</dt><dd>不支援就明白地回錯誤</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>程式的輸出裡混進一行 <code>Simulation stopped by user</code></dd>
+  <dt>後果</dt><dd>和原本的模擬器比，第一行就不同</dd>
+  <dt>正解</dt><dd>那是 <code>sc_stop()</code> 印的，用 <code>sc_report_handler</code> 關掉</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：TLM 的 <code>b_transport</code> 是什麼？和接訊號線的模型差在哪裡？</p>
+  <p>結論：<strong>一次阻塞的函式呼叫就是一筆完整的交易，帶著封包和「到目前為止花了多久」；它不模擬每一根線、每一個週期，所以快得多</strong>。理由：韌體開發要的是「讀這個位址會得到什麼」，不是握手的波形；時間用一個數字往下傳，每一層加上自己的延遲就好。我自己的例子：我把自己寫的 RISC-V 模擬器包成 TLM 平台，73 支程式的逐指令紀錄和原本的完全相同；再把代價拆開量，封包每條指令多 15 奈秒，真正貴的是每條指令都 <code>wait()</code> 一次，多 86 奈秒。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">8　小結與下一步</h2>
+<ul>
+  <li>initiator 發起，target 回應；中間的匯流排只換位址、加時間。</li>
+  <li>錯誤寫在封包的回應狀態，不丟例外。</li>
+  <li>用 adapter 包起來：舊模型不動，隨時能對答案。</li>
+  <li><strong class="ok">結果：67 支官方測試、6 支 C 程式，逐指令紀錄都相同；速度剩七分之一</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：接上 NPU 與 CLINT，跑完整的韌體；再讓核心一次多走幾步，把速度拿回來，看看要付什麼代價。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. <code>b_transport</code> 回來的時候，模擬的時間有往前走嗎？</summary>
+<p>沒有。延遲只是記在參數裡，發起的人自己決定什麼時候 <code>wait()</code>。</p></details>
+<details><summary>2. 為什麼跨過兩塊 RAM 邊界的讀取要失敗，明明兩邊都有資料？</summary>
+<p>一筆交易只能有一個 target。原本的 <code>SystemBus</code> 也這樣規定，行為才會相同。真的要跨，由發起的人拆成兩筆。</p></details>
+<details><summary>3. 封包裡的資料指標指到誰的記憶體？</summary>
+<p>發起的人的。裝置要在 <code>b_transport</code> 回來之前用完，不能留著指標。</p></details>
+<details><summary>4. 為什麼說「包一層」比「改寫成 SystemC」好？</summary>
+<p>改寫會有兩份 <code>Hart</code>，錯了不知道是哪一份錯。包一層只有一份，結果不同就一定是外面那層的問題。</p></details>
+<details><summary>5. DMI 能省下圖 40.5 的哪一塊？</summary>
+<p>「封包」那 15 奈秒：核心直接拿 RAM 的指標，不用每次組封包、查表。省不了 <code>wait()</code> 的 86 奈秒。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step39.html">← Step 39：SystemC 起步</a><span class="off">Step 41：NPU、CLINT 與中斷接上 TLM（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>
