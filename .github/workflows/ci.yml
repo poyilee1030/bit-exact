@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential clang libclang-rt-18-dev cmake ninja-build git pkg-config \
-            libgtest-dev \
+            libgtest-dev libsystemc-dev \
             gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
             device-tree-compiler qemu-system-misc \
             autoconf flex bison libfl-dev help2man zlib1g-dev liblz4-dev gtkwave \

@@ -45,7 +45,7 @@ FW="$ROOT/build/regress-$FIRST_CC/fw"
 ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
 golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases golden-pipeline report-cpi-tests isa-coverage-tests rtl-coverage-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
-AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
+AFTER_BUILD="rtl-unit tlm-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos freertos npu-rtos rtl-e2e rtl-fw"
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
@@ -191,7 +191,7 @@ build() {
 }
 
 # unit <編譯器> [ctest 的選擇參數...]。失敗時最後一行列出失敗的測試名（ctest 的 "N - 名字 (Failed)"），
-# item() 會撿它當細節。RTL 的測試標成 rtl（Step 20）：第一個編譯器的 unit-* 用 -LE rtl 跳過、rtl-unit 用 -L rtl 只跑它們，
+# item() 會撿它當細節。RTL 的測試標成 rtl（Step 20）：第一個編譯器的 unit-* 跳過它們，rtl-unit 只跑它們（SystemC 的標成 tlm，同樣的做法），
 # 這樣從項目名就看得出是模擬器還是 RTL 壞了。
 unit() {
     local dir="$ROOT/build/regress-$1" out rc=0
@@ -262,7 +262,7 @@ for cc in $COMPILERS; do
         want "unit-$cc" && fail_without_run "unit-$cc" "建置失敗，沒有測試可跑"
     else
         # 第一個編譯器的 RTL 測試另外算一項（rtl-unit）；其他編譯器的 unit-* 連 RTL 一起跑。
-        if [[ "$cc" == "$FIRST_CC" ]]; then item "unit-$cc" unit "$cc" -LE rtl; else item "unit-$cc" unit "$cc"; fi
+        if [[ "$cc" == "$FIRST_CC" ]]; then item "unit-$cc" unit "$cc" -LE "rtl|tlm"; else item "unit-$cc" unit "$cc"; fi
     fi
 done
 # 建置之後的項目都用第一個編譯器（預設 GCC）建的 bitexact：官方的 riscv-tests（rv32ui-p、rv32um-p、rv32mi-p）、
@@ -274,6 +274,8 @@ if [[ " ${FAILED_ITEMS[*]} " == *" build-$FIRST_CC "* ]]; then
 else
     # RTL 的單元測試（Step 20）：Verilator 把 rtl/ 編成 C++，GoogleTest 撥時脈、比輸出。
     item rtl-unit unit "$FIRST_CC" -L rtl
+    # SystemC 的單元測試（Step 39）：延遲線和 RTL 逐週期相同、計時器的時間；第二個編譯器的在 unit-clang 裡。
+    item tlm-unit unit "$FIRST_CC" -L tlm
     item runner-tests bash "$ROOT/tests/test_run_riscv_tests.sh" "$BX"
     item riscv-tests bash "$ROOT/scripts/run_riscv_tests.sh" --bitexact "$BX"
     # 逐指令和 Spike 比對：比對工具本身的測試、腳本的測試、整套官方測試（清單由上一項寫出）。

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 39 — SystemC 起步：時間、事件與行程 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step38.html">← Step 38：FreeRTOS 上的 NPU 推論</a><span class="off">Step 40：TLM 匯流排（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 39</span>
+  <h1>SystemC 起步：時間、事件與行程</h1>
+  <p class="lede">晶片公司的 C-Model，多半是用 <strong class="key">SystemC</strong> 寫的。它不是新語言，是一個 C++ 函式庫，
+多給你一樣東西：<strong>模擬的時間</strong>，和決定「現在輪到誰跑」的排程器。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-order">3</a></td><td class="new">tlm/delay_line.h</td><td>延遲線：照時脈走。和第 20 章的 RTL 同一個功能</td></tr>
+  <tr><td><a href="#sec-two">4</a></td><td class="new">tlm/timer.h</td><td>計時器：照事件走</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">tlm/demo.cpp、main.cpp</td><td>新的執行檔 <code>bitexact-tlm</code></td></tr>
+  <tr><td><a href="#sec-build">5</a></td><td class="new">tlm/CMakeLists.txt</td><td>接上 SystemC；沒有裝就略過</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>寫進 <code>sc_signal</code> 的值，下一輪才看得到；所以誰先跑都一樣。</div>
+  <div><h4>這一章的互動雙方</h4>很多個「同時」發生的程序 ⇄ 一次只能跑一個的排程器。</div>
+  <div><h4>這一步不做</h4>不碰匯流排與 TLM（下一章）。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的程序</span><span class="guest">排程器換值、SC_THREAD</span><span class="host">時間</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<!--@@run {"file": "step39/demo.txt", "cmd": "bash docs/examples/step39/demo.sh", "marks": {"時間到": 1, "取消": 2, "sc_signal，先登記最後一格": 3, "一般變數，先登記最後一格": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">10 + 50，剛好 60。</li>
+  <li data-m="②">取消之後，150 的時候沒有通知。</li>
+  <li data-m="③">晚兩個週期。登記的順序反過來，結果一樣。</li>
+  <li data-m="④">換成一般變數，同樣的程式，換個順序就只晚一個週期。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-loop">2　排程器：跑、換、再看時間</h2>
+<!--@@fig {"name": "loop", "no": "39.1", "cap": "①②③ 繞一圈叫一個 delta cycle，時間不動。Verilator 與其他 RTL 模擬器也是這樣轉的。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-order">3　為什麼要「等一下再換」</h2>
+<!--@@fig {"name": "order", "no": "39.2", "cap": "上面那次執行的第四行，就是右下角這一格。"}@@-->
+<p>注意第 1 節的兩行：先登記第一格的反而對了，因為這一版的 SystemC 剛好先跑後登記的。標準沒有規定，不能靠它。</p>
+<!--@@excerpt {"src": "tlm/delay_line.h", "from": "        sc_core::sc_spawn([this, r, i] {", "to": "        }, sc_core::sc_gen", "hl": ["            row[i]->write("], "cap": "一格正反器：讀前一格，寫自己", "lang": "cpp"}@@-->
+<!--@@fig {"name": "same", "no": "39.3", "cap": "你已經用兩種語言寫過它了。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-two">4　兩種程序</h2>
+<!--@@fig {"name": "two", "no": "39.4", "cap": "SystemC 的「執行緒」不是作業系統的執行緒：要自己 wait() 才會換人。"}@@-->
+<!--@@excerpt {"src": "tlm/timer.h", "from": "    void run() {", "to": "                expired.notify();", "cap": "計時器：等時間到，或等設定被改", "lang": "cpp"}@@-->
+<!--@@fig {"name": "jump", "no": "39.5", "cap": "測試裡有一個等一小時的計時器，瞬間就跑完。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-build">5　接進建置的兩個坑</h2>
+<!--@@excerpt {"src": "tlm/CMakeLists.txt", "from": "# 函式庫用 C++17 編", "to": "target_compile_definitions(systemc_apt", "cap": "不加這一行，連結時會說找不到 sc_api_version_2_3_4_cxx202002L", "lang": "cmake"}@@-->
+<!--@@excerpt {"src": "tlm/main.cpp", "from": "// SC_THREAD 有自己的堆疊", "to": "extern \"C\"", "cap": "sanitizer 看到堆疊突然換了一塊，會以為出錯", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">6　自己重現這一章</h2>
+<!--@@cmd {"cmd": "sudo apt install libsystemc-dev\ncmake -S . -B build/dev && cmake --build build/dev\nbash docs/examples/step39/demo.sh\nctest --test-dir build/dev -L tlm"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">7　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>寫了 <code>sc_signal</code>，下一行就讀，還是舊值</dd>
+  <dt>後果</dt><dd>以為沒寫進去</dd>
+  <dt>正解</dt><dd>這是設計：下一個 delta cycle 才看得到</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>兩個程序用一般的成員變數傳資料</dd>
+  <dt>後果</dt><dd>順序一變，結果就變</dd>
+  <dt>正解</dt><dd>程序之間一律用 <code>sc_signal</code> 或事件</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>SC_METHOD</code> 裡呼叫 <code>wait()</code></dd>
+  <dt>後果</dt><dd>執行時直接報錯</dd>
+  <dt>正解</dt><dd>要停下來等，就用 <code>SC_THREAD</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>SC_THREAD</code> 的迴圈裡忘了 <code>wait()</code></dd>
+  <dt>後果</dt><dd>整個模擬停住：沒有人能把它換下來</dd>
+  <dt>正解</dt><dd>每一條路都要走到 <code>wait()</code></dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：SystemC 的 delta cycle 是什麼？為什麼需要它？</p>
+  <p>結論：<strong>時間不動的一輪「跑完所有程序，再一起換上新值」；有了它，程序的執行順序就不影響結果</strong>。理由：硬體裡大家同時動，軟體一次只能跑一個；讓讀到的都是這一輪開始時的舊值，先後就不重要。我自己的例子：我用 <code>sc_signal</code> 寫一條延遲線，和自己寫的 SystemVerilog 版逐週期相同；換成一般變數，同一份程式只是把登記的順序反過來，結果就不同，而且其中一種順序是碰巧對的。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">8　小結與下一步</h2>
+<ul>
+  <li>SystemC = C++ 函式庫 + 模擬的時間 + 排程器。</li>
+  <li>跑 → 一起換值 → 有人被叫醒就再一輪 → 沒有才往前跳時間。</li>
+  <li><code>SC_METHOD</code> 從頭跑到尾；<code>SC_THREAD</code> 停得住。</li>
+  <li><strong class="ok">結果：延遲線的 C++ 規格、RTL、SystemC 三份，220 個週期逐一相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：照著訊號一條一條接，太慢也太細。第 40 章用 TLM：一次函式呼叫就是一筆完整的匯流排交易。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 一個 delta cycle 花多少模擬時間？</summary>
+<p>零。同一個時刻可以有很多輪。</p></details>
+<details><summary>2. 組合邏輯（沒有時脈）的程序，什麼時候會被叫醒？</summary>
+<p>它讀的 signal 換了新值的時候。值沒變就不會：寫一樣的值進去，不算有變。</p></details>
+<details><summary>3. 兩個組合邏輯的程序互相讀對方的輸出，會怎樣？</summary>
+<p>如果值一直變，就在同一個時刻無限地轉 delta cycle，時間永遠不動。硬體上這叫組合迴路，也是錯的。</p></details>
+<details><summary>4. 為什麼每一個 SystemC 的測試要有自己的行程？</summary>
+<p>模組要在模擬開始之前全部建好，開始之後就不能再加；而且一個行程只有一個排程器。</p></details>
+<details><summary>5. 每個週期都有事的 NPU，改成照事件走會變快嗎？</summary>
+<p>不會，每次叫醒都有成本。要快，得少叫幾次：算好「什麼時候做完」，只在那一刻醒一次。第 41 章就這樣做。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step38.html">← Step 38：FreeRTOS 上的 NPU 推論</a><span class="off">Step 40：TLM 匯流排（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

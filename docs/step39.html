@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 39 — SystemC 起步：時間、事件與行程 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step38.html">← Step 38：FreeRTOS 上的 NPU 推論</a><span class="off">Step 40：TLM 匯流排（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 39</span>
+  <h1>SystemC 起步：時間、事件與行程</h1>
+  <p class="lede">晶片公司的 C-Model，多半是用 <strong class="key">SystemC</strong> 寫的。它不是新語言，是一個 C++ 函式庫，
+多給你一樣東西：<strong>模擬的時間</strong>，和決定「現在輪到誰跑」的排程器。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-order">3</a></td><td class="new">tlm/delay_line.h</td><td>延遲線：照時脈走。和第 20 章的 RTL 同一個功能</td></tr>
+  <tr><td><a href="#sec-two">4</a></td><td class="new">tlm/timer.h</td><td>計時器：照事件走</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">tlm/demo.cpp、main.cpp</td><td>新的執行檔 <code>bitexact-tlm</code></td></tr>
+  <tr><td><a href="#sec-build">5</a></td><td class="new">tlm/CMakeLists.txt</td><td>接上 SystemC；沒有裝就略過</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>寫進 <code>sc_signal</code> 的值，下一輪才看得到；所以誰先跑都一樣。</div>
+  <div><h4>這一章的互動雙方</h4>很多個「同時」發生的程序 ⇄ 一次只能跑一個的排程器。</div>
+  <div><h4>這一步不做</h4>不碰匯流排與 TLM（下一章）。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的程序</span><span class="guest">排程器換值、SC_THREAD</span><span class="host">時間</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step39/demo.sh</code></pre></div>
+<div class="out" data-run="step39/demo.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">計時器（SC_THREAD）</span><span class="ol">t =  10  設定 50 ns</span><span class="ol">t =  60  時間到<span class="mark">①</span></span><span class="ol">t = 100  設定 50 ns</span><span class="ol">t = 120  取消<span class="mark">②</span></span><span class="ol"></span><span class="ol">延遲線的第 2 列，輸入是 1 2 3 4 5 6，應該晚 2 個週期</span><span class="ol">sc_signal，先登記第一格：  0  0  1  2  3  4</span><span class="ol">sc_signal，先登記最後一格：  0  0  1  2  3  4<span class="mark">③</span></span><span class="ol">一般變數，先登記第一格：  0  0  1  2  3  4</span><span class="ol">一般變數，先登記最後一格：  0  1  2  3  4  5<span class="mark">④</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">10 + 50，剛好 60。</li>
+  <li data-m="②">取消之後，150 的時候沒有通知。</li>
+  <li data-m="③">晚兩個週期。登記的順序反過來，結果一樣。</li>
+  <li data-m="④">換成一般變數，同樣的程式，換個順序就只晚一個週期。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-loop">2　排程器：跑、換、再看時間</h2>
+<figure class="fig" id="fig-39-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="SystemC 的排程：先把可以跑的程序都跑完，再把寫過的 signal 一起換上新值；換了值叫醒更多程序就再來一輪，時間不動；沒有人可以跑了，才跳到下一個事件的時間">
+  <defs><marker id="step39-loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box" x="20" y="40" width="280" height="70" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="160" y="70.5" text-anchor="middle">① 跑</text>
+  <text class="s-sm" x="160" y="89.5" text-anchor="middle">可以跑的程序，一個一個跑完</text>
+  <rect class="s-box" x="380" y="40" width="280" height="70" rx="6" style="stroke:var(--c-guest)"/>
+  <text class="s-lbl" x="520" y="70.5" text-anchor="middle">② 換</text>
+  <text class="s-sm" x="520" y="89.5" text-anchor="middle">寫過的 sc_signal 一起換上新值</text>
+  <rect class="s-box" x="740" y="40" width="280" height="70" rx="6"/>
+  <text class="s-lbl" x="880" y="70.5" text-anchor="middle">③ 有人被叫醒？</text>
+  <text class="s-sm" x="880" y="89.5" text-anchor="middle">值變了，或收到通知</text>
+  <path class="s-arrow" d="M302 75 L378 75" marker-end="url(#step39-loop)"/>
+  <path class="s-arrow" d="M662 75 L738 75" marker-end="url(#step39-loop)"/>
+  <path d="M880 112 V160 H160 V116" stroke="var(--muted)" fill="none" stroke-width="1.6"/>
+  <path d="M160 112 l-5 10 h10 z" fill="var(--muted)"/>
+  <text class="s-key" x="520" y="152" text-anchor="middle">有：再來一輪。時間沒有動（一個 delta cycle）</text>
+  <rect class="s-box" x="740" y="200" width="280" height="70" rx="6" style="stroke:var(--c-host)"/>
+  <text class="s-lbl" x="880" y="230.5" text-anchor="middle">④ 時間往前跳</text>
+  <text class="s-sm" x="880" y="249.5" text-anchor="middle">直接跳到最近的事件</text>
+  <path d="M960 112 V196" stroke="var(--muted)" fill="none" stroke-width="1.6"/><path d="M960 200 l-5 -10 h10 z" fill="var(--muted)"/>
+  <text class="s-sm" x="972" y="185">沒有</text>
+  <path d="M738 235 H90 V116" stroke="var(--muted)" fill="none" stroke-width="1.6"/><path d="M90 112 l-5 10 h10 z" fill="var(--muted)"/>
+  <text class="s-key" x="20" y="312">① 裡誰先誰後，標準沒有規定。寫得對的模型，順序不影響結果。</text>
+</svg>
+<figcaption>圖 39.1　①②③ 繞一圈叫一個 delta cycle，時間不動。Verilator 與其他 RTL 模擬器也是這樣轉的。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-order">3　為什麼要「等一下再換」</h2>
+<figure class="fig" id="fig-39-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="同一個時脈上升緣，兩格正反器要更新。用 sc_signal 時，兩種順序都對；用一般變數時，第一格先跑的話，第二格讀到剛寫進去的新值，資料一個週期衝到底">
+  <text class="s-lbl" x="20" y="24">一串兩格：輸入 5，目前是 3、1。正確的下一個樣子是 5、3</text>
+  <text class="s-lbl" x="400" y="56" text-anchor="middle">第二格先跑</text>
+  <text class="s-lbl" x="740" y="56" text-anchor="middle">第一格先跑</text>
+  <text class="s-ok" x="20" y="102">sc_signal</text>
+  <text class="s-bad" x="20" y="222">一般變數</text>
+  <rect class="s-box" x="306" y="74" width="90" height="44" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="351" y="101" text-anchor="middle">5</text>
+  <rect class="s-box" x="404" y="74" width="90" height="44" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="449" y="101" text-anchor="middle">3</text>
+  <text class="s-sm" x="400" y="142" text-anchor="middle">寫的時候只登記，最後一起換</text>
+  <rect class="s-box" x="646" y="74" width="90" height="44" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="691" y="101" text-anchor="middle">5</text>
+  <rect class="s-box" x="744" y="74" width="90" height="44" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="789" y="101" text-anchor="middle">3</text>
+  <text class="s-sm" x="740" y="142" text-anchor="middle">寫的時候只登記，最後一起換</text>
+  <rect class="s-box" x="306" y="194" width="90" height="44" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="351" y="221" text-anchor="middle">5</text>
+  <rect class="s-box" x="404" y="194" width="90" height="44" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="449" y="221" text-anchor="middle">3</text>
+  <text class="s-sm" x="400" y="262" text-anchor="middle">先讀走 3，再蓋掉：剛好對</text>
+  <rect class="s-box" x="646" y="194" width="90" height="44" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-lbl" x="691" y="221" text-anchor="middle">5</text>
+  <rect class="s-box" x="744" y="194" width="90" height="44" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-lbl" x="789" y="221" text-anchor="middle">5</text>
+  <text class="s-bad" x="740" y="262" text-anchor="middle">3 已經被蓋掉，讀到 5</text>
+  <text class="s-key" x="20" y="312">剛好對的那一種最危險：測試全過，換一版 SystemC、多加一個模組，順序一變就錯。</text>
+</svg>
+<figcaption>圖 39.2　上面那次執行的第四行，就是右下角這一格。</figcaption>
+</figure>
+<p>注意第 1 節的兩行：先登記第一格的反而對了，因為這一版的 SystemC 剛好先跑後登記的。標準沒有規定，不能靠它。</p>
+<figure class="code" data-src="tlm/delay_line.h" data-start="61" data-end="65" data-rev="WORKTREE"><figcaption><span class="src">tlm/delay_line.h:61–65</span> — 一格正反器：讀前一格，寫自己<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="61">        sc_core::sc_spawn([this, r, i] {</span><span class="ln" data-n="62">            auto&amp; row = stage_[r - 1];</span><span class="ln hl" data-n="63">            row[i]-&gt;write(!rst_n.read() ? 0 : i == 0 ? d[r].read() : row[i - 1]-&gt;read());</span><span class="ln" data-n="64">            changed_.notify(sc_core::SC_ZERO_TIME);</span><span class="ln" data-n="65">        }, sc_core::sc_gen_unique_name(&quot;flop&quot;), &amp;opt);</span></code></pre></figure>
+<figure class="fig" id="fig-39-3">
+<svg viewBox="0 0 1040 250" role="img" aria-label="同一件事的三種寫法：C++ 自己分兩段、SystemVerilog 用非阻塞指定、SystemC 用 sc_signal">
+  <text class="s-lbl" x="20" y="24">先用舊值算完，再一起換上</text>
+  <text class="s-sm" x="20" y="68">C++（第 15 章）</text>
+  <rect class="s-box model" x="220" y="40" width="330" height="44" rx="6"/>
+  <text class="s-mono" x="385" y="65.5" text-anchor="middle">new_[i] = old_[i-1];</text>
+  <text class="s-sm" x="568" y="68">全部算完之後 swap(old_, new_)</text>
+  <text class="s-key" x="1020" y="68" text-anchor="end">自己分兩段</text>
+  <text class="s-sm" x="20" y="126">SystemVerilog（第 20 章）</text>
+  <rect class="s-box model" x="220" y="98" width="330" height="44" rx="6"/>
+  <text class="s-mono" x="385" y="123.5" text-anchor="middle">stage[i] &lt;= stage[i-1];</text>
+  <text class="s-sm" x="568" y="126">&lt;= 就是「等一下再換」</text>
+  <text class="s-key" x="1020" y="126" text-anchor="end">語言幫你分</text>
+  <text class="s-sm" x="20" y="184">SystemC（這一章）</text>
+  <rect class="s-box model" x="220" y="156" width="330" height="44" rx="6"/>
+  <text class="s-mono" x="385" y="181.5" text-anchor="middle">stage[i]-&gt;write(stage[i-1]-&gt;read());</text>
+  <text class="s-sm" x="568" y="184">stage 是 sc_signal</text>
+  <text class="s-key" x="1020" y="184" text-anchor="end">函式庫幫你分</text>
+  <text class="s-ok" x="20" y="236">三份的輸出逐週期相同（測試裡直接和 RTL 比）。</text>
+</svg>
+<figcaption>圖 39.3　你已經用兩種語言寫過它了。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-two">4　兩種程序</h2>
+<figure class="fig" id="fig-39-4">
+<svg viewBox="0 0 1040 300" role="img" aria-label="SC_METHOD 每次被叫都從頭跑到尾，不能停；SC_THREAD 可以停在 wait 裡，下次從那裡接著跑">
+  <text class="s-lbl" x="20" y="26">SC_METHOD：每次都從頭跑到尾</text>
+  <rect x="20.0" y="38" width="60.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="50" y="63" text-anchor="middle">跑完</text>
+  <rect x="185.0" y="38" width="60.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="215" y="63" text-anchor="middle">跑完</text>
+  <rect x="350.0" y="38" width="60.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="380" y="63" text-anchor="middle">跑完</text>
+  <rect x="515.0" y="38" width="60.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="545" y="63" text-anchor="middle">跑完</text>
+  <rect x="680.0" y="38" width="60.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="710" y="63" text-anchor="middle">跑完</text>
+  <rect x="845.0" y="38" width="60.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="875" y="63" text-anchor="middle">跑完</text>
+  <text class="s-sm" x="20" y="104">正反器用它：時脈來一次，做一次。中間不記得做到哪裡，要記的放在成員變數。</text>
+  <text class="s-lbl" x="20" y="152">SC_THREAD：停在 wait() 裡，醒來接著跑</text>
+  <rect x="20.0" y="164" width="110.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="75" y="189" text-anchor="middle">設定</text>
+  <rect x="134.0" y="164" width="380.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.08" stroke="var(--c-guest)" stroke-dasharray="4 3"/>
+  <text class="s-lbl" x="324" y="189" text-anchor="middle">wait(50 ns)</text>
+  <rect x="518.0" y="164" width="110.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="573" y="189" text-anchor="middle">通知</text>
+  <rect x="632.0" y="164" width="380.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.08" stroke="var(--c-guest)" stroke-dasharray="4 3"/>
+  <text class="s-lbl" x="822" y="189" text-anchor="middle">wait(有人設定)</text>
+  <text class="s-sm" x="20" y="232">計時器用它：寫起來就是「等，然後做」。它有自己的堆疊，所以停得住，也比較慢。</text>
+  <text class="s-key" x="20" y="272">用過 Qt 的話：SC_METHOD 像 slot；SC_THREAD 像一個 QThread 的 run()，但是同一時間只有一個在跑。</text>
+</svg>
+<figcaption>圖 39.4　SystemC 的「執行緒」不是作業系統的執行緒：要自己 wait() 才會換人。</figcaption>
+</figure>
+<figure class="code" data-src="tlm/timer.h" data-start="33" data-end="42" data-rev="WORKTREE"><figcaption><span class="src">tlm/timer.h:33–42</span> — 計時器：等時間到，或等設定被改<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="33">    void run() {</span><span class="ln" data-n="34">        for (;;) {</span><span class="ln" data-n="35">            if (!armed_) {</span><span class="ln" data-n="36">                wait(changed_);  // 沒有在數：等到有人設定</span><span class="ln" data-n="37">                continue;</span><span class="ln" data-n="38">            }</span><span class="ln" data-n="39">            wait(deadline_ - sc_core::sc_time_stamp(), changed_);  // 時間到，或設定被改了：先發生的叫醒它</span><span class="ln" data-n="40">            if (armed_ &amp;&amp; sc_core::sc_time_stamp() &gt;= deadline_) {</span><span class="ln" data-n="41">                armed_ = false;</span><span class="ln" data-n="42">                expired.notify();  // 馬上通知：等著的人在同一個時刻醒來</span></code></pre></figure>
+<figure class="fig" id="fig-39-5">
+<svg viewBox="0 0 1040 230" role="img" aria-label="照週期走的模型每個週期都要叫每個人一次；照事件走的模型直接跳到下一個有事的時間">
+  <text class="s-lbl" x="20" y="26">照週期走（我們的 C++ 模擬器）：每一格都要問一次「到了沒」</text>
+  <rect x="20.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="40.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="60.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="80.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="100.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="120.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.6" stroke="var(--c-model)"/>
+  <rect x="140.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="160.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="180.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="200.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="220.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="240.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="260.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="280.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="300.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="320.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="340.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="360.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="380.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="400.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="420.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="440.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="460.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="480.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="500.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="520.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="540.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="560.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="580.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="600.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="620.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.6" stroke="var(--c-model)"/>
+  <rect x="640.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="660.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="680.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="700.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="720.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="740.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="760.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="780.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="800.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="820.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="840.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="860.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="880.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="900.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="920.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="940.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="960.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="980.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="1000.0" y="38" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="20" y="118">照事件走（SystemC）：只在有事的時候醒來</text>
+  <path d="M20 146 H1020" stroke="var(--line)" stroke-dasharray="4 3"/>
+  <rect x="120.0" y="132" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.6" stroke="var(--c-model)"/>
+  <rect x="620.0" y="132" width="16.0" height="28" rx="4" fill="var(--c-model)" fill-opacity="0.6" stroke="var(--c-model)"/>
+  <text class="s-key" x="20" y="194">事情很少時，照事件走快得多；每個週期都有事時，它反而慢：每次都要排隊、叫醒。</text>
+</svg>
+<figcaption>圖 39.5　測試裡有一個等一小時的計時器，瞬間就跑完。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-build">5　接進建置的兩個坑</h2>
+<figure class="code" data-src="tlm/CMakeLists.txt" data-start="6" data-end="8" data-rev="WORKTREE"><figcaption><span class="src">tlm/CMakeLists.txt:6–8</span> — 不加這一行，連結時會說找不到 sc_api_version_2_3_4_cxx202002L<span class="lang">cmake</span></figcaption><pre><code><span class="ln" data-n="6"># 函式庫用 C++17 編，本 repo 用 C++20：標頭會檢查兩邊的版本，連結時對不上。告訴標頭「當成 C++17」。</span><span class="ln" data-n="7"># SC_INCLUDE_DYNAMIC_PROCESSES：sc_spawn（延遲線每一格一個程序）。</span><span class="ln" data-n="8">target_compile_definitions(systemc_apt INTERFACE SC_CPLUSPLUS=201703L SC_INCLUDE_DYNAMIC_PROCESSES)</span></code></pre></figure>
+<figure class="code" data-src="tlm/main.cpp" data-start="11" data-end="12" data-rev="WORKTREE"><figcaption><span class="src">tlm/main.cpp:11–12</span> — sanitizer 看到堆疊突然換了一塊，會以為出錯<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="11">// SC_THREAD 有自己的堆疊，AddressSanitizer 會誤判（決策 D84）：預設關掉那兩個檢查。沒有開 sanitizer 時沒有作用。</span><span class="ln" data-n="12">extern &quot;C&quot; const char* __asan_default_options() { return &quot;detect_stack_use_after_return=0:detect_leaks=0&quot;; }</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">6　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>sudo apt install libsystemc-dev
+cmake -S . -B build/dev &amp;&amp; cmake --build build/dev
+bash docs/examples/step39/demo.sh
+ctest --test-dir build/dev -L tlm</code></pre></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">7　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>寫了 <code>sc_signal</code>，下一行就讀，還是舊值</dd>
+  <dt>後果</dt><dd>以為沒寫進去</dd>
+  <dt>正解</dt><dd>這是設計：下一個 delta cycle 才看得到</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>兩個程序用一般的成員變數傳資料</dd>
+  <dt>後果</dt><dd>順序一變，結果就變</dd>
+  <dt>正解</dt><dd>程序之間一律用 <code>sc_signal</code> 或事件</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>SC_METHOD</code> 裡呼叫 <code>wait()</code></dd>
+  <dt>後果</dt><dd>執行時直接報錯</dd>
+  <dt>正解</dt><dd>要停下來等，就用 <code>SC_THREAD</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>SC_THREAD</code> 的迴圈裡忘了 <code>wait()</code></dd>
+  <dt>後果</dt><dd>整個模擬停住：沒有人能把它換下來</dd>
+  <dt>正解</dt><dd>每一條路都要走到 <code>wait()</code></dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：SystemC 的 delta cycle 是什麼？為什麼需要它？</p>
+  <p>結論：<strong>時間不動的一輪「跑完所有程序，再一起換上新值」；有了它，程序的執行順序就不影響結果</strong>。理由：硬體裡大家同時動，軟體一次只能跑一個；讓讀到的都是這一輪開始時的舊值，先後就不重要。我自己的例子：我用 <code>sc_signal</code> 寫一條延遲線，和自己寫的 SystemVerilog 版逐週期相同；換成一般變數，同一份程式只是把登記的順序反過來，結果就不同，而且其中一種順序是碰巧對的。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">8　小結與下一步</h2>
+<ul>
+  <li>SystemC = C++ 函式庫 + 模擬的時間 + 排程器。</li>
+  <li>跑 → 一起換值 → 有人被叫醒就再一輪 → 沒有才往前跳時間。</li>
+  <li><code>SC_METHOD</code> 從頭跑到尾；<code>SC_THREAD</code> 停得住。</li>
+  <li><strong class="ok">結果：延遲線的 C++ 規格、RTL、SystemC 三份，220 個週期逐一相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：照著訊號一條一條接，太慢也太細。第 40 章用 TLM：一次函式呼叫就是一筆完整的匯流排交易。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 一個 delta cycle 花多少模擬時間？</summary>
+<p>零。同一個時刻可以有很多輪。</p></details>
+<details><summary>2. 組合邏輯（沒有時脈）的程序，什麼時候會被叫醒？</summary>
+<p>它讀的 signal 換了新值的時候。值沒變就不會：寫一樣的值進去，不算有變。</p></details>
+<details><summary>3. 兩個組合邏輯的程序互相讀對方的輸出，會怎樣？</summary>
+<p>如果值一直變，就在同一個時刻無限地轉 delta cycle，時間永遠不動。硬體上這叫組合迴路，也是錯的。</p></details>
+<details><summary>4. 為什麼每一個 SystemC 的測試要有自己的行程？</summary>
+<p>模組要在模擬開始之前全部建好，開始之後就不能再加；而且一個行程只有一個排程器。</p></details>
+<details><summary>5. 每個週期都有事的 NPU，改成照事件走會變快嗎？</summary>
+<p>不會，每次叫醒都有成本。要快，得少叫幾次：算好「什麼時候做完」，只在那一刻醒一次。第 41 章就這樣做。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step38.html">← Step 38：FreeRTOS 上的 NPU 推論</a><span class="off">Step 40：TLM 匯流排（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>
