@@ -105,7 +105,7 @@ StepResult Hart::step() {
     // 1. 取指令。沒有 C 擴充，指令一定 4 位元組對齊。
     if (pc_ % 4 != 0) return raise(cause::kInstrAddrMisaligned, pc_);
     uint32_t insn = 0;
-    if (bus_.read(pc_, 4, insn) != MemResult::Ok) return raise(cause::kInstrAccessFault, pc_);
+    if (bus_.fetch(pc_, insn) != MemResult::Ok) return raise(cause::kInstrAccessFault, pc_);
 
     // 2. 解碼，讀出來源暫存器。之後的運算都用 uint32_t：加減在無號數上定義好了（繞回），
     // 移位只要移位量在 0..31 也定義好了。

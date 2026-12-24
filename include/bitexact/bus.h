@@ -17,6 +17,8 @@ class Bus {
     // addr 是完整的 32 位元位址；size 是 1、2 或 4。對齊與否由呼叫者（Hart）先檢查。
     virtual MemResult read(uint32_t addr, unsigned size, uint32_t& value) = 0;
     virtual MemResult write(uint32_t addr, unsigned size, uint32_t value) = 0;
+    // 取指令。內容就是讀 4 個位元組；分開是為了讓模擬匯流排時間的平台分得出來（tlm/bus_port.h，Step 42）。
+    virtual MemResult fetch(uint32_t addr, uint32_t& insn) { return read(addr, 4, insn); }
 };
 
 class SystemBus : public Bus {

@@ -39,6 +39,10 @@ class NpuDevice : public Device {
     bool busy() const { return job_.has_value(); }
     // 再走幾個週期會有事發生（做完；RTL 是下一個時脈）。沒在算就是 0。TLM 平台用它排事件，不必每個週期都叫（Step 41）。
     uint64_t cycles_to_event() const { return !job_ ? 0 : job_->engine ? 1 : job_->remaining; }
+    // 正在算的這一層依序的每一次搬運；沒有在算、啟動檢查出錯、功能模型、RTL 都是空的。
+    // 匯流排會讓它等的平台照著它一筆一筆排，做完呼叫 finish(實際花的週期)（Step 42）。
+    const std::vector<BusPhase>& phases() const;
+    void finish(uint64_t cycles);
     // 一次走完 cycles_to_event() 個週期，和連續呼叫那麼多次 tick() 相同。
     void run_to_event();
 
@@ -52,6 +56,7 @@ class NpuDevice : public Device {
         uint32_t out_addr = 0;
         Shape out_shape{};
         std::vector<int8_t> out;  // 要寫回 RAM 的輸出（Mode::Rtl 是空的：RTL 自己寫）
+        std::vector<BusPhase> phases;
         bool engine = false;      // 由 engine 走：做完的那個週期由它說，remaining 改成數走了幾個週期
     };
 

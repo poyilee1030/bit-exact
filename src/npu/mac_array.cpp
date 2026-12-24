@@ -128,7 +128,7 @@ class TiledLayer {
         for (const Tile& t : plan_.tiles) {
             const int c = t.c1 - t.c0;
             if (t.c0 != group) {  // 這組的權重與 m、s、bias；第一組和層紀錄的標頭一起搬
-                dma_.move(DmaKind::Record, (first ? 8 + record_header_bytes(g_.type) : 0) + group_param_bytes(g_, c));
+                move(DmaKind::Record, (first ? 8 + record_header_bytes(g_.type) : 0) + group_param_bytes(g_, c));
                 group = t.c0;
                 first = false;
             }
@@ -138,7 +138,7 @@ class TiledLayer {
             }
             compute(t);
             const int rows = t.y1 - t.y0;
-            dma_.move(DmaKind::Output, static_cast<uint64_t>(rows) * static_cast<uint64_t>(g_.ow) * static_cast<uint64_t>(c));
+            move(DmaKind::Output, static_cast<uint64_t>(rows) * static_cast<uint64_t>(g_.ow) * static_cast<uint64_t>(c));
         }
         if (stats) {
             const DmaStats& d = dma_.stats();
@@ -149,12 +149,21 @@ class TiledLayer {
             stats->total_cycles = compute_ + stats->transfer_cycles + stats->wait_cycles;
             stats->ext_bytes = d.total_bytes();
             stats->tiles = plan_.tiles.size();
+            stats->phases = std::move(phases_);
         }
         if (acc_out) *acc_out = std::move(acc_);
         return std::move(out_);
     }
 
   private:
+    // 搬一次，同時記下離上一次搬運隔了多久（BusPhase）。
+    void move(DmaKind kind, uint64_t n) {
+        const uint64_t cycles = dma_.move(kind, n), beats = (n + 7) / 8;
+        const uint64_t since_last = phases_.empty() ? kNpuStartCycles + compute_ : compute_ - compute_seen_;
+        phases_.push_back({since_last + (cycles - beats), n, kind == DmaKind::Output});
+        compute_seen_ = compute_;
+    }
+
     // IBUF 只配置最大的一塊要的大小（不超過 cfg.ibuf）：--npu-buffers 給到 16 MiB 時，不必每層都配置那麼大。
     size_t largest_tile_input() const {
         size_t most = 0;
@@ -176,7 +185,7 @@ class TiledLayer {
             for (int ix = 0; ix < g_.w; ++ix)
                 for (int ic = t.ic0; ic < t.ic1; ++ic, ++k)
                     ibuf_.at(k) = fc ? input_.data()[static_cast<size_t>(ic)] : input_.at(0, iy, ix, ic);
-        dma_.move(DmaKind::Input, k);
+        move(DmaKind::Input, k);
     }
 
     // 從 IBUF 讀圖裡的 (iy, ix, ic)。超出配置範圍的位址讀到 0。
@@ -346,6 +355,8 @@ class TiledLayer {
     Tensor<int32_t> acc_;
     Dma dma_;
     uint64_t compute_ = 0, macs_ = 0;
+    uint64_t compute_seen_ = 0;  // 上一次搬運時的 compute_
+    std::vector<BusPhase> phases_;
 };
 
 Layer make_layer(LayerType type, const Tensor<int8_t>& weights, const std::vector<int32_t>& bias, const ConvParams& p) {

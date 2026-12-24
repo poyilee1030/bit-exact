@@ -54,6 +54,14 @@ class MacArray {
     int n_;
 };
 
+// 一層裡的一次搬運（Step 42）：先有 idle 個週期用不到匯流排（啟動、計算、每次搬運固定的 16 週期），再搬 bytes 個位元組。
+// 規格第 9 節的總週期 = Σ (idle + ceil(bytes / 8))。
+struct BusPhase {
+    uint64_t idle = 0;
+    uint64_t bytes = 0;
+    bool write = false;
+};
+
 // 一層的統計（規格第 4.2、9 節）。
 struct LayerStats {
     uint64_t compute_cycles = 0;  // 陣列或 PPU 的計算週期
@@ -64,6 +72,7 @@ struct LayerStats {
     uint64_t transfer_cycles = 0;  // 每次 DMA 的 ceil(n / 8)：真的在搬資料
     uint64_t wait_cycles = 0;      // C_START + 每次 DMA 固定的 16 週期
     uint64_t tiles = 0;            // 切成幾塊（規格第 8 節；放得進時是 1）
+    std::vector<BusPhase> phases;  // 依序的每一次搬運（一批時沒有）
 };
 
 // 每一層的架構模型（一批時一張一張啟動，統計加總）。參數的檢查和功能模型共用（形狀或參數不合規格丟 invalid_argument，

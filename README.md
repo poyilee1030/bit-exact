@@ -6,7 +6,7 @@
 2. **NPU 的 C-Model**：逐位元正確的 int8 卷積與量化（功能模型），以及 MAC 陣列的週期近似模型（架構模型）。
 3. **系統整合**：RISC-V 韌體經記憶體映射暫存器驅動 NPU，跑完一個小 CNN。
 
-完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–41 已完成；Step 42（Phase 10）已規劃、尚未開始。
+完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–42 全部完成。
 
 ## 目前進度（照實寫）
 
@@ -22,7 +22,7 @@
 | 隨機測試與覆蓋率 | 完成（Phase 7，[phase07.md](phase07.md)）：隨機指令產生器完成（Step 27）——一個種子產生一支合法、會結束、不亂寫記憶體的 RV32IM 程式，含故意的例外；固定的 200 支和 Spike 逐條相同。指令集的覆蓋率完成（Step 28）——[spec/isa_coverage.toml](spec/isa_coverage.toml) 從規格列出 475 個情況，官方測試碰到 77.1%、隨機程式 97.7%，合起來 100%；執行指令的核心 415 行跑過 401 行。NPU 的 RTL 也一樣（Step 29）——1000 個隨機層與 16 個極端形狀，三個模型的答案與週期都相同；[rtl/sva/](rtl/sva) 的斷言在違規的那個週期就叫；行、翻轉、功能覆蓋率的每個洞都寫了理由（`scripts/rtl_coverage.sh`）。失敗的案例自動縮短（Step 30）——411 條的程式縮成 2 條、16×16×11 的卷積縮成 8 個乘加；CI 每晚用日期當種子跑 10 分鐘；覆蓋率有下限（[spec/coverage_floor.toml](spec/coverage_floor.toml)），低於它就紅 |
 | CPU 五級管線（週期模型） | 完成（Phase 8，[phase08.md](phase08.md)）：時序規格 1.1（[docs/cpu-timing-spec.md](docs/cpu-timing-spec.md)），19 個手畫的例子每一格都和公式相同（Step 31、34）。`bitexact run <elf> --cpu-model=pipeline [--no-forwarding] [--branch-predictor=none\|bht\|btb] [--pipeline-view A:B]` 印週期數、CPI、停頓的原因、猜錯幾次與管線圖（Step 32–34）；6 支 C 程式與 100 支隨機程式，C++ 逐週期的模型和 `scripts/golden/pipeline.py` 的公式每一個數字都相同。三支 -O2 程式的 CPI：沒有 forwarding 1.74–2.20、有 1.33–1.52、加上 BHT 與 BTB 1.15–1.25（`scripts/report_cpi.py`）。只有 C++ 的時序模型，沒有 CPU 的 RTL |
 | 計時器中斷、FreeRTOS | 完成（Phase 9，[phase09.md](phase09.md)）：CLINT 完成（Step 35）——`mtime`、`mtimecmp`、`msip`（位址和 Spike 相同）、三種中斷與優先序、`time`／`timeh`；`wfi` 真的停住，停住的步不退休、裝置照走。NPU 的驅動改成不會睡死的等法。最小的工作切換完成（Step 36，`fw/minirtos/`）：固定時間片、兩個工作輪流；FreeRTOS V11.3.3 移植完成（Step 37，`fw/rtos/`），核心不修改；NPU 的推論是其中一個工作（Step 38），等的時候讓出 CPU，結果與三種 NPU 模型都相同 |
-| SystemC／TLM | 進行中（Phase 10，[phase10.md](phase10.md)）：SystemC 接進建置（Step 39，`tlm/`，執行檔 `bitexact-tlm`）：延遲線和 RTL 逐週期相同；照事件走的計時器。TLM 平台（Step 40，`bitexact-tlm run`）：核心、匯流排、RAM、console、tohost 用 TLM-2.0 接起來，73 支程式的逐指令紀錄和 `bitexact run` 相同，速度約七分之一。NPU、CLINT、中斷也接上了（Step 41），10 支韌體的逐指令紀錄相同；`--quantum Q` 讓核心先跑 Q 步再對時，Q = 100 時快 4 倍、答案不變。兩個 master 搶匯流排還沒有做 |
+| SystemC／TLM | 完成（Phase 10，[phase10.md](phase10.md)）：SystemC 接進建置（Step 39，`tlm/`，執行檔 `bitexact-tlm`）：延遲線和 RTL 逐週期相同；照事件走的計時器。TLM 平台（Step 40，`bitexact-tlm run`）：核心、匯流排、RAM、console、tohost 用 TLM-2.0 接起來，73 支程式的逐指令紀錄和 `bitexact run` 相同，速度約七分之一。NPU、CLINT、中斷也接上了（Step 41），10 支韌體的逐指令紀錄相同；`--quantum Q` 讓核心先跑 Q 步再對時，Q = 100 時快 4 倍、答案不變。`--bus=at`（Step 42，[docs/bus-spec.md](docs/bus-spec.md)）模擬核心與 NPU 的 DMA 搶匯流排，手算的時間軸逐筆相同 |
 
 `bitexact run <elf> [--max-insns N]` 載入 ELF、跑到程式寫 `tohost` 為止：結束碼 0 = 通過，1 = 失敗或逾時（印出第幾項，以及第一次與最後一次 trap），2 = 載不進來或用法錯誤。`scripts/run_riscv_tests.sh --bitexact build/dev/bitexact` 建出並跑完整套官方測試。加上 `--trace FILE` 會每條退休的指令寫一行紀錄（格式和 Spike 的 `--log-commits` 相同）；`scripts/diff_spike.sh --bitexact build/dev/bitexact <elf>...` 讓兩邊各跑一次、逐指令比對，指出第一個不同的地方。`scripts/run_random.sh --bitexact build/dev/bitexact --count C --seed S` 產生 C 支隨機程式、每一支都這樣比；有不同時印出種子與重現的指令，程式和兩邊的紀錄留在 `build/random-fail/`。`scripts/run_isa_coverage.sh --bitexact build/dev/bitexact` 列出規格的哪些情況發生過、還缺哪些；`scripts/code_coverage.sh` 量程式碼覆蓋率（要 `gcovr`）。
 
@@ -59,6 +59,7 @@ CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--
 | build-gcc、unit-gcc、build-clang、unit-clang | 兩個編譯器各建一次（Debug + ASan/UBSan、警告當錯誤），跑全部單元測試（`--quick` 只有 GCC；GCC 的 RTL 測試另外算在 rtl-unit） |
 | tlm-run | TLM 平台跑 67 支官方測試與 6 支 C 程式：輸出、結束碼、逐指令紀錄都和原本的模擬器逐位元組相同 |
 | tlm-fw | 10 支韌體（NPU、計時器、FreeRTOS）在 TLM 平台上：每一步對時就和原本逐指令相同；先跑 10、100、1000 步再對時，答案相同 |
+| tlm-at | 核心與 DMA 搶匯流排：沒有人搶時和原本逐指令相同；兩種仲裁、三種寬度下答案不變，NPU 週期 = 公式 + 等待 |
 | tlm-unit | SystemC：延遲線和規格、RTL 逐週期相同，程序的順序不影響結果；計時器的時間 |
 | rtl-lint、rtl-unit | RTL：每個模組各當一次頂層，Verilator 的警告全開；單元測試逐週期和標準答案比 |
 | runner-tests、riscv-tests | 官方 riscv-tests（rv32ui、rv32um、rv32mi）與跑它的腳本 |

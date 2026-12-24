@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 42 — AT 模型：兩個 master 搶匯流排 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step41.html">← Step 41：NPU、CLINT 與中斷</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 42</span>
+  <h1>AT 模型：兩個 master 搶匯流排</h1>
+  <p class="lede">核心在讀寫資料，NPU 也在搬資料，可是匯流排只有一條。上一章的模型看不到這件事。
+這一章把一筆交易拆成<strong class="key">四個階段</strong>，中間就插得進「等一下，現在有別人」，然後量出誰等了誰。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-rule">3</a></td><td class="new">docs/bus-spec.md</td><td>一筆多久、誰先、手算的時間軸</td></tr>
+  <tr><td><a href="#sec-phase">2</a></td><td class="new">tlm/arbiter_tlm.h、.cpp</td><td>一次放一筆過去，其他的等</td></tr>
+  <tr><td><a href="#sec-phase">2</a></td><td>tlm/bus_port.h、.cpp</td><td>多一種走法：送出要求，等做完</td></tr>
+  <tr><td><a href="#sec-npu">4</a></td><td>tlm/npu_tlm.cpp、src/npu/mac_array.cpp</td><td>NPU 照著每一次搬運去要匯流排</td></tr>
+  <tr><td><a href="#sec-rule">3</a></td><td class="new">test/tlm/test_arbiter.cpp、tests/test_tlm_at.sh</td><td>逐筆比時間軸；整支韌體的答案不變</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>共用一樣東西，就有人要等；等多久，是可以量的。</div>
+  <div><h4>這一章的互動雙方</h4>核心 ⇄ NPU 的 DMA，中間是仲裁器。</div>
+  <div><h4>這一步不做</h4>不是真的 AXI：沒有五個通道、沒有亂序。也不模擬 DRAM。</div>
+</div>
+
+<div class="legend"><span class="model">核心</span><span class="npu">NPU 的 DMA</span><span class="guest">封包</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<p>同樣 100 張圖，三種等 NPU 的方法：</p>
+<!--@@run {"file": "step42/contend.txt", "cmd": "bash docs/examples/step42/contend.sh", "marks": {"等了 45400": 1, "等了 0 個週期（最久一次 0）": 2, "等了 9550": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">輪詢：核心每隔幾條指令就讀一次狀態，常常撞上 DMA。</li>
+  <li data-m="②">中斷加 <code>wfi</code>：核心在睡，沒有人搶，兩邊都沒有等。</li>
+  <li data-m="③">FreeRTOS 有背景工作：核心一直在讀寫記憶體，這次換 DMA 等得比較多。</li>
+</ol>
+<!--@@fig {"name": "cost", "no": "42.1", "cap": "數字就是上面那次執行的。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-phase">2　為什麼上一章看不到</h2>
+<!--@@fig {"name": "why", "no": "42.2", "cap": "LT（loosely-timed）快，但是看不到搶；AT（approximately-timed）看得到。"}@@-->
+<!--@@fig {"name": "phases", "no": "42.3", "cap": "TLM-2.0 規定的四個階段。"}@@-->
+<!--@@excerpt {"src": "tlm/bus_port.cpp", "from": "        trans_.acquire();", "to": "        trans_.release();", "hl": ["        sc_core::wait(response_);"], "cap": "核心那一邊：送出要求，等做完，放開封包", "lang": "cpp"}@@-->
+<!--@@fig {"name": "place", "no": "42.4", "cap": "仲裁器插在中間，兩邊都不用改。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-rule">3　誰先？先用手算</h2>
+<!--@@fig {"name": "timeline", "no": "42.5", "cap": "規格第 4 節的兩張表，畫成圖。"}@@-->
+<!--@@run {"file": "step42/tests.txt", "cmd": "bash docs/examples/step42/tests.sh"}@@-->
+<!--@@excerpt {"src": "tlm/arbiter_tlm.cpp", "from": "int ArbiterTlm::pick() {", "to": "}", "cap": "兩種規則只差「從誰開始找」", "lang": "cpp"}@@-->
+<div class="box why">
+  <h4>飢餓</h4>
+  <p>核心每個週期都要用、而且每次都贏的話，DMA 永遠等不到，這叫飢餓。輪流就不會：DMA 最多等 1 個週期。
+  代價是核心可能要等一筆最長的突發，16 個週期。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-npu">4　瓶頸在計算還是搬運？</h2>
+<!--@@run {"file": "step42/width.txt", "cmd": "bash docs/examples/step42/width.sh"}@@-->
+<!--@@fig {"name": "width", "no": "42.6", "cap": "一直擱著的問題，現在有數字了。"}@@-->
+<p>這就是架構探索：還沒做硬體，先改一個參數，看值不值得。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">5　自己重現這一章</h2>
+<!--@@cmd {"cmd": "cmake --build build/dev\nbash docs/examples/step42/tests.sh\ncmake -S . -B build/rel -DCMAKE_BUILD_TYPE=Release && cmake --build build/rel\nbash docs/examples/step42/contend.sh\nbash docs/examples/step42/width.sh\nbash tests/test_tlm_at.sh build/rel/bitexact build/rel/bitexact-tlm build/rel/fw   # 約 35 秒"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">6　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>要求一到就馬上決定給誰</dd>
+  <dt>後果</dt><dd>同一個週期送來的兩筆，誰贏要看 SystemC 先執行誰</dd>
+  <dt>正解</dt><dd>等同一個週期的要求都到齊再選：這裡在週期過了 1/4 才決定</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>封包還在排隊，發起的人就拿去裝下一筆</dd>
+  <dt>後果</dt><dd>前一筆的位址被蓋掉，讀到別的地方</dd>
+  <dt>正解</dt><dd>用 <code>acquire()</code>、<code>release()</code> 數有幾個人拿著，歸零才回收</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>等待的時間又加上一步原本的時間</dd>
+  <dt>後果</dt><dd>沒有人搶的時候也變慢，和 LT 對不起來</dd>
+  <dt>正解</dt><dd>核心的那一個週期就是那一步；只有「等」才是多出來的</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>只檢查答案，不檢查時間</dd>
+  <dt>後果</dt><dd>仲裁寫錯，答案照樣對，沒有人發現</dd>
+  <dt>正解</dt><dd>時間要有自己的標準答案：手算的時間軸，和「CYCLES = 公式 + 等待」</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：LT 和 AT 差在哪裡？什麼時候要用 AT？</p>
+  <p>結論：<strong>LT 一次呼叫走完一筆交易，快，適合跑軟體；AT 把一筆拆成要求與回應的四個時刻，看得到排隊，適合回答「匯流排夠不夠快」</strong>。理由：競爭發生在一筆交易的中間，LT 中間沒有別人插得進來的地方。我自己的例子：我先手算兩種仲裁規則的時間軸，再讓模型逐筆對上；然後跑整支推論韌體，發現輪詢會讓 DMA 多等 2100 個週期，改用中斷加 <code>wfi</code> 就完全不搶；匯流排從 8 位元組加寬到 16，NPU 只快 11 %，因為 64 % 的時間在計算。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">7　小結</h2>
+<ul>
+  <li>LT 看不到競爭，因為一筆交易中間沒有空隙；AT 把它拆成四個階段。</li>
+  <li>仲裁決定誰等，不會讓匯流排變快。固定優先權可能餓死一方，輪流不會。</li>
+  <li>時間的模型也要有標準答案：先手算，再逐筆比。</li>
+  <li><strong class="ok">結果：沒有人搶時和原本逐指令相同；有人搶時答案不變，多花的時間每一個週期都說得出是誰在等</strong>。</li>
+</ul>
+<h3>整本書走到這裡</h3>
+<p>同一個 NPU，現在有五種模型：功能（只管答案）、LT、AT、週期、RTL。它們對同一張圖給出同樣的答案，但是各自回答不同的問題：
+軟體寫得對不對、跑得快不快、匯流排夠不夠、每一層幾個週期、電路真的做得出來嗎。知道什麼問題該用哪一種，就是 C-Model 這份工作的核心。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 匯流排只有 4 % 的時間在忙，為什麼輪詢還是會撞上 DMA？</summary>
+<p>4 % 是整支程式的平均。NPU 在算的那段時間，核心正好在密集地讀狀態，而 DMA 也只在那段時間搬。</p></details>
+<details><summary>2. 為什麼 DMA 要切成一筆一筆的突發，不一次搬完？</summary>
+<p>一筆開始了就不會被插隊。一次搬 1 KB 要 128 個週期，核心撞上了就得等那麼久；切成 16 個週期一筆，最多等 16。</p></details>
+<details><summary>3. FreeRTOS 那一支，AT 的總週期反而比 LT 少，是錯了嗎？</summary>
+<p>不是。中斷來的時機變了，工作切換的次數與背景做了幾輪也跟著變，整支程式做的事不完全一樣。輪詢版做的事固定，總時間就一定不會變短。</p></details>
+<details><summary>4. 固定優先權把 DMA 排在前面，會更好嗎？</summary>
+<p>DMA 不用等，但核心撞上時要等它把一整次搬運的每一筆都做完，中斷處理也跟著變慢。要看哪一邊比較急。</p></details>
+<details><summary>5. 測試怎麼知道「仲裁少記一個等待中的要求」？</summary>
+<p>時間軸裡會少一筆。故意改壞之後，測試印出來的清單沒有 D2，一眼看出是哪一筆不見了。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step41.html">← Step 41：NPU、CLINT 與中斷</a><span class="off">（最後一章）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>
