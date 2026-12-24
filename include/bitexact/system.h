@@ -11,6 +11,7 @@
 #include <optional>
 
 #include "bitexact/bus.h"
+#include "bitexact/clint.h"
 #include "bitexact/console.h"
 #include "bitexact/elf.h"
 #include "bitexact/hart.h"
@@ -35,12 +36,15 @@ struct RunResult {
     std::optional<StepResult> last_trap;
     uint32_t last_trap_pc = 0;
     uint64_t interrupts = 0;  // 進了幾次中斷（mcause 的最高位元是 1；Step 18）
+    uint64_t waiting = 0;     // steps 裡有幾步停在 wfi（Step 35）
+    bool ended_waiting = false;  // 跑滿步數時還停在 wfi：多半是等不到中斷
 };
 
 class System {
   public:
     static constexpr uint32_t kRamBase = 0x80000000u;
     static constexpr uint32_t kConsoleBase = 0x10000000u;
+    static constexpr uint32_t kClintBase = 0x02000000u;  // 和 Spike 相同
     static constexpr uint32_t kNpuBase = 0x10010000u;  // docs/npu-spec.md 第 6 節（regs.h 的 NPU_BASE_ADDR）
     explicit System(uint32_t ram_size = 16u << 20, std::FILE* console = nullptr,
                     npu::NpuDevice::Mode npu_mode = npu::NpuDevice::Mode::Cycle,
@@ -61,12 +65,15 @@ class System {
     Hart& hart() { return hart_; }
     SystemBus& bus() { return bus_; }
     npu::NpuDevice& npu() { return npu_; }
+    Clint& clint() { return clint_; }
 
   private:
+    void sample_devices();
     class RamView;  // RAM 的一段視窗（定義在 system.cpp）
     Ram ram_;
     ToHost tohost_;
     Console console_;
+    Clint clint_;
     std::unique_ptr<RamView> low_, high_;
     SystemBus bus_;
     npu::NpuDevice npu_;  // 它的 DMA 經 bus_ 讀寫 RAM（匯流排的第二個 master）

@@ -42,6 +42,8 @@ System::System(uint32_t ram_size, std::FILE* console, npu::NpuDevice::Mode npu_m
     : ram_(ram_size), console_(console), npu_(bus_, kRamBase, ram_size, npu::NpuConfig{}, npu_mode, npu_engine), hart_(bus_) {
     bus_.map(kConsoleBase, console_);  // 和 Spike 的 UART 同一個位址（D20）
     bus_.map(kNpuBase, npu_);
+    bus_.map(kClintBase, clint_);
+    sample_devices();  // mtimecmp 從 0 開始，所以第一條指令就看得到 MTIP
 }
 System::~System() = default;
 
@@ -77,16 +79,27 @@ void System::load(const ElfImage& image) {
     loaded_ = true;
 }
 
+// 中斷線是位準：下一步開始時，核心看到的是這一步走完的狀態。
+void System::sample_devices() {
+    hart_.set_interrupts((npu_.irq() ? mip::kMeip : 0) | (clint_.software_irq() ? mip::kMsip : 0) |
+                         (clint_.timer_irq() ? mip::kMtip : 0));
+    hart_.csrs().set_time(clint_.mtime());
+}
+
 RunResult System::run(uint64_t max_steps, std::FILE* trace, PipelineModel* pipeline) {
     RunResult r;
     while (!tohost_.done() && r.steps < max_steps) {
         const uint32_t pc = hart_.pc();
         const StepResult s = hart_.step();
-        if (pipeline) pipeline->push(slot_of(pc, s, hart_.last_commit()));
+        if (pipeline && !s.waiting) pipeline->push(slot_of(pc, s, hart_.last_commit()));
         npu_.tick();  // 這一步（退休一條指令或一次 trap）NPU 走一個週期：寫 START 的那一步就是第 1 個週期
-        hart_.set_external_interrupt(npu_.irq());  // 中斷線是位準：下一步開始時核心看到的是這一步走完的狀態
+        clint_.tick();  // 停在 wfi 的那一步也算：時間照走，才有人叫得醒它
+        sample_devices();
         ++r.steps;
-        if (s.trapped && (s.cause & cause::kInterrupt)) {
+        r.ended_waiting = s.waiting;
+        if (s.waiting) {
+            ++r.waiting;
+        } else if (s.trapped && (s.cause & cause::kInterrupt)) {
             ++r.interrupts;
         } else if (s.trapped) {
             if (!r.first_trap) {

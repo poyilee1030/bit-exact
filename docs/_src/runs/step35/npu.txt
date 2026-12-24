@@ -1,0 +1,6 @@
+correct 96/100
+stats npu_cycles 245300
+stats irqs 700
+stats core_instret 8044342
+PASS     build/dev/fw/npu_demo_irq.elf（8318238 步）
+STATS    停在 wfi 241100 步（2.9 %）

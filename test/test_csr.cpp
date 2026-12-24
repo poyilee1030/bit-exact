@@ -78,8 +78,8 @@ TEST(CsrFile, UnknownCsrsDoNotExist) {
     CsrFile f;
     uint32_t v = 0x55;
     // satp（S-mode）、medeleg／mideleg（沒有較低特權）、pmpaddr16（只有 16 個 PMP 項目）、
-    // time（沒有計時器）、tdata3、自訂區的 0x7C0。（mstatush 在 Step 7、mip 在 Step 18 加上了。）
-    for (int a : {0x180, 0x302, 0x303, 0x3C0, 0xC01, 0x7A3, 0x7C0}) {
+    // tdata3、自訂區的 0x7C0。（mstatush 在 Step 7、mip 在 Step 18、time 在 Step 35 加上了。）
+    for (int a : {0x180, 0x302, 0x303, 0x3C0, 0x7A3, 0x7C0}) {
         EXPECT_FALSE(f.read(static_cast<uint16_t>(a), v)) << std::hex << a;
         EXPECT_FALSE(f.write(static_cast<uint16_t>(a), 1)) << std::hex << a;
     }

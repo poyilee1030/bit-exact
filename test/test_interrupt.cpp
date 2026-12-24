@@ -137,13 +137,79 @@ TEST_F(InterruptTest, InsideTheHandlerInterruptsAreOff) {
         << "進 trap 時 MIE 關了：處理程式不會被同一個中斷打斷";
 }
 
-TEST_F(InterruptTest, WfiIsANop) {
+constexpr uint32_t kWfi = 0x10500073u;
+
+TEST_F(InterruptTest, WfiStopsUntilSomethingIsPending) {
+    enable(false, true);  // MIE = 0：只叫醒，不進 trap
     const uint32_t pc = hart.pc();
-    const uint64_t instret = static_cast<uint64_t>(get(csr::kMinstret));
-    const StepResult r = exec(0x10500073u);  // wfi
-    EXPECT_FALSE(r.trapped);
+    const uint32_t instret = get(csr::kMinstret), cycle = get(csr::kMcycle);
+    for (int k = 0; k < 5; ++k) {
+        const StepResult r = exec(kWfi);
+        EXPECT_TRUE(r.waiting);
+        EXPECT_FALSE(r.trapped);
+        EXPECT_EQ(hart.pc(), pc) << "停在原地";
+    }
+    EXPECT_EQ(get(csr::kMinstret), instret) << "停住的步沒有退休";
+    EXPECT_EQ(get(csr::kMcycle), cycle);
+    hart.set_external_interrupt(true);
+    const StepResult r = exec(kWfi);
+    EXPECT_FALSE(r.waiting || r.trapped);
     EXPECT_EQ(hart.pc(), pc + 4);
-    EXPECT_EQ(static_cast<uint64_t>(get(csr::kMinstret)), instret + 1);
+    EXPECT_EQ(get(csr::kMinstret), instret + 1) << "醒來的那一步 wfi 才退休";
+    EXPECT_FALSE(exec(addi(t0, 0, 5)).trapped) << "MIE = 0：不進 trap";
+}
+
+TEST_F(InterruptTest, WfiDoesNotStopWhenSomethingIsAlreadyPending) {
+    enable(false, true);
+    hart.set_external_interrupt(true);
+    EXPECT_FALSE(exec(kWfi).waiting);
+}
+
+TEST_F(InterruptTest, WfiIgnoresWhatIsNotEnabled) {
+    enable(true, false);  // MEIE = 0：待決也叫不醒
+    hart.set_external_interrupt(true);
+    EXPECT_TRUE(exec(kWfi).waiting);
+}
+
+// 特權規格：停住之後才來的中斷，mepc 是 wfi 的下一條；wfi 還沒開始就在的，mepc 是 wfi 自己。
+TEST_F(InterruptTest, MepcAfterWakingUp) {
+    enable(true, true);
+    const uint32_t pc = hart.pc();
+    ASSERT_TRUE(exec(kWfi).waiting);
+    hart.set_external_interrupt(true);
+    EXPECT_FALSE(exec(kWfi).trapped) << "先讓 wfi 退休";
+    EXPECT_TRUE(exec(addi(t0, 0, 5)).trapped);
+    EXPECT_EQ(get(csr::kMepc), pc + 4);
+
+    hart.set_pc(kCode + 0x40);
+    enable(true, true);
+    EXPECT_TRUE(exec(kWfi).trapped);
+    EXPECT_EQ(get(csr::kMepc), kCode + 0x40);
+}
+
+TEST_F(InterruptTest, ExternalThenSoftwareThenTimer) {
+    namespace mip = bitexact::mip;
+    constexpr uint32_t all = mip::kMeip | mip::kMsip | mip::kMtip;
+    const struct {
+        uint32_t pending, enabled, cause;
+    } rows[] = {
+        {all, all, 0x8000000Bu},
+        {mip::kMsip | mip::kMtip, all, 0x80000003u},
+        {mip::kMtip, all, 0x80000007u},
+        {all, mip::kMsip | mip::kMtip, 0x80000003u},  // 沒有致能的不算
+        {all, mip::kMtip, 0x80000007u},
+    };
+    for (const auto& r : rows) {
+        hart.csrs().write(csr::kMstatus, mstatus::kMie);
+        hart.csrs().write(csr::kMie, r.enabled);
+        hart.set_interrupts(r.pending);
+        const StepResult s = exec(addi(t0, 0, 5));
+        EXPECT_TRUE(s.trapped);
+        EXPECT_EQ(get(csr::kMcause), r.cause);
+    }
+    hart.csrs().write(csr::kMstatus, mstatus::kMie);
+    hart.csrs().write(csr::kMie, 0);
+    EXPECT_FALSE(exec(addi(t0, 0, 5)).trapped);
 }
 
 }  // namespace

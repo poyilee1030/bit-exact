@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 35 — CLINT：計時器中斷與真的會停的 wfi · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step34.html">← Step 34：分支預測</a><span class="off">Step 36：自己寫一個最小的工作切換（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 35</span>
+  <h1>CLINT：計時器中斷與真的會停的 wfi</h1>
+  <p class="lede">到目前為止只有 NPU 能打斷 CPU。這一章加上<strong class="key">計時器</strong>：時間到了，不管程式在做什麼都會被叫去處理。
+有了它，「等」也終於可以真的睡著，而不是繞圈。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-timer">2</a>、<a href="#sec-halves">6</a></td><td class="new">include/bitexact/clint.h、src/clint.cpp</td><td>計時器與軟體中斷的裝置</td></tr>
+  <tr><td><a href="#sec-three">3</a>、<a href="#sec-wfi">4</a></td><td>src/hart.cpp、src/csr.cpp、src/system.cpp</td><td>三種中斷的優先序；<code>wfi</code> 真的停住</td></tr>
+  <tr><td><a href="#sec-race">5</a></td><td class="new">test/asm/wfi_race.inc</td><td>把中斷放在每一個位置試</td></tr>
+  <tr><td><a href="#sec-race">5</a></td><td>fw/drivers/npu.c</td><td>等中斷的正確寫法</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>等的時候睡覺，時間到有人叫。難的是睡著前的那一瞬間。</div>
+  <div><h4>這一章的互動雙方</h4>核心（停在 <code>wfi</code>）⇄ 計時器與 NPU（拉中斷線）。</div>
+  <div><h4>這一步不做</h4>不做外部中斷的控制器（PLIC）：外部中斷仍然只有 NPU。</div>
+</div>
+
+<div class="legend"><span class="ref">Spike</span><span class="npu">核心、CSR</span><span class="guest">中斷處理程式、NPU</span><span class="tool">裝置</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<p>同一支推論韌體，等 NPU 的時候睡覺：</p>
+<!--@@run {"file": "step35/npu.txt", "cmd": "bash docs/examples/step35/npu.sh", "marks": {"correct": 1, "停在 wfi": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">結果和之前相同。</li>
+  <li data-m="②">以前這 24 萬步都在繞圈查旗標，現在一條指令都沒有做。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-timer">2　計時器：兩個數字比大小</h2>
+<!--@@fig {"name": "timer", "no": "35.1", "cap": "這個裝置叫 CLINT，位址和 Spike 相同。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-three">3　三種中斷，誰先</h2>
+<!--@@fig {"name": "sources", "no": "35.2", "cap": "順位是特權規格定的，不是編號小的先。"}@@-->
+<!--@@excerpt {"src": "src/hart.cpp", "from": "    const uint32_t pending = csrs_.mie() & csrs_.mip();", "to": "                     0);", "cap": "每一步開始時檢查一次", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-wfi">4　wfi：真的停住</h2>
+<!--@@fig {"name": "sleep", "no": "35.3", "cap": "WFI = wait for interrupt。"}@@-->
+<!--@@excerpt {"src": "src/hart.cpp", "from": "        case Op::WFI:", "to": "            break;", "hl": ["            waiting_ = pending == 0;"], "cap": "沒有待決的就不退休：PC 不動，下一步再看一次", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-race">5　睡死：查完旗標，正要睡，中斷來了</h2>
+<!--@@fig {"name": "race", "no": "35.4", "cap": "我們的 NPU 驅動從第 18 章起就是上面那種寫法。wfi 是空指令時沒事，真的會停就會出事。"}@@-->
+<p>用計時器把中斷放在 1 到 40 步之後，每個位置各試一次：</p>
+<!--@@run {"file": "step35/race.txt", "cmd": "bash docs/examples/step35/race.sh", "marks": {"PASS": 1, "等不到致能的中斷": 2, "中斷 6 次": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">對的寫法：40 個位置都醒得來。</li>
+  <li data-m="②">錯的寫法：說得出停在哪一條 <code>wfi</code>。</li>
+  <li data-m="③">第 6 個位置就碰到了。</li>
+</ol>
+<!--@@excerpt {"src": "fw/drivers/npu.c", "from": "    for (;;) {", "to": "        if (s != 0) return s;", "cap": "驅動改成這樣", "lang": "c"}@@-->
+<div class="box warn">
+  <h4>跑很多次沒事，不代表沒事</h4>
+  <p>舊的寫法接上真的 <code>wfi</code>，跑完 100 張、700 次中斷，一次都沒有卡住：NPU 每次都算很久，中斷來的時候核心早就睡著了。
+  拿到 Spike 上跑那支會睡死的程式，也通過：</p>
+</div>
+<!--@@run {"file": "step35/spike.txt", "cmd": "bash docs/examples/step35/spike.sh"}@@-->
+<p>Spike 每 5000 條指令才看一次中斷，碰不到那個只有一條指令寬的空隙。這種錯要靠「每一個位置都試」。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-halves">6　64 位元的時間，要分兩次寫</h2>
+<!--@@fig {"name": "halves", "no": "35.5", "cap": "底線左邊是高 32 位元，右邊是低 32 位元。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "cmake --build build/dev\nbash docs/examples/step35/race.sh\nbash docs/examples/step35/npu.sh\nbuild/dev/test/bitexact_tests --gtest_filter='Clint*:Interrupt*'"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>一打開計時器中斷，馬上就進 trap</dd>
+  <dt>後果</dt><dd>開機時 <code>mtimecmp</code> 是 0，早就「到了」</dd>
+  <dt>正解</dt><dd>先設好 <code>mtimecmp</code>，再打開 MTIE</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>處理程式做完，一回去又進來</dd>
+  <dt>後果</dt><dd>程式再也跑不下去</dd>
+  <dt>正解</dt><dd>離開之前把 <code>mtimecmp</code> 設到未來，線才會放開</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>開著中斷查旗標，再 <code>wfi</code></dd>
+  <dt>後果</dt><dd>偶爾睡死，而且很難重現</dd>
+  <dt>正解</dt><dd>關中斷 → 查旗標 → <code>wfi</code> → 開中斷</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>模型裡核心一停，整個時間也停</dd>
+  <dt>後果</dt><dd>計時器不走，永遠醒不來</dd>
+  <dt>正解</dt><dd>停住的那一步也是一步：裝置照走</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：韌體用旗標加 <code>wfi</code> 等中斷，有什麼陷阱？</p>
+  <p>結論：<strong>查旗標和 <code>wfi</code> 之間有一個空隙，中斷剛好落在那裡就會睡死；要先關中斷再查，因為 <code>wfi</code> 關著中斷也叫得醒</strong>。理由：處理程式在空隙裡設了旗標、放開中斷線，接下來的 <code>wfi</code> 就沒有東西可等。關著中斷的話，中斷只是待決，<code>wfi</code> 看到待決不會停，開中斷之後才處理。我自己的例子：我的驅動跑了 700 次中斷都沒事，我另外寫一支把計時器設在 1 到 40 步之後的程式，第 6 個位置就睡死；同一支在 Spike 上卻通過，因為它每 5000 條才看一次中斷。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li><code>mtime</code> 到了 <code>mtimecmp</code>，中斷線就拉起；設到未來才放開。</li>
+  <li>一起來時：外部、軟體、計時器。</li>
+  <li><code>wfi</code> 看 <code>mie &amp; mip</code>，不看總開關。停住的步不退休，時間照走。</li>
+  <li>等中斷：關中斷 → 查旗標 → <code>wfi</code> → 開中斷。</li>
+  <li><strong class="ok">結果：40 個位置都醒得來；推論的結果沒有變，等待的 24 萬條指令不見了</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：計時器會準時打斷任何程式。第 36 章利用這一點，讓兩個都不肯停的函式輪流跑：自己寫一個最小的工作切換。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 關著中斷執行 <code>wfi</code>，計時器到了，會發生什麼事？</summary>
+<p>醒來，繼續做下一條，不進 trap。等到開中斷，才進處理程式。</p></details>
+<details><summary>2. 計時器和 NPU 的中斷同時待決，<code>mcause</code> 是哪一個？另一個會不見嗎？</summary>
+<p>先是 NPU（外部，11）。計時器的線還拉著，處理完回去之後馬上再進一次 trap，不會不見。</p></details>
+<details><summary>3. 醒來進 trap 時，<code>mepc</code> 是 <code>wfi</code> 還是它的下一條？</summary>
+<p>下一條：停住之後才來的中斷，<code>wfi</code> 算是做完了。如果中斷在 <code>wfi</code> 開始之前就待決，而且開著中斷，那就是 <code>wfi</code> 自己。</p></details>
+<details><summary>4. 為什麼和 Spike 逐指令比，不能用在這一章的程式？</summary>
+<p>兩邊的時間走得不一樣快，中斷落在不同的指令上，紀錄從第一次中斷起就不同。只能比結果。</p></details>
+<details><summary>5. 改用真的 <code>wfi</code> 之後，總步數為什麼反而多了 1900？</summary>
+<p>NPU 要算的時間沒有變，那段時間從繞圈變成停住，步數一樣多。多的是等待迴圈裡開、關中斷的指令。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step34.html">← Step 34：分支預測</a><span class="off">Step 36：自己寫一個最小的工作切換（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

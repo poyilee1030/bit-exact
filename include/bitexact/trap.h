@@ -1,6 +1,6 @@
 // trap：例外發生時從哪裡跳到哪裡、存下什麼；MRET 怎麼回去。
 //
-// 依據：特權規格「Machine-Mode Traps」與 mcause 的例外編號表。只做 M-mode、只有例外（中斷在 Step 18）。
+// 依據：特權規格「Machine-Mode Traps」與 mcause 的例外編號表。只做 M-mode。中斷的編號也在這裡。
 #pragma once
 
 #include <cstdint>
@@ -22,6 +22,8 @@ constexpr uint32_t kStoreAccessFault = 7;
 constexpr uint32_t kEcallFromM = 11;
 // 中斷：mcause 的最高位元是 1，低位元是中斷編號（特權規格的 mcause 表）。
 constexpr uint32_t kInterrupt = 0x80000000u;
+constexpr uint32_t kMachineSoftwareInterrupt = kInterrupt | 3;
+constexpr uint32_t kMachineTimerInterrupt = kInterrupt | 7;
 constexpr uint32_t kMachineExternalInterrupt = kInterrupt | 11;
 }  // namespace cause
 
