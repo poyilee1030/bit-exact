@@ -95,7 +95,7 @@ class Command(unittest.TestCase):
 
     def test_line(self):
         rc, out = self.run_with(line(0x80000000, 0x00100093, " x1  0x00000001") + line(0x80000004, 0x00108133, " x2  0x00000002"))
-        self.assertEqual((rc, out), (0, "PIPELINE 週期 8 = 退休 2 + 4 + 資料 2 + 控制 0 + 排空 0，CPI 4.000\n"))
+        self.assertEqual((rc, out), (0, "PIPELINE 週期 6 = 退休 2 + 4 + 資料 0 + 控制 0 + 排空 0 + 多週期 0，CPI 3.000\n"))
 
     def test_errors(self):
         for text in ("", "xx\n"):

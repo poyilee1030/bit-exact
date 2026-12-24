@@ -97,7 +97,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 30 — 縮小失敗的案例、每晚隨機與覆蓋率門檻
 - [x] Step 31 — CPU 的時序規格
 - [x] Step 32 — 管線模型與資料 hazard（沒有 forwarding）
-- [ ] Step 33 — Forwarding、load-use 與多週期運算
+- [x] Step 33 — Forwarding、load-use 與多週期運算
 - [ ] Step 34 — 分支預測與 CPI 報告
 - [ ] Step 35 — CLINT：計時器、軟體中斷與真的會停的 wfi
 - [ ] Step 36 — 自己寫一個最小的工作切換
