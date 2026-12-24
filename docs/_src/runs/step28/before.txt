@@ -1,0 +1,62 @@
+相同 200、不同 0（共 200 支），相同的程式合計 107906 條指令
+合計          475     416（87.6%）
+還沒發生過：59 個
+  立即數｜lb 立即數 = -2048
+  立即數｜lb 立即數 = 2047
+  立即數｜lh 立即數 = -2048
+  立即數｜lh 立即數 = 2047
+  立即數｜lw 立即數 = -2048
+  立即數｜lw 立即數 = 2047
+  立即數｜lbu 立即數 = -2048
+  立即數｜lbu 立即數 = 2047
+  立即數｜lhu 立即數 = -2048
+  立即數｜lhu 立即數 = 2047
+  立即數｜sb 立即數 = -2048
+  立即數｜sh 立即數 = -2048
+  立即數｜sh 立即數 = 2047
+  立即數｜sw 立即數 = -2048
+  立即數｜sw 立即數 = 2047
+  立即數｜jalr 立即數 = -2048
+  分支｜beq 跳、目標往後
+  分支｜beq 不跳、目標往後
+  分支｜blt 跳、目標往後
+  分支｜blt 不跳、目標往後
+  分支｜bge 跳、目標往後
+  分支｜bge 不跳、目標往後
+  分支｜bltu 跳、目標往後
+  分支｜bltu 不跳、目標往後
+  分支｜bgeu 跳、目標往後
+  分支｜bgeu 不跳、目標往後
+  分支｜jal 目標往後
+  除法特例｜div 最小的負數 ÷ −1
+  除法特例｜rem 最小的負數 ÷ −1
+  CSR｜寫 mstatus
+  CSR｜寫 mie
+  CSR｜寫 mcause
+  CSR｜寫 mtval
+  CSR｜寫 mcycle
+  CSR｜寫 mcycleh
+  CSR｜寫 minstret
+  CSR｜寫 minstreth
+  CSR｜讀 mstatus
+  CSR｜讀 mie
+  CSR｜讀 mtvec
+  CSR｜讀 mcycle
+  CSR｜讀 mcycleh
+  CSR｜讀 minstret
+  CSR｜讀 minstreth
+  例外｜mcause = 1
+  例外｜mcause = 5
+  例外｜mcause = 7
+  相依｜lw 的 rs1 是前 2 條寫的
+  相依｜lw 的 rs1 是前 3 條寫的
+  相依｜sw 的 rs1 是前 2 條寫的
+  相依｜sw 的 rs1 是前 3 條寫的
+  相依｜jalr 的 rs1 是前 2 條寫的
+  相依｜jalr 的 rs1 是前 3 條寫的
+  相依｜lw 的 rs1 是上一條載入寫的
+  相依｜lw 的 rs1 是上一條乘除法寫的
+  相依｜sw 的 rs1 是上一條載入寫的
+  相依｜sw 的 rs1 是上一條乘除法寫的
+  相依｜jalr 的 rs1 是上一條載入寫的
+  相依｜jalr 的 rs1 是上一條乘除法寫的

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 28 — 指令集的覆蓋率 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step27.html">← Step 27：隨機指令產生器，和 Spike 比對</a><span class="off">Step 29：NPU 的隨機測試、斷言與 RTL 覆蓋率（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 28</span>
+  <h1>指令集的覆蓋率</h1>
+  <p class="lede">第 27 章留下一個洞：隨機程式跑了 200 支，從來沒碰到除法溢位，卻也不會告訴我們。這一章把「規格說會發生的情況」列成一張表，
+從執行紀錄數每一個<strong class="key">發生過幾次</strong>。沒發生過的，回去改產生器；改完，官方測試和隨機程式合起來，475 個情況全部碰到。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-bin">2</a></td><td class="new">spec/isa_coverage.toml</td><td>從規格列出來的情況，每一條附出處</td></tr>
+  <tr><td><a href="#sec-count">3</a></td><td class="new">scripts/isa_coverage.py、scripts/run_isa_coverage.sh</td><td>讀逐指令紀錄，算每個情況發生幾次；三欄並列</td></tr>
+  <tr><td><a href="#sec-close">4</a></td><td>scripts/gen_random_rv32.py、test/asm/random_env.S</td><td>照沒碰到的情況補約束</td></tr>
+  <tr><td><a href="#sec-code">5</a></td><td class="new">scripts/code_coverage.sh</td><td>程式碼覆蓋率：哪幾行從來沒跑過</td></tr>
+  <tr><td><a href="#sec-code">5</a></td><td>CMakeLists.txt</td><td>選項 <code>BITEXACT_COVERAGE</code></td></tr>
+  <tr><td><a href="#sec-count">3</a></td><td class="new">tests/test_isa_coverage.py</td><td>手寫 5 條指令，次數和手算的相同</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>覆蓋率只回答「測到了沒有」，不回答「對不對」。</div>
+  <div><h4>這一章的互動雙方</h4>規格列出的情況 ⇄ 模擬器跑出來的逐指令紀錄。</div>
+  <div><h4>這一步不做</h4>不設門檻、不自動擋下覆蓋率變低的修改，留到 Step 30。</div>
+</div>
+
+<div class="legend"><span class="ref">規格、Spike、官方測試</span><span class="host">主機上的腳本</span><span class="model">我們寫的 C++（模擬器）</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：各碰到多少</h2>
+<!--@@fig {"name": "loop", "no": "28.1", "cap": "驗證工程師每天在這個圈子裡繞。"}@@-->
+<!--@@run {"file": "step28/coverage.txt", "cmd": "bash docs/examples/step28/coverage.sh", "marks": {"立即數": 1, "分支  ": 2, "合計": 3, "wfi": 4, "還沒發生過：0": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">官方測試的載入、儲存幾乎不用位移的兩端；隨機程式每一種都碰到。</li>
+  <li data-m="②">往回跳的分支，隨機程式只用四種（迴圈收尾），其他由官方測試補。</li>
+  <li data-m="③">每一欄各有缺，合起來 100%。</li>
+  <li data-m="④">不會發生、或這個方法測不到的，寫理由，不算進分母。</li>
+  <li data-m="⑤">這裡如果不是 0，會一條一條列出來，附規格的出處。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-bin">2　從規格的一句話到一個計數器</h2>
+<!--@@fig {"name": "bins", "no": "28.2", "cap": "次數是改完產生器之後，200 支隨機程式的。"}@@-->
+<!--@@excerpt {"src": "spec/isa_coverage.toml", "from": "group = \"除法特例\"", "to": "when = \"a == -2**31 and b == -1\"", "hl": ["when = \"a == -2**31 and b == -1\""], "cap": "描述檔的兩條：除以 0、有號溢位", "lang": "toml"}@@-->
+<div class="box tip">
+  <h4>寫錯了會怎樣</h4>
+  <p>條件寫 <code>rs2 == 0</code>，指令卻列了沒有 rs2 的 <code>addi</code>：如果默默當成 0，這個情況就會「永遠發生」，看起來很漂亮。
+  所以工具知道每種格式有哪些欄位，用了不存在的就拒收。重複的名字、沒寫規格出處，也一樣拒收。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-count">3　從紀錄數出來</h2>
+<!--@@fig {"name": "replay", "no": "28.3", "cap": "tests/test_isa_coverage.py 的那 5 條指令，前 3 條。"}@@-->
+<!--@@excerpt {"src": "scripts/isa_coverage.py", "from": "            ua, ub = x[rs1], x[rs2]", "to": "            (d1, p1), (d2, p2) = back(rs1), back(rs2)", "hl": ["            ua, ub = x[rs1], x[rs2]"], "cap": "查來源現在的值，以及是前幾條寫的", "lang": "python"}@@-->
+<p>這裡的解碼器照規格的表<strong>另外寫一份</strong>，不看模擬器的程式。模擬器把 <code>sra</code> 認成 <code>srl</code> 時，兩邊才不會一起錯。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-close">4　收斂：看著洞，改約束</h2>
+<p>先用 Step 27 的產生器跑一遍，看它缺什麼：</p>
+<!--@@run {"file": "step28/before.txt", "cmd": "bash docs/examples/step28/before.sh", "marks": {"合計": 1, "lb 立即數 = -2048": 2, "div 最小的負數": 3, "mcause = 1": 4, "jalr 的 rs1 是上一條載入寫的": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">416 個，87.6%。</li>
+  <li data-m="②">位址永遠是 sp 附近算出來的，位移落在兩端的機會很小。</li>
+  <li data-m="③">第 27 章抓不到的那個突變，原因就在這裡。</li>
+  <li data-m="④">存取沒有東西的位址：從來沒有人試過。</li>
+  <li data-m="⑤">從記憶體讀一個函式的位址再跳過去，就是函式指標。Qt 的虛擬函式呼叫就長這樣。</li>
+</ol>
+<!--@@fig {"name": "closure", "no": "28.4", "cap": "四種補法：直接安排溢位的那一對、位移四分之一取兩端、存取沒有東西的位址、位址先繞過記憶體或乘法再用。"}@@-->
+<!--@@excerpt {"src": "scripts/gen_random_rv32.py", "from": "        if name in (\"div\", \"rem\") and self.r.range(0, 7) == 0:", "to": "            self.emit(f\"li {x(rs2)}, -1\")", "hl": ["            self.emit(f\"li {x(rs1)}, 0x80000000\")", "            self.emit(f\"li {x(rs2)}, -1\")"], "cap": "八次有一次，直接把那兩個值放好", "lang": "python"}@@-->
+<p>補完之後，200 支程式、141755 條指令，照樣和 Spike 逐條相同。除法溢位從 0 次變成 262 次（<code>div</code> 125、<code>rem</code> 137）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-code">5　另一個方向：哪幾行從來沒跑過</h2>
+<!--@@fig {"name": "two_kinds", "no": "28.5", "cap": "人會漏列情況，工具會提醒你有一行沒跑；沒寫的程式工具看不到，規格會提醒你。"}@@-->
+<!--@@run {"file": "step28/code.txt", "cmd": "scripts/code_coverage.sh", "marks": {"== 官方測試": 1, "== 合併": 2, "     401 ": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">一欄一欄：總行數、跑過幾行、百分比、沒跑過的行號。</li>
+  <li data-m="②">第一次量的時候，這裡 <code>csr.cpp</code> 還缺 94–103 行：寫入 mcause、mtval、mcycle。描述檔沒有任何一條會提醒，所以補了 22 條，再改產生器。</li>
+  <li data-m="③">剩下 14 行都看過。<code>hart.cpp</code> 的 95 行是中斷、224 行是 <code>wfi</code>（別的測試有測），47–51 行是給 C++ 測試用的 <code>set_reg</code>。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-check">6　覆蓋率滿了，但沒有人檢查</h2>
+<!--@@fig {"name": "no_checker", "no": "28.6", "cap": "把 SRA 改成補 0，覆蓋率一個都沒少。"}@@-->
+<!--@@run {"file": "step28/no_checker.txt", "cmd": "bash docs/examples/step28/no_checker.sh", "marks": {"== SRA": 1, "相同 103": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">算術右移該補符號，這裡改成補 0。</li>
+  <li data-m="②">同樣的程式、同樣的覆蓋率，差別只在有沒有人比對。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/spike/bin:$PATH\nscripts/run_isa_coverage.sh --bitexact build/dev/bitexact --count 50 --seed 9000\nscripts/code_coverage.sh --count 50\nscripts/regress.sh --only isa-coverage-tests,build-gcc,riscv-tests,random-isa,isa-coverage"}@@-->
+<p>第二條需要 <code>gcovr</code>（<code>sudo apt install gcovr</code>）；網頁版在 <code>build/cov-report/index.html</code>，沒跑過的行是紅的。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>覆蓋率 100%，客戶還是找到錯</dd>
+  <dt>後果</dt><dd>有測到，但結果沒有人比</dd>
+  <dt>正解</dt><dd>先有參考模型的比對，再談覆蓋率</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>表上某一條永遠是 0，乾脆刪掉</dd>
+  <dt>後果</dt><dd>之後真的該測的時候，沒有人記得它</dd>
+  <dt>正解</dt><dd>留著，寫 <code>skip</code> 與理由；理由消失時（例如 Step 35 有了計時器）再拿掉</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>加了讀寫 mip 的隨機程式，一半和 Spike 不同（這一步真的踩到）</dd>
+  <dt>後果</dt><dd>Spike 有計時器，一開機就把 mip 的一個位元拉成 1；我們還沒有</dd>
+  <dt>正解</dt><dd>不是誰錯，是實作的範圍不同：不比它，寫進理由</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了產生器，回歸說「種子 1–20 的雜湊不同」</dd>
+  <dt>後果</dt><dd>舊的種子已經是另一支程式，之前記下的失敗種子不能再用</dd>
+  <dt>正解</dt><dd>這正是那個測試的用意：確認是故意改的，再更新雜湊</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：功能覆蓋率和程式碼覆蓋率差在哪？哪一個比較重要？</p>
+  <p>結論：<strong>一個從規格問「這件事發生過嗎」，一個從程式問「這一行跑過嗎」，兩個都要，因為它們找的是不同的洞</strong>。理由：程式碼覆蓋率看不到沒寫的功能，功能覆蓋率看不到人忘了列的情況。我自己的例子：功能覆蓋率指出隨機測試從來沒碰到除法溢位；程式碼覆蓋率反過來指出，我的表漏了幾個 CSR 的寫入。還有一點：兩種都不檢查結果，我把 SRA 改壞，覆蓋率一個都沒少，是和 Spike 逐條比才抓到的。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>情況從規格列；不可能發生的寫理由，不刪。</li>
+  <li>看著沒發生過的情況改約束，再跑一次：這就是收斂。</li>
+  <li>功能覆蓋率和程式碼覆蓋率互相找對方的洞。</li>
+  <li>覆蓋率不檢查結果，參考模型才檢查。</li>
+  <li><strong class="ok">結果：475 個情況，官方測試 77.1%、隨機程式從 87.6% 到 97.7%，合起來 100%；執行指令的核心 415 行跑過 401 行，剩下的 14 行都知道為什麼</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 29 把同一套用在 NPU 的 RTL 上：隨機產生層的形狀，把規格的句子寫成斷言放在 RTL 旁邊看著，再量 RTL 有沒有沒動過的地方。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼條件不能照著模擬器的 <code>switch</code> 來列？</summary>
+<p>模擬器漏掉的指令，<code>switch</code> 裡也沒有，表上就不會出現，永遠不會有人發現。照規格列，它會一直是 0。</p></details>
+<details><summary>2. 出例外的那條指令不在紀錄裡，工具怎麼知道發生過？</summary>
+<p>下一條的 PC 應該是 + 4（或跳躍的目標）。突然跑到別的地方，就是中間有一條出了例外；原因由處理程式讀 mcause 時看到。</p></details>
+<details><summary>3. 官方測試已經 100% 碰到「分支」，隨機程式還需要測分支嗎？</summary>
+<p>需要。同一個情況，隨機程式是在不同的前後文裡發生：前面剛好是載入、剛好出過例外。表上的一格，裝不下所有的組合。</p></details>
+<details><summary>4. 把覆蓋率的分母縮小，數字會變漂亮。怎麼防止有人這樣做？</summary>
+<p>排除的每一條都要寫理由，而且留在報告裡看得到。審查的人看的是理由，不是百分比。</p></details>
+<details><summary>5. 程式碼覆蓋率 100%，可以說模擬器沒有漏做東西嗎？</summary>
+<p>不行。漏做的東西沒有程式碼，不會出現在分母裡。要靠從規格來的那張表。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step27.html">← Step 27：隨機指令產生器，和 Spike 比對</a><span class="off">Step 29：NPU 的隨機測試、斷言與 RTL 覆蓋率（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

@@ -28,6 +28,17 @@ if(BITEXACT_SANITIZE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_link_options(-fsanitize=address,undefined)
 endif()
 
+# 程式碼覆蓋率（Step 28）：GCC 在每一段直線程式後面加一個計數器，跑完把次數寫進 .gcda，gcovr 讀出來。
+# 不最佳化，行才對得上；和 sanitizer 分開（用 Release 建，scripts/code_coverage.sh）。
+option(BITEXACT_COVERAGE "GCC 的程式碼覆蓋率（--coverage）" OFF)
+if(BITEXACT_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "BITEXACT_COVERAGE 要用 GCC 建（clang 的格式 gcovr 讀不了）")
+    endif()
+    add_compile_options(--coverage -O0)
+    add_link_options(--coverage)
+endif()
+
 # 模擬器的核心邏輯放在靜態函式庫，執行檔與單元測試都連它：同一份程式碼只編一次，
 # 單元測試測到的就是執行檔用的那一份。
 add_library(bitexact_core STATIC

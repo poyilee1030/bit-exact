@@ -2,17 +2,18 @@
 # scripts/run_random.sh — 產生一批隨機指令程式，和 Spike 逐指令比對；有不同就留下種子與程式（Step 27）。
 #
 # 用法：scripts/run_random.sh --bitexact <路徑> [--count C] [--seed S] [--length N] [--weight 名字=數字]…
-#                             [--keep <目錄>] [--jobs J]
+#                             [--keep <目錄>] [--logs <目錄>] [--jobs J]
 #   --count   幾支程式，預設 200；種子是 S、S+1、…、S+C-1
 #   --seed    第一個種子，預設 1
 #   --length  每支程式幾項（scripts/gen_random_rv32.py），預設 300
 #   --keep    有不同時，把程式、ELF、兩邊的紀錄留在這個目錄；預設 build/random-fail
+#   --logs    把每一支（和 Spike 相同的也留）本模型的紀錄放進這個目錄（seed<N>.log），給 scripts/isa_coverage.py 用
 #
 # 結束碼：0 = 每支都相同、1 = 有分歧（印出種子、第一個不同、重現的命令）、2 = 無法比對。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BITEXACT=""; COUNT=200; SEED=1; LENGTH=300; KEEP="$ROOT/build/random-fail"; JOBS="$(nproc)"
+BITEXACT=""; COUNT=200; SEED=1; LENGTH=300; KEEP="$ROOT/build/random-fail"; JOBS="$(nproc)"; LOGS=""
 WEIGHTS=()
 
 die2() { echo "無法比對：$*" >&2; exit 2; }
@@ -26,6 +27,7 @@ while [[ $# -gt 0 ]]; do
         --length) LENGTH="$2" ;;
         --weight) WEIGHTS+=(--weight "$2") ;;
         --keep) KEEP="$2" ;;
+        --logs) LOGS="$2" ;;
         --jobs) JOBS="$2" ;;
         *) die2 "不認得的參數：$1（用法見腳本開頭）" ;;
     esac
@@ -38,6 +40,8 @@ done
 [[ "$SEED" =~ ^(0|[1-9][0-9]{0,17})$ ]] || die2 "--seed 要是 0 以上、18 位數以內的整數：$SEED"
 [[ ${#COUNT} -le 9 && ${#LENGTH} -le 9 ]] || die2 "--count、--length 太大：$COUNT、$LENGTH"
 command -v riscv64-unknown-elf-gcc >/dev/null 2>&1 || die2 "找不到 riscv64-unknown-elf-gcc（照 docs/setup.md 安裝）"
+
+if [[ -n "$LOGS" ]]; then rm -f "$LOGS"/seed*.log; mkdir -p "$LOGS"; fi  # 上一批的不能混進來
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -63,10 +67,11 @@ one() {
         rc=2
     fi
     echo "$rc" > "$d/$seed.rc"
+    [[ -z "$LOGS" || "$rc" == 2 ]] || cp "$d/log$seed/seed$seed.elf.ours.log" "$LOGS/seed$seed.log"
     [[ "$rc" != 0 ]] || rm -rf "$d/log$seed" "$d/seed$seed.elf"
 }
 export -f one
-export WORK ROOT LENGTH BITEXACT MAX SPIKE_MAX
+export WORK ROOT LENGTH BITEXACT MAX SPIKE_MAX LOGS
 
 seq "$SEED" $((SEED + COUNT - 1)) | xargs -P "$JOBS" -I{} bash -c 'one "$@"' _ {} "${WEIGHTS[@]}"
 

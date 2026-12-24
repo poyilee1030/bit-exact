@@ -20,6 +20,7 @@ import gen_random_rv32 as gen  # noqa: E402
 
 TOOL = ROOT / "scripts" / "gen_random_rv32.py"
 SEEDS = range(1, 1001)
+CLOSING = re.compile(r"^(bne gp, x0|blt x0, gp|bltu x0, gp|bge gp, x0), L\d+$")  # 迴圈收尾：唯一可以往回跳的
 TEXTS = {}
 
 
@@ -60,7 +61,7 @@ class AlwaysTerminates(unittest.TestCase):
             at = {line[:-1]: i for i, line in enumerate(lines) if line.endswith(":")}
             for i, line in enumerate(lines):
                 for name in re.findall(r"\bL\d+\b", line):
-                    if line.startswith("bnez gp"):
+                    if CLOSING.match(line):
                         self.assertLess(at[name], i, line)
                         self.assertEqual(lines[i - 1], "addi gp, gp, -1", f"種子 {seed}")
                     elif not line.endswith(":"):
@@ -74,9 +75,9 @@ class AlwaysTerminates(unittest.TestCase):
                 depth += line.startswith("li gp,")
                 if line.endswith(":"):
                     where[line[:-1]] = depth
-                elif not line.startswith("bnez gp"):
+                elif not CLOSING.match(line):
                     uses += [(name, depth) for name in re.findall(r"\bL\d+\b", line)]
-                depth += line.startswith("bnez gp")
+                depth += bool(CLOSING.match(line))
             for name, d in uses:
                 self.assertEqual(where[name], d, f"種子 {seed}：{name}")
 
@@ -85,27 +86,53 @@ class AlwaysTerminates(unittest.TestCase):
         for seed in SEEDS:
             for line in body(text(seed)):
                 if writes.match(line):
-                    self.assertRegex(line, r"^(li gp, [1-6]|addi gp, gp, -1)$", f"種子 {seed}")
+                    self.assertRegex(line, r"^(li gp, [0-6]|addi gp, gp, -1)$", f"種子 {seed}")
 
 
 class StaysInItsMemory(unittest.TestCase):
     def test_loads_and_stores(self):
-        """位址只有兩種寫法：sp 加位移，或先 addi 算進暫存器再加位移。兩種都要落在 256 個位元組裡。"""
+        """照著程式把每個暫存器「是 random_data 加多少」算出來，每一次存取都要落在 256 個位元組裡
+        （外框用的 264 只有「先放回來的位址」那一種寫法能碰）；沒有東西的位址只有故意出錯的那幾條用。"""
         seen = 0
         for seed in SEEDS:
-            prev = ""
+            at, saved, nowhere, prev = {"sp": 0}, {}, set(), ""
             for line in body(text(seed)):
-                m = re.match(r"^([ls][bhw]u?) \S+ (-?\d+)\((\w+)\)$", line)
-                if m:
-                    offset, base = int(m[2]), 0
-                    if m[3] != "sp":
-                        a = re.match(rf"^addi {m[3]}, sp, (-?\d+)$", prev)
-                        self.assertIsNotNone(a, f"種子 {seed}：{line} 的位址不知道從哪來")
-                        base = int(a[1])
-                    at = base + offset
-                    self.assertGreaterEqual(at, 0, f"種子 {seed}：{line}")
-                    self.assertLessEqual(at + gen.WIDTH[m[1]], gen.DATA_BYTES, f"種子 {seed}：{line}")
+                where = f"種子 {seed}：{line}"
+                m = re.match(r"^([ls][bhw]u?) (\w+), (-?\d+)\((\w+)\)$", line)
+                if m and m[4] in nowhere:
+                    self.assertGreaterEqual(int(m[3]), 0, where)
+                elif m:
+                    self.assertIn(m[4], at, f"{where} 的位址不知道從哪來")
+                    p = at[m[4]] + int(m[3])
+                    if p == 264:
+                        self.assertRegex(prev, r"^la x\d+, L\d+$", where)
+                    else:
+                        self.assertGreaterEqual(p, 0, where)
+                        self.assertLessEqual(p + gen.WIDTH[m[1]], gen.DATA_BYTES, where)
                     seen += 1
+                    if m[1] == "sw":
+                        saved = {p: at.get(m[2])}
+                # 目的暫存器的新內容：只認得準備位址的那幾種寫法，其他一律當成不知道
+                d = re.match(r"^\S+ (\w+)(?:, (.*))?$", line)
+                if not d or line.endswith(":") or re.match(r"^(s[bhw]|b\w+|\.word|fence) ?", line):
+                    prev = line
+                    continue
+                rd, rest = d[1], d[2] or ""
+                new = None
+                if k := re.match(r"^addi \w+, sp, (-?\d+)$", line):
+                    new = int(k[1])
+                elif k := re.match(r"^la \w+, random_data \+ (-?\d+)$", line):
+                    new = int(k[1])
+                elif m and m[1] == "lw" and m[4] == "sp":
+                    new = saved.get(int(m[3])) if prev.startswith("sw ") else None
+                elif (k := re.match(r"^mul (\w+), (\w+), (\w+)$", line)) and k[1] == k[2] and prev == f"li {k[3]}, 1":
+                    new = at.get(rd)
+                nowhere.discard(rd)
+                if line == f"lui {rd}, 0x40000":
+                    nowhere.add(rd)
+                at.pop(rd, None) if rd != "sp" else None
+                if new is not None and rd != "x0":
+                    at[rd] = new
                 prev = line
         self.assertGreater(seen, 10000)
 
@@ -121,6 +148,26 @@ class Weights(unittest.TestCase):
         got = set(mnemonics(gen.generate(1, 300, ["mulh=7", "muldiv=0"])))
         self.assertIn("mulh", got)
         self.assertNotIn("mul", got)
+
+    def test_zero_weight_csrrw_stays_out_of_mcycle_too(self):
+        """挑到 mcycle 時也要用抽中的那一條，不能一律用 csrrw。"""
+        kinds = set()
+        for seed in range(1, 60):
+            text = gen.generate(seed, 300, ["csrrw=0"])
+            self.assertNotRegex(text, r"(?m)^ +csrrw ")
+            kinds |= set(re.findall(r"(csrr\w+) x\d+, mcycle", text))
+        self.assertEqual(kinds, {"csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci"})
+
+    def test_weights_hold_inside_loops_too(self):
+        """在迴圈裡又抽到 loop 時會改挑別的，那一次也要照權重：1000 比 1 的指令，不能變成 50 比 1。"""
+        w = ["loop=2000", "alu=1000", "fence=1"] + [f"{c}=0" for c in gen.CLASSES if c not in ("loop", "alu", "fence")]
+        got = [m for seed in range(1, 101) for m in mnemonics(gen.generate(seed, 300, w))]
+        self.assertGreater(got.count("add"), 1000)
+        self.assertLess(got.count("fence"), got.count("add") / 200)
+
+    def test_five_different_hot_registers(self):
+        for seed in SEEDS:
+            self.assertEqual(len(set(gen.Program(seed, 1, gen.parse_weights([])).hot)), 5)
 
     def test_default_covers_every_instruction(self):
         """預設的權重：100 個種子合起來，每一條指令都出現過。"""
@@ -162,7 +209,7 @@ class Assembles(unittest.TestCase):
                     self.assertEqual(rc, 0, f"種子 {seed}：{err[:400]}")
 
 
-SEEDS_1_TO_20 = "26bc408aef4df224bc1c7bdc5aa12b804be15c17d1cdbcd2b5a052a16715b104"
+SEEDS_1_TO_20 = "dfa4c6cc6628c14b1a0867dfa247a14089d8da91549df12b91c672301399ee9e"
 
 if __name__ == "__main__":
     unittest.main()
