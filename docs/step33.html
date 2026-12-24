@@ -286,7 +286,7 @@ details summary { cursor: pointer; color: var(--head); }
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step33/view.sh</code></pre></div>
 <div class="out" data-run="step33/view.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">PASS     /tmp/step33/small.elf（33 步）</span><span class="ol">PIPELINE 週期 50 = 退休 33 + 4 + 資料 5 + 控制 8 + 排空 0 + 多週期 0，CPI 1.515</span><span class="ol">                     5    6    7    8    9    10   11   12   13   14   15   16   17</span><span class="ol">80000010  lw         IF   ID   EX   MEM  WB</span><span class="ol">80000014  add             IF   ID   ID   EX   MEM  WB</span><span class="ol">80000018  addi                 IF   IF   ID   EX   MEM  WB</span><span class="ol">8000001c  addi                           IF   ID   EX   MEM  WB</span><span class="ol">80000020  bne                                 IF   ID   EX   MEM  WB</span><span class="ol">80000010  lw                                                 IF   ID   EX   MEM  WB</span></code></pre></div>
 <figure class="fig" id="fig-33-3">
-<svg viewBox="0 0 1040 300" role="img" aria-label="第 32 章的迴圈打開 forwarding。add 只等 lw 一個週期，bne 不用等 addi；一圈從 13 個週期變成 8 個">
+<svg viewBox="0 0 1040 300" role="img" aria-label="第 32 章的迴圈打開 forwarding。add 只等 lw 一個週期，bne 不用等 addi；一圈從 11 個週期變成 8 個">
   <defs><marker id="step33-loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
   <text class="s-sm" x="20" y="28">週期</text>
   <text class="s-mono" x="236" y="28" text-anchor="middle">1</text>
@@ -375,7 +375,7 @@ details summary { cursor: pointer; color: var(--head); }
   <path class="s-arrow" d="M424 68 L440 73" marker-end="url(#step33-loop)"/>
   <path class="s-arrow" d="M592 176 L608 181" marker-end="url(#step33-loop)"/>
   <text class="s-key" x="20" y="272">上面的箭頭從 MEM 出來：要等 1 個（load-use）。下面的從 EX 出來：不用等。</text>
-  <text class="s-sm" x="20" y="294">週期從這一圈的 lw 開始數。一圈：沒有 forwarding 13 個週期，有 8 個。</text>
+  <text class="s-sm" x="20" y="294">週期從這一圈的 lw 開始數。一圈：沒有 forwarding 11 個週期，有 8 個。</text>
 </svg>
 <figcaption>圖 33.3　箭頭是值走的路。</figcaption>
 </figure>
