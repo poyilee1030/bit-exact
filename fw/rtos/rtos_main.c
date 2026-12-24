@@ -10,6 +10,8 @@
 extern volatile uint32_t tohost;
 void freertos_risc_v_trap_handler(void); /* portASM.S */
 
+uint32_t rtos_time_base; /* 開始排程時的 mtime（FreeRTOSConfig.h） */
+
 void rtos_start(void) {
     __asm__ volatile("csrw mtvec, %0" ::"r"(freertos_risc_v_trap_handler)); /* direct 模式：所有 trap 同一個入口 */
     vTaskStartScheduler();                                                  /* 不會回來 */

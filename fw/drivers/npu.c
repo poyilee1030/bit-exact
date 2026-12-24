@@ -73,7 +73,7 @@ static uint32_t wait_done(void) {
     }
 }
 
-int npu_run(const npu_job_t* job, npu_result_t* result) {
+void npu_start(const npu_job_t* job, int irq) {
     NPU_REG(NPU_LAYER_ADDR_OFFSET) = (uint32_t)(uintptr_t)job->layer;
     NPU_REG(NPU_IN_ADDR_OFFSET) = (uint32_t)(uintptr_t)job->in;
     NPU_REG(NPU_OUT_ADDR_OFFSET) = (uint32_t)(uintptr_t)job->out;
@@ -81,10 +81,10 @@ int npu_run(const npu_job_t* job, npu_result_t* result) {
     NPU_REG(NPU_IN_W_OFFSET) = job->w;
     NPU_REG(NPU_IN_C_OFFSET) = job->c;
     NPU_REG(NPU_IN_ZP_OFFSET) = (uint32_t)job->zp & 0xFFu;
-    g_irq_status = 0;
-    const uint32_t irq = g_wait == NPU_WAIT_IRQ ? NPU_CTRL_IRQ_EN_MASK : 0;
-    NPU_REG(NPU_CTRL_OFFSET) = irq | NPU_CTRL_START_MASK;
-    const uint32_t s = wait_done();
+    NPU_REG(NPU_CTRL_OFFSET) = (irq ? NPU_CTRL_IRQ_EN_MASK : 0u) | NPU_CTRL_START_MASK;
+}
+
+int npu_finish(uint32_t s, npu_result_t* result) {
     result->cycles = NPU_REG(NPU_CYCLES_OFFSET);
     if (s & NPU_STATUS_ERROR_MASK) return (int)NPU_REG(NPU_ERR_CODE_OFFSET);
     result->h = NPU_REG(NPU_OUT_H_OFFSET);
@@ -93,8 +93,15 @@ int npu_run(const npu_job_t* job, npu_result_t* result) {
     return 0;
 }
 
+int npu_run(const npu_job_t* job, npu_result_t* result) {
+    g_irq_status = 0; /* 要在 START 之前：做完的中斷可能馬上就來 */
+    npu_start(job, g_wait == NPU_WAIT_IRQ);
+    return npu_finish(wait_done(), result);
+}
+
 const char* npu_error_name(int code) {
     static const char* const names[] = {"NONE", "BUSY", "LAYER_TYPE", "LAYER_SIZE",
                                         "SHAPE", "ADDR", "OVERFLOW", "TOO_LARGE"};
+    if (code == NPU_ERR_TIMEOUT) return "TIMEOUT";
     return code >= 0 && code < 8 ? names[code] : "?";
 }

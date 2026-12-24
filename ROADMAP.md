@@ -102,7 +102,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 35 — CLINT：計時器、軟體中斷與真的會停的 wfi
 - [x] Step 36 — 自己寫一個最小的工作切換
 - [x] Step 37 — FreeRTOS 移植
-- [ ] Step 38 — FreeRTOS 上的 NPU 推論
+- [x] Step 38 — FreeRTOS 上的 NPU 推論
 - [ ] Step 39 — SystemC 起步
 - [ ] Step 40 — TLM 匯流排：核心、RAM、console、tohost
 - [ ] Step 41 — NPU、CLINT 與中斷：LT 平台跑完整個韌體

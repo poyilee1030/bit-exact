@@ -32,6 +32,12 @@ typedef struct {
 
 void npu_init(npu_wait_t wait);
 int npu_run(const npu_job_t* job, npu_result_t* result);
+
+/* npu_run 的兩半，中間怎麼等由呼叫的人決定（FreeRTOS 版在 npu_rtos.c）。 */
+void npu_start(const npu_job_t* job, int irq);             /* 寫設定、START；irq：做完要不要拉中斷線 */
+int npu_finish(uint32_t status, npu_result_t* result);     /* status：等到的 STATUS；讀結果，回傳錯誤碼 */
+
+#define NPU_ERR_TIMEOUT (-1) /* 不是硬體的錯誤碼：等太久（只有 npu_rtos.c 會回傳） */
 const char* npu_error_name(int code);
 uint32_t npu_irq_count(void); /* 中斷處理程式跑了幾次 */
 

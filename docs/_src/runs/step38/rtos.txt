@@ -1,0 +1,9 @@
+infer 8203442
+print 112152
+background 35576
+idle 0
+rounds 3
+npu_cycles 245300
+correct 96/100
+background ok
+PASS     build/dev/fw/npu_rtos_bg.elf（8465844 步）
