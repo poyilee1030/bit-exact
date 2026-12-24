@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 24 — 緩衝區與位址產生：conv2d、depthwise、全連接 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step23.html">← Step 23：矩陣乘法引擎</a><span class="off">Step 25：PPU、DMA 與一整層（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 24</span>
+  <h1>緩衝區與位址產生：conv2d、depthwise、全連接</h1>
+  <p class="lede">第 23 章的引擎一直在說「我要第幾列權重、第幾個向量」，回答它的是測試程式。這一章把回答的人也做成硬體：三塊<strong class="key">緩衝區</strong>，加上一個<strong class="key">位址產生器</strong>。
+做完之後，整個卷積層從緩衝區算到緩衝區，C++ 只負責把資料放進去、把答案拿出來比。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-addr">3</a>、<a href="#sec-out">4</a></td><td class="new">rtl/addr_gen.sv</td><td>第 p 個位置的第 k 個輸入在哪裡、是不是圖外</td></tr>
+  <tr><td><a href="#sec-map">2</a>、<a href="#sec-weights">5</a></td><td class="new">rtl/npu_compute.sv</td><td>一層的計算：輸入、權重、參數各自的位址，接上引擎</td></tr>
+  <tr><td><a href="#sec-ports">6</a></td><td class="new">rtl/byte_buffer.sv、rtl/npu_core.sv</td><td>一塊緩衝區；三塊接上 npu_compute</td></tr>
+  <tr><td><a href="#sec-addr">3</a></td><td class="new">src/npu/layer_config.cpp</td><td>C++：層的形狀 → 每一種步長</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">test/rtl/test_addr_gen.cpp、test_layer_compute.cpp、layer_dut.h</td><td>位址和定義比；整層和 NumPy、功能模型比</td></tr>
+  <tr><td>—</td><td>test/conv_vectors.h、test/test_conv_vectors.cpp</td><td>讀向量檔的程式抽出來，C++ 模型和 RTL 用同一份</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>位址 ＝ 窗口的左上角 ＋ 窗口裡的位移。兩個都用「上一個加一個固定的步長」走出來，沒有乘法。</div>
+  <div><h4>這一章的互動雙方</h4>引擎說「第幾步」⇄ 位址產生器與緩衝區在<strong>同一個週期</strong>把 N 個值放上來。</div>
+  <div><h4>這一步不做</h4>池化、ReLU，以及從外部記憶體搬資料，Step 25 再做。放不進緩衝區的層不處理。</div>
+</div>
+
+<div class="legend"><span class="npu">RTL：我們寫的硬體</span><span class="model">我們寫的 C++（模型與測試）</span><span class="ref">對照：別的做法</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：2000 多個卷積層</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null &amp;&amp;
+cmake --build build/dev &gt; /dev/null &amp;&amp;
+./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter=&#x27;AddrGen.*:LayerCompute.*&#x27; --gtest_print_time=0 | grep -E &#x27;OK|略過&#x27;</code></pre></div>
+<div class="out" data-run="step24/tests.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">[       OK ] AddrGen.AsymmetricPadding</span><span class="ol">[       OK ] AddrGen.SmallExample</span><span class="ol">[       OK ] AddrGen.RandomShapes<span class="mark">①</span></span><span class="ol">conv.bin：跑 1085 組、放不進緩衝區略過 0 組<span class="mark">②</span></span><span class="ol">[       OK ] LayerCompute.Conv2dVectors</span><span class="ol">dwconv.bin：跑 1095 組、放不進緩衝區略過 0 組</span><span class="ol">[       OK ] LayerCompute.DepthwiseVectors</span><span class="ol">大的形狀：跑 150 組、放不進緩衝區略過 53 組<span class="mark">③</span></span><span class="ol">[       OK ] LayerCompute.LargeLayers</span><span class="ol">[       OK ] LayerCompute.FullyConnected<span class="mark">④</span></span><span class="ol">[       OK ] LayerCompute.TinyCnn<span class="mark">⑤</span></span><span class="ol">[       OK ] LayerCompute.OverflowIsPerLayer</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">單獨測位址產生器：1000 種形狀，每個 (p, k) 都和照定義用乘法算的相同。</li>
+  <li data-m="②">第 12 章的 NumPy 向量，全部放得進緩衝區。1000 組裡有些一次兩張影像，NPU 一次算一張，所以跑了一千多次。</li>
+  <li data-m="③">向量的形狀都很小，另外補了大的：通道多到幾十個，把緩衝區塞滿。放不進的跳過，並印出跳過幾組。</li>
+  <li data-m="④">全連接，包含 WBUF 放得下的最大 K（8180）。</li>
+  <li data-m="⑤">小 CNN 真的影像：236、736、108、370 個計算週期，就是規格 9.1 的表。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-map">2　把「外面」換成硬體</h2>
+<figure class="fig" id="fig-24-1">
+<svg viewBox="0 0 1040 400" role="img" aria-label="資料通路。左邊兩塊緩衝區：IBUF 放輸入，WBUF 放權重與每個通道的參數。位址產生器給 IBUF 八個位址，讀出來的值減掉 zero point，圖外的換成 0，送進矩陣乘法引擎。WBUF 直接給引擎權重與參數。引擎的輸出寫進 OBUF。引擎把現在做到哪裡告訴位址產生器">
+  <defs><marker id="step24-datapath" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box npu" x="20" y="40" width="170" height="80" rx="6"/>
+  <text class="s-lbl" x="105" y="75.5" text-anchor="middle">IBUF</text>
+  <text class="s-sm" x="105" y="94.5" text-anchor="middle">輸入，8 KiB</text>
+  <rect class="s-box npu" x="20" y="250" width="170" height="80" rx="6"/>
+  <text class="s-lbl" x="105" y="285.5" text-anchor="middle">WBUF</text>
+  <text class="s-sm" x="105" y="304.5" text-anchor="middle">m、s、bias、權重</text>
+  <rect class="s-box npu" x="330" y="40" width="200" height="80" rx="6"/>
+  <text class="s-lbl" x="430" y="75.5" text-anchor="middle">減 zero point</text>
+  <text class="s-sm" x="430" y="94.5" text-anchor="middle">圖外：換成 0</text>
+  <rect class="s-box npu" x="640" y="40" width="180" height="290" rx="6"/>
+  <text class="s-lbl" x="730" y="171" text-anchor="middle">gemm</text>
+  <text class="s-sm" x="730" y="190" text-anchor="middle">第 23 章的引擎</text>
+  <text class="s-sm" x="730" y="209" text-anchor="middle">一次 N 個</text>
+  <rect class="s-box npu" x="900" y="145" width="120" height="80" rx="6"/>
+  <text class="s-lbl" x="960" y="180.5" text-anchor="middle">OBUF</text>
+  <text class="s-sm" x="960" y="199.5" text-anchor="middle">int8 輸出</text>
+  <rect class="s-box npu" x="330" y="160" width="200" height="60" rx="6"/>
+  <text class="s-lbl" x="430" y="185.5" text-anchor="middle">addr_gen</text>
+  <text class="s-sm" x="430" y="204.5" text-anchor="middle">這一章的主角</text>
+  <path class="s-arrow" d="M190 80 L328 80" marker-end="url(#step24-datapath)"/>
+  <text class="s-sm" x="259" y="70" text-anchor="middle">N 個位元組</text>
+  <path class="s-arrow" d="M530 80 L638 80" marker-end="url(#step24-datapath)"/>
+  <text class="s-mono" x="584" y="70" text-anchor="middle">x − zp</text>
+  <path class="s-arrow" d="M190 290 L638 290" marker-end="url(#step24-datapath)"/>
+  <text class="s-sm" x="414" y="280" text-anchor="middle">一列權重（N 個）、一個通道的參數（12 個位元組）</text>
+  <path class="s-arrow" d="M820 185 L898 185" marker-end="url(#step24-datapath)"/>
+  <path class="s-dash" d="M330 190 L105 190 L105 122" marker-end="url(#step24-datapath)"/>
+  <text class="s-sm" x="215" y="182" text-anchor="middle">N 個位址</text>
+  <path class="s-dash" d="M430 160 L430 122" marker-end="url(#step24-datapath)"/>
+  <text class="s-sm" x="440" y="146">是不是圖外</text>
+  <path class="s-dash" d="M640 190 L532 190" marker-end="url(#step24-datapath)"/>
+  <text class="s-sm" x="586" y="182" text-anchor="middle">第幾步</text>
+  <text class="s-sm" x="20" y="364">實線是資料，虛線是控制。第 23 章的「外面放資料」就是左邊這一整塊。</text>
+  <text class="s-sm" x="20" y="388">全部發生在同一個週期：引擎說第幾步 → 算出位址 → 讀記憶體 → 減 zero point → 進陣列。</text>
+</svg>
+<figcaption>圖 24.1　引擎沒有改；新的是它左邊的一切。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-addr">3　位址產生：把乘法換成一直加</h2>
+<figure class="fig" id="fig-24-2">
+<svg viewBox="0 0 1040 420" role="img" aria-label="位址等於 org 加 off。左邊是 5 乘 5 的輸入，每一格寫著它在 IBUF 的位址 0 到 24。第 4 個窗口蓋住位址 6、7、8、11、12、13、16、17、18，左上角 org 是 6。右邊是窗口裡第 k 個的位移 off：0、1、2、5、6、7、10、11、12。同一列加 1，換列加 3">
+  <text class="s-lbl" x="20" y="26">輸入 5×5×1：每一格的數字是它在 IBUF 的位址</text>
+  <rect class="s-box" x="20" y="44" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="50" y="70.5" text-anchor="middle">0</text>
+  <rect class="s-box" x="84" y="44" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="114" y="70.5" text-anchor="middle">1</text>
+  <rect class="s-box" x="148" y="44" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="178" y="70.5" text-anchor="middle">2</text>
+  <rect class="s-box" x="212" y="44" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="242" y="70.5" text-anchor="middle">3</text>
+  <rect class="s-box" x="276" y="44" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="306" y="70.5" text-anchor="middle">4</text>
+  <rect class="s-box" x="20" y="92" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="50" y="118.5" text-anchor="middle">5</text>
+  <rect class="s-box" x="84" y="92" width="60" height="44" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="114" y="118.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="148" y="92" width="60" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="178" y="118.5" text-anchor="middle">7</text>
+  <rect class="s-box" x="212" y="92" width="60" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="242" y="118.5" text-anchor="middle">8</text>
+  <rect class="s-box" x="276" y="92" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="306" y="118.5" text-anchor="middle">9</text>
+  <rect class="s-box" x="20" y="140" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="50" y="166.5" text-anchor="middle">10</text>
+  <rect class="s-box" x="84" y="140" width="60" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="114" y="166.5" text-anchor="middle">11</text>
+  <rect class="s-box" x="148" y="140" width="60" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="178" y="166.5" text-anchor="middle">12</text>
+  <rect class="s-box" x="212" y="140" width="60" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="242" y="166.5" text-anchor="middle">13</text>
+  <rect class="s-box" x="276" y="140" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="306" y="166.5" text-anchor="middle">14</text>
+  <rect class="s-box" x="20" y="188" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="50" y="214.5" text-anchor="middle">15</text>
+  <rect class="s-box" x="84" y="188" width="60" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="114" y="214.5" text-anchor="middle">16</text>
+  <rect class="s-box" x="148" y="188" width="60" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="178" y="214.5" text-anchor="middle">17</text>
+  <rect class="s-box" x="212" y="188" width="60" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="242" y="214.5" text-anchor="middle">18</text>
+  <rect class="s-box" x="276" y="188" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="306" y="214.5" text-anchor="middle">19</text>
+  <rect class="s-box" x="20" y="236" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="50" y="262.5" text-anchor="middle">20</text>
+  <rect class="s-box" x="84" y="236" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="114" y="262.5" text-anchor="middle">21</text>
+  <rect class="s-box" x="148" y="236" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="178" y="262.5" text-anchor="middle">22</text>
+  <rect class="s-box" x="212" y="236" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="242" y="262.5" text-anchor="middle">23</text>
+  <rect class="s-box" x="276" y="236" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="306" y="262.5" text-anchor="middle">24</text>
+  <text class="s-key" x="20" y="310">黃框：第 p = 4 個窗口。</text>
+  <text class="s-ok" x="20" y="334">綠色：它的左上角 org = 6。</text>
+  <text class="s-lbl" x="420" y="26">窗口裡的第 k 個：off</text>
+  <text class="s-sm" x="420" y="67.5">k</text>
+  <rect class="s-box" x="510" y="44" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="533" y="67.5" text-anchor="middle">0</text>
+  <rect class="s-box" x="560" y="44" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="583" y="67.5" text-anchor="middle">1</text>
+  <rect class="s-box" x="610" y="44" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="633" y="67.5" text-anchor="middle">2</text>
+  <rect class="s-box" x="660" y="44" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="683" y="67.5" text-anchor="middle">3</text>
+  <rect class="s-box" x="710" y="44" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="733" y="67.5" text-anchor="middle">4</text>
+  <rect class="s-box" x="760" y="44" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="783" y="67.5" text-anchor="middle">5</text>
+  <rect class="s-box" x="810" y="44" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="833" y="67.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="860" y="44" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="883" y="67.5" text-anchor="middle">7</text>
+  <rect class="s-box" x="910" y="44" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="933" y="67.5" text-anchor="middle">8</text>
+  <text class="s-sm" x="420" y="109.5">off</text>
+  <rect class="s-box" x="510" y="86" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="533" y="109.5" text-anchor="middle">0</text>
+  <rect class="s-box" x="560" y="86" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="583" y="109.5" text-anchor="middle">1</text>
+  <rect class="s-box" x="610" y="86" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="633" y="109.5" text-anchor="middle">2</text>
+  <rect class="s-box" x="660" y="86" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="683" y="109.5" text-anchor="middle">5</text>
+  <rect class="s-box" x="710" y="86" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="733" y="109.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="760" y="86" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="783" y="109.5" text-anchor="middle">7</text>
+  <rect class="s-box" x="810" y="86" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="833" y="109.5" text-anchor="middle">10</text>
+  <rect class="s-box" x="860" y="86" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="883" y="109.5" text-anchor="middle">11</text>
+  <rect class="s-box" x="910" y="86" width="46" height="38" rx="6"/>
+  <text class="s-mono" x="933" y="109.5" text-anchor="middle">12</text>
+  <text class="s-sm" x="420" y="151.5">org + off</text>
+  <rect class="s-box" x="510" y="128" width="46" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="533" y="151.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="560" y="128" width="46" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="583" y="151.5" text-anchor="middle">7</text>
+  <rect class="s-box" x="610" y="128" width="46" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="633" y="151.5" text-anchor="middle">8</text>
+  <rect class="s-box" x="660" y="128" width="46" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="683" y="151.5" text-anchor="middle">11</text>
+  <rect class="s-box" x="710" y="128" width="46" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="733" y="151.5" text-anchor="middle">12</text>
+  <rect class="s-box" x="760" y="128" width="46" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="783" y="151.5" text-anchor="middle">13</text>
+  <rect class="s-box" x="810" y="128" width="46" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="833" y="151.5" text-anchor="middle">16</text>
+  <rect class="s-box" x="860" y="128" width="46" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="883" y="151.5" text-anchor="middle">17</text>
+  <rect class="s-box" x="910" y="128" width="46" height="38" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="933" y="151.5" text-anchor="middle">18</text>
+  <text class="s-sm" x="420" y="206">off 怎麼走：同一列往右 +1；換列時回到這一列的開頭，再 +5（圖的寬度）。</text>
+  <rect class="s-box ref" x="420" y="232" width="600" height="76" rx="6"/>
+  <text class="s-lbl" x="434" y="265.5">照定義：((oy × 2 − 1 + fy) × 5 + (ox × 2 − 1 + fx)) × 1</text>
+  <text class="s-sm" x="434" y="284.5">每個週期 N 組，每一組好幾個乘法</text>
+  <rect class="s-box npu" x="420" y="322" width="600" height="76" rx="6"/>
+  <text class="s-lbl" x="434" y="355.5">這裡：org ＋ off</text>
+  <text class="s-sm" x="434" y="374.5">兩個都是「上一個加固定的步長」，N 組只要 N 個加法器</text>
+</svg>
+<figcaption>圖 24.2　同一個例子用到第 4 節：輸入 5×5×1、3×3 same、stride 2。</figcaption>
+</figure>
+<figure class="fig" id="fig-24-3">
+<svg viewBox="0 0 1040 380" role="img" aria-label="兩個走路的人。載入權重的 8 個週期，k 從 0 走到 7，每個週期把目前的 off 記在一列：第 0 列記 0，第 1 列記 1，第 2 列記 2，第 3 列記 5，依此類推到第 7 列記 11。流過的 9 個週期，p 從 0 走到 8，org 是 −6、−4、−2、4、6、8、14、16、18。每個週期八列各自算 org 加自己記住的 off">
+  <text class="s-lbl" x="20" y="26">載入權重（N = 8 個週期）：k 走一步，第 k 列記住自己的 off</text>
+  <text class="s-sm" x="162" y="58" text-anchor="middle">第 0 列</text>
+  <text class="s-sm" x="250" y="58" text-anchor="middle">第 1 列</text>
+  <text class="s-sm" x="338" y="58" text-anchor="middle">第 2 列</text>
+  <text class="s-sm" x="426" y="58" text-anchor="middle">第 3 列</text>
+  <text class="s-sm" x="514" y="58" text-anchor="middle">第 4 列</text>
+  <text class="s-sm" x="602" y="58" text-anchor="middle">第 5 列</text>
+  <text class="s-sm" x="690" y="58" text-anchor="middle">第 6 列</text>
+  <text class="s-sm" x="778" y="58" text-anchor="middle">第 7 列</text>
+  <text class="s-sm" x="20" y="92.5">記住的 off</text>
+  <rect class="s-box" x="120" y="68" width="84" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="162" y="92.5" text-anchor="middle">0</text>
+  <rect class="s-box" x="208" y="68" width="84" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="250" y="92.5" text-anchor="middle">1</text>
+  <rect class="s-box" x="296" y="68" width="84" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="338" y="92.5" text-anchor="middle">2</text>
+  <rect class="s-box" x="384" y="68" width="84" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="426" y="92.5" text-anchor="middle">5</text>
+  <rect class="s-box" x="472" y="68" width="84" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="514" y="92.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="560" y="68" width="84" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="602" y="92.5" text-anchor="middle">7</text>
+  <rect class="s-box" x="648" y="68" width="84" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="690" y="92.5" text-anchor="middle">10</text>
+  <rect class="s-box" x="736" y="68" width="84" height="40" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="778" y="92.5" text-anchor="middle">11</text>
+  <text class="s-lbl" x="20" y="146">流過（P = 9 個週期）：p 走一步，org 換成下一個窗口</text>
+  <text class="s-sm" x="162" y="178" text-anchor="middle">p = 0</text>
+  <text class="s-sm" x="250" y="178" text-anchor="middle">p = 1</text>
+  <text class="s-sm" x="338" y="178" text-anchor="middle">p = 2</text>
+  <text class="s-sm" x="426" y="178" text-anchor="middle">p = 3</text>
+  <text class="s-sm" x="514" y="178" text-anchor="middle">p = 4</text>
+  <text class="s-sm" x="602" y="178" text-anchor="middle">p = 5</text>
+  <text class="s-sm" x="690" y="178" text-anchor="middle">p = 6</text>
+  <text class="s-sm" x="778" y="178" text-anchor="middle">p = 7</text>
+  <text class="s-sm" x="866" y="178" text-anchor="middle">p = 8</text>
+  <text class="s-sm" x="20" y="212.5">org</text>
+  <rect class="s-box" x="120" y="188" width="84" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="162" y="212.5" text-anchor="middle">-6</text>
+  <rect class="s-box" x="208" y="188" width="84" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="250" y="212.5" text-anchor="middle">-4</text>
+  <rect class="s-box" x="296" y="188" width="84" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="338" y="212.5" text-anchor="middle">-2</text>
+  <rect class="s-box" x="384" y="188" width="84" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="426" y="212.5" text-anchor="middle">4</text>
+  <rect class="s-box" x="472" y="188" width="84" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="514" y="212.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="560" y="188" width="84" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="602" y="212.5" text-anchor="middle">8</text>
+  <rect class="s-box" x="648" y="188" width="84" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="690" y="212.5" text-anchor="middle">14</text>
+  <rect class="s-box" x="736" y="188" width="84" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="778" y="212.5" text-anchor="middle">16</text>
+  <rect class="s-box" x="824" y="188" width="84" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="866" y="212.5" text-anchor="middle">18</text>
+  <text class="s-key" x="20" y="262">+2、+2、換列；+2、+2、換列……</text>
+  <rect class="s-box npu" x="20" y="284" width="490" height="72" rx="6"/>
+  <text class="s-lbl" x="34" y="315.5">k 的那 N 個週期本來就在載入權重</text>
+  <text class="s-sm" x="34" y="334.5">一個週期一個 k，剛好順便走，不多花時間。</text>
+  <rect class="s-box npu" x="530" y="284" width="490" height="72" rx="6"/>
+  <text class="s-lbl" x="544" y="315.5">第二塊 K（k = 8 起）</text>
+  <text class="s-sm" x="544" y="334.5">k 接著走，off = 12；p 從頭再走一次。</text>
+</svg>
+<figcaption>圖 24.3　k 在載入時走，p 在流過時走。</figcaption>
+</figure>
+<h3>先跑一次：看它走</h3>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step24/addresses.sh</code></pre></div>
+<div class="out" data-run="step24/addresses.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">週期  loading  streaming  off  窗口iy  窗口ix  org  圖內0  位址0  圖內4  位址4  圖內7  位址7</span><span class="ol">   2        1          0    0       0       0    0      1      0      1      0      1      0<span class="mark">①</span></span><span class="ol">   3        1          0    1      -1      -1   -6      0     -6      0     -6      0     -6</span><span class="ol">   4        1          0    2      -1      -1   -6      0     -6      0     -6      0     -6</span><span class="ol">   5        1          0    5      -1      -1   -6      0     -6      0     -6      0     -6</span><span class="ol">   6        1          0    6      -1      -1   -6      0     -6      0     -6      0     -6</span><span class="ol">   7        1          0    7      -1      -1   -6      0     -6      1      0      0     -6</span><span class="ol">   8        1          0   10      -1      -1   -6      0     -6      1      0      0     -6</span><span class="ol">   9        1          0   11      -1      -1   -6      0     -6      1      0      0     -6</span><span class="ol">  10        0          1   12      -1      -1   -6      0     -6      1      0      1      5<span class="mark">②</span></span><span class="ol">  11        0          1   12      -1       1   -4      0     -4      1      2      1      7</span><span class="ol">  12        0          1   12      -1       3   -2      0     -2      1      4      1      9</span><span class="ol">  13        0          1   12       1      -1    4      0      4      1     10      1     15<span class="mark">③</span></span><span class="ol">  14        0          1   12       1       1    6      1      6      1     12      1     17<span class="mark">④</span></span><span class="ol">  15        0          1   12       1       3    8      1      8      1     14      1     19</span><span class="ol">  16        0          1   12       3      -1   14      0     14      1     20      0     25</span><span class="ol">  17        0          1   12       3       1   16      1     16      1     22      0     27</span><span class="ol">  18        0          1   12       3       3   18      1     18      1     24      0     29</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">載入 8 個週期：<code>off</code> 是 0、1、2、5、6、7、10、11，一個週期記給一列。</li>
+  <li data-m="②">流過的第 0 個週期：窗口左上角在 (−1, −1)，<code>org</code> 是 −6。第 0 列在圖外，第 4 列（off 6）的位址是 0。</li>
+  <li data-m="③">換到下一列窗口：從 −2 跳到 4，也就是「這一列的開頭 −6」加 10。</li>
+  <li data-m="④">中間的窗口（圖 24.2）：三列都在圖內。</li>
+</ol>
+<figure class="code" data-src="rtl/addr_gen.sv" data-start="92" data-end="102" data-rev="WORKTREE"><figcaption><span class="src">rtl/addr_gen.sv:92–102</span> — p 往前走一步：右邊一個窗口，或下一列的第一個<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="92">    end else if (streaming) begin</span><span class="ln" data-n="93">      if (ox != out_w - 1&#x27;b1) begin</span><span class="ln" data-n="94">        ox  &lt;= ox + 1&#x27;b1;</span><span class="ln" data-n="95">        ix0 &lt;= ix0 + $signed({1&#x27;b0, stride_w});</span><span class="ln hl" data-n="96">        org &lt;= org + org_dx;</span><span class="ln" data-n="97">      end else begin</span><span class="ln" data-n="98">        ox      &lt;= &#x27;0;</span><span class="ln" data-n="99">        iy0     &lt;= iy0 + $signed({1&#x27;b0, stride_h});</span><span class="ln" data-n="100">        ix0     &lt;= first_ix;</span><span class="ln hl" data-n="101">        row_org &lt;= row_org + org_dy;</span><span class="ln hl" data-n="102">        org     &lt;= row_org + org_dy;</span></code></pre></figure>
+<table>
+  <tr><th style="width:24rem">C++ 會怎麼寫</th><th>硬體的寫法</th></tr>
+  <tr><td><code>in.at(oy * s - pad + fy, ox * s - pad + fx, ic)</code></td><td>要的值在「上一個值」旁邊，就記住上一個，加上差距</td></tr>
+  <tr><td>走到一列的結尾，迴圈變數自己歸零</td><td>另外記住這一列的開頭（<code>row_org</code>），換列時從它出發，不從現在的位置</td></tr>
+  <tr><td>步長 <code>W * C</code>、<code>stride * W * C</code> 隨手乘</td><td>一層只要算一次，交給 C++ 的 <code>layer_config()</code> 先算好（真的晶片是驅動程式做）</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-out">4　圖外：看座標，不看位址</h2>
+<figure class="fig" id="fig-24-4">
+<svg viewBox="0 0 1040 380" role="img" aria-label="圖外的點不能照位址讀。輸入 5 乘 5，左邊補了一行。座標 (2, −1) 在圖的左邊，照公式算出的位址是 2 乘 5 減 1 等於 9，那是 (1, 4)，上一列最右邊的像素，位址完全合法，讀到的卻是別人的資料。所以要用座標判斷，不能用位址判斷">
+  <text class="s-lbl" x="20" y="26">輸入圖（位址 0–24）與左邊補的一行</text>
+  <text class="s-sm" x="120" y="74" text-anchor="middle">ix = −1</text>
+  <text class="s-sm" x="184" y="74" text-anchor="middle">0</text>
+  <text class="s-sm" x="248" y="74" text-anchor="middle">1</text>
+  <text class="s-sm" x="312" y="74" text-anchor="middle">2</text>
+  <text class="s-sm" x="376" y="74" text-anchor="middle">3</text>
+  <text class="s-sm" x="440" y="74" text-anchor="middle">4</text>
+  <text class="s-sm" x="20" y="110.5">iy = 0</text>
+  <rect class="s-box" x="90" y="84" width="60" height="44" rx="6"/>
+  <text class="s-sm" x="120" y="110.5" text-anchor="middle">−1</text>
+  <rect class="s-box" x="154" y="84" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="184" y="110.5" text-anchor="middle">0</text>
+  <rect class="s-box" x="218" y="84" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="248" y="110.5" text-anchor="middle">1</text>
+  <rect class="s-box" x="282" y="84" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="312" y="110.5" text-anchor="middle">2</text>
+  <rect class="s-box" x="346" y="84" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="376" y="110.5" text-anchor="middle">3</text>
+  <rect class="s-box" x="410" y="84" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="440" y="110.5" text-anchor="middle">4</text>
+  <text class="s-sm" x="20" y="158.5">iy = 1</text>
+  <rect class="s-box" x="90" y="132" width="60" height="44" rx="6"/>
+  <text class="s-sm" x="120" y="158.5" text-anchor="middle">4</text>
+  <rect class="s-box" x="154" y="132" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="184" y="158.5" text-anchor="middle">5</text>
+  <rect class="s-box" x="218" y="132" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="248" y="158.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="282" y="132" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="312" y="158.5" text-anchor="middle">7</text>
+  <rect class="s-box" x="346" y="132" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="376" y="158.5" text-anchor="middle">8</text>
+  <rect class="s-box" x="410" y="132" width="60" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="440" y="158.5" text-anchor="middle">9</text>
+  <text class="s-sm" x="20" y="206.5">iy = 2</text>
+  <rect class="s-box" x="90" y="180" width="60" height="44" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="120" y="206.5" text-anchor="middle">9</text>
+  <rect class="s-box" x="154" y="180" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="184" y="206.5" text-anchor="middle">10</text>
+  <rect class="s-box" x="218" y="180" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="248" y="206.5" text-anchor="middle">11</text>
+  <rect class="s-box" x="282" y="180" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="312" y="206.5" text-anchor="middle">12</text>
+  <rect class="s-box" x="346" y="180" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="376" y="206.5" text-anchor="middle">13</text>
+  <rect class="s-box" x="410" y="180" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="440" y="206.5" text-anchor="middle">14</text>
+  <text class="s-sm" x="20" y="254.5">iy = 3</text>
+  <rect class="s-box" x="90" y="228" width="60" height="44" rx="6"/>
+  <text class="s-sm" x="120" y="254.5" text-anchor="middle">14</text>
+  <rect class="s-box" x="154" y="228" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="184" y="254.5" text-anchor="middle">15</text>
+  <rect class="s-box" x="218" y="228" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="248" y="254.5" text-anchor="middle">16</text>
+  <rect class="s-box" x="282" y="228" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="312" y="254.5" text-anchor="middle">17</text>
+  <rect class="s-box" x="346" y="228" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="376" y="254.5" text-anchor="middle">18</text>
+  <rect class="s-box" x="410" y="228" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="440" y="254.5" text-anchor="middle">19</text>
+  <text class="s-sm" x="20" y="302.5">iy = 4</text>
+  <rect class="s-box" x="90" y="276" width="60" height="44" rx="6"/>
+  <text class="s-sm" x="120" y="302.5" text-anchor="middle">19</text>
+  <rect class="s-box" x="154" y="276" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="184" y="302.5" text-anchor="middle">20</text>
+  <rect class="s-box" x="218" y="276" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="248" y="302.5" text-anchor="middle">21</text>
+  <rect class="s-box" x="282" y="276" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="312" y="302.5" text-anchor="middle">22</text>
+  <rect class="s-box" x="346" y="276" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="376" y="302.5" text-anchor="middle">23</text>
+  <rect class="s-box" x="410" y="276" width="60" height="44" rx="6"/>
+  <text class="s-mono" x="440" y="302.5" text-anchor="middle">24</text>
+  <text class="s-sm" x="20" y="354">左邊那一行的數字，是照公式硬算出來的位址。</text>
+  <rect class="s-box ref" x="500" y="60" width="520" height="88" rx="6"/>
+  <text class="s-lbl" x="514" y="90">(iy, ix) = (2, −1) → 位址 9</text>
+  <text class="s-sm" x="514" y="109">9 是合法的位址，但那是 (1, 4)：上一列最右邊的像素。</text>
+  <text class="s-bad" x="514" y="128">不會當掉，只會安靜地算錯。</text>
+  <rect class="s-box npu" x="500" y="164" width="520" height="88" rx="6"/>
+  <text class="s-lbl" x="514" y="194">所以用座標判斷</text>
+  <text class="s-sm" x="514" y="213">iy、ix 各有一個計數器，和位址一起走。</text>
+  <text class="s-sm" x="514" y="232">0 ≤ iy &lt; H 而且 0 ≤ ix &lt; W 才是圖內。</text>
+  <rect class="s-box npu" x="500" y="268" width="520" height="66" rx="6"/>
+  <text class="s-lbl" x="514" y="296.5">圖外送 0，不是送 zero point</text>
+  <text class="s-sm" x="514" y="315.5">zero point 減掉 zero point 就是 0，這裡已經減過了。</text>
+</svg>
+<figcaption>圖 24.4　最難抓的一種錯：位址合法，資料是別人的。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/addr_gen.sv" data-start="108" data-end="114" data-rev="WORKTREE"><figcaption><span class="src">rtl/addr_gen.sv:108–114</span> — N 列各一份：座標決定要不要用，位址決定讀哪裡<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="108">  for (genvar r = 0; r &lt; N; r++) begin : g_lane</span><span class="ln" data-n="109">    logic signed [CO_W-1:0] iy, ix;</span><span class="ln" data-n="110">    assign iy = iy0 + $signed({1&#x27;b0, lane_fy[r]});</span><span class="ln" data-n="111">    assign ix = ix0 + $signed({1&#x27;b0, lane_fx[r]});</span><span class="ln" data-n="112">    // 座標是有號數：負的就是圖的上面或左邊。先看符號，再和（一定是正的）高、寬比。</span><span class="ln hl" data-n="113">    assign in_image[r] = !iy[CO_W-1] &amp;&amp; !ix[CO_W-1] &amp;&amp; iy &lt; $signed(CO_W&#x27;(in_h)) &amp;&amp; ix &lt; $signed(CO_W&#x27;(in_w));</span><span class="ln hl" data-n="114">    assign addr[r] = org + lane_off[r];</span></code></pre></figure>
+<div class="box tip">
+  <h4>位址是負的怎麼辦？</h4>
+  <p>不用辦。位址只留 13 個位元（8 KiB），−6 存成 8186；再加 6 繞一圈剛好回到 0。中途繞過頭沒有關係，因為真正會用到的點都在圖內，最後一定落在正確的位置。
+  座標就不行：座標要拿來和 0 比大小，所以是有號數，而且位元要夠寬。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-weights">5　權重：兩種排列，同一個算式</h2>
+<figure class="fig" id="fig-24-5">
+<svg viewBox="0 0 1040 400" role="img" aria-label="權重在 WBUF 裡的排列。前面是每個輸出通道 12 個位元組的參數。conv2d 的權重是一個輸出通道接一個輸出通道，每個通道 K 個；陣列一次要同一個 k 的 N 個通道，所以 N 個位址每個隔 K。depthwise 的權重是同一個位置的所有通道相鄰，N 個位址每個隔 1，下一個 k 才隔 C_out">
+  <text class="s-lbl" x="20" y="26">conv2d、全連接：OHWI，C_out = 3、K = 4</text>
+  <rect class="s-box" x="20" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="55" y="68.5" text-anchor="middle">參數 0–2</text>
+  <rect class="s-box" x="94" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="129" y="68.5" text-anchor="middle">A0</text>
+  <rect class="s-box" x="168" y="44" width="70" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="203" y="68.5" text-anchor="middle">A1</text>
+  <rect class="s-box" x="242" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="277" y="68.5" text-anchor="middle">A2</text>
+  <rect class="s-box" x="316" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="351" y="68.5" text-anchor="middle">A3</text>
+  <rect class="s-box" x="390" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="425" y="68.5" text-anchor="middle">B0</text>
+  <rect class="s-box" x="464" y="44" width="70" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="499" y="68.5" text-anchor="middle">B1</text>
+  <rect class="s-box" x="538" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="573" y="68.5" text-anchor="middle">B2</text>
+  <rect class="s-box" x="612" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="647" y="68.5" text-anchor="middle">B3</text>
+  <rect class="s-box" x="686" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="721" y="68.5" text-anchor="middle">C0</text>
+  <rect class="s-box" x="760" y="44" width="70" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="795" y="68.5" text-anchor="middle">C1</text>
+  <rect class="s-box" x="834" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="869" y="68.5" text-anchor="middle">C2</text>
+  <rect class="s-box" x="908" y="44" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="943" y="68.5" text-anchor="middle">C3</text>
+  <text class="s-sm" x="20" y="112">A、B、C 是輸出通道，數字是 k。陣列載入第 k = 1 列時要 A1、B1、C1：每個隔 K = 4。</text>
+  <text class="s-lbl" x="20" y="170">depthwise：[FH][FW][C_out]，同樣的 3 個輸出通道、K = 4</text>
+  <rect class="s-box" x="20" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="55" y="212.5" text-anchor="middle">參數 0–2</text>
+  <rect class="s-box" x="94" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="129" y="212.5" text-anchor="middle">A0</text>
+  <rect class="s-box" x="168" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="203" y="212.5" text-anchor="middle">B0</text>
+  <rect class="s-box" x="242" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="277" y="212.5" text-anchor="middle">C0</text>
+  <rect class="s-box" x="316" y="188" width="70" height="40" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="351" y="212.5" text-anchor="middle">A1</text>
+  <rect class="s-box" x="390" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="425" y="212.5" text-anchor="middle">B1</text>
+  <rect class="s-box" x="464" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="499" y="212.5" text-anchor="middle">C1</text>
+  <rect class="s-box" x="538" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="573" y="212.5" text-anchor="middle">A2</text>
+  <rect class="s-box" x="612" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="647" y="212.5" text-anchor="middle">B2</text>
+  <rect class="s-box" x="686" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="721" y="212.5" text-anchor="middle">C2</text>
+  <rect class="s-box" x="760" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="795" y="212.5" text-anchor="middle">A3</text>
+  <rect class="s-box" x="834" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="869" y="212.5" text-anchor="middle">B3</text>
+  <rect class="s-box" x="908" y="188" width="70" height="40" rx="6"/>
+  <text class="s-mono" x="943" y="212.5" text-anchor="middle">C3</text>
+  <text class="s-sm" x="20" y="256">每個輸入通道自己做一次矩陣乘法（這裡 M = 1，一次只要一個）：k 加 1 隔 C_out = 3，通道加 1 隔 1。</text>
+  <rect class="s-box npu" x="20" y="288" width="490" height="88" rx="6"/>
+  <text class="s-lbl" x="34" y="318">兩個步長就包住兩種排列</text>
+  <text class="s-mono" x="34" y="337">conv2d：dk = 1，dm = K</text>
+  <text class="s-mono" x="34" y="356">depthwise：dk = C_out，dm = 1</text>
+  <rect class="s-box npu" x="530" y="288" width="490" height="88" rx="6"/>
+  <text class="s-lbl" x="544" y="318">WBUF 前面的參數</text>
+  <text class="s-sm" x="544" y="337">每個輸出通道 m、s、bias 各 4 個位元組。</text>
+  <text class="s-sm" x="544" y="356">載入第一塊時一個週期讀一個通道，存進暫存器。</text>
+</svg>
+<figcaption>圖 24.5　黃色是陣列同一個週期要的那一列。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/npu_compute.sv" data-start="128" data-end="131" data-rev="WORKTREE"><figcaption><span class="src">rtl/npu_compute.sv:128–131</span> — N 個權重的位址：k 的部分和 m 的部分分開走，最後加起來<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="128">  for (genvar c = 0; c &lt; N; c++) begin : g_w</span><span class="ln hl" data-n="129">    assign wbuf_addr[c] = weights_at + weight_k + weight_m + A_W&#x27;(group_out) + A_W&#x27;(c) * weight_dm;</span><span class="ln" data-n="130">    assign weight[c]    = wbuf_data[c];</span><span class="ln" data-n="131">  end</span></code></pre></figure>
+<p>depthwise 每個輸入通道做一次矩陣乘法。上一次的最後一個週期就按下一次的 start（第 23 章的 <code>BackToBack</code> 測過），所以總週期剛好是 C_in × G，中間不多一個。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-ports">6　一塊記憶體，一個週期能讀幾次？</h2>
+<figure class="fig" id="fig-24-6">
+<svg viewBox="0 0 1040 360" role="img" aria-label="一個週期要從記憶體讀幾個不相鄰的位元組。IBUF 要 8 個，WBUF 要 8 個權重加 12 個參數，OBUF 寫 8 個相鄰的。真的記憶體一次只有一兩個埠，常見做法是拆成很多小塊，或者用行緩衝把最近幾列留在正反器附近">
+  <text class="s-lbl" x="20" y="26">同一個週期，N = 8 列各要一個位元組（p = 4 時）</text>
+  <rect class="s-box" x="20" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="38" y="65.5" text-anchor="middle">0</text>
+  <rect class="s-box" x="60" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="78" y="65.5" text-anchor="middle">1</text>
+  <rect class="s-box" x="100" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="118" y="65.5" text-anchor="middle">2</text>
+  <rect class="s-box" x="140" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="158" y="65.5" text-anchor="middle">3</text>
+  <rect class="s-box" x="180" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="198" y="65.5" text-anchor="middle">4</text>
+  <rect class="s-box" x="220" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="238" y="65.5" text-anchor="middle">5</text>
+  <rect class="s-box" x="260" y="44" width="36" height="34" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="278" y="65.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="300" y="44" width="36" height="34" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="318" y="65.5" text-anchor="middle">7</text>
+  <rect class="s-box" x="340" y="44" width="36" height="34" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="358" y="65.5" text-anchor="middle">8</text>
+  <rect class="s-box" x="380" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="398" y="65.5" text-anchor="middle">9</text>
+  <rect class="s-box" x="420" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="438" y="65.5" text-anchor="middle">10</text>
+  <rect class="s-box" x="460" y="44" width="36" height="34" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="478" y="65.5" text-anchor="middle">11</text>
+  <rect class="s-box" x="500" y="44" width="36" height="34" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="518" y="65.5" text-anchor="middle">12</text>
+  <rect class="s-box" x="540" y="44" width="36" height="34" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="558" y="65.5" text-anchor="middle">13</text>
+  <rect class="s-box" x="580" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="598" y="65.5" text-anchor="middle">14</text>
+  <rect class="s-box" x="620" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="638" y="65.5" text-anchor="middle">15</text>
+  <rect class="s-box" x="660" y="44" width="36" height="34" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="678" y="65.5" text-anchor="middle">16</text>
+  <rect class="s-box" x="700" y="44" width="36" height="34" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="718" y="65.5" text-anchor="middle">17</text>
+  <rect class="s-box" x="740" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="758" y="65.5" text-anchor="middle">18</text>
+  <rect class="s-box" x="780" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="798" y="65.5" text-anchor="middle">19</text>
+  <rect class="s-box" x="820" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="838" y="65.5" text-anchor="middle">20</text>
+  <rect class="s-box" x="860" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="878" y="65.5" text-anchor="middle">21</text>
+  <rect class="s-box" x="900" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="918" y="65.5" text-anchor="middle">22</text>
+  <rect class="s-box" x="940" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="958" y="65.5" text-anchor="middle">23</text>
+  <rect class="s-box" x="980" y="44" width="36" height="34" rx="6"/>
+  <text class="s-mono" x="998" y="65.5" text-anchor="middle">24</text>
+  <text class="s-sm" x="20" y="104">黃色 8 格不相鄰，所以 IBUF 要 8 個讀取埠：每一個埠是一組自己的位址線與選擇器。</text>
+  <text class="s-sm" x="175" y="140" text-anchor="middle">緩衝區</text>
+  <text class="s-sm" x="489" y="140" text-anchor="middle">一個週期讀幾個位元組</text>
+  <text class="s-sm" x="803" y="140" text-anchor="middle">一個週期寫幾個位元組</text>
+  <rect class="s-box" x="20" y="150" width="310" height="32" rx="6"/>
+  <text class="s-mono" x="175" y="170.5" text-anchor="middle">IBUF</text>
+  <rect class="s-box" x="334" y="150" width="310" height="32" rx="6"/>
+  <text class="s-mono" x="489" y="170.5" text-anchor="middle">8 個，不相鄰</text>
+  <rect class="s-box" x="648" y="150" width="310" height="32" rx="6"/>
+  <text class="s-mono" x="803" y="170.5" text-anchor="middle">8 個相鄰（從外部記憶體搬進來）</text>
+  <rect class="s-box" x="20" y="186" width="310" height="32" rx="6"/>
+  <text class="s-mono" x="175" y="206.5" text-anchor="middle">WBUF</text>
+  <rect class="s-box" x="334" y="186" width="310" height="32" rx="6"/>
+  <text class="s-mono" x="489" y="206.5" text-anchor="middle">8 個權重 ＋ 12 個相鄰的參數</text>
+  <rect class="s-box" x="648" y="186" width="310" height="32" rx="6"/>
+  <text class="s-mono" x="803" y="206.5" text-anchor="middle">8 個相鄰</text>
+  <rect class="s-box" x="20" y="222" width="310" height="32" rx="6"/>
+  <text class="s-mono" x="175" y="242.5" text-anchor="middle">OBUF</text>
+  <rect class="s-box" x="334" y="222" width="310" height="32" rx="6"/>
+  <text class="s-mono" x="489" y="242.5" text-anchor="middle">8 個相鄰（搬出去）</text>
+  <rect class="s-box" x="648" y="222" width="310" height="32" rx="6"/>
+  <text class="s-mono" x="803" y="242.5" text-anchor="middle">8 個相鄰（一次 N 個通道）</text>
+  <rect class="s-box npu" x="20" y="270" width="490" height="76" rx="6"/>
+  <text class="s-lbl" x="34" y="303.5">這個玩具架構</text>
+  <text class="s-sm" x="34" y="322.5">直接定成這麼多埠，寫進規格 1.3。模擬時不花錢。</text>
+  <rect class="s-box ref" x="530" y="270" width="490" height="76" rx="6"/>
+  <text class="s-lbl" x="544" y="294">真的晶片</text>
+  <text class="s-sm" x="544" y="313">SRAM 只有 1、2 個埠：拆成很多小塊（banking），</text>
+  <text class="s-sm" x="544" y="332">或把最近幾列留在行緩衝，一次只讀新的一行。</text>
+</svg>
+<figcaption>圖 24.6　架構模型看不出這件事；寫 RTL 時才不得不回答。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/byte_buffer.sv" data-start="19" data-end="26" data-rev="WORKTREE"><figcaption><span class="src">rtl/byte_buffer.sv:19–26</span> — 一塊緩衝區的全部內容；RD 個讀取埠就是 RD 份選擇器<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="19">  logic [7:0] mem[BYTES];</span><span class="ln" data-n="20"></span><span class="ln" data-n="21">  always_ff @(posedge clk) begin</span><span class="ln" data-n="22">    for (int i = 0; i &lt; WR; i++) if (we[i]) mem[wr_addr + A_W&#x27;(i)] &lt;= wr_data[i];</span><span class="ln" data-n="23">  end</span><span class="ln" data-n="24"></span><span class="ln" data-n="25">  for (genvar i = 0; i &lt; RD; i++) begin : g_rd</span><span class="ln hl" data-n="26">    assign rd_data[i] = mem[rd_addr[i]];</span></code></pre></figure>
+<p>C++ 的 <code>std::vector</code> 一個迴圈裡愛讀幾次就讀幾次，架構模型也就一次把整個矩陣排好（決策 D48），沒有人問過「一個週期讀幾次」。規格 1.3 現在寫明了答案。這正是先寫 C-Model、再寫 RTL 時常發生的事：RTL 會把模型沒說清楚的地方問出來，答案要寫回規格。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-mutate">7　三種最常見的寫錯</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step24/mutate.sh</code></pre></div>
+<div class="out" data-run="step24/mutate.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== 圖外送輸入 zero point，而不是 0<span class="mark">①</span></span><span class="ol">第一個不同：輸出座標 (y=3, x=0, c=0)：累加值 RTL -50221，模型 -39551；int8 RTL -84，模型 -70；寫了 1 次</span><span class="ol">== 圖外沒有擋，直接照位址讀<span class="mark">②</span></span><span class="ol">第一個不同：輸出座標 (y=3, x=0, c=0)：累加值 RTL -28881，模型 -39551；int8 RTL -56，模型 -70；寫了 1 次</span><span class="ol">== 換列時忘了回到那一列的開頭<span class="mark">③</span></span><span class="ol">第一個不同：第 4 個位置、第 0 個輸入 (iy, ix, ic) = (2, 0, 0)：RTL 位址 66，照定義 位址 48</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">把已經減過的東西又當成沒減過。第一個錯的座標在圖的邊緣（最下面一列 y = 3），前面圖內的都對。</li>
+  <li data-m="②">圖外沒擋：錯在同一個位置，但值不同，因為讀到的是別的像素（圖 24.4）。</li>
+  <li data-m="③">換列時從現在的位置出發，不是從這一列的開頭：第 0 列的 4 個窗口都對，第 1 列第一個就錯。位址產生器單獨測，直接說出是哪個座標。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>export PATH=$HOME/.local/verilator/bin:$PATH
+scripts/record_runs.py step24</code></pre></div>
+<p>第 3 節的表需要 <code>fst2vcd</code>（<code>sudo apt install gtkwave</code>）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>valid 的卷積全對，same 的只有邊緣錯</dd>
+  <dt>後果</dt><dd>圖外的點讀到別的像素，或送了 zero point</dd>
+  <dt>正解</dt><dd>用座標判斷圖內圖外；減過 zero point 之後，圖外就是 0</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>第一列輸出全對，第二列開始全錯</dd>
+  <dt>後果</dt><dd>換列時從目前的位置加，多加了一整列的距離</dd>
+  <dt>正解</dt><dd>記住每一列的開頭，換列時從開頭加</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試把整張圖搬進 IBUF，最前面幾個輸出錯（這一步真的踩到）</dd>
+  <dt>後果</dt><dd>輸入 17 列、stride 3、濾波器 1×2：最後一列沒有窗口碰得到。「放得下」是照用得到的 16 列算的，搬了 17 列就繞一圈蓋掉開頭</dd>
+  <dt>正解</dt><dd>搬的列數和檢查用的列數是同一個：規格 8.1 的 r_in</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>訊號取名 <code>inside</code>，Verilator 說語法錯誤</dd>
+  <dt>後果</dt><dd><code>inside</code> 是 SystemVerilog 的保留字（判斷「在不在一組值裡面」）</dd>
+  <dt>正解</dt><dd>換個名字；這裡叫 <code>in_image</code></dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：卷積的位址在硬體裡怎麼產生？</p>
+  <p>結論：<strong>用計數器一直加，不用乘法</strong>。位址拆成「窗口的左上角」加「窗口裡的位移」，兩個都照固定的順序走，每一步只加一個事先算好的步長；圖外用座標的計數器判斷，不用位址判斷。我在自己的 NPU 裡寫過這個模組，1000 種形狀的每個位址都和照定義算的比，再拿 2000 多個卷積層和 NumPy 逐位元比。實際的晶片還要處理記憶體的埠數，常見做法是分塊或行緩衝。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>固定順序的位址，用「記住上一個、加步長」就好；換列要從那一列的開頭出發。</li>
+  <li>圖內圖外看座標。位址繞一圈沒有關係，座標不行。</li>
+  <li>記憶體一個週期能讀幾次是要花錢的決定，要寫進規格。</li>
+  <li><strong class="ok">結果：放得進緩衝區的 2180 個 NumPy 向量全部逐位元相同，計算週期都等於規格的公式</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 25 加上池化、ReLU 與 DMA。輸入從外部記憶體搬進來，輸出再搬回去，七層的總週期要剛好是 2453。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 輸入 5×5×1、3×3、stride 2，第 p = 5 個窗口的第 k = 3 個輸入，位址是多少？</summary>
+<p>org = 8（圖 24.3），off = 5，位址 13，也就是 (2, 3)。窗口左上角在 (1, 3)，往下一列就是 (2, 3)，對得上。</p></details>
+<details><summary>2. 通道數從 1 變成 4，哪些步長會變？</summary>
+<p>往右一格變成 4，往下一格變成 5 × 4 = 20；窗口往右一步變成 2 × 4 = 8，往下一步變成 2 × 20 = 40。窗口裡先走完一格的 4 個通道（每次 +1），再往右。</p></details>
+<details><summary>3. 為什麼每一列要自己記住 off，不能大家共用一個計數器？</summary>
+<p>流過的每個週期，8 列同時要 8 個不同的 k。載入時走過的 8 個 off 各留一份，流過時每一列只要做一次加法。</p></details>
+<details><summary>4. depthwise 換到下一個輸入通道，IBUF 的位址要改什麼？</summary>
+<p>只有起點加 1（NHWC 的通道相鄰），其他步長都不變。</p></details>
+<details><summary>5. 圖外的點，RTL 還是照位址去讀了記憶體，這樣可以嗎？</summary>
+<p>可以。讀到什麼都不用，最後選的是 0。真的晶片會順便把那個埠關掉，省電。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step23.html">← Step 23：矩陣乘法引擎</a><span class="off">Step 25：PPU、DMA 與一整層（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

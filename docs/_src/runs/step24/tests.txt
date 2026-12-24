@@ -1,0 +1,12 @@
+[       OK ] AddrGen.AsymmetricPadding
+[       OK ] AddrGen.SmallExample
+[       OK ] AddrGen.RandomShapes
+conv.bin：跑 1085 組、放不進緩衝區略過 0 組
+[       OK ] LayerCompute.Conv2dVectors
+dwconv.bin：跑 1095 組、放不進緩衝區略過 0 組
+[       OK ] LayerCompute.DepthwiseVectors
+大的形狀：跑 150 組、放不進緩衝區略過 53 組
+[       OK ] LayerCompute.LargeLayers
+[       OK ] LayerCompute.FullyConnected
+[       OK ] LayerCompute.TinyCnn
+[       OK ] LayerCompute.OverflowIsPerLayer

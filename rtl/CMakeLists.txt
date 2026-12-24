@@ -41,7 +41,7 @@ add_library(bitexact_rtl STATIC)
 # 每個頂層模組一次 verilate()：-Wall 把可疑的寫法（寬度不合、該用 <= 卻用 =）都當錯誤；
 # -y：頂層用到的其他模組（例如 requant 用 sat_clamp）到這個目錄找同名的檔案；
 # TRACE_FST 讓測試可以錄波形（預設不錄，見 test/rtl/dut.h）。
-foreach(top sat_clamp skew_delay requant mac_array gemm)
+foreach(top sat_clamp skew_delay requant mac_array gemm addr_gen npu_core)
     verilate(bitexact_rtl
         PREFIX V${top}
         TOP_MODULE ${top}
