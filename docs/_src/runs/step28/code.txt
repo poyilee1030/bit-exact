@@ -1,0 +1,22 @@
+== 官方測試
+File                                       Lines    Exec  Cover   Missing
+src/csr.cpp                                  103      87    84%   46,52,54,90,94-103,112,130
+src/decode.cpp                               106     102    96%   123,171,180,192
+src/hart.cpp                                 193     185    95%   47,49-51,95,166,184,224
+src/trap.cpp                                  13      13   100%
+TOTAL                                        415     387    93%
+== 隨機程式（200 支）
+File                                       Lines    Exec  Cover   Missing
+src/csr.cpp                                  103      49    47%   15-20,22,43-44,46,53,55,57-60,62,64,66,69-70,72-74,76-78,80,87-90,104-113,115-117,119-120,122-124,126-128,130
+src/decode.cpp                               106     102    96%   123,171,180,192
+src/hart.cpp                                 193     187    96%   47,49-51,95,224
+src/trap.cpp                                  13      13   100%
+TOTAL                                        415     351    84%
+== 合併
+File                                       Lines    Exec  Cover   Missing
+src/csr.cpp                                  103      99    96%   46,90,112,130
+src/decode.cpp                               106     102    96%   123,171,180,192
+src/hart.cpp                                 193     187    96%   47,49-51,95,224
+src/trap.cpp                                  13      13   100%
+TOTAL                                        415     401    96%
+網頁版：build/cov-report/index.html

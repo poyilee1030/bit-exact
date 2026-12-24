@@ -27,17 +27,22 @@ _start:
     sw    t0, 0(t1)          # tohost = 1：跑完了
 1:  j     1b
 
-# 例外也是測試的一部分：把 mcause 記在資料區後面，跳過出事的那條指令，回去繼續。
+# 例外也是測試的一部分：把 mcause、mtval 記在資料區後面，跳過出事的那條指令，回去繼續。
 # 出事的指令一定是 4 個位元組（沒有壓縮指令），所以 mepc + 4 就是下一條。
+# 只有「取指令失敗」（mcause = 1）不行：mepc 是跳去的那個位址。程式跳之前先把回來的位址放在 264(sp)。
     .align 2                 # mtvec 要 4 位元組對齊
 random_trap:
-    csrr  tp, mcause
-    sw    tp, 256(sp)
     csrr  tp, mtval
     sw    tp, 260(sp)
+    csrr  tp, mcause
+    sw    tp, 256(sp)
+    addi  tp, tp, -1
+    beqz  tp, 1f
     csrr  tp, mepc
     addi  tp, tp, 4
-    csrw  mepc, tp
+    j     2f
+1:  lw    tp, 264(sp)
+2:  csrw  mepc, tp
     mret
 
     .section .tohost, "aw", @progbits
@@ -48,7 +53,7 @@ tohost:   .dword 0
 fromhost: .dword 0
     .endm
 
-# 載入與儲存只碰這 256 個位元組（後面 8 個給 trap 處理程式）。初值由產生器填。
+# 載入與儲存只碰這 256 個位元組（後面 12 個給 trap 處理程式）。初值由產生器填。
     .macro RANDOM_DATA
     .data
     .align 6

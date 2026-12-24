@@ -1,0 +1,317 @@
+# spec/isa_coverage.toml — 指令集「該發生的情況」（Step 28）。scripts/isa_coverage.py 讀它，從逐指令紀錄數每一條發生過幾次。
+#
+# 這張表從規格長出來，不是照著模擬器的程式寫：模擬器漏掉的指令，在這裡要看得到「從來沒發生」。
+#
+# 一個 [[cover]] 展開成好幾個情況（bin）：ops 的每一條指令 × each 的每一個值。
+#   group  報告裡的分組
+#   spec   規格的出處：哪一章，節的名字（不寫節號：不同版本的節號不一樣）
+#   name   {op} 換成指令名，each 的名字也能放進來
+#   when   條件。能用的名字看指令的格式：
+#            共同          rd rs1 rs2 imm；d1 d2 = rs1／rs2 是前幾條指令寫的（1 = 上一條；0 = 更早或沒有）；
+#                          p1 p2 = 寫它的那條指令屬於哪一類（"load"、"muldiv"、"other"）
+#            來源的值      a b（有號）、ua ub（無號）
+#            其他          shamt、addr（載入與儲存的位址）、taken（分支有沒有跳）、csr
+#          ops = ["csr"] 是六條 CSR 指令合起來；能用 csr、rd、writes（這一條真的會寫）
+#          ops = ["trap"] 是特別的一種：一次例外進到處理程式、讀了 mcause；能用 mcause
+#   skip   不會發生的理由。寫了 skip 的情況照樣列在報告裡，只是不算進分母。
+
+# ---------- 每一條指令 ----------
+[[cover]]
+group = "每條指令"
+spec = "RV32I、M、Zicsr、Zifencei 各章的指令；特權規格, Trap-Return Instructions"
+name = "{op}"
+ops = ["lui", "auipc", "jal", "jalr", "beq", "bne", "blt", "bge", "bltu", "bgeu", "lb", "lh", "lw", "lbu", "lhu", "sb", "sh", "sw",
+       "addi", "slti", "sltiu", "xori", "ori", "andi", "slli", "srli", "srai",
+       "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "fence", "fence.i",
+       "csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci",
+       "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu", "mret"]
+when = "True"
+
+[[cover]]
+group = "每條指令"
+spec = "特權規格, Wait for Interrupt"
+name = "{op}"
+ops = ["wfi"]
+when = "True"
+skip = "Spike 停在 wfi 等中斷，沒辦法逐指令比；test_interrupt 與 npu-fw 測"
+
+# ---------- 暫存器的組合 ----------
+[[cover]]
+group = "暫存器"
+spec = "RV32I, Programmers' Model：x0 永遠是 0"
+name = "{op} rd = x0"
+ops = ["lui", "auipc", "jal", "jalr", "lb", "lh", "lw", "lbu", "lhu", "addi", "slti", "sltiu", "xori", "ori", "andi", "slli", "srli", "srai",
+       "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]
+when = "rd == 0"
+
+[[cover]]
+group = "暫存器"
+spec = "RV32I, Integer Register-Register Operations；M, Multiplication／Division Operations"
+name = "{op} rs1 = rs2"
+ops = ["beq", "bne", "blt", "bge", "bltu", "bgeu", "sb", "sh", "sw",
+       "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]
+when = "rs1 == rs2 and rs1 != 0"
+
+[[cover]]
+group = "暫存器"
+spec = "RV32I, Integer Computational Instructions：來源在寫入之前讀"
+name = "{op} rd = rs1"
+ops = ["jalr", "lb", "lh", "lw", "lbu", "lhu", "addi", "slti", "sltiu", "xori", "ori", "andi", "slli", "srli", "srai",
+       "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu",
+       "csrrw", "csrrs", "csrrc"]
+when = "rd == rs1 and rd != 0"
+
+[[cover]]
+group = "暫存器"
+spec = "RV32I, Base Instruction Formats：rs1、rs2、rd 各 5 個位元"
+name = "{op} rs1、rs2 都在 x16 以上"
+ops = ["beq", "bne", "blt", "bge", "bltu", "bgeu", "sb", "sh", "sw",
+       "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]
+when = "rs1 >= 16 and rs2 >= 16"
+
+# ---------- 運算元的值 ----------
+[[cover]]
+group = "正負組合"
+spec = "RV32I, Integer Register-Register Operations、Conditional Branches；M, Multiplication／Division Operations"
+name = "{op}：rs1 {s1}、rs2 {s2}"
+ops = ["add", "sub", "slt", "sltu", "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu", "beq", "bne", "blt", "bge", "bltu", "bgeu"]
+each = { s1 = ["負", "非負"], s2 = ["負", "非負"] }
+when = '(a < 0) == (s1 == "負") and (b < 0) == (s2 == "負")'
+
+[[cover]]
+group = "移位量"
+spec = "RV32I, Integer Register-Immediate Instructions：移位量是 5 個位元"
+name = "{op} 移 {n}"
+ops = ["slli", "srli", "srai"]
+each = { n = [0, 31] }
+when = "shamt == n"
+
+[[cover]]
+group = "移位量"
+spec = "RV32I, Integer Register-Register Operations：只看 rs2 的低 5 位元"
+name = "{op} rs2 = {n}"
+ops = ["sll", "srl", "sra"]
+each = { n = [0, 31] }
+when = "ub % 32 == n"
+
+[[cover]]
+group = "移位量"
+spec = "RV32I, Integer Register-Register Operations：高 27 位元要忽略"
+name = "{op} rs2 大於 31"
+ops = ["sll", "srl", "sra"]
+when = "ub > 31"
+
+[[cover]]
+group = "移位量"
+spec = "RV32I, Integer Register-Immediate Instructions：srai 補符號"
+name = "{op} 負數，移位量不是 0"
+ops = ["srai"]
+when = "a < 0 and shamt != 0"
+
+[[cover]]
+group = "移位量"
+spec = "RV32I, Integer Register-Register Operations：sra 補符號"
+name = "{op} 負數，移位量不是 0"
+ops = ["sra"]
+when = "a < 0 and ub % 32 != 0"
+
+[[cover]]
+group = "立即數"
+spec = "RV32I, Immediate Encoding Variants：12 個位元，符號延伸"
+name = "{op} 立即數 = {n}"
+ops = ["addi", "slti", "sltiu", "xori", "ori", "andi", "lb", "lh", "lw", "lbu", "lhu", "sb", "sh", "sw", "jalr"]
+each = { n = [-2048, 2047] }
+when = "imm == n"
+
+[[cover]]
+group = "立即數"
+spec = "RV32I, Integer Register-Immediate Instructions：20 個位元放在最上面"
+name = "{op} 立即數 = {n}"
+ops = ["lui", "auipc"]
+each = { n = ["0x00000", "0xfffff"] }
+when = "(imm >> 12) & 0xfffff == int(n, 16)"
+
+[[cover]]
+group = "比較相等"
+spec = "RV32I, Integer Computational Instructions：小於，不含等於"
+name = "{op} 兩邊相等"
+ops = ["slt", "sltu"]
+when = "a == b"
+
+[[cover]]
+group = "比較相等"
+spec = "RV32I, Integer Computational Instructions：小於，不含等於"
+name = "{op} 兩邊相等"
+ops = ["slti", "sltiu"]
+when = "a == imm"
+
+# ---------- 分支與跳躍 ----------
+[[cover]]
+group = "分支"
+spec = "RV32I, Conditional Branches"
+name = "{op} {t}、目標往{d}"
+ops = ["beq", "bne", "blt", "bge", "bltu", "bgeu"]
+each = { t = ["跳", "不跳"], d = ["前", "後"] }
+when = '(t == "跳") == taken and (d == "後") == (imm < 0)'
+
+[[cover]]
+group = "分支"
+spec = "RV32I, Unconditional Jumps"
+name = "{op} 目標往{d}"
+ops = ["jal"]
+each = { d = ["前", "後"] }
+when = '(d == "後") == (imm < 0)'
+
+[[cover]]
+group = "分支"
+spec = "RV32I, Unconditional Jumps：加完之後最低位元清成 0"
+name = "{op} 目標的最低位元本來是 1"
+ops = ["jalr"]
+when = "(a + imm) % 2 == 1"
+
+# ---------- 載入與儲存 ----------
+[[cover]]
+group = "載入儲存"
+spec = "RV32I, Load and Store Instructions"
+name = "{op} 位址除以 4 餘 {k}"
+ops = ["lb", "lbu", "sb"]
+each = { k = [0, 1, 2, 3] }
+when = "addr % 4 == k"
+
+[[cover]]
+group = "載入儲存"
+spec = "RV32I, Load and Store Instructions"
+name = "{op} 位址除以 4 餘 {k}"
+ops = ["lh", "lhu", "sh"]
+each = { k = [0, 2] }
+when = "addr % 4 == k"
+
+[[cover]]
+group = "載入儲存"
+spec = "RV32I, Load and Store Instructions：lb、lh 補符號，lbu、lhu 補 0"
+name = "{op} 讀到最高位元是 1 的值"
+ops = ["lb", "lh", "lbu", "lhu"]
+when = 'v >> (7 if op in ("lb", "lbu") else 15) & 1 == 1'
+
+# ---------- 除法的特殊情形 ----------
+[[cover]]
+group = "除法特例"
+spec = "M, Division Operations 的表：除以 0 不出例外"
+name = "{op} 除以 0"
+ops = ["div", "divu", "rem", "remu"]
+when = "b == 0"
+
+[[cover]]
+group = "除法特例"
+spec = "M, Division Operations 的表：有號溢位不出例外"
+name = "{op} 最小的負數 ÷ −1"
+ops = ["div", "rem"]
+when = "a == -2**31 and b == -1"
+
+[[cover]]
+group = "除法特例"
+spec = "M, Division Operations：商往 0 捨去，餘數跟著被除數的正負"
+name = "{op} 被除數是負的、除不盡"
+ops = ["div", "rem"]
+when = "a < 0 and b != 0 and a % b != 0"
+
+# ---------- CSR ----------
+[[cover]]
+group = "CSR"
+spec = "Zicsr, CSR Instructions：rs1 = x0（或立即數 0）時不寫"
+name = "{op} 只讀不寫"
+ops = ["csrrs", "csrrc", "csrrsi", "csrrci"]
+when = "rs1 == 0"
+
+[[cover]]
+group = "CSR"
+spec = "Zicsr, CSR Instructions：rd = x0"
+name = "{op} rd = x0"
+ops = ["csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci"]
+when = "rd == 0"
+
+# 程式碼覆蓋率補出來的（Step 28）：mcause、mtval、mcycle 的寫入從來沒跑過，而上面沒有任何一條會提醒。
+[[cover]]
+group = "CSR"
+spec = "特權規格, Machine-Level CSRs 各節：這些暫存器都可以讀寫"
+name = "寫 {r}"
+ops = ["csr"]
+each = { r = ["mstatus", "mie", "mtvec", "mscratch", "mepc", "mcause", "mtval", "mcycle", "mcycleh", "minstret", "minstreth"] }
+when = 'csr == {"mstatus": 0x300, "mie": 0x304, "mtvec": 0x305, "mscratch": 0x340, "mepc": 0x341, "mcause": 0x342, "mtval": 0x343, "mcycle": 0xB00, "mcycleh": 0xB80, "minstret": 0xB02, "minstreth": 0xB82}[r] and writes'
+
+[[cover]]
+group = "CSR"
+spec = "特權規格, Machine-Level CSRs 各節"
+name = "讀 {r}"
+ops = ["csr"]
+each = { r = ["mstatus", "mie", "mtvec", "mscratch", "mepc", "mcause", "mtval", "mcycle", "mcycleh", "minstret", "minstreth"] }
+when = 'csr == {"mstatus": 0x300, "mie": 0x304, "mtvec": 0x305, "mscratch": 0x340, "mepc": 0x341, "mcause": 0x342, "mtval": 0x343, "mcycle": 0xB00, "mcycleh": 0xB80, "minstret": 0xB02, "minstreth": 0xB82}[r] and rd != 0'
+
+[[cover]]
+group = "CSR"
+spec = "特權規格, Machine Interrupt Registers"
+name = "{d} mip"
+ops = ["csr"]
+each = { d = ["讀", "寫"] }
+when = 'csr == 0x344 and (writes if d == "寫" else rd != 0)'
+skip = "Spike 的計時器一開機就讓 mip.MTIP = 1，本模型到 Step 35 才有計時器；test_interrupt 測"
+
+# ---------- 例外 ----------
+[[cover]]
+group = "例外"
+spec = "特權規格, Machine Cause Register 的表"
+name = "mcause = {c}"
+ops = ["trap"]
+each = { c = [0, 1, 2, 3, 4, 5, 6, 7, 11] }
+when = "mcause == c"
+
+[[cover]]
+group = "例外"
+spec = "特權規格, Machine Cause Register 的表：U／S-mode 的 ecall、分頁錯誤"
+name = "mcause = {c}"
+ops = ["trap"]
+each = { c = [8, 9, 12, 13, 15] }
+when = "mcause == c"
+skip = "只做 M-mode，沒有分頁"
+
+[[cover]]
+group = "例外"
+spec = "特權規格, Machine Cause Register 的表：機器外部中斷"
+name = "中斷 {c}"
+ops = ["trap"]
+each = { c = [11] }
+when = "mcause == 2**31 + c"
+skip = "官方測試與隨機程式都不產生中斷；test_interrupt 與 npu-fw 測。Phase 9 再做"
+
+# ---------- 相鄰指令的相依（Phase 8 的 hazard） ----------
+[[cover]]
+group = "相依"
+spec = "RV32I, Programmers' Model：後面的指令一定看得到前面寫的值"
+name = "{op} 的 rs1 是前 {n} 條寫的"
+ops = ["add", "sub", "addi", "mul", "div", "lw", "sw", "beq", "jalr", "csrrw"]
+each = { n = [1, 2, 3] }
+when = "d1 == n"
+
+[[cover]]
+group = "相依"
+spec = "RV32I, Programmers' Model"
+name = "{op} 的 rs2 是前 {n} 條寫的"
+ops = ["add", "sub", "mul", "div", "sw", "beq"]
+each = { n = [1, 2, 3] }
+when = "d2 == n"
+
+[[cover]]
+group = "相依"
+spec = "RV32I, Programmers' Model；Phase 8 的 load-use"
+name = "{op} 的 rs1 是上一條{kind}寫的"
+ops = ["add", "addi", "lw", "sw", "beq", "jalr", "div"]
+each = { kind = ["載入", "乘除法"] }
+when = 'd1 == 1 and p1 == {"載入": "load", "乘除法": "muldiv"}[kind]'
+
+[[cover]]
+group = "相依"
+spec = "RV32I, Programmers' Model；Phase 8 的 load-use"
+name = "{op} 的 rs2 是上一條{kind}寫的"
+ops = ["add", "sw", "beq", "div"]
+each = { kind = ["載入", "乘除法"] }
+when = 'd2 == 1 and p2 == {"載入": "load", "乘除法": "muldiv"}[kind]'

@@ -43,9 +43,9 @@ FW="$ROOT/build/regress-$FIRST_CC/fw"
 
 # 全部的項目，照執行的順序（--only 拿它檢查名字；加新項目時兩邊都要加）。
 ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
-golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests rtl-lint"
+golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests isa-coverage-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
-AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa
+AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw rtl-e2e rtl-fw"
 SLOW="regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
@@ -231,6 +231,8 @@ item model-reproducible python3 "$ROOT/scripts/export_model.py" --check
 item gen-regs-tests python3 "$ROOT/tests/test_gen_regs.py"
 # 隨機指令產生器（Step 27）：約束真的成立（會結束、不亂寫記憶體），1,000 個種子都組譯得過。
 item gen-random-tests python3 "$ROOT/tests/test_gen_random_rv32.py"
+# 指令集的覆蓋率（Step 28）：次數和手算的相同，描述檔寫錯會拒收，解碼和 GNU 工具產生的向量相同。
+item isa-coverage-tests python3 "$ROOT/tests/test_isa_coverage.py"
 # RTL 的靜態檢查（Step 20）：每個模組各當一次頂層，Verilator 的警告全開、有警告就算失敗。
 item rtl-lint bash "$ROOT/scripts/lint_rtl.sh"
 for cc in $COMPILERS; do
@@ -273,7 +275,10 @@ else
         ${FW_ELFS[@]+"${FW_ELFS[@]}"}
     # 隨機指令程式（Step 27）：跑它的腳本本身的測試；固定的 200 個種子，每一支和 Spike 逐指令相同。
     item run-random-tests bash "$ROOT/tests/test_run_random.sh" "$BX"
-    item random-isa bash "$ROOT/scripts/run_random.sh" --bitexact "$BX" --count 200 --seed 1
+    item random-isa bash "$ROOT/scripts/run_random.sh" --bitexact "$BX" --count 200 --seed 1 \
+        --logs "$ROOT/build/random-logs"
+    # 官方測試與上面那 200 支合起來，規格列出的情況發生過幾個、還缺哪些（Step 28；現在只報告，沒有門檻）。
+    item isa-coverage bash "$ROOT/scripts/run_isa_coverage.sh" --bitexact "$BX" --random-logs "$ROOT/build/random-logs"
     # 韌體的 C 程式：模擬器的輸出 == x86 版 == Spike（Step 9），與跑它的腳本本身的測試。
     item fw-apps-tests bash "$ROOT/tests/test_fw_apps.sh" "$BX" "$FW"
     item fw-apps bash "$ROOT/scripts/run_fw_apps.sh" --bitexact "$BX" --fw-dir "$FW"
