@@ -15,6 +15,7 @@
 #include "bitexact/bus.h"
 #include "bitexact/npu/regs.h"
 #include "bitexact/ram.h"
+#include "arbiter_tlm.h"
 #include "bus_port.h"
 #include "bus_tlm.h"
 #include "clint_tlm.h"
@@ -26,6 +27,8 @@ using bitexact::Clint;
 using bitexact::MemResult;
 using bitexact::Ram;
 using bitexact::npu::NpuDevice;
+using bitexact::tlm::ArbiterTlm;
+using bitexact::tlm::BusPolicy;
 using bitexact::tlm::BusPort;
 using bitexact::tlm::BusTlm;
 using bitexact::tlm::ClintTlm;
@@ -39,12 +42,15 @@ constexpr uint32_t kIn = kRamBase + 0x8000, kOut = kRamBase + 0xA000;
 const sc_time kPeriod(10, SC_NS);
 
 // 整個平台，只差沒有核心：由測試自己的 thread 扮演核心，一步做一件事。
+// kArbitrated：NPU 的 DMA 一筆一筆去要匯流排（Step 42）；沒有別人搶，所以結果要和不模擬時完全相同。
+enum Dma { kFormula, kArbitrated };
 struct Bench : sc_core::sc_module {
     Ram ram{kRamSize};
     DeviceTlm ram_tlm{"ram", ram};
     BusTlm bus{"bus"};
+    ArbiterTlm arbiter{"arbiter", kPeriod, BusPolicy::Fixed, 8};
     BusPort cpu{"cpu"};
-    NpuTlm npu{"npu", kPeriod, kRamBase, kRamSize, NpuDevice::Mode::Cycle, nullptr};
+    NpuTlm npu;
     ClintTlm clint{"clint", kPeriod};
     sc_core::sc_signal<bool> meip{"meip"}, mtip{"mtip"}, msip{"msip"};
     std::function<void(Bench&)> body;
@@ -55,9 +61,12 @@ struct Bench : sc_core::sc_module {
     NpuDevice ref_npu{ref_bus, kRamBase, kRamSize};
     Clint ref_clint;
 
-    Bench(const sc_core::sc_module_name& name, std::function<void(Bench&)> f) : sc_core::sc_module(name), body(std::move(f)) {
-        cpu.socket.bind(bus.in);
-        npu.dma.socket.bind(bus.in);
+    Bench(const sc_core::sc_module_name& name, std::function<void(Bench&)> f, Dma dma)
+        : sc_core::sc_module(name),
+          npu("npu", kPeriod, kRamBase, kRamSize, NpuDevice::Mode::Cycle, nullptr, dma == kArbitrated ? 128 : 0), body(std::move(f)) {
+        cpu.socket.bind(arbiter.in);
+        npu.dma.socket.bind(arbiter.in);
+        arbiter.out.bind(bus.in);
         bus.map(kRamBase, kRamSize, ram_tlm.socket);
         bus.map(kNpuBase, NPU_SIZE, npu.socket);
         bus.map(kClintBase, ref_clint.size(), clint.socket);
@@ -102,8 +111,8 @@ struct Bench : sc_core::sc_module {
     }
 };
 
-void run_bench(std::function<void(Bench&)> body) {
-    Bench b("bench", std::move(body));
+void run_bench(std::function<void(Bench&)> body, Dma dma = kFormula) {
+    Bench b("bench", std::move(body), dma);
     sc_core::sc_start();
 }
 
@@ -126,19 +135,19 @@ std::vector<uint8_t> noise(size_t n) {
     for (uint8_t& x : v) x = static_cast<uint8_t>(rng());
     return v;
 }
+const std::pair<uint32_t, uint32_t> kLayerRegs[] = {
+    {NPU_LAYER_ADDR_OFFSET, kRamBase + 0x100}, {NPU_IN_ADDR_OFFSET, kIn}, {NPU_OUT_ADDR_OFFSET, kOut},
+    {NPU_IN_H_OFFSET, 28}, {NPU_IN_W_OFFSET, 28}, {NPU_IN_C_OFFSET, 1}, {NPU_IN_ZP_OFFSET, 0x80}};
 void setup_layer(Bench& b) {
     b.load(kRamBase + 0x100, first_layer());
     b.load(kIn, noise(28 * 28));
-    const std::pair<uint32_t, uint32_t> regs[] = {
-        {NPU_LAYER_ADDR_OFFSET, kRamBase + 0x100}, {NPU_IN_ADDR_OFFSET, kIn}, {NPU_OUT_ADDR_OFFSET, kOut},
-        {NPU_IN_H_OFFSET, 28}, {NPU_IN_W_OFFSET, 28}, {NPU_IN_C_OFFSET, 1}, {NPU_IN_ZP_OFFSET, 0x80}};
-    for (const auto& [off, v] : regs) {
+    for (const auto& [off, v] : kLayerRegs) {
         ASSERT_EQ(b.cpu.write(kNpuBase + off, 4, v), MemResult::Ok);
         ASSERT_EQ(b.ref_npu.write(off, 4, v), MemResult::Ok);
     }
 }
 
-TEST(TlmNpu, DoneIsVisibleOnExactlyTheStepTheSpecSays) {
+void done_on_time(Dma dma) {
     run_bench([](Bench& b) {
         setup_layer(b);
         ASSERT_EQ(b.cpu.write(kNpuBase + NPU_CTRL_OFFSET, 4, NPU_CTRL_START_MASK | NPU_CTRL_IRQ_EN_MASK), MemResult::Ok);
@@ -153,11 +162,13 @@ TEST(TlmNpu, DoneIsVisibleOnExactlyTheStepTheSpecSays) {
         ASSERT_EQ(b.cpu.read(kNpuBase + NPU_CYCLES_OFFSET, 4, cycles), MemResult::Ok);
         EXPECT_GT(cycles, 1000u);
         EXPECT_EQ(steps, cycles) << "規格第 10 節：寫 START 的那一步是第 1 個週期";
-    });
+    }, dma);
 }
+TEST(TlmNpu, DoneIsVisibleOnExactlyTheStepTheSpecSays) { done_on_time(kFormula); }
+TEST(TlmNpu, BurstByBurstTakesTheSameTimeWhenNobodyCompetes) { done_on_time(kArbitrated); }
 
 // 亂按暫存器：啟動、清旗標、重設、忙的時候又啟動。ahead > 1 時核心跑在前面，讀寫暫存器還是要準。
-void random_npu(uint64_t ahead) {
+void random_npu(uint64_t ahead, Dma dma = kFormula) {
     run_bench([ahead](Bench& b) {
         setup_layer(b);
         Rng rng(41 + ahead);
@@ -194,10 +205,68 @@ void random_npu(uint64_t ahead) {
             ASSERT_EQ(b.ref_ram.read(a, 4, want), MemResult::Ok);
             ASSERT_EQ(got, want) << "DMA 經匯流排寫出的內容，位移 0x" << std::hex << a;
         }
-    });
+    }, dma);
 }
 TEST(TlmNpu, RandomRegisterTrafficMatchesTickByTick) { random_npu(1); }
 TEST(TlmNpu, RegistersStayExactWhenTheCoreRunsAhead) { random_npu(500); }
+TEST(TlmNpu, RandomTrafficBurstByBurst) { random_npu(1, kArbitrated); }  // 也包含搬到一半被重設
+
+// 突發還在排隊的時候重設、馬上又啟動（docs/bus-spec.md 第 6 節）：舊的那一筆照樣做完，新的一層結果要對。
+TEST(TlmNpu, RestartWhileABurstIsStillQueued) {
+    run_bench([](Bench& b) {
+        setup_layer(b);
+        const auto start = [&] { ASSERT_EQ(b.cpu.write(kNpuBase + NPU_CTRL_OFFSET, 4, NPU_CTRL_START_MASK), MemResult::Ok); };
+        const auto next = [&] { b.next(1); };
+        const auto finish = [&] {
+            uint32_t st = 0, n = 0;
+            do {
+                sc_core::wait(kPeriod * 50.0 - sc_time::from_value(sc_core::sc_time_stamp().value() % kPeriod.value()));
+                ASSERT_EQ(b.cpu.read(kNpuBase + NPU_STATUS_OFFSET, 4, st), MemResult::Ok);
+                sc_core::wait(kPeriod - sc_time::from_value(sc_core::sc_time_stamp().value() % kPeriod.value()));
+            } while (!(st & NPU_STATUS_DONE_MASK) && ++n < 1000);
+            EXPECT_TRUE(st & NPU_STATUS_DONE_MASK);
+        };
+        start();
+        next();
+        for (int i = 0; i < 18; ++i) next();
+        // 從第 19 個週期開始，核心每個週期都用匯流排而且優先：第一筆突發（第 20 個週期送出）一直輪不到。
+        b.cpu.arbitrated = true;
+        const auto hold = [&](uint32_t off, uint32_t v) {
+            ASSERT_EQ(b.cpu.write(off, 4, v), MemResult::Ok);
+            sc_core::wait(kPeriod - sc_time::from_value(sc_core::sc_time_stamp().value() % kPeriod.value()));
+        };
+        for (int i = 0; i < 5; ++i) hold(kRamBase, 0);
+        EXPECT_EQ(b.arbiter.stats(1).count, 0u);
+        hold(kNpuBase + NPU_CTRL_OFFSET, NPU_CTRL_SOFT_RESET_MASK);
+        for (const auto& [off, v] : kLayerRegs) hold(kNpuBase + off, v);
+        hold(kNpuBase + NPU_CTRL_OFFSET, NPU_CTRL_START_MASK);
+        for (int i = 0; i < 40; ++i) hold(kRamBase, 0);
+        EXPECT_EQ(b.arbiter.stats(1).count, 0u) << "舊的那一筆還在排隊";
+        finish();
+        const bitexact::tlm::MasterStats first = b.arbiter.stats(1);
+        uint32_t cycles = 0;
+        ASSERT_EQ(b.cpu.read(kNpuBase + NPU_CYCLES_OFFSET, 4, cycles), MemResult::Ok);
+        sc_core::wait(kPeriod - sc_time::from_value(sc_core::sc_time_stamp().value() % kPeriod.value()));
+        // 沒有人打擾，再算一次同一層：剛才多出來的就是舊的那一筆，16 個週期。
+        hold(kNpuBase + NPU_CTRL_OFFSET, NPU_CTRL_START_MASK);
+        sc_core::wait(kPeriod * 5000.0);
+        finish();
+        EXPECT_EQ(first.count, b.arbiter.stats(1).count - first.count + 1);
+        EXPECT_EQ(first.busy, b.arbiter.stats(1).busy - first.busy + 16);
+        uint32_t clean = 0;
+        ASSERT_EQ(b.cpu.read(kNpuBase + NPU_CYCLES_OFFSET, 4, clean), MemResult::Ok);
+        EXPECT_GT(cycles, clean) << "等舊的那一筆";
+        // 內容和原版相同。
+        ASSERT_EQ(b.ref_npu.write(NPU_CTRL_OFFSET, 4, NPU_CTRL_START_MASK), MemResult::Ok);
+        while (b.ref_npu.busy()) b.ref_npu.tick();
+        for (uint32_t a = kOut - kRamBase; a < kRamSize; a += 4) {
+            uint32_t got = 0, want = 0;
+            ASSERT_EQ(b.ram.read(a, 4, got), MemResult::Ok);
+            ASSERT_EQ(b.ref_ram.read(a, 4, want), MemResult::Ok);
+            ASSERT_EQ(got, want) << std::hex << a;
+        }
+    }, kArbitrated);
+}
 
 void random_clint(uint64_t ahead) {
     run_bench([ahead](Bench& b) {

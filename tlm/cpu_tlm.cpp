@@ -43,7 +43,8 @@ void CpuTlm::run() {
         log_.record(pc, s, hart_.last_commit(), trace_);
         if (s.trapped && (s.cause & cause::kInterrupt)) record_latency(s.cause);
         keeper_.set(bus.local_time);  // 交易花掉的時間；裝置要求對時的話，它已經等過，local_time 是 0
-        keeper_.inc(period_);
+        // 走到這個週期結束。經過仲裁的存取已經等過了：那幾個週期算在這一步裡。
+        keeper_.inc(period_ - sc_core::sc_time::from_value(sc_core::sc_time_stamp().value() % period_.value()));
         if (s.waiting) sleep();
         else if (keeper_.need_sync()) keeper_.sync();
         cycle = keeper_.get_current_time().value() / period_.value();

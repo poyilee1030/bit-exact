@@ -156,6 +156,17 @@ void NpuDevice::tick() {
     job_.reset();
 }
 
+const std::vector<BusPhase>& NpuDevice::phases() const {
+    static const std::vector<BusPhase> kNone;
+    return job_ ? job_->phases : kNone;
+}
+
+void NpuDevice::finish(uint64_t cycles) {
+    if (!job_ || job_->engine) return;
+    job_->cycles = static_cast<uint32_t>(std::min<uint64_t>(cycles, std::numeric_limits<uint32_t>::max()));
+    run_to_event();
+}
+
 void NpuDevice::run_to_event() {
     if (!job_) return;
     if (!job_->engine) job_->remaining = 1;
@@ -248,6 +259,7 @@ NpuDevice::Job NpuDevice::prepare() {
         LayerStats st;
         run_layer_cycle(L, flat, cfg_, &st);
         total = st.total_cycles;
+        j.phases = std::move(st.phases);
     }
     j.remaining = total;
     j.cycles = static_cast<uint32_t>(std::min<uint64_t>(total, std::numeric_limits<uint32_t>::max()));

@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 42 — AT 模型：兩個 master 搶匯流排 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step41.html">← Step 41：NPU、CLINT 與中斷</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 42</span>
+  <h1>AT 模型：兩個 master 搶匯流排</h1>
+  <p class="lede">核心在讀寫資料，NPU 也在搬資料，可是匯流排只有一條。上一章的模型看不到這件事。
+這一章把一筆交易拆成<strong class="key">四個階段</strong>，中間就插得進「等一下，現在有別人」，然後量出誰等了誰。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-rule">3</a></td><td class="new">docs/bus-spec.md</td><td>一筆多久、誰先、手算的時間軸</td></tr>
+  <tr><td><a href="#sec-phase">2</a></td><td class="new">tlm/arbiter_tlm.h、.cpp</td><td>一次放一筆過去，其他的等</td></tr>
+  <tr><td><a href="#sec-phase">2</a></td><td>tlm/bus_port.h、.cpp</td><td>多一種走法：送出要求，等做完</td></tr>
+  <tr><td><a href="#sec-npu">4</a></td><td>tlm/npu_tlm.cpp、src/npu/mac_array.cpp</td><td>NPU 照著每一次搬運去要匯流排</td></tr>
+  <tr><td><a href="#sec-rule">3</a></td><td class="new">test/tlm/test_arbiter.cpp、tests/test_tlm_at.sh</td><td>逐筆比時間軸；整支韌體的答案不變</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>共用一樣東西，就有人要等；等多久，是可以量的。</div>
+  <div><h4>這一章的互動雙方</h4>核心 ⇄ NPU 的 DMA，中間是仲裁器。</div>
+  <div><h4>這一步不做</h4>不是真的 AXI：沒有五個通道、沒有亂序。也不模擬 DRAM。</div>
+</div>
+
+<div class="legend"><span class="model">核心</span><span class="npu">NPU 的 DMA</span><span class="guest">封包</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<p>同樣 100 張圖，三種等 NPU 的方法：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step42/contend.sh</code></pre></div>
+<div class="out" data-run="step42/contend.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== npu_demo_poll</span><span class="ol">  correct 96/100</span><span class="ol">  匯流排：7897998 個週期，忙 3.95 %</span><span class="ol">  核心：259535 筆、佔 259535 個週期、等了 45400 個週期（最久一次 15）<span class="mark">①</span></span><span class="ol">  DMA ：3900 筆、佔 52700 個週期、等了 2100 個週期（最久一次 1）</span><span class="ol">== npu_demo_irq</span><span class="ol">  correct 96/100</span><span class="ol">  匯流排：7934434 個週期，忙 3.42 %</span><span class="ol">  核心：219040 筆、佔 219040 個週期、等了 0 個週期（最久一次 0）<span class="mark">②</span></span><span class="ol">  DMA ：3900 筆、佔 52700 個週期、等了 0 個週期（最久一次 0）</span><span class="ol">== npu_rtos_bg</span><span class="ol">  correct 96/100</span><span class="ol">  匯流排：8429423 個週期，忙 7.54 %</span><span class="ol">  核心：582690 筆、佔 582690 個週期、等了 45591 個週期（最久一次 15）</span><span class="ol">  DMA ：3900 筆、佔 52700 個週期、等了 9550 個週期（最久一次 28）<span class="mark">③</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">輪詢：核心每隔幾條指令就讀一次狀態，常常撞上 DMA。</li>
+  <li data-m="②">中斷加 <code>wfi</code>：核心在睡，沒有人搶，兩邊都沒有等。</li>
+  <li data-m="③">FreeRTOS 有背景工作：核心一直在讀寫記憶體，這次換 DMA 等得比較多。</li>
+</ol>
+<figure class="fig" id="fig-42-1">
+<svg viewBox="0 0 1040 300" role="img" aria-label="三種韌體在匯流排上等的週期。輪詢：核心等 45400、DMA 等 2100；中斷加 wfi：都是 0；FreeRTOS 有背景工作：核心等 45591、DMA 等 9550">
+  <text class="s-lbl" x="260" y="24">100 張圖，在等的週期</text>
+  <text class="s-lbl" x="20" y="60">輪詢</text>
+  <text class="s-sm" x="20" y="80">一直讀 STATUS</text>
+  <rect x="260.0" y="40" width="590.2" height="22" rx="4" fill="var(--c-model)" fill-opacity="0.55" stroke="var(--c-model)"/>
+  <text class="s-sm" x="860.2" y="56">核心 45400</text>
+  <rect x="260.0" y="67" width="27.3" height="22" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="297.3" y="83">DMA 2100</text>
+  <text class="s-lbl" x="20" y="126">中斷＋wfi</text>
+  <text class="s-sm" x="20" y="146">核心在睡</text>
+  <rect x="260.0" y="106" width="2.0" height="22" rx="4" fill="var(--c-model)" fill-opacity="0.55" stroke="var(--c-model)"/>
+  <text class="s-sm" x="270" y="122">核心 0</text>
+  <rect x="260.0" y="133" width="2.0" height="22" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="270" y="149">DMA 0</text>
+  <text class="s-lbl" x="20" y="192">FreeRTOS＋背景工作</text>
+  <text class="s-sm" x="20" y="212">核心在忙別的</text>
+  <rect x="260.0" y="172" width="592.7" height="22" rx="4" fill="var(--c-model)" fill-opacity="0.55" stroke="var(--c-model)"/>
+  <text class="s-sm" x="862.683" y="188">核心 45591</text>
+  <rect x="260.0" y="199" width="124.1" height="22" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="394.15" y="215">DMA 9550</text>
+  <text class="s-key" x="20" y="258">等 NPU 的時候什麼都不碰，就沒有人搶。輪詢不只浪費核心，還會擋到正在幫你做事的 DMA。</text>
+  <text class="s-sm" x="20" y="284">核心等得多，是因為 DMA 一筆最長 16 個週期，核心撞上了就要等它做完。</text>
+</svg>
+<figcaption>圖 42.1　數字就是上面那次執行的。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-phase">2　為什麼上一章看不到</h2>
+<figure class="fig" id="fig-42-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="LT：DMA 從第 1 週期用到第 7 週期，核心在第 3 週期也用，兩筆疊在一起，沒有人發現。AT：核心要等 DMA 做完，等了 5 個週期，第 8 週期才用">
+  <text class="s-lbl" x="20" y="64">LT</text>
+  <text class="s-sm" x="60" y="64">上一章</text>
+  <text class="s-sm" x="190" y="56" text-anchor="end">DMA</text>
+  <text class="s-sm" x="190" y="100" text-anchor="end">核心</text>
+  <rect x="258.0" y="34" width="402.0" height="34" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="461" y="56" text-anchor="middle">一筆 7 個週期</text>
+  <rect x="374.0" y="78" width="54.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.6" stroke="var(--c-model)"/>
+  <text class="s-sm" x="440" y="100">同時用？沒有人說不行</text>
+  <text class="s-lbl" x="20" y="194">AT</text>
+  <text class="s-sm" x="60" y="194">這一章</text>
+  <text class="s-sm" x="190" y="186" text-anchor="end">DMA</text>
+  <text class="s-sm" x="190" y="230" text-anchor="end">核心</text>
+  <rect x="258.0" y="164" width="402.0" height="34" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="461" y="186" text-anchor="middle">一筆 7 個週期</text>
+  <rect x="374.0" y="208" width="286.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)" stroke-dasharray="4 3"/>
+  <text class="s-key" x="519" y="230" text-anchor="middle">等 5 個週期</text>
+  <rect x="664.0" y="208" width="54.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.6" stroke="var(--c-model)"/>
+  <text class="s-sm" x="229" y="272" text-anchor="middle">0</text>
+  <text class="s-sm" x="287" y="272" text-anchor="middle">1</text>
+  <text class="s-sm" x="345" y="272" text-anchor="middle">2</text>
+  <text class="s-sm" x="403" y="272" text-anchor="middle">3</text>
+  <text class="s-sm" x="461" y="272" text-anchor="middle">4</text>
+  <text class="s-sm" x="519" y="272" text-anchor="middle">5</text>
+  <text class="s-sm" x="577" y="272" text-anchor="middle">6</text>
+  <text class="s-sm" x="635" y="272" text-anchor="middle">7</text>
+  <text class="s-sm" x="693" y="272" text-anchor="middle">8</text>
+  <text class="s-sm" x="751" y="272" text-anchor="middle">9</text>
+  <text class="s-sm" x="809" y="272" text-anchor="middle">10</text>
+  <text class="s-sm" x="20" y="272">週期</text>
+  <text class="s-key" x="20" y="304">b_transport 是一次函式呼叫：從頭走到尾，中間沒有機會問「現在有別人在用嗎」。</text>
+  <text class="s-sm" x="20" y="324">所以把一筆拆成好幾個時刻，中間才插得進別人。</text>
+</svg>
+<figcaption>圖 42.2　LT（loosely-timed）快，但是看不到搶；AT（approximately-timed）看得到。</figcaption>
+</figure>
+<figure class="fig" id="fig-42-3">
+<svg viewBox="0 0 1040 360" role="img" aria-label="一筆交易的四個階段：BEGIN_REQ 核心送出要求；中間等別人；END_REQ 輪到了；BEGIN_RESP 做完；END_RESP 收到，封包可以回收">
+  <defs><marker id="step42-phases" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="130" y="30" text-anchor="middle">核心</text>
+  <text class="s-lbl" x="690" y="30" text-anchor="middle">ArbiterTlm</text>
+  <path d="M130 40 V300" stroke="var(--line)" stroke-width="2"/>
+  <path d="M690 40 V300" stroke="var(--line)" stroke-width="2"/>
+  <path class="s-arrow" d="M130 66 L688 66" marker-end="url(#step42-phases)"/>
+  <text class="s-lbl" x="410" y="58" text-anchor="middle">BEGIN_REQ：我要用</text>
+  <path class="s-arrow" d="M690 150 L132 150" marker-end="url(#step42-phases)"/>
+  <text class="s-lbl" x="410" y="142" text-anchor="middle">END_REQ：輪到你了</text>
+  <path class="s-arrow" d="M690 220 L132 220" marker-end="url(#step42-phases)"/>
+  <text class="s-lbl" x="410" y="212" text-anchor="middle">BEGIN_RESP：做完了，資料在封包裡</text>
+  <path class="s-arrow" d="M130 262 L688 262" marker-end="url(#step42-phases)"/>
+  <text class="s-lbl" x="410" y="254" text-anchor="middle">END_RESP：收到</text>
+  <rect x="700.0" y="70" width="18.0" height="76" rx="4" fill="var(--key)" fill-opacity="0.35" stroke="var(--key)"/>
+  <text class="s-key" x="730" y="100">等：別人在用</text>
+  <text class="s-sm" x="730" y="120">統計的「等了幾個週期」</text>
+  <rect x="700.0" y="152" width="18.0" height="66" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="730" y="180">佔用匯流排</text>
+  <text class="s-sm" x="730" y="200">內容在這時候讀寫</text>
+  <rect x="100.0" y="66" width="14.0" height="196" rx="4" fill="var(--c-guest)" fill-opacity="0.4" stroke="var(--c-guest)"/>
+  <text class="s-sm" x="20" y="160">封包</text>
+  <text class="s-sm" x="20" y="178">不能</text>
+  <text class="s-sm" x="20" y="196">回收</text>
+  <text class="s-key" x="20" y="326">每一個箭頭都是一次 nb_transport 呼叫，馬上回來，不會卡住。要等的是核心自己：wait(做完的事件)。</text>
+  <text class="s-sm" x="20" y="350">這裡 END_RESP 直接用回傳值回答，少一次呼叫；標準允許這樣做。</text>
+</svg>
+<figcaption>圖 42.3　TLM-2.0 規定的四個階段。</figcaption>
+</figure>
+<figure class="code" data-src="tlm/bus_port.cpp" data-start="34" data-end="40" data-rev="WORKTREE"><figcaption><span class="src">tlm/bus_port.cpp:34–40</span> — 核心那一邊：送出要求，等做完，放開封包<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="34">    trans.acquire();</span><span class="ln" data-n="35">    ::tlm::tlm_phase phase = ::tlm::BEGIN_REQ;</span><span class="ln" data-n="36">    sc_core::sc_time t = sc_core::SC_ZERO_TIME;</span><span class="ln" data-n="37">    const ::tlm::tlm_sync_enum r = socket-&gt;nb_transport_fw(trans, phase, t);</span><span class="ln" data-n="38">    require(r == ::tlm::TLM_ACCEPTED, &quot;BusPort：BEGIN_REQ 沒有被接受&quot;);</span><span class="ln hl" data-n="39">    sc_core::wait(burst ? burst_response_ : response_);</span><span class="ln" data-n="40">    trans.release();</span></code></pre></figure>
+<figure class="fig" id="fig-42-4">
+<svg viewBox="0 0 1040 290" role="img" aria-label="核心與 NPU 的 DMA 都把要求送到仲裁器，仲裁器一次放一筆過去，後面是原本的位址解碼與裝置。取指令走另一條路，不用排隊">
+  <defs><marker id="step42-place" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box" x="20" y="40" width="190" height="60" rx="6" style="stroke:var(--c-model)"/>
+  <text class="s-lbl" x="115" y="65.5" text-anchor="middle">核心</text>
+  <text class="s-sm" x="115" y="84.5" text-anchor="middle">讀寫資料</text>
+  <rect class="s-box" x="20" y="150" width="190" height="60" rx="6" style="stroke:var(--c-npu)"/>
+  <text class="s-lbl" x="115" y="175.5" text-anchor="middle">NPU 的 DMA</text>
+  <text class="s-sm" x="115" y="194.5" text-anchor="middle">一筆最多 16 個週期</text>
+  <rect class="s-box" x="360" y="60" width="200" height="130" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="460" y="120.5" text-anchor="middle">ArbiterTlm</text>
+  <text class="s-sm" x="460" y="139.5" text-anchor="middle">一次一筆，其他的等</text>
+  <rect class="s-box" x="660" y="90" width="130" height="70" rx="6"/>
+  <text class="s-lbl" x="725" y="120.5" text-anchor="middle">BusTlm</text>
+  <text class="s-sm" x="725" y="139.5" text-anchor="middle">查位址表</text>
+  <rect class="s-box" x="880" y="90" width="140" height="70" rx="6"/>
+  <text class="s-lbl" x="950" y="130" text-anchor="middle">RAM、裝置</text>
+  <path class="s-arrow" d="M212 70 L358 95" marker-end="url(#step42-place)"/>
+  <path class="s-arrow" d="M212 180 L358 155" marker-end="url(#step42-place)"/>
+  <path class="s-arrow" d="M562 125 L658 125" marker-end="url(#step42-place)"/>
+  <path class="s-arrow" d="M792 125 L878 125" marker-end="url(#step42-place)"/>
+  <text class="s-sm" x="285" y="60" text-anchor="middle">要求</text>
+  <text class="s-sm" x="285" y="196" text-anchor="middle">要求</text>
+  <path d="M60 38 V18 H725 V88" fill="none" stroke="var(--line)" stroke-width="2" stroke-dasharray="5 4"/>
+  <text class="s-sm" x="400" y="36" text-anchor="middle">取指令：不排隊（假設核心有自己的指令記憶體）</text>
+  <text class="s-key" x="20" y="250">後面兩格和上一章完全一樣。只是在中間插一個人，決定現在輪到誰。</text>
+  <text class="s-sm" x="20" y="276">取指令如果也要排，核心每個週期都要用匯流排，DMA 幾乎搬不動。</text>
+</svg>
+<figcaption>圖 42.4　仲裁器插在中間，兩邊都不用改。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-rule">3　誰先？先用手算</h2>
+<figure class="fig" id="fig-42-5">
+<svg viewBox="0 0 1040 350" role="img" aria-label="手算的時間軸。固定優先權：D1 用第 0 到 4 週期，C1、C2、C3 用 5、6、7，D2 等了 3 個週期才用 8 到 12。輪流：D1、C1、D2（只等 1）、C2（等 5）、C3">
+  <text class="s-sm" x="201" y="20" text-anchor="middle">0</text>
+  <text class="s-sm" x="263" y="20" text-anchor="middle">1</text>
+  <text class="s-sm" x="325" y="20" text-anchor="middle">2</text>
+  <text class="s-sm" x="387" y="20" text-anchor="middle">3</text>
+  <text class="s-sm" x="449" y="20" text-anchor="middle">4</text>
+  <text class="s-sm" x="511" y="20" text-anchor="middle">5</text>
+  <text class="s-sm" x="573" y="20" text-anchor="middle">6</text>
+  <text class="s-sm" x="635" y="20" text-anchor="middle">7</text>
+  <text class="s-sm" x="697" y="20" text-anchor="middle">8</text>
+  <text class="s-sm" x="759" y="20" text-anchor="middle">9</text>
+  <text class="s-sm" x="821" y="20" text-anchor="middle">10</text>
+  <text class="s-sm" x="883" y="20" text-anchor="middle">11</text>
+  <text class="s-sm" x="945" y="20" text-anchor="middle">12</text>
+  <text class="s-sm" x="20" y="20">週期</text>
+  <text class="s-lbl" x="20" y="50">固定優先權</text>
+  <text class="s-mono" x="20" y="68">fixed</text>
+  <rect x="170.0" y="34" width="306.0" height="36" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="323" y="57" text-anchor="middle">D1</text>
+  <rect x="480.0" y="34" width="58.0" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.55" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="509" y="57" text-anchor="middle">C1</text>
+  <rect x="542.0" y="34" width="58.0" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.55" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="571" y="57" text-anchor="middle">C2</text>
+  <rect x="604.0" y="34" width="58.0" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.55" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="633" y="57" text-anchor="middle">C3</text>
+  <rect x="666.0" y="34" width="306.0" height="36" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="819" y="57" text-anchor="middle">D2</text>
+  <rect x="294.0" y="80" width="182.0" height="16" rx="4" fill="var(--c-model)" fill-opacity="0.1" stroke="var(--c-model)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="484" y="93">C1 等 3</text>
+  <rect x="480.0" y="102" width="182.0" height="16" rx="4" fill="var(--c-npu)" fill-opacity="0.1" stroke="var(--c-npu)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="670" y="115">D2 等 3</text>
+  <text class="s-lbl" x="20" y="186">輪流</text>
+  <text class="s-mono" x="20" y="204">rr</text>
+  <rect x="170.0" y="170" width="306.0" height="36" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="323" y="193" text-anchor="middle">D1</text>
+  <rect x="480.0" y="170" width="58.0" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.55" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="509" y="193" text-anchor="middle">C1</text>
+  <rect x="542.0" y="170" width="306.0" height="36" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="695" y="193" text-anchor="middle">D2</text>
+  <rect x="852.0" y="170" width="58.0" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.55" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="881" y="193" text-anchor="middle">C2</text>
+  <rect x="914.0" y="170" width="58.0" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.55" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="943" y="193" text-anchor="middle">C3</text>
+  <rect x="294.0" y="216" width="182.0" height="16" rx="4" fill="var(--c-model)" fill-opacity="0.1" stroke="var(--c-model)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="484" y="229">C1 等 3</text>
+  <rect x="480.0" y="238" width="58.0" height="16" rx="4" fill="var(--c-npu)" fill-opacity="0.1" stroke="var(--c-npu)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="546" y="251">D2 等 1</text>
+  <rect x="542.0" y="260" width="306.0" height="16" rx="4" fill="var(--c-model)" fill-opacity="0.1" stroke="var(--c-model)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="856" y="273">C2 等 5</text>
+  <text class="s-key" x="20" y="304">兩種都在第 12 週期做完。仲裁不會讓匯流排變快，只決定誰等。</text>
+  <text class="s-sm" x="20" y="330">C 是核心（一筆 1 個週期），D 是 DMA（一筆 5 個週期）；虛線是在等。先在規格裡手算，測試再逐筆比。</text>
+</svg>
+<figcaption>圖 42.5　規格第 4 節的兩張表，畫成圖。</figcaption>
+</figure>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step42/tests.sh</code></pre></div>
+<div class="out" data-run="step42/tests.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">[       OK ] Arbiter.FixedPriorityMatchesTheHandDrawnTimeline</span><span class="ol">[       OK ] Arbiter.RoundRobinMatchesTheHandDrawnTimeline</span><span class="ol">[       OK ] Arbiter.FixedPriorityStarvesTheOther</span><span class="ol">[       OK ] Arbiter.RoundRobinNeverStarves</span></code></pre></div>
+<figure class="code" data-src="tlm/arbiter_tlm.cpp" data-start="31" data-end="37" data-rev="WORKTREE"><figcaption><span class="src">tlm/arbiter_tlm.cpp:31–37</span> — 兩種規則只差「從誰開始找」<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="31">int ArbiterTlm::pick() {</span><span class="ln" data-n="32">    const int n = static_cast&lt;int&gt;(slots_.size());</span><span class="ln" data-n="33">    const int first = policy_ == BusPolicy::RoundRobin ? last_ + 1 : 0;</span><span class="ln" data-n="34">    for (int k = 0; k &lt; n; ++k)</span><span class="ln" data-n="35">        if (const int id = (first + k) % n; slots_[static_cast&lt;size_t&gt;(id)].waiting) return id;</span><span class="ln" data-n="36">    return -1;</span><span class="ln" data-n="37">}</span></code></pre></figure>
+<div class="box why">
+  <h4>飢餓</h4>
+  <p>核心每個週期都要用、而且每次都贏的話，DMA 永遠等不到，這叫飢餓。輪流就不會：DMA 最多等 1 個週期。
+  代價是核心可能要等一筆最長的突發，16 個週期。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-npu">4　瓶頸在計算還是搬運？</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step42/width.sh</code></pre></div>
+<div class="out" data-run="step42/width.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">寬 4 位元組：100 張共 297400 個 NPU 週期</span><span class="ol">寬 8 位元組：100 張共 245300 個 NPU 週期</span><span class="ol">寬 16 位元組：100 張共 219200 個 NPU 週期</span></code></pre></div>
+<figure class="fig" id="fig-42-6">
+<svg viewBox="0 0 1040 270" role="img" aria-label="一張圖的 NPU 週期。寬 4：計算 1562、搬運 1048、固定的等待 364，共 2974。寬 8：527，共 2453。寬 16：266，共 2192">
+  <text class="s-lbl" x="20" y="48">寬 4 位元組</text>
+  <rect x="160.0" y="24" width="418.7" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="370.87" y="47" text-anchor="middle">計算 1562</text>
+  <rect x="581.7" y="24" width="280.0" height="36" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="723.22" y="47" text-anchor="middle">搬運 1048</text>
+  <rect x="864.7" y="24" width="95.3" height="36" rx="4" fill="var(--line)" fill-opacity="0.5" stroke="var(--line)"/>
+  <text class="s-sm" x="913.84" y="47" text-anchor="middle">固定 364</text>
+  <text class="s-lbl" x="970.98" y="47">2974</text>
+  <text class="s-lbl" x="20" y="102">寬 8 位元組</text>
+  <rect x="160.0" y="78" width="418.7" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="370.87" y="101" text-anchor="middle">計算 1562</text>
+  <rect x="581.7" y="78" width="139.3" height="36" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="652.885" y="101" text-anchor="middle">搬運 527</text>
+  <rect x="724.0" y="78" width="95.3" height="36" rx="4" fill="var(--line)" fill-opacity="0.5" stroke="var(--line)"/>
+  <text class="s-sm" x="773.17" y="101" text-anchor="middle">固定 364</text>
+  <text class="s-lbl" x="830.31" y="101">2453</text>
+  <text class="s-lbl" x="20" y="156">寬 16 位元組</text>
+  <rect x="160.0" y="132" width="418.7" height="36" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="370.87" y="155" text-anchor="middle">計算 1562</text>
+  <rect x="581.7" y="132" width="68.8" height="36" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="617.65" y="155" text-anchor="middle">266</text>
+  <rect x="653.6" y="132" width="95.3" height="36" rx="4" fill="var(--line)" fill-opacity="0.5" stroke="var(--line)"/>
+  <text class="s-sm" x="702.7" y="155" text-anchor="middle">固定 364</text>
+  <text class="s-lbl" x="759.84" y="155">2192</text>
+  <text class="s-key" x="20" y="214">寬 8 時計算佔 64 %：瓶頸在計算。再加寬一倍只快 11 %，不如把陣列用滿一點。</text>
+  <text class="s-sm" x="20" y="240">寬 4 時搬運加上固定的等待佔 47 %，兩邊就差不多了。一張圖的 NPU 週期；沒有人搶。</text>
+</svg>
+<figcaption>圖 42.6　一直擱著的問題，現在有數字了。</figcaption>
+</figure>
+<p>這就是架構探索：還沒做硬體，先改一個參數，看值不值得。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">5　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake --build build/dev
+bash docs/examples/step42/tests.sh
+cmake -S . -B build/rel -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build build/rel
+bash docs/examples/step42/contend.sh
+bash docs/examples/step42/width.sh
+bash tests/test_tlm_at.sh build/rel/bitexact build/rel/bitexact-tlm build/rel/fw   # 約 35 秒</code></pre></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">6　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>要求一到就馬上決定給誰</dd>
+  <dt>後果</dt><dd>同一個週期送來的兩筆，誰贏要看 SystemC 先執行誰</dd>
+  <dt>正解</dt><dd>等同一個週期的要求都到齊再選：這裡在週期過了 1/4 才決定</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>封包還在排隊，發起的人就拿去裝下一筆</dd>
+  <dt>後果</dt><dd>前一筆的位址被蓋掉，讀到別的地方</dd>
+  <dt>正解</dt><dd>用 <code>acquire()</code>、<code>release()</code> 數有幾個人拿著，歸零才回收</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>等待的時間又加上一步原本的時間</dd>
+  <dt>後果</dt><dd>沒有人搶的時候也變慢，和 LT 對不起來</dd>
+  <dt>正解</dt><dd>核心的那一個週期就是那一步；只有「等」才是多出來的</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>只檢查答案，不檢查時間</dd>
+  <dt>後果</dt><dd>仲裁寫錯，答案照樣對，沒有人發現</dd>
+  <dt>正解</dt><dd>時間要有自己的標準答案：手算的時間軸，和「CYCLES = 公式 + 等待」</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：LT 和 AT 差在哪裡？什麼時候要用 AT？</p>
+  <p>結論：<strong>LT 一次呼叫走完一筆交易，快，適合跑軟體；AT 把一筆拆成要求與回應的四個時刻，看得到排隊，適合回答「匯流排夠不夠快」</strong>。理由：競爭發生在一筆交易的中間，LT 中間沒有別人插得進來的地方。我自己的例子：我先手算兩種仲裁規則的時間軸，再讓模型逐筆對上；然後跑整支推論韌體，發現輪詢會讓 DMA 多等 2100 個週期，改用中斷加 <code>wfi</code> 就完全不搶；匯流排從 8 位元組加寬到 16，NPU 只快 11 %，因為 64 % 的時間在計算。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">7　小結</h2>
+<ul>
+  <li>LT 看不到競爭，因為一筆交易中間沒有空隙；AT 把它拆成四個階段。</li>
+  <li>仲裁決定誰等，不會讓匯流排變快。固定優先權可能餓死一方，輪流不會。</li>
+  <li>時間的模型也要有標準答案：先手算，再逐筆比。</li>
+  <li><strong class="ok">結果：沒有人搶時和原本逐指令相同；有人搶時答案不變，多花的時間每一個週期都說得出是誰在等</strong>。</li>
+</ul>
+<h3>整本書走到這裡</h3>
+<p>同一個 NPU，現在有五種模型：功能（只管答案）、LT、AT、週期、RTL。它們對同一張圖給出同樣的答案，但是各自回答不同的問題：
+軟體寫得對不對、跑得快不快、匯流排夠不夠、每一層幾個週期、電路真的做得出來嗎。知道什麼問題該用哪一種，就是 C-Model 這份工作的核心。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 匯流排只有 4 % 的時間在忙，為什麼輪詢還是會撞上 DMA？</summary>
+<p>4 % 是整支程式的平均。NPU 在算的那段時間，核心正好在密集地讀狀態，而 DMA 也只在那段時間搬。</p></details>
+<details><summary>2. 為什麼 DMA 要切成一筆一筆的突發，不一次搬完？</summary>
+<p>一筆開始了就不會被插隊。一次搬 1 KB 要 128 個週期，核心撞上了就得等那麼久；切成 16 個週期一筆，最多等 16。</p></details>
+<details><summary>3. FreeRTOS 那一支，AT 的總週期反而比 LT 少，是錯了嗎？</summary>
+<p>不是。中斷來的時機變了，工作切換的次數與背景做了幾輪也跟著變，整支程式做的事不完全一樣。輪詢版做的事固定，總時間就一定不會變短。</p></details>
+<details><summary>4. 固定優先權把 DMA 排在前面，會更好嗎？</summary>
+<p>DMA 不用等，但核心撞上時要等它把一整次搬運的每一筆都做完，中斷處理也跟著變慢。要看哪一邊比較急。</p></details>
+<details><summary>5. 測試怎麼知道「仲裁少記一個等待中的要求」？</summary>
+<p>時間軸裡會少一筆。故意改壞之後，測試印出來的清單沒有 D2，一眼看出是哪一筆不見了。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step41.html">← Step 41：NPU、CLINT 與中斷</a><span class="off">（最後一章）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

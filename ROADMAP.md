@@ -106,7 +106,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 39 — SystemC 起步
 - [x] Step 40 — TLM 匯流排：核心、RAM、console、tohost
 - [x] Step 41 — NPU、CLINT 與中斷：LT 平台跑完整個韌體
-- [ ] Step 42 — AT 模型：兩個 master 搶匯流排
+- [x] Step 42 — AT 模型：兩個 master 搶匯流排
 
 另有兩份規劃文件（Step 1 建立）：
 - `docs/planning-review.md` — 版本查證來源、決策記錄與後備方案
@@ -242,7 +242,7 @@ Phase 6–10 新增的工具（2026-12-22 查證，版本與實測在 `docs/plan
 | `docs/cpu-timing-spec.md`（本 repo 自己寫） | Phase 8 的管線規則 | 1.1（Step 34，2026-12-24） |
 | RISC-V 特權規格的計時器與 `wfi` | Phase 9 | CLINT 的位址照 Spike |
 | IEEE 1666（SystemC、TLM-2.0） | Phase 10 | — |
-| `docs/bus-spec.md`（本 repo 自己寫） | Phase 10 的仲裁與時間 | Step 42 寫成 |
+| `docs/bus-spec.md`（本 repo 自己寫） | Phase 10 的仲裁與時間 | 已寫成（Step 42） |
 
 **不複製第三方實作的程式碼**（Spike、QEMU、TFLite 的 kernel）：可以讀、可以拿來對答案，模型要自己寫。
 
