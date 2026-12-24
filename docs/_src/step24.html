@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 24 — 緩衝區與位址產生：conv2d、depthwise、全連接 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step23.html">← Step 23：矩陣乘法引擎</a><span class="off">Step 25：PPU、DMA 與一整層（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 24</span>
+  <h1>緩衝區與位址產生：conv2d、depthwise、全連接</h1>
+  <p class="lede">第 23 章的引擎一直在說「我要第幾列權重、第幾個向量」，回答它的是測試程式。這一章把回答的人也做成硬體：三塊<strong class="key">緩衝區</strong>，加上一個<strong class="key">位址產生器</strong>。
+做完之後，整個卷積層從緩衝區算到緩衝區，C++ 只負責把資料放進去、把答案拿出來比。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-addr">3</a>、<a href="#sec-out">4</a></td><td class="new">rtl/addr_gen.sv</td><td>第 p 個位置的第 k 個輸入在哪裡、是不是圖外</td></tr>
+  <tr><td><a href="#sec-map">2</a>、<a href="#sec-weights">5</a></td><td class="new">rtl/npu_compute.sv</td><td>一層的計算：輸入、權重、參數各自的位址，接上引擎</td></tr>
+  <tr><td><a href="#sec-ports">6</a></td><td class="new">rtl/byte_buffer.sv、rtl/npu_core.sv</td><td>一塊緩衝區；三塊接上 npu_compute</td></tr>
+  <tr><td><a href="#sec-addr">3</a></td><td class="new">src/npu/layer_config.cpp</td><td>C++：層的形狀 → 每一種步長</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">test/rtl/test_addr_gen.cpp、test_layer_compute.cpp、layer_dut.h</td><td>位址和定義比；整層和 NumPy、功能模型比</td></tr>
+  <tr><td>—</td><td>test/conv_vectors.h、test/test_conv_vectors.cpp</td><td>讀向量檔的程式抽出來，C++ 模型和 RTL 用同一份</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>位址 ＝ 窗口的左上角 ＋ 窗口裡的位移。兩個都用「上一個加一個固定的步長」走出來，沒有乘法。</div>
+  <div><h4>這一章的互動雙方</h4>引擎說「第幾步」⇄ 位址產生器與緩衝區在<strong>同一個週期</strong>把 N 個值放上來。</div>
+  <div><h4>這一步不做</h4>池化、ReLU，以及從外部記憶體搬資料，Step 25 再做。放不進緩衝區的層不處理。</div>
+</div>
+
+<div class="legend"><span class="npu">RTL：我們寫的硬體</span><span class="model">我們寫的 C++（模型與測試）</span><span class="ref">對照：別的做法</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：2000 多個卷積層</h2>
+<!--@@run {"file": "step24/tests.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='AddrGen.*:LayerCompute.*' --gtest_print_time=0 | grep -E 'OK|略過'", "marks": {"AddrGen.RandomShapes": 1, "conv.bin": 2, "大的形狀": 3, "FullyConnected": 4, "TinyCnn": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">單獨測位址產生器：1000 種形狀，每個 (p, k) 都和照定義用乘法算的相同。</li>
+  <li data-m="②">第 12 章的 NumPy 向量，全部放得進緩衝區。1000 組裡有些一次兩張影像，NPU 一次算一張，所以跑了一千多次。</li>
+  <li data-m="③">向量的形狀都很小，另外補了大的：通道多到幾十個，把緩衝區塞滿。放不進的跳過，並印出跳過幾組。</li>
+  <li data-m="④">全連接，包含 WBUF 放得下的最大 K（8180）。</li>
+  <li data-m="⑤">小 CNN 真的影像：236、736、108、370 個計算週期，就是規格 9.1 的表。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-map">2　把「外面」換成硬體</h2>
+<!--@@fig {"name": "datapath", "no": "24.1", "cap": "引擎沒有改；新的是它左邊的一切。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-addr">3　位址產生：把乘法換成一直加</h2>
+<!--@@fig {"name": "window", "no": "24.2", "cap": "同一個例子用到第 4 節：輸入 5×5×1、3×3 same、stride 2。"}@@-->
+<!--@@fig {"name": "walkers", "no": "24.3", "cap": "k 在載入時走，p 在流過時走。"}@@-->
+<h3>先跑一次：看它走</h3>
+<!--@@run {"file": "step24/addresses.txt", "cmd": "bash docs/examples/step24/addresses.sh", "marks": {"   2        1": 1, "  10        0": 2, "  13        0": 3, "  14        0": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">載入 8 個週期：<code>off</code> 是 0、1、2、5、6、7、10、11，一個週期記給一列。</li>
+  <li data-m="②">流過的第 0 個週期：窗口左上角在 (−1, −1)，<code>org</code> 是 −6。第 0 列在圖外，第 4 列（off 6）的位址是 0。</li>
+  <li data-m="③">換到下一列窗口：從 −2 跳到 4，也就是「這一列的開頭 −6」加 10。</li>
+  <li data-m="④">中間的窗口（圖 24.2）：三列都在圖內。</li>
+</ol>
+<!--@@excerpt {"src": "rtl/addr_gen.sv", "from": "    end else if (streaming) begin", "to": "        org     <= row_org + org_dy;", "hl": ["        org <= org + org_dx;", "        row_org <= row_org + org_dy;", "        org     <= row_org + org_dy;"], "cap": "p 往前走一步：右邊一個窗口，或下一列的第一個", "lang": "systemverilog"}@@-->
+<table>
+  <tr><th style="width:24rem">C++ 會怎麼寫</th><th>硬體的寫法</th></tr>
+  <tr><td><code>in.at(oy * s - pad + fy, ox * s - pad + fx, ic)</code></td><td>要的值在「上一個值」旁邊，就記住上一個，加上差距</td></tr>
+  <tr><td>走到一列的結尾，迴圈變數自己歸零</td><td>另外記住這一列的開頭（<code>row_org</code>），換列時從它出發，不從現在的位置</td></tr>
+  <tr><td>步長 <code>W * C</code>、<code>stride * W * C</code> 隨手乘</td><td>一層只要算一次，交給 C++ 的 <code>layer_config()</code> 先算好（真的晶片是驅動程式做）</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-out">4　圖外：看座標，不看位址</h2>
+<!--@@fig {"name": "outside", "no": "24.4", "cap": "最難抓的一種錯：位址合法，資料是別人的。"}@@-->
+<!--@@excerpt {"src": "rtl/addr_gen.sv", "from": "  for (genvar r = 0; r < N; r++) begin : g_lane", "to": "    assign addr[r]", "hl": ["    assign in_image[r] =", "    assign addr[r] ="], "cap": "N 列各一份：座標決定要不要用，位址決定讀哪裡", "lang": "systemverilog"}@@-->
+<div class="box tip">
+  <h4>位址是負的怎麼辦？</h4>
+  <p>不用辦。位址只留 13 個位元（8 KiB），−6 存成 8186；再加 6 繞一圈剛好回到 0。中途繞過頭沒有關係，因為真正會用到的點都在圖內，最後一定落在正確的位置。
+  座標就不行：座標要拿來和 0 比大小，所以是有號數，而且位元要夠寬。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-weights">5　權重：兩種排列，同一個算式</h2>
+<!--@@fig {"name": "weights", "no": "24.5", "cap": "黃色是陣列同一個週期要的那一列。"}@@-->
+<!--@@excerpt {"src": "rtl/npu_compute.sv", "from": "  for (genvar c = 0; c < N; c++) begin : g_w", "to": "  end", "hl": ["    assign wbuf_addr[c] ="], "cap": "N 個權重的位址：k 的部分和 m 的部分分開走，最後加起來", "lang": "systemverilog"}@@-->
+<p>depthwise 每個輸入通道做一次矩陣乘法。上一次的最後一個週期就按下一次的 start（第 23 章的 <code>BackToBack</code> 測過），所以總週期剛好是 C_in × G，中間不多一個。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-ports">6　一塊記憶體，一個週期能讀幾次？</h2>
+<!--@@fig {"name": "ports", "no": "24.6", "cap": "架構模型看不出這件事；寫 RTL 時才不得不回答。"}@@-->
+<!--@@excerpt {"src": "rtl/byte_buffer.sv", "from": "  logic [7:0] mem[BYTES];", "to": "    assign rd_data[i]", "hl": ["    assign rd_data[i] = mem[rd_addr[i]];"], "cap": "一塊緩衝區的全部內容；RD 個讀取埠就是 RD 份選擇器", "lang": "systemverilog"}@@-->
+<p>C++ 的 <code>std::vector</code> 一個迴圈裡愛讀幾次就讀幾次，架構模型也就一次把整個矩陣排好（決策 D48），沒有人問過「一個週期讀幾次」。規格 1.3 現在寫明了答案。這正是先寫 C-Model、再寫 RTL 時常發生的事：RTL 會把模型沒說清楚的地方問出來，答案要寫回規格。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-mutate">7　三種最常見的寫錯</h2>
+<!--@@run {"file": "step24/mutate.txt", "cmd": "bash docs/examples/step24/mutate.sh", "marks": {"== 圖外送": 1, "== 圖外沒有擋": 2, "== 換列": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">把已經減過的東西又當成沒減過。第一個錯的座標在圖的邊緣（最下面一列 y = 3），前面圖內的都對。</li>
+  <li data-m="②">圖外沒擋：錯在同一個位置，但值不同，因為讀到的是別的像素（圖 24.4）。</li>
+  <li data-m="③">換列時從現在的位置出發，不是從這一列的開頭：第 0 列的 4 個窗口都對，第 1 列第一個就錯。位址產生器單獨測，直接說出是哪個座標。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/verilator/bin:$PATH\nscripts/record_runs.py step24"}@@-->
+<p>第 3 節的表需要 <code>fst2vcd</code>（<code>sudo apt install gtkwave</code>）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>valid 的卷積全對，same 的只有邊緣錯</dd>
+  <dt>後果</dt><dd>圖外的點讀到別的像素，或送了 zero point</dd>
+  <dt>正解</dt><dd>用座標判斷圖內圖外；減過 zero point 之後，圖外就是 0</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>第一列輸出全對，第二列開始全錯</dd>
+  <dt>後果</dt><dd>換列時從目前的位置加，多加了一整列的距離</dd>
+  <dt>正解</dt><dd>記住每一列的開頭，換列時從開頭加</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試把整張圖搬進 IBUF，最前面幾個輸出錯（這一步真的踩到）</dd>
+  <dt>後果</dt><dd>輸入 17 列、stride 3、濾波器 1×2：最後一列沒有窗口碰得到。「放得下」是照用得到的 16 列算的，搬了 17 列就繞一圈蓋掉開頭</dd>
+  <dt>正解</dt><dd>搬的列數和檢查用的列數是同一個：規格 8.1 的 r_in</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>訊號取名 <code>inside</code>，Verilator 說語法錯誤</dd>
+  <dt>後果</dt><dd><code>inside</code> 是 SystemVerilog 的保留字（判斷「在不在一組值裡面」）</dd>
+  <dt>正解</dt><dd>換個名字；這裡叫 <code>in_image</code></dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：卷積的位址在硬體裡怎麼產生？</p>
+  <p>結論：<strong>用計數器一直加，不用乘法</strong>。位址拆成「窗口的左上角」加「窗口裡的位移」，兩個都照固定的順序走，每一步只加一個事先算好的步長；圖外用座標的計數器判斷，不用位址判斷。我在自己的 NPU 裡寫過這個模組，1000 種形狀的每個位址都和照定義算的比，再拿 2000 多個卷積層和 NumPy 逐位元比。實際的晶片還要處理記憶體的埠數，常見做法是分塊或行緩衝。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>固定順序的位址，用「記住上一個、加步長」就好；換列要從那一列的開頭出發。</li>
+  <li>圖內圖外看座標。位址繞一圈沒有關係，座標不行。</li>
+  <li>記憶體一個週期能讀幾次是要花錢的決定，要寫進規格。</li>
+  <li><strong class="ok">結果：放得進緩衝區的 2180 個 NumPy 向量全部逐位元相同，計算週期都等於規格的公式</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 25 加上池化、ReLU 與 DMA。輸入從外部記憶體搬進來，輸出再搬回去，七層的總週期要剛好是 2453。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 輸入 5×5×1、3×3、stride 2，第 p = 5 個窗口的第 k = 3 個輸入，位址是多少？</summary>
+<p>org = 8（圖 24.3），off = 5，位址 13，也就是 (2, 3)。窗口左上角在 (1, 3)，往下一列就是 (2, 3)，對得上。</p></details>
+<details><summary>2. 通道數從 1 變成 4，哪些步長會變？</summary>
+<p>往右一格變成 4，往下一格變成 5 × 4 = 20；窗口往右一步變成 2 × 4 = 8，往下一步變成 2 × 20 = 40。窗口裡先走完一格的 4 個通道（每次 +1），再往右。</p></details>
+<details><summary>3. 為什麼每一列要自己記住 off，不能大家共用一個計數器？</summary>
+<p>流過的每個週期，8 列同時要 8 個不同的 k。載入時走過的 8 個 off 各留一份，流過時每一列只要做一次加法。</p></details>
+<details><summary>4. depthwise 換到下一個輸入通道，IBUF 的位址要改什麼？</summary>
+<p>只有起點加 1（NHWC 的通道相鄰），其他步長都不變。</p></details>
+<details><summary>5. 圖外的點，RTL 還是照位址去讀了記憶體，這樣可以嗎？</summary>
+<p>可以。讀到什麼都不用，最後選的是 0。真的晶片會順便把那個埠關掉，省電。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step23.html">← Step 23：矩陣乘法引擎</a><span class="off">Step 25：PPU、DMA 與一整層（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

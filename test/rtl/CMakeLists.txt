@@ -3,11 +3,14 @@ find_package(GTest 1.11 REQUIRED)
 include(GoogleTest)
 
 add_executable(bitexact_rtl_tests
+    test_addr_gen.cpp
     test_gemm.cpp
+    test_layer_compute.cpp
     test_mac_array.cpp
     test_requant.cpp
     test_sat_clamp.cpp
     test_skew_delay.cpp)
 target_link_libraries(bitexact_rtl_tests PRIVATE bitexact_rtl bitexact_core GTest::gtest_main)
-target_compile_definitions(bitexact_rtl_tests PRIVATE BITEXACT_VECTOR_DIR="${CMAKE_SOURCE_DIR}/test/vectors")
+target_compile_definitions(bitexact_rtl_tests PRIVATE BITEXACT_VECTOR_DIR="${CMAKE_SOURCE_DIR}/test/vectors"
+                                                      BITEXACT_MODEL_DIR="${CMAKE_SOURCE_DIR}/models")
 gtest_discover_tests(bitexact_rtl_tests PROPERTIES LABELS rtl)

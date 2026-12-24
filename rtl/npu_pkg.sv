@@ -21,5 +21,13 @@ package npu_pkg;
   localparam int unsigned P_W = 9;
   localparam int unsigned K_W = 14;
   localparam int unsigned M_W = 11;
+  // 三塊緩衝區各 8 KiB：位址 13 位元。形狀的一邊 <= 1024：11 位元。
+  localparam int unsigned BUF_BYTES = 8192;
+  localparam int unsigned BUF_AW = 13;
+  localparam int unsigned DIM_W = 11;
+  // 輸入座標有號：窗口最多伸到圖的左邊、上面 8180 格，或右邊、下面 1024 + 8180 格，15 位元；留 1 位元餘裕。
+  localparam int unsigned COORD_W = 16;
+  // 外部記憶體一個週期搬幾個位元組（規格第 9 節）。
+  localparam int unsigned BUS_BYTES = 8;
 endpackage
 /* verilator lint_on UNUSEDPARAM */

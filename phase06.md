@@ -355,7 +355,7 @@ test/rtl/test_layer_compute.cpp:
 ### 預期檔案
 
 ```text
-rtl/{addr_gen,buffers,npu_compute}.sv
+rtl/{addr_gen,byte_buffer,npu_compute,npu_core}.sv（npu_core 先只裝緩衝區與計算；決策 D106）
 test/rtl/{test_addr_gen,test_layer_compute}.cpp
 docs/npu-spec.md（1.3：緩衝區的埠數）
 ```
@@ -419,7 +419,7 @@ test/rtl/test_npu_core.cpp:
 ### 預期檔案
 
 ```text
-rtl/{ppu,dma,npu_core}.sv  test/rtl/{test_ppu,test_npu_core}.cpp
+rtl/{ppu,dma}.sv  rtl/npu_core.sv（換成 DMA、加上 PPU）  test/rtl/{test_ppu,test_npu_core}.cpp
 ```
 
 ### 驗證
