@@ -18,11 +18,6 @@ extern const uint8_t images_blob[], images_blob_end[];
 static uint32_t layers, in_h, in_w, in_c, img_bytes, npu_cycles;
 static int32_t in_zp;
 
-/* 層紀錄搬到對齊的位置後的總長 */
-
-extern const uint8_t model_blob[], model_blob_end[];   /* npu_blobs.S */
-extern const uint8_t images_blob[], images_blob_end[];
-
 static uint32_t rd32(const uint8_t* p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }

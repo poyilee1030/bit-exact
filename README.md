@@ -6,7 +6,7 @@
 2. **NPU 的 C-Model**：逐位元正確的 int8 卷積與量化（功能模型），以及 MAC 陣列的週期近似模型（架構模型）。
 3. **系統整合**：RISC-V 韌體經記憶體映射暫存器驅動 NPU，跑完一個小 CNN。
 
-完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–38 已完成；Step 39–42（Phase 9 到 Phase 10）已規劃、尚未開始。
+完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–38 已完成；Step 39–42（Phase 10）已規劃、尚未開始。
 
 ## 目前進度（照實寫）
 

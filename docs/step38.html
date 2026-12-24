@@ -197,7 +197,7 @@ details summary { cursor: pointer; color: var(--head); }
 <!-- ============================================================ -->
 <h2 id="sec-run">1　先看結果</h2>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step38/rtos.sh</code></pre></div>
-<div class="out" data-run="step38/rtos.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">infer 8305554</span><span class="ol">print 107656</span><span class="ol">background 34882</span><span class="ol">idle 0</span><span class="ol">rounds 3<span class="mark">③</span></span><span class="ol">npu_cycles 245300<span class="mark">②</span></span><span class="ol">correct 96/100<span class="mark">①</span></span><span class="ol">background ok<span class="mark">④</span></span><span class="ol">PASS     build/dev/fw/npu_rtos_bg.elf（8454892 步）</span></code></pre></div>
+<div class="out" data-run="step38/rtos.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">infer 8203442</span><span class="ol">print 112152</span><span class="ol">background 35576</span><span class="ol">idle 0</span><span class="ol">rounds 3<span class="mark">③</span></span><span class="ol">npu_cycles 245300<span class="mark">②</span></span><span class="ol">correct 96/100<span class="mark">①</span></span><span class="ol">background ok<span class="mark">④</span></span><span class="ol">PASS     build/dev/fw/npu_rtos_bg.elf（8465844 步）</span></code></pre></div>
 <ol class="marks">
   <li data-m="①">答對的張數和之前一樣。每一層的檢查碼也相同（測試裡比）。</li>
   <li data-m="②">NPU 的總週期也相同：換的只是「怎麼等」。</li>
@@ -239,8 +239,8 @@ details summary { cursor: pointer; color: var(--head); }
 
 <!-- ============================================================ -->
 <h2 id="sec-driver">3　驅動：等的時候去睡</h2>
-<figure class="code" data-src="fw/drivers/npu_rtos.c" data-start="37" data-end="42" data-rev="WORKTREE"><figcaption><span class="src">fw/drivers/npu_rtos.c:37–42</span> — 拿號誌：還沒好就睡，最多等 20 個 tick<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="37">    if (xSemaphoreTake(done, NPU_RTOS_TIMEOUT) != pdTRUE) {</span><span class="ln" data-n="38">        NPU_REG(NPU_CTRL_OFFSET) = NPU_CTRL_SOFT_RESET_MASK;</span><span class="ln" data-n="39">        xSemaphoreTake(done, 0); /* 剛好在放棄的時候做完：不要留到下一層 */</span><span class="ln" data-n="40">        return NPU_ERR_TIMEOUT;</span><span class="ln" data-n="41">    }</span><span class="ln" data-n="42">    return npu_finish(irq_status, result);</span></code></pre></figure>
-<figure class="code" data-src="fw/drivers/npu_rtos.c" data-start="24" data-end="28" data-rev="WORKTREE"><figcaption><span class="src">fw/drivers/npu_rtos.c:24–28</span> — 中斷：放開中斷線，給號誌，需要的話馬上換人<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="24">    BaseType_t woken = pdFALSE;</span><span class="ln" data-n="25">    irq_status = NPU_REG(NPU_STATUS_OFFSET);</span><span class="ln" data-n="26">    NPU_REG(NPU_STATUS_OFFSET) = irq_status &amp; (NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK); /* 中斷線放開 */</span><span class="ln" data-n="27">    xSemaphoreGiveFromISR(done, &amp;woken);</span><span class="ln" data-n="28">    portYIELD_FROM_ISR(woken); /* 叫醒的人比較重要，就直接回到他那裡，不用等下一個 tick */</span></code></pre></figure>
+<figure class="code" data-src="fw/drivers/npu_rtos.c" data-start="40" data-end="45" data-rev="WORKTREE"><figcaption><span class="src">fw/drivers/npu_rtos.c:40–45</span> — 拿號誌：還沒好就睡，最多等 20 個 tick<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="40">    if (xSemaphoreTake(done, NPU_RTOS_TIMEOUT) != pdTRUE) {</span><span class="ln" data-n="41">        NPU_REG(NPU_CTRL_OFFSET) = NPU_CTRL_SOFT_RESET_MASK;</span><span class="ln" data-n="42">        xSemaphoreTake(done, 0); /* 剛好在放棄的時候做完：不要留到下一層 */</span><span class="ln" data-n="43">        return NPU_ERR_TIMEOUT;</span><span class="ln" data-n="44">    }</span><span class="ln" data-n="45">    return npu_finish(irq_status, result);</span></code></pre></figure>
+<figure class="code" data-src="fw/drivers/npu_rtos.c" data-start="27" data-end="31" data-rev="WORKTREE"><figcaption><span class="src">fw/drivers/npu_rtos.c:27–31</span> — 中斷：放開中斷線，給號誌，需要的話馬上換人<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="27">    BaseType_t woken = pdFALSE;</span><span class="ln" data-n="28">    irq_status = s;</span><span class="ln" data-n="29">    NPU_REG(NPU_STATUS_OFFSET) = s &amp; (NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK); /* 中斷線放開 */</span><span class="ln" data-n="30">    xSemaphoreGiveFromISR(done, &amp;woken);</span><span class="ln" data-n="31">    portYIELD_FROM_ISR(woken); /* 叫醒的人比較重要，就直接回到他那裡，不用等下一個 tick */</span></code></pre></figure>
 <figure class="fig" id="fig-38-2">
 <svg viewBox="0 0 1040 290" role="img" aria-label="中斷叫醒推論之後，要不要立刻換過去：有 portYIELD_FROM_ISR 就馬上換；沒有的話要等到下一個 tick，最多 10000 步">
   <text class="s-ok" x="20" y="26">有 portYIELD_FROM_ISR</text>
@@ -270,27 +270,27 @@ details summary { cursor: pointer; color: var(--head); }
 <!-- ============================================================ -->
 <h2 id="sec-cost">4　換手要多少</h2>
 <figure class="fig" id="fig-38-3">
-<svg viewBox="0 0 1040 300" role="img" aria-label="最長的一層，NPU 算 848 個週期：推論去睡、換到別人花 469 步，別人得到 379 步，做完之後叫醒推論花 316 步">
+<svg viewBox="0 0 1040 300" role="img" aria-label="最長的一層，NPU 算 848 個週期：推論去睡、換到別人花 472 步，別人得到 376 步，做完之後叫醒推論花 323 步">
   <text class="s-lbl" x="20" y="71">核心</text>
   <text class="s-lbl" x="20" y="131">NPU</text>
-  <rect x="120.0" y="46" width="359.6" height="40" rx="3" fill="var(--c-model)" fill-opacity="0.35" stroke="var(--c-model)"/>
-  <text class="s-lbl" x="301.314" y="71" text-anchor="middle">推論去睡、換人：469</text>
-  <rect x="482.6" y="46" width="290.0" height="40" rx="3" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
-  <text class="s-lbl" x="629.149" y="71" text-anchor="middle">別的工作：379</text>
-  <rect x="775.7" y="46" width="241.3" height="40" rx="3" fill="var(--c-model)" fill-opacity="0.35" stroke="var(--c-model)"/>
-  <text class="s-lbl" x="897.835" y="71" text-anchor="middle">中斷、換回來：316</text>
-  <rect x="120.0" y="106" width="652.7" height="40" rx="3" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
-  <text class="s-lbl" x="447.835" y="131" text-anchor="middle">算 848 個週期</text>
-  <path d="M775.7 34 V160" stroke="var(--key)" stroke-dasharray="4 3"/>
-  <text class="s-key" x="775.67" y="26" text-anchor="middle">做完，拉中斷</text>
-  <text class="s-lbl" x="20" y="200">換手不是免費的：來回 785 條指令。</text>
-  <text class="s-sm" x="20" y="230">469 比第 37 章的一次換手（154）多：先花 301 步發現號誌還沒來、把自己掛上等待名單，才執行 ecall。</text>
-  <text class="s-key" x="20" y="262">NPU 要算超過 469 個週期，別人才拿得到時間。</text>
+  <rect x="120.0" y="46" width="359.8" height="40" rx="3" fill="var(--c-model)" fill-opacity="0.35" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="301.383" y="71" text-anchor="middle">推論去睡、換人：472</text>
+  <rect x="482.8" y="46" width="286.0" height="40" rx="3" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="627.259" y="71" text-anchor="middle">別的工作：376</text>
+  <rect x="771.8" y="46" width="245.2" height="40" rx="3" fill="var(--c-model)" fill-opacity="0.35" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="895.875" y="71" text-anchor="middle">中斷、換回來：323</text>
+  <rect x="120.0" y="106" width="648.8" height="40" rx="3" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="445.875" y="131" text-anchor="middle">算 848 個週期</text>
+  <path d="M771.8 34 V160" stroke="var(--key)" stroke-dasharray="4 3"/>
+  <text class="s-key" x="771.751" y="26" text-anchor="middle">做完，拉中斷</text>
+  <text class="s-lbl" x="20" y="200">換手不是免費的：來回 795 條指令。</text>
+  <text class="s-sm" x="20" y="230">472 比第 37 章的一次換手（154）多：先花 301 步發現號誌還沒來、把自己掛上等待名單，才執行 ecall。</text>
+  <text class="s-key" x="20" y="262">NPU 要算超過 472 個週期，別人才拿得到時間。</text>
 </svg>
 <figcaption>圖 38.3　第 2 層（depthwise）的執行紀錄。</figcaption>
 </figure>
 <figure class="fig" id="fig-38-4">
-<svg viewBox="0 0 1040 350" role="img" aria-label="七層裡只有兩層比換手的 469 步長。短的層，還沒換到別人，NPU 就做完了">
+<svg viewBox="0 0 1040 350" role="img" aria-label="七層裡只有兩層比換手的 472 步長。短的層，還沒換到別人，NPU 就做完了">
   <text class="s-sm" x="20" y="52">第 0 卷積</text>
   <rect x="150.0" y="34" width="333.7" height="26" rx="3" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
   <text class="s-mono" x="491.68" y="52">388</text>
@@ -298,9 +298,9 @@ details summary { cursor: pointer; color: var(--head); }
   <rect x="150.0" y="70" width="172.9" height="26" rx="3" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
   <text class="s-mono" x="330.86" y="88">201</text>
   <text class="s-sm" x="20" y="124">第 2 depthwise</text>
-  <rect x="150.0" y="106" width="403.3" height="26" rx="3" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
-  <rect x="553.3" y="106" width="325.9" height="26" rx="3" fill="var(--c-host)" fill-opacity="0.6" stroke="var(--c-host)"/>
-  <text class="s-ok" x="939.28" y="124">給別人 379</text>
+  <rect x="150.0" y="106" width="405.9" height="26" rx="3" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
+  <rect x="555.9" y="106" width="323.4" height="26" rx="3" fill="var(--c-host)" fill-opacity="0.6" stroke="var(--c-host)"/>
+  <text class="s-ok" x="939.28" y="124">給別人 376</text>
   <text class="s-mono" x="887.28" y="124">848</text>
   <text class="s-sm" x="20" y="160">第 3 ReLU</text>
   <rect x="150.0" y="142" width="86.9" height="26" rx="3" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
@@ -312,13 +312,13 @@ details summary { cursor: pointer; color: var(--head); }
   <rect x="150.0" y="214" width="110.9" height="26" rx="3" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
   <text class="s-mono" x="268.94" y="232">129</text>
   <text class="s-sm" x="20" y="268">第 6 全連接</text>
-  <rect x="150.0" y="250" width="403.3" height="26" rx="3" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
-  <rect x="553.3" y="250" width="53.3" height="26" rx="3" fill="var(--c-host)" fill-opacity="0.6" stroke="var(--c-host)"/>
-  <text class="s-ok" x="666.66" y="268">給別人 62</text>
+  <rect x="150.0" y="250" width="405.9" height="26" rx="3" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
+  <rect x="555.9" y="250" width="50.7" height="26" rx="3" fill="var(--c-host)" fill-opacity="0.6" stroke="var(--c-host)"/>
+  <text class="s-ok" x="666.66" y="268">給別人 59</text>
   <text class="s-mono" x="614.66" y="268">531</text>
-  <path d="M553.3 26 V290" stroke="var(--key)" stroke-dasharray="4 3"/>
-  <text class="s-key" x="553.34" y="18" text-anchor="middle">換手要 469</text>
-  <text class="s-lbl" x="20" y="320">一張影像 NPU 算 2453 個週期，能給別人的只有 441 步。每一層要算的愈多，這個比例才會變好。</text>
+  <path d="M555.9 26 V290" stroke="var(--key)" stroke-dasharray="4 3"/>
+  <text class="s-key" x="555.92" y="18" text-anchor="middle">換手要 472</text>
+  <text class="s-lbl" x="20" y="320">一張影像 NPU 算 2453 個週期，能給別人的只有 435 步。每一層要算的愈多，這個比例才會變好。</text>
 </svg>
 <figcaption>圖 38.4　綠色以外的時間，都花在「去睡」的路上。</figcaption>
 </figure>
@@ -328,16 +328,16 @@ details summary { cursor: pointer; color: var(--head); }
 <figure class="fig" id="fig-38-5">
 <svg viewBox="0 0 1040 260" role="img" aria-label="三種等法的總步數：輪詢最少，FreeRTOS 最多，因為這個 NPU 每層只算幾百個週期">
   <text class="s-lbl" x="20" y="49">輪詢</text>
-  <rect x="140.0" y="24" width="448.3" height="38" rx="3" fill="var(--c-guest)" fill-opacity="0.4" stroke="var(--c-guest)"/>
+  <rect x="140.0" y="24" width="447.7" height="38" rx="3" fill="var(--c-guest)" fill-opacity="0.4" stroke="var(--c-guest)"/>
   <text class="s-lbl" x="150" y="48">7896700 步</text>
-  <text class="s-ok" x="602.31" y="48">一直查，什麼都不做</text>
+  <text class="s-ok" x="601.73" y="48">一直查，什麼都不做</text>
   <text class="s-lbl" x="20" y="105">中斷＋wfi</text>
-  <rect x="140.0" y="80" width="450.5" height="38" rx="3" fill="var(--c-guest)" fill-opacity="0.4" stroke="var(--c-guest)"/>
+  <rect x="140.0" y="80" width="449.9" height="38" rx="3" fill="var(--c-guest)" fill-opacity="0.4" stroke="var(--c-guest)"/>
   <text class="s-lbl" x="150" y="104">7934436 步</text>
-  <text class="s-sm" x="604.453" y="104">24 萬步核心停著（省電）</text>
+  <text class="s-sm" x="603.87" y="104">24 萬步核心停著（省電）</text>
   <text class="s-lbl" x="20" y="161">FreeRTOS</text>
   <rect x="140.0" y="136" width="480.0" height="38" rx="3" fill="var(--c-guest)" fill-opacity="0.4" stroke="var(--c-guest)"/>
-  <text class="s-lbl" x="150" y="160">8454894 步</text>
+  <text class="s-lbl" x="150" y="160">8465844 步</text>
   <text class="s-bad" x="634" y="160">多 7 %；別人只拿到 4.4 萬步</text>
   <text class="s-key" x="20" y="216">用 RTOS 不是為了讓這一件事變快，是為了讓幾件事各寫各的，還能準時。</text>
   <text class="s-sm" x="20" y="244">要兩者兼得：短的層用輪詢，長的層才去睡。</text>
@@ -353,7 +353,7 @@ details summary { cursor: pointer; color: var(--head); }
 <h2 id="sec-timeout">6　等不到，也要說得出來</h2>
 <p>把 NPU 的中斷關掉，模擬硬體沒有回應：</p>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step38/noirq.sh</code></pre></div>
-<div class="out" data-run="step38/noirq.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">npu error -1 (TIMEOUT) at image 0 layer 0<span class="mark">①</span></span><span class="ol">FAIL     build/dev/fw/npu_rtos_noirq.elf：第 80 項（tohost = 161，315211 步）</span></code></pre></div>
+<div class="out" data-run="step38/noirq.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">npu error -1 (TIMEOUT) at image 0 layer 0<span class="mark">①</span></span><span class="ol">FAIL     build/dev/fw/npu_rtos_noirq.elf：第 80 項（tohost = 161，315222 步）</span></code></pre></div>
 <ol class="marks">
   <li data-m="①">20 個 tick 之後放棄，說得出是哪一張、哪一層。沒有逾時的話，這個工作會永遠睡著，其他工作照常跑，看起來一切正常。</li>
 </ol>
@@ -385,7 +385,7 @@ bash tests/test_npu_rtos.sh build/dev/bitexact build/dev/fw   # NPU 的三種模
 <div class="box ask">
   <h4>面試怎麼答</h4>
   <p class="q">Q：驅動等硬體，什麼時候用輪詢，什麼時候用中斷加號誌？</p>
-  <p>結論：<strong>比等待的時間和換手的成本；等得比換手久，才值得去睡</strong>。理由：去睡要掛上等待名單、換人，醒來要再換回來；等待比這還短的話，還沒換到別人就好了。我自己的例子：我的平台上去睡要 469 步、叫醒要 316 步，小 CNN 的七層裡只有兩層的等待超過 469，結果 FreeRTOS 版比輪詢多 7 %。實務上短的用輪詢、長的用中斷，而且等硬體一定要有逾時。</p>
+  <p>結論：<strong>比等待的時間和換手的成本；等得比換手久，才值得去睡</strong>。理由：去睡要掛上等待名單、換人，醒來要再換回來；等待比這還短的話，還沒換到別人就好了。我自己的例子：我的平台上去睡要 472 步、叫醒要 323 步，小 CNN 的七層裡只有兩層的等待超過 472，結果 FreeRTOS 版比輪詢多 7 %。實務上短的用輪詢、長的用中斷，而且等硬體一定要有逾時。</p>
 </div>
 
 <!-- ============================================================ -->
@@ -404,7 +404,7 @@ bash tests/test_npu_rtos.sh build/dev/bitexact build/dev/fw   # NPU 的三種模
 <details><summary>2. 為什麼推論的優先權要比背景高？</summary>
 <p>不然 NPU 做完了也搶不到 CPU，要等背景用完它的時間。背景沒有盡頭，推論會被拖得很慢。</p></details>
 <details><summary>3. NPU 快一倍，FreeRTOS 版會快多少？</summary>
-<p>幾乎不變。去睡的路就要 469 步，NPU 提早做完，也只是更常「還沒換到別人就好了」。</p></details>
+<p>幾乎不變。去睡的路就要 472 步，NPU 提早做完，也只是更常「還沒換到別人就好了」。</p></details>
 <details><summary>4. 逾時設成 1 個 tick 可以嗎？</summary>
 <p>不行。1 個 tick 是「到下一個 tick 為止」，可能只剩幾步，正常的層也會被當成逾時。</p></details>
 <details><summary>5. RTL 接上去之後，每個工作的步數完全相同，說明了什麼？</summary>
