@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 41 — NPU、CLINT 與中斷：LT 平台跑完整個韌體 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step40.html">← Step 40：TLM 匯流排</a><span class="off">Step 42：AT 模型：兩個 master 搶匯流排（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 41</span>
+  <h1>NPU、CLINT 與中斷：LT 平台跑完整個韌體</h1>
+  <p class="lede">到上一章為止，核心每走一步就停下來等大家，準，但是慢。<strong class="key">quantum</strong> 是一個約定：
+核心可以先往前跑一段，再回來對時。這一章接上 NPU 與計時器，然後量它換到多少速度、付出什麼。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-event">2</a></td><td class="new">tlm/npu_tlm.h、.cpp</td><td>NPU：暫存器、DMA、做完的那一刻</td></tr>
+  <tr><td><a href="#sec-event">2</a></td><td class="new">tlm/clint_tlm.h、.cpp</td><td>計時器：算出下一次響的時刻</td></tr>
+  <tr><td><a href="#sec-poll">4</a></td><td class="new">tlm/target_access.h、.cpp</td><td>回答之前先對時</td></tr>
+  <tr><td><a href="#sec-quantum">3</a></td><td>tlm/cpu_tlm.h、.cpp</td><td>先跑 Q 步；停在 <code>wfi</code> 時直接睡到有事</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">tests/test_tlm_fw.sh</td><td>10 支韌體，和原本的模擬器比</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>時間準一點還是快一點，變成一個可以調的數字。</div>
+  <div><h4>這一章的互動雙方</h4>跑在前面的核心 ⇄ 停在後面的裝置。</div>
+  <div><h4>這一步不做</h4>不改 NPU 內部：外殼換了，算的還是同一份。匯流排還是不花時間，搶匯流排是下一章。</div>
+</div>
+
+<div class="legend"><span class="model">核心與裝置</span><span class="guest">對時</span><span class="host">中斷</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<p>FreeRTOS 上跑 100 張推論。每一步都對時的話，每一個數字都和原本的模擬器相同：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step41/same.sh</code></pre></div>
+<div class="out" data-run="step41/same.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== bitexact</span><span class="ol">stats infer 8203442</span><span class="ol">stats background 35576</span><span class="ol">stats npu_cycles 245300</span><span class="ol">correct 96/100</span><span class="ol">background ok</span><span class="ol">PASS     build/rel/fw/npu_rtos_bg.elf（8465844 步）</span><span class="ol">== bitexact-tlm</span><span class="ol">stats infer 8203442</span><span class="ol">stats background 35576</span><span class="ol">stats npu_cycles 245300</span><span class="ol">correct 96/100</span><span class="ol">background ok</span><span class="ol">PASS     build/rel/fw/npu_rtos_bg.elf（8465844 步）</span></code></pre></div>
+<figure class="fig" id="fig-41-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="整個平台：CpuTlm 與 NpuTlm 都能對匯流排發起交易；匯流排後面是 RAM、console、tohost、NPU 的暫存器、CLINT。NPU 與 CLINT 各有中斷線直接接到 CpuTlm">
+  <defs><marker id="step41-platform" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box" x="40" y="60" width="170" height="60" rx="6"/>
+  <text class="s-lbl" x="125" y="85.5" text-anchor="middle">CpuTlm</text>
+  <text class="s-sm" x="125" y="104.5" text-anchor="middle">發起交易</text>
+  <rect class="s-box" x="40" y="200" width="170" height="60" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="125" y="225.5" text-anchor="middle">NpuTlm</text>
+  <text class="s-sm" x="125" y="244.5" text-anchor="middle">也發起（DMA）</text>
+  <rect class="s-box" x="330" y="60" width="120" height="200" rx="6"/>
+  <text class="s-lbl" x="390" y="165" text-anchor="middle">BusTlm</text>
+  <path class="s-arrow" d="M212 90 L328 90" marker-end="url(#step41-platform)"/>
+  <text class="s-sm" x="270" y="80" text-anchor="middle">讀、寫</text>
+  <path class="s-arrow" d="M212 230 L328 230" marker-end="url(#step41-platform)"/>
+  <text class="s-key" x="270" y="220" text-anchor="middle">搬資料</text>
+  <rect class="s-box" x="580" y="44" width="220" height="44" rx="6"/>
+  <text class="s-lbl" x="690" y="71" text-anchor="middle">RAM（兩塊）、tohost</text>
+  <path class="s-arrow" d="M452 66 L578 66" marker-end="url(#step41-platform)"/>
+  <rect class="s-box" x="580" y="102" width="220" height="44" rx="6"/>
+  <text class="s-lbl" x="690" y="129" text-anchor="middle">console</text>
+  <path class="s-arrow" d="M452 124 L578 124" marker-end="url(#step41-platform)"/>
+  <rect class="s-box" x="580" y="160" width="220" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="690" y="187" text-anchor="middle">CLINT</text>
+  <path class="s-arrow" d="M452 182 L578 182" marker-end="url(#step41-platform)"/>
+  <rect class="s-box" x="580" y="218" width="220" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="690" y="245" text-anchor="middle">NPU 的暫存器</text>
+  <path class="s-arrow" d="M452 240 L578 240" marker-end="url(#step41-platform)"/>
+  <path d="M802 182 H900 V26 H125 V56" fill="none" stroke="var(--c-host)" stroke-width="2"/>
+  <path d="M802 240 H930 V14 H105 V56" fill="none" stroke="var(--c-host)" stroke-width="2"/>
+  <text class="s-lbl" x="940" y="120">中斷線</text>
+  <text class="s-mono" x="940" y="140">sc_signal</text>
+  <text class="s-key" x="20" y="296">NpuTlm 同時是兩種角色：核心寫它的暫存器時，它是回應的人；搬資料時，它是發起的人。</text>
+  <text class="s-sm" x="20" y="320">圖上 NpuTlm 畫了兩次（左下、右下），是同一個模組。中斷線不經過匯流排。</text>
+</svg>
+<figcaption>圖 41.1　黃框是這一章接上的。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-event">2　不要一直問，時間到了再叫我</h2>
+<figure class="fig" id="fig-41-2">
+<svg viewBox="0 0 1040 300" role="img" aria-label="一張圖的 7 層共 2453 個週期。原本：每一步問一次做完了沒有，問 2453 次。現在：每一層啟動時排一個事件，時間到了才被叫一次，共 7 次">
+  <text class="s-lbl" x="20" y="40">原本</text>
+  <text class="s-mono" x="20" y="60">tick()</text>
+  <rect x="110.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="129.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="148.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="167.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="186.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="205.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="224.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="243.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="262.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="281.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="300.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="319.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="338.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="357.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="376.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="395.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="414.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="433.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="452.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="471.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="490.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="509.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="528.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="547.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="566.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="585.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="604.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="623.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="642.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="661.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="680.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="699.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="718.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="737.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="756.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="775.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="794.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="813.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="832.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="851.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="870.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="889.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="908.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="927.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="946.0" y="28" width="14.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <rect x="965.0" y="28" width="14.0" height="34" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-sm" x="110" y="88">每一步都叫一次：做完了嗎？還沒。做完了嗎？還沒 …… 一張圖（7 層）問 2453 次</text>
+  <text class="s-lbl" x="20" y="140">現在</text>
+  <text class="s-mono" x="20" y="160">notify()</text>
+  <path d="M110 146 H980" stroke="var(--line)" stroke-dasharray="4 3"/>
+  <rect x="110.0" y="128" width="14.0" height="34" rx="4" fill="var(--c-guest)" fill-opacity="0.6" stroke="var(--c-guest)"/>
+  <rect x="965.0" y="128" width="14.0" height="34" rx="4" fill="var(--key)" fill-opacity="0.6" stroke="var(--key)"/>
+  <text class="s-sm" x="110" y="186">啟動一層：排一個事件</text>
+  <text class="s-sm" x="980" y="186" text-anchor="end">時間到：做完，寫出結果</text>
+  <path d="M126 130 C 350 100, 750 100, 963 130" fill="none" stroke="var(--c-guest)" stroke-width="2"/>
+  <text class="s-key" x="545" y="124" text-anchor="middle">中間不用叫它；一張圖 7 次</text>
+  <text class="s-lbl" x="20" y="232">做得到，是因為啟動的那一刻就知道要算幾個週期（規格第 10 節的公式）。計時器也一樣：響的時刻算得出來。</text>
+  <text class="s-key" x="20" y="262">核心停在 wfi 時更省：沒有人有事，時間直接跳到下一個事件。</text>
+  <text class="s-sm" x="20" y="286">RTL 的 NPU 例外：它真的要一個時脈一個時脈走，所以每次只排下一個時脈。</text>
+</svg>
+<figcaption>圖 41.2　從「每個週期被叫一次」變成「排一個未來的事件」。</figcaption>
+</figure>
+<figure class="code" data-src="tlm/npu_tlm.cpp" data-start="24" data-end="27" data-rev="WORKTREE"><figcaption><span class="src">tlm/npu_tlm.cpp:24–27</span> — 寫 START 的那一刻排好；中途被重設就取消<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="24">    if (!was_busy &amp;&amp; npu_.busy())  // START：這一步就是第 1 個週期</span><span class="ln hl" data-n="25">        step_.notify(sc_core::sc_time::from_value(npu_.cycles_to_event() * period_.value() - period_.value() / 2));</span><span class="ln" data-n="26">    else if (was_busy &amp;&amp; !npu_.busy())  // SOFT_RESET：正在算的層中止</span><span class="ln" data-n="27">        step_.cancel();</span></code></pre></figure>
+<p>減掉的那半個週期是故意的：</p>
+<figure class="fig" id="fig-41-3">
+<svg viewBox="0 0 1040 290" role="img" aria-label="核心在每個週期的開頭走一步；裝置的事件排在兩步的正中間。所以裝置改變中斷線一定在下一步之前，兩邊不會在同一個時刻動作">
+  <path d="M110 90 H970" stroke="var(--line)" stroke-width="2"/>
+  <path d="M130 82 V98" stroke="var(--text)"/>
+  <text class="s-sm" x="130" y="122" text-anchor="middle">0 ns</text>
+  <rect x="104.0" y="40" width="52.0" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="130" y="60" text-anchor="middle">第 0 步</text>
+  <path d="M330 82 V98" stroke="var(--text)"/>
+  <text class="s-sm" x="330" y="122" text-anchor="middle">10 ns</text>
+  <rect x="304.0" y="40" width="52.0" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="330" y="60" text-anchor="middle">第 1 步</text>
+  <path d="M530 82 V98" stroke="var(--text)"/>
+  <text class="s-sm" x="530" y="122" text-anchor="middle">20 ns</text>
+  <rect x="504.0" y="40" width="52.0" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="530" y="60" text-anchor="middle">第 2 步</text>
+  <path d="M730 82 V98" stroke="var(--text)"/>
+  <text class="s-sm" x="730" y="122" text-anchor="middle">30 ns</text>
+  <rect x="704.0" y="40" width="52.0" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="730" y="60" text-anchor="middle">第 3 步</text>
+  <path d="M930 82 V98" stroke="var(--text)"/>
+  <text class="s-sm" x="930" y="122" text-anchor="middle">40 ns</text>
+  <rect x="904.0" y="40" width="52.0" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="930" y="60" text-anchor="middle">第 4 步</text>
+  <text class="s-lbl" x="20" y="60">核心</text>
+  <text class="s-lbl" x="20" y="170">裝置</text>
+  <rect x="200.0" y="150" width="60.0" height="30" rx="4" fill="var(--line)" fill-opacity="0.25" stroke="var(--line)"/>
+  <path d="M230.0 92 V148" stroke="var(--line)" stroke-dasharray="3 3"/>
+  <rect x="400.0" y="150" width="60.0" height="30" rx="4" fill="var(--line)" fill-opacity="0.25" stroke="var(--line)"/>
+  <path d="M430.0 92 V148" stroke="var(--line)" stroke-dasharray="3 3"/>
+  <rect x="600.0" y="150" width="60.0" height="30" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <path d="M630.0 92 V148" stroke="var(--key)" stroke-dasharray="3 3"/>
+  <text class="s-lbl" x="630" y="170" text-anchor="middle">做完了</text>
+  <rect x="800.0" y="150" width="60.0" height="30" rx="4" fill="var(--line)" fill-opacity="0.25" stroke="var(--line)"/>
+  <path d="M830.0 92 V148" stroke="var(--line)" stroke-dasharray="3 3"/>
+  <text class="s-key" x="630" y="204" text-anchor="middle">25 ns</text>
+  <text class="s-key" x="20" y="240">同一個時刻有兩個程序要跑，SystemC 不保證誰先。與其去猜，不如讓它們永遠不撞在一起：裝置一律排在半格。</text>
+  <text class="s-sm" x="20" y="268">第 3 步一定看得到「做完了」，第 2 步一定看不到。和原本「每一步之後叫一次 tick()」的意思相同。</text>
+</svg>
+<figcaption>圖 41.3　用半格錯開，就不用知道 SystemC 先叫誰。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-quantum">3　先跑一段，再對時</h2>
+<figure class="fig" id="fig-41-4">
+<svg viewBox="0 0 1040 330" role="img" aria-label="上：每一步都對時，中斷線拉起後下一步就看到。下：一次先走 8 步才對時，中斷線在第 3 步拉起，核心要到對時的時候才看到，晚了 5 步">
+  <text class="s-lbl" x="20" y="58">每步對時</text>
+  <text class="s-mono" x="20" y="78">Q = 1</text>
+  <rect x="150.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="173.5" y="61" text-anchor="middle">0</text>
+  <rect x="202.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="225.5" y="61" text-anchor="middle">1</text>
+  <rect x="254.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="277.5" y="61" text-anchor="middle">2</text>
+  <rect x="306.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="329.5" y="61" text-anchor="middle">3</text>
+  <rect x="358.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="381.5" y="61" text-anchor="middle">4</text>
+  <rect x="410.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="433.5" y="61" text-anchor="middle">5</text>
+  <rect x="462.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="485.5" y="61" text-anchor="middle">6</text>
+  <rect x="514.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="537.5" y="61" text-anchor="middle">7</text>
+  <rect x="566.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="589.5" y="61" text-anchor="middle">8</text>
+  <rect x="618.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="641.5" y="61" text-anchor="middle">9</text>
+  <rect x="670.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="693.5" y="61" text-anchor="middle">10</text>
+  <rect x="722.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="745.5" y="61" text-anchor="middle">11</text>
+  <rect x="774.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="797.5" y="61" text-anchor="middle">12</text>
+  <rect x="826.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="849.5" y="61" text-anchor="middle">13</text>
+  <rect x="878.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="901.5" y="61" text-anchor="middle">14</text>
+  <rect x="930.0" y="40" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="953.5" y="61" text-anchor="middle">15</text>
+  <path d="M147.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M199.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M251.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M303.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M355.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M407.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M459.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M511.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M563.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M615.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M667.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M719.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M771.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M823.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M875.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M927.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M979.5 32 V80" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M280.0 106 V76" stroke="var(--key)" stroke-width="2"/>
+  <text class="s-key" x="280" y="120" text-anchor="middle">中斷線拉起</text>
+  <text class="s-sm" x="310" y="100">← 從這裡開始處理中斷</text>
+  <text class="s-lbl" x="20" y="188">每 8 步對時</text>
+  <text class="s-mono" x="20" y="208">Q = 8</text>
+  <rect x="150.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="173.5" y="191" text-anchor="middle">0</text>
+  <rect x="202.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="225.5" y="191" text-anchor="middle">1</text>
+  <rect x="254.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="277.5" y="191" text-anchor="middle">2</text>
+  <rect x="306.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="329.5" y="191" text-anchor="middle">3</text>
+  <rect x="358.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="381.5" y="191" text-anchor="middle">4</text>
+  <rect x="410.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="433.5" y="191" text-anchor="middle">5</text>
+  <rect x="462.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="485.5" y="191" text-anchor="middle">6</text>
+  <rect x="514.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="537.5" y="191" text-anchor="middle">7</text>
+  <rect x="566.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="589.5" y="191" text-anchor="middle">8</text>
+  <rect x="618.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="641.5" y="191" text-anchor="middle">9</text>
+  <rect x="670.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="693.5" y="191" text-anchor="middle">10</text>
+  <rect x="722.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="745.5" y="191" text-anchor="middle">11</text>
+  <rect x="774.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="797.5" y="191" text-anchor="middle">12</text>
+  <rect x="826.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="849.5" y="191" text-anchor="middle">13</text>
+  <rect x="878.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="901.5" y="191" text-anchor="middle">14</text>
+  <rect x="930.0" y="170" width="47.0" height="32" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="953.5" y="191" text-anchor="middle">15</text>
+  <path d="M147.5 162 V210" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M563.5 162 V210" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M979.5 162 V210" stroke="var(--c-guest)" stroke-width="2"/>
+  <path d="M280.0 236 V206" stroke="var(--key)" stroke-width="2"/>
+  <text class="s-key" x="280" y="250" text-anchor="middle">中斷線拉起</text>
+  <text class="s-sm" x="570" y="230">← 對時才看到，晚了 5 步</text>
+  <text class="s-lbl" x="20" y="292">紫線是對時：核心停下來，讓模擬的時間追上。換人很貴，所以少換幾次就快很多。</text>
+  <text class="s-key" x="20" y="318">代價有上限：中斷最多晚 Q 步。答案不會錯，因為正確的程式本來就不能假設中斷什麼時候來。</text>
+</svg>
+<figcaption>圖 41.4　黃色在做原本的事，青色已經看到中斷。</figcaption>
+</figure>
+<figure class="code" data-src="tlm/cpu_tlm.cpp" data-start="45" data-end="48" data-rev="WORKTREE"><figcaption><span class="src">tlm/cpu_tlm.cpp:45–48</span> — tlm_quantumkeeper 記著自己跑在前面多少，滿 Q 步才真的 wait()<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="45">        keeper_.set(bus.local_time);  // 交易花掉的時間；裝置要求對時的話，它已經等過，local_time 是 0</span><span class="ln" data-n="46">        keeper_.inc(period_);</span><span class="ln" data-n="47">        if (s.waiting) sleep();</span><span class="ln hl" data-n="48">        else if (keeper_.need_sync()) keeper_.sync();</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-poll">4　問裝置之前，先等它追上來</h2>
+<figure class="fig" id="fig-41-5">
+<svg viewBox="0 0 1040 270" role="img" aria-label="核心跑在前面 300 步時讀 NPU 的狀態。不對時的話，讀到的是 300 步之前的舊狀態。NpuTlm 先等到核心說的那個時間，再回答，所以讀到的是對的">
+  <defs><marker id="step41-poll" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">核心跑在前面 300 步的時候，讀 STATUS：</text>
+  <rect class="s-box" x="40" y="50" width="300" height="60" rx="6"/>
+  <text class="s-lbl" x="190" y="75.5" text-anchor="middle">核心：第 1300 步</text>
+  <text class="s-mono" x="190" y="94.5" text-anchor="middle">read STATUS, delay = 300 步</text>
+  <rect class="s-box" x="620" y="50" width="360" height="60" rx="6"/>
+  <text class="s-lbl" x="800" y="75.5" text-anchor="middle">NPU：還停在第 1000 步</text>
+  <text class="s-sm" x="800" y="94.5" text-anchor="middle">第 1200 步才會做完</text>
+  <path class="s-arrow" d="M342 80 L618 80" marker-end="url(#step41-poll)"/>
+  <rect class="s-box" x="40" y="140" width="440" height="56" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-lbl" x="260" y="163.5" text-anchor="middle">直接回答：「還在忙」</text>
+  <text class="s-sm" x="260" y="182.5" text-anchor="middle">錯：第 1300 步早就做完了</text>
+  <rect class="s-box" x="540" y="140" width="440" height="56" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="760" y="163.5" text-anchor="middle">先 wait(300 步)，再回答：「做完了」</text>
+  <text class="s-sm" x="760" y="182.5" text-anchor="middle">等的時候，第 1200 步的事件發生了</text>
+  <text class="s-key" x="20" y="230">讀寫 NPU 與 CLINT 的暫存器都先對時；RAM 不用，因為 RAM 的內容不會自己隨時間改變。</text>
+  <text class="s-sm" x="20" y="256">所以輪詢永遠準，Q 只影響「被動等中斷」的那一種。</text>
+</svg>
+<figcaption>圖 41.5　數字是舉例。</figcaption>
+</figure>
+<figure class="code" data-src="tlm/target_access.cpp" data-start="35" data-end="39" data-rev="WORKTREE"><figcaption><span class="src">tlm/target_access.cpp:35–39</span> — 整個機制就這三行<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="35">void sync_to_caller(sc_core::sc_time&amp; delay) {</span><span class="ln" data-n="36">    if (delay == sc_core::SC_ZERO_TIME) return;</span><span class="ln" data-n="37">    sc_core::wait(delay);</span><span class="ln" data-n="38">    delay = sc_core::SC_ZERO_TIME;</span><span class="ln" data-n="39">}</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-cost">5　換到多少，付出什麼</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step41/quantum.sh</code></pre></div>
+<div class="out" data-run="step41/quantum.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== 每 1 步對時一次</span><span class="ol">  background 35576</span><span class="ol">  correct 96/100<span class="mark">①</span></span><span class="ol">  8465844 條指令、1.277 秒、6.63 MIPS</span><span class="ol">  中斷線拉起 1535 次，到進 trap 平均 9.7 步、最多 394 步</span><span class="ol">== 每 10 步對時一次</span><span class="ol">  background 36650</span><span class="ol">  correct 96/100</span><span class="ol">  8464332 條指令、0.419 秒、20.18 MIPS</span><span class="ol">  中斷線拉起 1535 次，到進 trap 平均 11.3 步、最多 178 步</span><span class="ol">== 每 100 步對時一次</span><span class="ol">  background 77798</span><span class="ol">  correct 96/100</span><span class="ol">  8473723 條指令、0.320 秒、26.46 MIPS</span><span class="ol">  中斷線拉起 1535 次，到進 trap 平均 69.8 步、最多 385 步</span><span class="ol">== 每 1000 步對時一次</span><span class="ol">  background 340677<span class="mark">②</span></span><span class="ol">  correct 96/100</span><span class="ol">  8619997 條指令、0.314 秒、27.43 MIPS</span><span class="ol">  中斷線拉起 1550 次，到進 trap 平均 625.3 步、最多 951 步<span class="mark">③</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">答案不變：每一層的檢查碼都和原本相同（測試裡比過）。</li>
+  <li data-m="②">背景的工作多跑了 9 倍：NPU 早就做完了，核心晚了幾百步才知道，這段時間都給了背景。</li>
+  <li data-m="③">中斷平均晚 625 步，最多不超過 1000 步。</li>
+</ol>
+<figure class="fig" id="fig-41-6">
+<svg viewBox="0 0 1040 300" role="img" aria-label="對時間隔 1、10、100、1000 步：速度 6.6、20.2、26.5、27.4 MIPS；中斷平均晚 9.7、11.3、69.8、625.3 步。原本的模擬器是 50 MIPS">
+  <text class="s-lbl" x="150" y="26">速度（MIPS）</text>
+  <text class="s-lbl" x="620" y="26">中斷平均晚幾步</text>
+  <text class="s-mono" x="20" y="62">Q = 1</text>
+  <rect x="150.0" y="40" width="79.2" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="237.2" y="60">6.6</text>
+  <rect x="620.0" y="40" width="4.8" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-sm" x="634.85" y="60">9.7</text>
+  <text class="s-mono" x="20" y="108">Q = 10</text>
+  <rect x="150.0" y="86" width="242.4" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="400.4" y="106">20.2</text>
+  <rect x="620.0" y="86" width="5.7" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-sm" x="635.65" y="106">11.3</text>
+  <text class="s-mono" x="20" y="154">Q = 100</text>
+  <rect x="150.0" y="132" width="318.0" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="476" y="152">26.5</text>
+  <rect x="620.0" y="132" width="34.9" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-sm" x="664.9" y="152">69.8</text>
+  <text class="s-mono" x="20" y="200">Q = 1000</text>
+  <rect x="150.0" y="178" width="328.8" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="486.8" y="198">27.4</text>
+  <rect x="620.0" y="178" width="312.6" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-sm" x="942.65" y="198">625.3</text>
+  <text class="s-key" x="20" y="246">Q 從 1 到 100，快了 4 倍；再往上幾乎沒有好處，中斷卻一路變晚。這裡會選 100。</text>
+  <text class="s-sm" x="20" y="272">FreeRTOS 上的 100 張推論；原本的模擬器是 50 MIPS。Q = 1 也有 9.7 步，因為韌體有時候關著中斷。</text>
+</svg>
+<figcaption>圖 41.6　上面那四次執行的速度與延遲。</figcaption>
+</figure>
+<div class="box why">
+  <h4>什麼時候完全不受影響？</h4>
+  <p>沒有 RTOS 的那支韌體，Q 從 1 到 1000，總步數一步都沒變。它等 NPU 的時候停在 <code>wfi</code>，而停下來一定先對時，所以中斷來得一樣準。
+  只有「核心正忙著別的事，中斷來打斷」才會晚。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">6　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/rel -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build build/rel
+bash docs/examples/step41/same.sh
+bash docs/examples/step41/quantum.sh
+bash tests/test_tlm_fw.sh build/rel/bitexact build/rel/bitexact-tlm build/rel/fw   # 約 25 秒</code></pre></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">7　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>裝置直接回答暫存器的讀取，沒有先對時</dd>
+  <dt>後果</dt><dd>核心讀到幾百步之前的狀態，輪詢的迴圈多繞好幾圈</dd>
+  <dt>正解</dt><dd>會隨時間改變的東西，回答之前先 <code>wait(delay)</code>，再把 delay 歸零</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>核心和裝置在同一個時刻動作</dd>
+  <dt>後果</dt><dd>中斷早一步或晚一步，看模組建立的順序</dd>
+  <dt>正解</dt><dd>錯開：裝置的事件排在兩步中間</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了暫存器，中斷線要到下一次對時才變</dd>
+  <dt>後果</dt><dd>處理程式清掉旗標、返回，馬上又進一次中斷</dd>
+  <dt>正解</dt><dd>裝置更新訊號之後等一個 <code>SC_ZERO_TIME</code>，核心也重新看一次線</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>計時器設成最大值，當作「關掉」，換算成時間卻溢位</dd>
+  <dt>後果</dt><dd>立刻響</dd>
+  <dt>正解</dt><dd>一次只排到放得下的最遠處，到了再排一次</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：什麼是 temporal decoupling？quantum 怎麼選？</p>
+  <p>結論：<strong>讓核心先跑一段再和模擬的時間對齊，用中斷的準確度換速度；quantum 選在「速度已經不再變快」的那個轉折點</strong>。理由：模擬最貴的常常不是算東西，是在程序之間切換；核心大部分時間只碰 RAM，不需要每一步都等別人。要注意的是，讀寫裝置的暫存器還是得先對時，不然會讀到舊的狀態。我自己的例子：FreeRTOS 上的推論，quantum 從 1 調到 100，速度從 6.6 變 26.5 MIPS；調到 1000 只多一點點，中斷卻從平均晚 70 步變成 625 步，所以我會選 100。推論的檢查碼在每一種設定下都相同。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">8　小結與下一步</h2>
+<ul>
+  <li>裝置排一個未來的事件，不用每個週期被叫一次。</li>
+  <li>核心先跑 Q 步再對時；中斷最多晚 Q 步。</li>
+  <li>暫存器的讀寫一定先對時，所以輪詢永遠準。</li>
+  <li><strong class="ok">結果：Q = 1 時，10 支韌體的逐指令紀錄都和原本相同；Q = 100 快 4 倍，答案不變</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：到現在為止，核心和 NPU 的 DMA 好像可以同時用匯流排。真的硬體一次只能服務一個，下一章讓它們搶。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼讀 RAM 不用先對時，讀 NPU 的狀態要？</summary>
+<p>RAM 不會自己變，早讀晚讀都一樣。NPU 的狀態會隨時間改變。（DMA 會改 RAM，但是程式要先從狀態或中斷知道做完了，才會去讀結果；那時已經對過時了。）</p></details>
+<details><summary>2. 核心停在 <code>wfi</code> 時，為什麼 Q 再大中斷也不會晚？</summary>
+<p>停下來就沒有東西可以先跑，核心對時之後直接等中斷線改變，線一變就醒。</p></details>
+<details><summary>3. 計時器每 1000 步響一次，Q 設成 10000 會怎樣？</summary>
+<p>核心一直忙的話，10 次裡只看得到 1 次：線早就拉起來了，核心對時的時候只看到「現在是高的」。</p></details>
+<details><summary>4. 為什麼 Q 從 100 到 1000 幾乎沒有變快？</summary>
+<p>每 100 步換一次，換人的時間分到每一步已經很少。剩下的是組封包、查位址表，每一筆存取都要付，和 Q 無關。</p></details>
+<details><summary>5. NPU 用 RTL 的時候，為什麼不能只排一個「做完」的事件？</summary>
+<p>RTL 沒有公式可以問還要多久，它要一個時脈一個時脈走到做完，所以每次只能排下一個時脈。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step40.html">← Step 40：TLM 匯流排</a><span class="off">Step 42：AT 模型：兩個 master 搶匯流排（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

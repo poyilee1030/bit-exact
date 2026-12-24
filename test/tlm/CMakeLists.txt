@@ -2,9 +2,10 @@
 find_package(GTest 1.11 REQUIRED)
 include(GoogleTest)
 
-add_executable(bitexact_tlm_tests main.cpp test_bus_tlm.cpp test_delay_line.cpp test_timer.cpp)
+add_executable(bitexact_tlm_tests main.cpp test_bus_tlm.cpp test_delay_line.cpp test_npu_tlm.cpp test_timer.cpp)
 
 target_link_libraries(bitexact_tlm_tests PRIVATE bitexact_tlm GTest::gtest)
+target_compile_definitions(bitexact_tlm_tests PRIVATE BITEXACT_MODEL_DIR="${CMAKE_SOURCE_DIR}/models")
 if(BITEXACT_RTL)
     target_link_libraries(bitexact_tlm_tests PRIVATE bitexact_rtl)
     target_compile_definitions(bitexact_tlm_tests PRIVATE BITEXACT_HAVE_RTL)

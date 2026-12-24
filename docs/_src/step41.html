@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 41 — NPU、CLINT 與中斷：LT 平台跑完整個韌體 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step40.html">← Step 40：TLM 匯流排</a><span class="off">Step 42：AT 模型：兩個 master 搶匯流排（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 41</span>
+  <h1>NPU、CLINT 與中斷：LT 平台跑完整個韌體</h1>
+  <p class="lede">到上一章為止，核心每走一步就停下來等大家，準，但是慢。<strong class="key">quantum</strong> 是一個約定：
+核心可以先往前跑一段，再回來對時。這一章接上 NPU 與計時器，然後量它換到多少速度、付出什麼。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-event">2</a></td><td class="new">tlm/npu_tlm.h、.cpp</td><td>NPU：暫存器、DMA、做完的那一刻</td></tr>
+  <tr><td><a href="#sec-event">2</a></td><td class="new">tlm/clint_tlm.h、.cpp</td><td>計時器：算出下一次響的時刻</td></tr>
+  <tr><td><a href="#sec-poll">4</a></td><td class="new">tlm/target_access.h、.cpp</td><td>回答之前先對時</td></tr>
+  <tr><td><a href="#sec-quantum">3</a></td><td>tlm/cpu_tlm.h、.cpp</td><td>先跑 Q 步；停在 <code>wfi</code> 時直接睡到有事</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">tests/test_tlm_fw.sh</td><td>10 支韌體，和原本的模擬器比</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>時間準一點還是快一點，變成一個可以調的數字。</div>
+  <div><h4>這一章的互動雙方</h4>跑在前面的核心 ⇄ 停在後面的裝置。</div>
+  <div><h4>這一步不做</h4>不改 NPU 內部：外殼換了，算的還是同一份。匯流排還是不花時間，搶匯流排是下一章。</div>
+</div>
+
+<div class="legend"><span class="model">核心與裝置</span><span class="guest">對時</span><span class="host">中斷</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<p>FreeRTOS 上跑 100 張推論。每一步都對時的話，每一個數字都和原本的模擬器相同：</p>
+<!--@@run {"file": "step41/same.txt", "cmd": "bash docs/examples/step41/same.sh"}@@-->
+<!--@@fig {"name": "platform", "no": "41.1", "cap": "黃框是這一章接上的。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-event">2　不要一直問，時間到了再叫我</h2>
+<!--@@fig {"name": "event", "no": "41.2", "cap": "從「每個週期被叫一次」變成「排一個未來的事件」。"}@@-->
+<!--@@excerpt {"src": "tlm/npu_tlm.cpp", "from": "    if (!was_busy && npu_.busy())", "to": "        step_.cancel();", "hl": ["        step_.notify(sc_core::sc_time::from_value(npu_.cycles_to_event() * period_.value() - period_.value() / 2));"], "cap": "寫 START 的那一刻排好；中途被重設就取消", "lang": "cpp"}@@-->
+<p>減掉的那半個週期是故意的：</p>
+<!--@@fig {"name": "half", "no": "41.3", "cap": "用半格錯開，就不用知道 SystemC 先叫誰。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-quantum">3　先跑一段，再對時</h2>
+<!--@@fig {"name": "quantum", "no": "41.4", "cap": "黃色在做原本的事，青色已經看到中斷。"}@@-->
+<!--@@excerpt {"src": "tlm/cpu_tlm.cpp", "from": "        keeper_.set(bus.local_time);", "to": "        else if (keeper_.need_sync()) keeper_.sync();", "hl": ["        else if (keeper_.need_sync()) keeper_.sync();"], "cap": "tlm_quantumkeeper 記著自己跑在前面多少，滿 Q 步才真的 wait()", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-poll">4　問裝置之前，先等它追上來</h2>
+<!--@@fig {"name": "poll", "no": "41.5", "cap": "數字是舉例。"}@@-->
+<!--@@excerpt {"src": "tlm/target_access.cpp", "from": "void sync_to_caller", "to": "}", "cap": "整個機制就這三行", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-cost">5　換到多少，付出什麼</h2>
+<!--@@run {"file": "step41/quantum.txt", "cmd": "bash docs/examples/step41/quantum.sh", "marks": {"correct 96/100": 1, "background 340677": 2, "平均 625.3 步": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">答案不變：每一層的檢查碼都和原本相同（測試裡比過）。</li>
+  <li data-m="②">背景的工作多跑了 9 倍：NPU 早就做完了，核心晚了幾百步才知道，這段時間都給了背景。</li>
+  <li data-m="③">中斷平均晚 625 步，最多不超過 1000 步。</li>
+</ol>
+<!--@@fig {"name": "table", "no": "41.6", "cap": "上面那四次執行的速度與延遲。"}@@-->
+<div class="box why">
+  <h4>什麼時候完全不受影響？</h4>
+  <p>沒有 RTOS 的那支韌體，Q 從 1 到 1000，總步數一步都沒變。它等 NPU 的時候停在 <code>wfi</code>，而停下來一定先對時，所以中斷來得一樣準。
+  只有「核心正忙著別的事，中斷來打斷」才會晚。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">6　自己重現這一章</h2>
+<!--@@cmd {"cmd": "cmake -S . -B build/rel -DCMAKE_BUILD_TYPE=Release && cmake --build build/rel\nbash docs/examples/step41/same.sh\nbash docs/examples/step41/quantum.sh\nbash tests/test_tlm_fw.sh build/rel/bitexact build/rel/bitexact-tlm build/rel/fw   # 約 25 秒"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">7　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>裝置直接回答暫存器的讀取，沒有先對時</dd>
+  <dt>後果</dt><dd>核心讀到幾百步之前的狀態，輪詢的迴圈多繞好幾圈</dd>
+  <dt>正解</dt><dd>會隨時間改變的東西，回答之前先 <code>wait(delay)</code>，再把 delay 歸零</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>核心和裝置在同一個時刻動作</dd>
+  <dt>後果</dt><dd>中斷早一步或晚一步，看模組建立的順序</dd>
+  <dt>正解</dt><dd>錯開：裝置的事件排在兩步中間</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了暫存器，中斷線要到下一次對時才變</dd>
+  <dt>後果</dt><dd>處理程式清掉旗標、返回，馬上又進一次中斷</dd>
+  <dt>正解</dt><dd>裝置更新訊號之後等一個 <code>SC_ZERO_TIME</code>，核心也重新看一次線</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>計時器設成最大值，當作「關掉」，換算成時間卻溢位</dd>
+  <dt>後果</dt><dd>立刻響</dd>
+  <dt>正解</dt><dd>一次只排到放得下的最遠處，到了再排一次</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：什麼是 temporal decoupling？quantum 怎麼選？</p>
+  <p>結論：<strong>讓核心先跑一段再和模擬的時間對齊，用中斷的準確度換速度；quantum 選在「速度已經不再變快」的那個轉折點</strong>。理由：模擬最貴的常常不是算東西，是在程序之間切換；核心大部分時間只碰 RAM，不需要每一步都等別人。要注意的是，讀寫裝置的暫存器還是得先對時，不然會讀到舊的狀態。我自己的例子：FreeRTOS 上的推論，quantum 從 1 調到 100，速度從 6.6 變 26.5 MIPS；調到 1000 只多一點點，中斷卻從平均晚 70 步變成 625 步，所以我會選 100。推論的檢查碼在每一種設定下都相同。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">8　小結與下一步</h2>
+<ul>
+  <li>裝置排一個未來的事件，不用每個週期被叫一次。</li>
+  <li>核心先跑 Q 步再對時；中斷最多晚 Q 步。</li>
+  <li>暫存器的讀寫一定先對時，所以輪詢永遠準。</li>
+  <li><strong class="ok">結果：Q = 1 時，10 支韌體的逐指令紀錄都和原本相同；Q = 100 快 4 倍，答案不變</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：到現在為止，核心和 NPU 的 DMA 好像可以同時用匯流排。真的硬體一次只能服務一個，下一章讓它們搶。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼讀 RAM 不用先對時，讀 NPU 的狀態要？</summary>
+<p>RAM 不會自己變，早讀晚讀都一樣。NPU 的狀態會隨時間改變。（DMA 會改 RAM，但是程式要先從狀態或中斷知道做完了，才會去讀結果；那時已經對過時了。）</p></details>
+<details><summary>2. 核心停在 <code>wfi</code> 時，為什麼 Q 再大中斷也不會晚？</summary>
+<p>停下來就沒有東西可以先跑，核心對時之後直接等中斷線改變，線一變就醒。</p></details>
+<details><summary>3. 計時器每 1000 步響一次，Q 設成 10000 會怎樣？</summary>
+<p>核心一直忙的話，10 次裡只看得到 1 次：線早就拉起來了，核心對時的時候只看到「現在是高的」。</p></details>
+<details><summary>4. 為什麼 Q 從 100 到 1000 幾乎沒有變快？</summary>
+<p>每 100 步換一次，換人的時間分到每一步已經很少。剩下的是組封包、查位址表，每一筆存取都要付，和 Q 無關。</p></details>
+<details><summary>5. NPU 用 RTL 的時候，為什麼不能只排一個「做完」的事件？</summary>
+<p>RTL 沒有公式可以問還要多久，它要一個時脈一個時脈走到做完，所以每次只能排下一個時脈。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step40.html">← Step 40：TLM 匯流排</a><span class="off">Step 42：AT 模型：兩個 master 搶匯流排（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

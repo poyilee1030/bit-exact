@@ -27,6 +27,8 @@ class Clint : public Device {
     // 過了一步：mtime 加 1。
     void tick() { ++mtime_; }
     uint64_t mtime() const { return mtime_; }
+    void set_mtime(uint64_t v) { mtime_ = v; }  // TLM 平台用時間算，不是一步一步加（tlm/clint_tlm.h，Step 41）
+    uint64_t mtimecmp() const { return mtimecmp_; }
     bool timer_irq() const { return mtime_ >= mtimecmp_; }
     bool software_irq() const { return msip_; }
 

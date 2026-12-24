@@ -5,9 +5,10 @@
 
 #include <array>
 #include <stdexcept>
+#include <utility>
 
 #include "bitexact/ram.h"
-#include "cpu_tlm.h"
+#include "bus_port.h"
 #include "device_tlm.h"
 
 namespace {
@@ -26,6 +27,9 @@ struct ReadOnly : Device {
     MemResult read(uint32_t offset, unsigned, uint32_t& v) override { return v = 0xAB00 + offset, MemResult::Ok; }
     MemResult write(uint32_t, unsigned, uint32_t) override { return MemResult::AccessFault; }
 };
+
+// 上次取走之後，交易花的時間。
+sc_time take(BusPort& p) { return std::exchange(p.local_time, sc_core::SC_ZERO_TIME); }
 
 // 兩塊 RAM 接在一起（0x1000、0x1010），再一個唯讀裝置在 0x2000。匯流排 3 ns，RAM 5 ns，唯讀裝置 7 ns。
 struct Bench : sc_core::sc_module {
@@ -108,12 +112,12 @@ TEST(TlmBus, EveryHopAddsItsOwnLatency) {
     Bench t;
     uint32_t v = 0;
     t.port.read(0x1000, 4, v);
-    EXPECT_EQ(t.port.take_delay(), sc_time(3 + 5, SC_NS));
-    EXPECT_EQ(t.port.take_delay(), sc_core::SC_ZERO_TIME);  // 取走就歸零
+    EXPECT_EQ(take(t.port), sc_time(3 + 5, SC_NS));
+    EXPECT_EQ(take(t.port), sc_core::SC_ZERO_TIME);  // 取走就歸零
     t.port.read(0x1000, 4, v);
     t.port.read(0x2000, 4, v);
     t.port.read(0x3000, 4, v);  // 沒有裝置：只有匯流排的時間
-    EXPECT_EQ(t.port.take_delay(), sc_time((3 + 5) + (3 + 7) + 3, SC_NS));
+    EXPECT_EQ(take(t.port), sc_time((3 + 5) + (3 + 7) + 3, SC_NS));
 }
 
 TEST(TlmBus, RejectsOverlapsAndRegionsPastTheEnd) {

@@ -36,6 +36,11 @@ class NpuDevice : public Device {
     void tick();
     // 中斷線（規格 7.4）：IRQ_EN && (DONE || ERROR)。位準訊號，System 每一步之後把它交給核心的 mip.MEIP。
     bool irq() const;
+    bool busy() const { return job_.has_value(); }
+    // 再走幾個週期會有事發生（做完；RTL 是下一個時脈）。沒在算就是 0。TLM 平台用它排事件，不必每個週期都叫（Step 41）。
+    uint64_t cycles_to_event() const { return !job_ ? 0 : job_->engine ? 1 : job_->remaining; }
+    // 一次走完 cycles_to_event() 個週期，和連續呼叫那麼多次 tick() 相同。
+    void run_to_event();
 
   private:
     // 一層從啟動到完成要做的事：第 remaining 個週期走完時寫出結果、更新狀態。
