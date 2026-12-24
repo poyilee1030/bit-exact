@@ -233,7 +233,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 37.1　換一顆 CPU，換的是移植層；換一塊板子，換的是設定檔。</figcaption>
 </figure>
-<figure class="code" data-src="fw/rtos/FreeRTOSConfig.h" data-start="7" data-end="10" data-rev="WORKTREE"><figcaption><span class="src">fw/rtos/FreeRTOSConfig.h:7–10</span> — 兩個位址來自第 35 章的 CLINT。10 MHz 除以 1000，一個 tick 是 10000 步<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="7">#define configMTIME_BASE_ADDRESS 0x0200BFF8UL</span><span class="ln" data-n="8">#define configMTIMECMP_BASE_ADDRESS 0x02004000UL</span><span class="ln" data-n="9">#define configCPU_CLOCK_HZ 10000000UL</span><span class="ln" data-n="10">#define configTICK_RATE_HZ 1000</span></code></pre></figure>
+<figure class="code" data-src="fw/rtos/FreeRTOSConfig.h" data-start="7" data-end="10" data-rev="1ec9de32e5ebcbd5f1c0707c0746d02c37b9dd36"><figcaption><span class="src">fw/rtos/FreeRTOSConfig.h:7–10</span> — 兩個位址來自第 35 章的 CLINT。10 MHz 除以 1000，一個 tick 是 10000 步<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="7">#define configMTIME_BASE_ADDRESS 0x0200BFF8UL</span><span class="ln" data-n="8">#define configMTIMECMP_BASE_ADDRESS 0x02004000UL</span><span class="ln" data-n="9">#define configCPU_CLOCK_HZ 10000000UL</span><span class="ln" data-n="10">#define configTICK_RATE_HZ 1000</span></code></pre></figure>
 
 <!-- ============================================================ -->
 <h2 id="sec-port">3　移植層：你已經寫過一次了</h2>
@@ -379,7 +379,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 37.4　用過 Qt 的話：像跨執行緒的 queued signal，只是格數固定，滿了送的人要等。</figcaption>
 </figure>
-<figure class="code" data-src="fw/apps/rtos_queue.c" data-start="45" data-end="46" data-rev="WORKTREE"><figcaption><span class="src">fw/apps/rtos_queue.c:45–46</span> — 送的那一邊。等多久：portMAX_DELAY 是一直等<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="45">        if (uxQueueSpacesAvailable(queue) == 0) ++found_full;</span><span class="ln" data-n="46">        xQueueSend(queue, &amp;i, portMAX_DELAY); /* 滿了就睡，有空位才醒 */</span></code></pre></figure>
+<figure class="code" data-src="fw/apps/rtos_queue.c" data-start="45" data-end="46" data-rev="1ec9de32e5ebcbd5f1c0707c0746d02c37b9dd36"><figcaption><span class="src">fw/apps/rtos_queue.c:45–46</span> — 送的那一邊。等多久：portMAX_DELAY 是一直等<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="45">        if (uxQueueSpacesAvailable(queue) == 0) ++found_full;</span><span class="ln" data-n="46">        xQueueSend(queue, &amp;i, portMAX_DELAY); /* 滿了就睡，有空位才醒 */</span></code></pre></figure>
 
 <!-- ============================================================ -->
 <h2 id="sec-bad">6　出錯時，要說得出原因</h2>
