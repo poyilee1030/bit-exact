@@ -190,6 +190,16 @@ class CommandLine(unittest.TestCase):
             r = self.run_tool("--bins", f"{d}/k.toml", "--set", "左", f"{d}/x")
             self.assertEqual(r.returncode, 2)
             self.assertIn("查表", r.stderr)
+            # 下限：低於它就紅，說是哪一欄；比它高只提醒可以調高。
+            for left, right, rc, say in ((1, 2, 0, ""), (1, 3, 1, "右：3 → 2"), (0, 2, 0, "左：0 → 1，可以把下限調高")):
+                (Path(d) / "f.toml").write_text(f'[isa]\n"左" = {left}\n"右" = {right}\n', encoding="utf-8")
+                r = self.run_tool("--bins", f"{d}/b.toml", "--set", "左", f"{d}/x", "--set", "右", f"{d}/y", "--floor", f"{d}/f.toml")
+                self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+                self.assertIn(say, r.stdout)
+            (Path(d) / "f.toml").write_text('[isa]\n"中" = 1\n', encoding="utf-8")  # 對不到任何一欄：下限形同沒有
+            r = self.run_tool("--bins", f"{d}/b.toml", "--set", "左", f"{d}/x", "--floor", f"{d}/f.toml")
+            self.assertEqual(r.returncode, 2, r.stdout)
+            self.assertIn("中", r.stderr)
             (Path(d) / "z").write_text("core   0: 3 0x80000000 (0xffffffff)\n")
             self.assertEqual(self.run_tool("--set", "a", f"{d}/z").returncode, 1)
             self.assertEqual(self.run_tool("--set", "a").returncode, 2)

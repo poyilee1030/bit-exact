@@ -1,0 +1,5 @@
+SAME     div_overflow.elf：42 條逐指令一致
+SAME     sb_high_register.elf：42 條逐指令一致
+SAME     sra_sign.elf：42 條逐指令一致
+
+相同 3、不同 0（共 3）

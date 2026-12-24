@@ -23,20 +23,21 @@
 
 namespace bitexact::test {
 
+// 一層的形狀。cout：conv2d、全連接的輸出通道；depthwise 的輸出通道是輸入的 mult 倍。
+struct LayerPlan {
+    npu::LayerType type = npu::LayerType::Relu;
+    npu::Shape in{1, 1, 1, 1};
+    int fh = 1, fw = 1, sh = 1, sw = 1;
+    npu::Padding pad = npu::Padding::Valid;
+    int cout = 1, mult = 1;
+};
+
 struct RandomLayer {
     npu::Layer layer;
     npu::Tensor<int8_t> input{npu::Shape{1, 1, 1, 1}};
     npu::LayerGeometry geometry;
+    LayerPlan plan;
     npu::LayerConfig config() const { return npu::layer_config(layer, geometry); }
-};
-
-// 一層的形狀。cout：conv2d、全連接的輸出通道；depthwise 的輸出通道是輸入的 mult 倍。
-struct LayerPlan {
-    npu::LayerType type;
-    npu::Shape in;
-    int fh = 1, fw = 1, sh = 1, sw = 1;
-    npu::Padding pad = npu::Padding::Valid;
-    int cout = 1, mult = 1;
 };
 
 class LayerGenerator {
@@ -55,9 +56,17 @@ class LayerGenerator {
         }
     }
 
+    // 這一層大約要算幾次窗口。超過 kMaxSteps 的不產生；縮短時也用同一個上限（shrink 不能越縮越慢）。
+    static constexpr int64_t kMaxSteps = 20000;
+    static int64_t steps(const npu::LayerGeometry& g) {
+        const int64_t c = g.type == Type::Depthwise ? int64_t{8} * g.cout : g.cin;  // depthwise 一次只做一個通道
+        return int64_t{g.oh} * g.ow * g.fh * g.fw * ((c + 7) / 8);
+    }
+
     // 形狀固定，其他（數值、zero point、上下限）隨機。
     RandomLayer fill(const LayerPlan& s) {
         RandomLayer r;
+        r.plan = s;
         npu::Layer& L = r.layer;
         L.type = s.type;
         r.input = tensor(s.in, -128);
@@ -82,10 +91,7 @@ class LayerGenerator {
   private:
     using Type = npu::LayerType;
     // 大窗口掃過長長的圖，一層就要幾十萬個週期，抵得過幾百層：重挑。
-    static bool slow(const npu::LayerGeometry& g) {
-        const int64_t c = g.type == Type::Depthwise ? int64_t{8} * g.cout : g.cin;  // depthwise 一次只做一個通道
-        return int64_t{g.oh} * g.ow * g.fh * g.fw * ((c + 7) / 8) > 20000;
-    }
+    static bool slow(const npu::LayerGeometry& g) { return steps(g) > kMaxSteps; }
     int in(int lo, int hi) { return lo + static_cast<int>(rng_() % static_cast<uint64_t>(hi - lo + 1)); }
     bool one_in(int n) { return in(1, n) == 1; }
     // 1 到 hi 的大小，一半卡在 N = 8 的倍數附近。

@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 30 — 縮小失敗的案例、每晚隨機與覆蓋率門檻 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step29.html">← Step 29：NPU 的隨機測試、斷言與 RTL 覆蓋率</a><span class="off">Step 31：CPU 的時序規格（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 30</span>
+  <h1>縮小失敗的案例、每晚隨機與覆蓋率門檻</h1>
+  <p class="lede">隨機測試抓到錯時，給你的是一支 411 條指令的程式，錯在哪裡要自己找。這一章讓它<strong class="key">自動縮短</strong>：411 條變 2 條，而且還是同一個錯。
+再讓整套每天晚上換新的種子自己跑，抓到過的錯縮短後留下來，覆蓋率只能升不能降。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-how">2</a></td><td class="new">scripts/shrink.py</td><td>把和 Spike 不同的程式縮到最短</td></tr>
+  <tr><td><a href="#sec-same">3</a></td><td>test/asm/random_env.S</td><td><code>RANDOM_ZERO</code>：暫存器先全部清成 0</td></tr>
+  <tr><td><a href="#sec-layer">4</a></td><td class="new">test/shrink_layer.h</td><td>隨機的層也縮：形狀變小</td></tr>
+  <tr><td><a href="#sec-keep">5</a></td><td class="new">test/asm/shrunk/、test/vectors/shrunk_layers.txt</td><td>抓到過的錯，縮短後留下來，每次都跑</td></tr>
+  <tr><td><a href="#sec-night">6</a></td><td class="new">scripts/nightly_random.sh</td><td>日期當種子，時間到就停</td></tr>
+  <tr><td><a href="#sec-night">6</a></td><td>.github/workflows/ci.yml</td><td>每晚跑 10 分鐘</td></tr>
+  <tr><td><a href="#sec-floor">7</a></td><td class="new">spec/coverage_floor.toml、scripts/coverage_floor.py</td><td>覆蓋率的下限</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>機器負責把失敗縮小，人只看最後那兩條。</div>
+  <div><h4>這一章的互動雙方</h4>縮短的腳本 ⇄ 「還是不是同一種錯」的判斷（重跑一次比對）。</div>
+  <div><h4>這一步不做</h4>不追求 100%；不做網頁儀表板。</div>
+</div>
+
+<div class="legend"><span class="ref">Spike、比對</span><span class="host">主機上的腳本</span><span class="guest">RV32 程式</span><span class="npu">RTL</span><span class="tool">留在 repo 裡的案例</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<!--@@fig {"name": "before_after", "no": "30.1", "cap": "模擬器的 SRA 被故意改壞（第 28 章的那個突變）。"}@@-->
+<!--@@run {"file": "step30/shrink.txt", "cmd": "bash docs/examples/step30/shrink.sh", "marks": {"== SRA": 1, "sra x5, x11": 2, "== SB": 3, "== DIV": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">隨機程式跑到種子 3 就抓到。</li>
+  <li data-m="②">剩下的就是重現這個錯最少要做的事。</li>
+  <li data-m="③">來源暫存器 x29 只看低 4 位元，會拿成 x13。一存一讀就看到。</li>
+  <li data-m="④">最小的負數 ÷ −1：正好是規格特別寫的那個情況，縮短自己找到了。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-how">2　怎麼縮：刪一大段，重跑，問還錯不錯</h2>
+<!--@@fig {"name": "ddmin", "no": "30.2", "cap": "種子 3 的真實過程。這個方法叫 delta debugging。"}@@-->
+<!--@@excerpt {"src": "scripts/shrink.py", "from": "        size = -(-len(items) // n)", "to": "            n = min(n * 2, len(items))", "hl": ["            if ask(rest):"], "cap": "核心只有這幾行：切成 n 段，少一段還會錯就留下，都不行就切細", "lang": "python"}@@-->
+<div class="box tip">
+  <h4>刪掉一條，分支要跳去哪裡？</h4>
+  <p>標籤不刪，只刪標籤之間的指令，所以分支永遠有地方跳。縮完之後，沒有人用的標籤再拿掉。
+  迴圈的計數被刪掉時，程式會跑不完：步數上限抓緊一點，當成「不錯了」退回。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-same">3　還是同一種錯嗎</h2>
+<!--@@fig {"name": "slip", "no": "30.3", "cap": "第一版真的縮成這樣。越短不一定越好，要短而且還是原來的錯。"}@@-->
+<!--@@excerpt {"src": "scripts/shrink.py", "from": "    if same_pc:", "to": "    return f\"{op(insn[1])}", "cap": "「哪一種錯」：同一個 PC 寫出不同的值，還是走到不同的地方；再加上是哪種指令", "lang": "python"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-layer">4　NPU 的層也縮</h2>
+<!--@@fig {"name": "layer", "no": "30.4", "cap": "RTL 的 PE 被改壞（第 22 章的突變），隨機的層第 19 個種子抓到。"}@@-->
+<!--@@run {"file": "step30/shrink_layer.txt", "cmd": "bash docs/examples/step30/shrink_layer.sh", "marks": {"種子 19": 1, "輸入 1×1×8": 2, "BITEXACT_RTL_PLAN='conv2d 1 1 8": 3, "avg_pool：輸入 1×3×1": 4, "窗口 3×3、stride 1×1、補上 1": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">原本：16×16×11 的圖、24 個輸出通道。</li>
+  <li data-m="②">縮短後只有 8 個乘加，手算得出來。</li>
+  <li data-m="③">一行文字就能重跑這一層，也就是留下來的格式。</li>
+  <li data-m="④">平均沒有四捨五入：兩格的平均就看得到。</li>
+  <li data-m="⑤">bias 每一塊多加一次：窗口 9 格，超過 8 才會有第二塊 K。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-keep">5　抓到過的錯，留下來</h2>
+<!--@@run {"file": "step30/shrunk.txt", "cmd": "bash tests/test_shrunk.sh build/dev/bitexact", "marks": {"sra_sign": 1, "不同 0": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">42 條裡有 40 條是外框（清暫存器、寫 tohost），重點只有 2 條。</li>
+  <li data-m="②">隨機測試下次不一定再碰到，這幾支每次都跑。</li>
+</ol>
+<p>目前這幾個案例來自故意改壞的模擬器與 RTL。真的抓到錯時，放進同一個地方就好。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-night">6　每天晚上換新的種子</h2>
+<!--@@fig {"name": "night", "no": "30.5", "cap": "種子由日期算出來，所以昨晚的失敗，今天在自己的電腦上能重跑同一批。"}@@-->
+<!--@@run {"file": "step30/nightly.txt", "cmd": "scripts/nightly_random.sh --day 20261224 --minutes 1", "marks": {"種子從": 1, "相同的": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">日期，兩位數的「今天第幾次」，再接六位數的流水號。</li>
+  <li data-m="②">這是在開發機上跑 1 分鐘。CI 每晚跑 10 分鐘。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-floor">7　覆蓋率只能升，不能降</h2>
+<!--@@fig {"name": "ratchet", "no": "30.6", "cap": "像棘輪：轉得過去，退不回來。"}@@-->
+<!--@@excerpt {"src": "spec/coverage_floor.toml", "from": "[isa]", "to": "\"合併\" = 475", "cap": "下限檔：第 28 章量到的數字", "lang": "toml"}@@-->
+<p>把除法溢位的那條約束拿掉，試試看：</p>
+<!--@@run {"file": "step30/floor.txt", "cmd": "bash docs/examples/step30/floor.sh", "rc": 1, "marks": {"低於下限": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">200 支照樣和 Spike 全部相同，沒有下限就不會有人發現測得變少了。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/verilator/bin:$HOME/.local/spike/bin:$PATH\nbash docs/examples/step30/shrink.sh\nscripts/nightly_random.sh --minutes 1\nscripts/regress.sh --only shrink-tests,build-gcc,riscv-tests,random-isa,isa-coverage,shrunk-isa,nightly-random-tests"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>縮到 1 條，拿去給正確的模擬器跑也「不同」</dd>
+  <dt>後果</dt><dd>縮到別的差異，照著查會白忙</dd>
+  <dt>正解</dt><dd>判斷要包含「同一種錯」；縮完用正確的版本再驗一次</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>每晚的種子用「現在的時間」</dd>
+  <dt>後果</dt><dd>紅了，但沒有人知道當時是哪個種子</dd>
+  <dt>正解</dt><dd>由日期算出來，而且印在第一行</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>PR 也用隨機的種子</dd>
+  <dt>後果</dt><dd>改了文件卻紅在 CPU，因為剛好今天碰到舊的錯</dd>
+  <dt>正解</dt><dd>PR 用固定的種子；新種子留給每晚</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>門檻寫「95% 以上」</dd>
+  <dt>後果</dt><dd>從 100% 掉到 96% 沒有人知道</dd>
+  <dt>正解</dt><dd>門檻就是現在的數字，只能往上調</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：隨機測試紅了，你接下來怎麼做？</p>
+  <p>結論：<strong>先用種子重現，再把案例縮到最小，確認還是同一個錯，修好之後把縮短的案例留下來</strong>。理由：沒有種子就不能重現；幾百條的程式裡只有幾條有關，縮短交給機器做比較快；隨機測試下次不一定再碰到，所以要留一份固定的。我自己的例子：我把模擬器的 SRA 改壞，隨機程式抓到之後，工具花大約 10 秒從 411 條縮到 2 條；第一版還縮到了不相干的錯，因為設初值的指令被刪掉，所以我加了「同一種錯」與先清暫存器這兩個條件。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>縮短 = 刪一段、重跑、問「還是同一種錯嗎」，從大段刪到一條一條。</li>
+  <li>PR 用固定的種子，每晚用日期當種子。</li>
+  <li>抓到過的錯縮短之後留在 repo，每次都跑。</li>
+  <li>覆蓋率的下限記個數，只能往上調。</li>
+  <li><strong class="ok">結果：411 條縮成 2 條、16×16×11 的卷積縮成 8 個乘加；Phase 7 完成，隨機、比對、斷言、覆蓋率四樣都接進回歸</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Phase 8 回到 CPU。你學過的五級管線要真的寫一次：先把規則寫成規格，再寫 C++ 的管線模型，看得到每個週期每一級在做什麼。這一章的隨機測試，也會拿來抓它的錯。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼不從第一條開始，一條一條刪就好？</summary>
+<p>可以，但是 411 條要跑四百多次，而且每次都是長的程式。先刪一半，41 次就到 2 條。</p></details>
+<details><summary>2. 刪掉一段之後，錯變成另一種指令的錯，要不要留下？</summary>
+<p>不要。那可能是另一個錯，或是刪壞了程式。留下來就不是在縮原本的錯了。</p></details>
+<details><summary>3. 每晚的隨機測試紅了，可以怪今天合併的 PR 嗎？</summary>
+<p>不一定。種子是新的，可能是很久以前就有的錯。拿那個種子去跑昨天的版本就知道。</p></details>
+<details><summary>4. 縮短後的案例放進 repo，它在正確的模擬器上要是什麼結果？</summary>
+<p>和 Spike 相同。如果不同，表示縮到了別的差異，或者錯還沒修好。</p></details>
+<details><summary>5. 覆蓋率的下限為什麼只比固定的種子？</summary>
+<p>新種子量到的個數每天不同，會在門檻上下跳，變成常常紅、沒有人再看的測試。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step29.html">← Step 29：NPU 的隨機測試、斷言與 RTL 覆蓋率</a><span class="off">Step 31：CPU 的時序規格（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

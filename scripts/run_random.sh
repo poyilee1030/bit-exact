@@ -9,6 +9,7 @@
 #   --keep    有不同時，把程式、ELF、兩邊的紀錄留在這個目錄；預設 build/random-fail
 #   --logs    把每一支（和 Spike 相同的也留）本模型的紀錄放進這個目錄（seed<N>.log），給 scripts/isa_coverage.py 用
 #
+# 有不同時自動把第一支縮成最短（scripts/shrink.py），放在同一個目錄的 seed<N>.small.S。
 # 結束碼：0 = 每支都相同、1 = 有分歧（印出種子、第一個不同、重現的命令）、2 = 無法比對。
 set -euo pipefail
 
@@ -94,6 +95,13 @@ if [[ ${#bad[@]} -gt 0 ]]; then
     echo "程式留在 $KEEP/seed$first.S，兩邊的紀錄是同目錄的 seed$first.elf.{ours,spike}.log"
     echo "重現：scripts/run_random.sh --bitexact $BITEXACT --seed $first --count 1 --length $LENGTH ${WEIGHTS[*]}"
     echo "不同的種子：${bad[*]}"
+    # 自動縮成最短的（Step 30）。縮不成不影響上面的結果；100 秒到了就拿目前最短的。
+    if small="$(timeout 180 python3 "$ROOT/scripts/shrink.py" "$KEEP/seed$first.S" --bitexact "$BITEXACT" --seconds 100 2>&1)"; then
+        echo "縮短：$small"
+        sed -n '/RANDOM_ZERO/,/RANDOM_END/p' "$KEEP/seed$first.small.S" | sed '1d;$d'
+    else
+        echo "沒有縮短：$(tail -n 1 <<<"$small")"
+    fi
 fi
 echo "相同 $same、不同 ${#bad[@]}（共 $COUNT 支），相同的程式合計 $insns 條指令"
 # 比不了的最後才說：不能讓它蓋掉真的分歧。

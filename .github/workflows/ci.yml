@@ -1,6 +1,7 @@
 # CI：和本機同一個 Ubuntu 版本（24.04）、跑同一支 scripts/regress.sh。
 # 快與慢兩組（Step 19）：push 與 PR 跑 --quick（GCC 一次、略過回歸腳本本身的兩支慢測試）；
-# 每晚（台北時間 02:00）與手動觸發跑完整版（GCC 與 clang、四種突變的自動定位）。
+# 每晚（台北時間 02:00）與手動觸發跑完整版（GCC 與 clang、四種突變的自動定位、RTL 的覆蓋率），
+# 再用當天的日期當種子跑 10 分鐘的隨機測試（Step 30）。PR 用固定的種子：紅了一定是這次改的。
 name: ci
 
 on:
@@ -69,9 +70,16 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: scripts/regress.sh
 
+      - name: Random (new seeds every night)
+        # !cancelled()：上一步的回歸紅了也照樣跑，不然 main 紅幾天就幾天沒有新種子。
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        run: scripts/nightly_random.sh --minutes 10 --run $((GITHUB_RUN_NUMBER % 100))
+
       - name: Upload regression logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: regress-logs
-          path: build/regress-logs/
+          path: |
+            build/regress-logs/
+            build/random-fail/
