@@ -1,0 +1,2 @@
+bad x9 task 0 slice 100
+  中斷 93 次（不算在 trap 裡）

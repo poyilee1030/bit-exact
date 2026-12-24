@@ -81,4 +81,16 @@ foreach(variant poll irq bad cpu)
         VERBATIM)
     list(APPEND NPU_DEMO_ELFS ${elf})
 endforeach()
-add_custom_target(fw_elfs ALL DEPENDS ${FW_ELFS} ${BENCH_ELF} ${NPU_DEMO_ELFS})
+# 最小的工作切換（Step 36）。tests/test_minirtos.sh 會拿改過的 switch.S 再建幾次（同樣的參數）。
+set(TWO_TASKS_ELF ${CMAKE_CURRENT_BINARY_DIR}/two_tasks.elf)
+set(TWO_TASKS_SRC ${FW_DIR}/apps/two_tasks.c ${FW_DIR}/apps/reg_task.S ${FW_DIR}/minirtos/sched.c ${FW_DIR}/minirtos/switch.S)
+add_custom_command(
+    OUTPUT ${TWO_TASKS_ELF}
+    COMMAND ${RV_GCC} -march=rv32im_zicsr -mabi=ilp32 -O2 -g
+            -ffreestanding -nostdlib -nostartfiles -fno-tree-loop-distribute-patterns
+            -Wall -Wextra -Werror -Wl,--no-warn-rwx-segments -I${FW_DIR}/lib -I${FW_DIR}/minirtos -T ${FW_DIR}/link.ld
+            -o ${TWO_TASKS_ELF} ${FW_COMMON} ${TWO_TASKS_SRC} -lgcc
+    DEPENDS ${FW_COMMON} ${TWO_TASKS_SRC} ${FW_DIR}/minirtos/sched.h ${FW_DIR}/lib/fwlib.h ${FW_DIR}/link.ld
+    COMMENT "交叉編譯 fw/apps/two_tasks.c"
+    VERBATIM)
+add_custom_target(fw_elfs ALL DEPENDS ${FW_ELFS} ${BENCH_ELF} ${NPU_DEMO_ELFS} ${TWO_TASKS_ELF})

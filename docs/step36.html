@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 36 — 自己寫一個最小的工作切換 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step35.html">← Step 35：CLINT</a><span class="off">Step 37：FreeRTOS 移植（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 36</span>
+  <h1>自己寫一個最小的工作切換</h1>
+  <p class="lede">一顆 CPU，兩個都不肯停的程式，怎麼「同時」跑？答案是 100 多行：時間到了就把 A 整個收起來，把 B 攤開。
+<strong class="key">這就是 RTOS 的心臟</strong>；看懂它，下一章的 FreeRTOS 就不是黑盒子。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-switch">2</a>、<a href="#sec-all">4</a></td><td class="new">fw/minirtos/switch.S</td><td>存、換、還原</td></tr>
+  <tr><td><a href="#sec-first">3</a></td><td class="new">fw/minirtos/sched.c、sched.h</td><td>建立工作、選下一個、設時間</td></tr>
+  <tr><td><a href="#sec-every">5</a>、<a href="#sec-shared">6</a></td><td class="new">fw/apps/two_tasks.c、reg_task.S</td><td>示範與檢查</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>沒在跑的工作只是記憶體裡的一份存檔；換工作就是換 <code>sp</code>。</div>
+  <div><h4>這一章的互動雙方</h4>工作 A ⇄ 工作 B，中間隔著計時器中斷。</div>
+  <div><h4>這一步不做</h4>沒有優先權、佇列、睡眠：那些是 FreeRTOS 的事。</div>
+</div>
+
+<div class="legend"><span class="npu">工作 A</span><span class="guest">工作 B</span><span class="tool">中斷與排程</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step36/two.sh</code></pre></div>
+<div class="out" data-run="step36/two.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">registers ok<span class="mark">①</span></span><span class="ol">switches 12800</span><span class="ol">letters AAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAAABBBBBBBBBBBBAAAAAABBBBBB<span class="mark">②</span></span><span class="ol">unsafe 2784<span class="mark">③</span></span><span class="ol">safe 4000<span class="mark">④</span></span><span class="ol">PASS     build/dev/fw/two_tasks.elf（2925125 步）</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">換了 12800 次，每一個暫存器都沒有壞。</li>
+  <li data-m="②">兩個工作各印 40 個字母。誰都沒有讓位，是計時器把它們切開的。</li>
+  <li data-m="③">兩個工作把同一個變數各加 2000 次：少了一千多（第 6 節）。</li>
+  <li data-m="④">保護之後，一次都沒有少。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-switch">2　換工作：換的是 sp</h2>
+<figure class="fig" id="fig-36-1">
+<svg viewBox="0 0 1040 360" role="img" aria-label="換工作：A 的暫存器存到 A 的堆疊，sp 換成 B 的，再從 B 的堆疊還原，mret 回到 B 上次被打斷的地方">
+  <defs><marker id="step36-switch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="140" y="24" text-anchor="middle">工作 A 的堆疊</text>
+  <rect x="20" y="36" width="240" height="74" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-sm" x="140" y="78" text-anchor="middle">A 的區域變數</text>
+  <rect x="20" y="114" width="240" height="110" rx="4" fill="var(--c-model)" fill-opacity="0.4" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="140" y="150" text-anchor="middle">存檔：128 位元組</text>
+  <text class="s-sm" x="140" y="176" text-anchor="middle">30 個暫存器</text>
+  <text class="s-sm" x="140" y="198" text-anchor="middle">mepc、mstatus</text>
+  <text class="s-lbl" x="900" y="24" text-anchor="middle">工作 B 的堆疊</text>
+  <rect x="780" y="36" width="240" height="74" rx="4" fill="var(--c-guest)" fill-opacity="0.12" stroke="var(--c-guest)"/>
+  <text class="s-sm" x="900" y="78" text-anchor="middle">B 的區域變數</text>
+  <rect x="780" y="114" width="240" height="110" rx="4" fill="var(--c-guest)" fill-opacity="0.4" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="900" y="150" text-anchor="middle">存檔：128 位元組</text>
+  <text class="s-sm" x="900" y="176" text-anchor="middle">30 個暫存器</text>
+  <text class="s-sm" x="900" y="198" text-anchor="middle">mepc、mstatus</text>
+  <text class="s-sm" x="20" y="250">← A 的 sp 停在這裡</text>
+  <text class="s-sm" x="1020" y="250" text-anchor="end">B 的 sp 停在這裡 →</text>
+  <rect class="s-box" x="400" y="60" width="240" height="150" rx="6"/>
+  <text class="s-lbl" x="520" y="130.5" text-anchor="middle">CPU</text>
+  <text class="s-sm" x="520" y="149.5" text-anchor="middle">只有一組暫存器</text>
+  <path class="s-arrow" d="M396 150 L264 150" marker-end="url(#step36-switch)"/>
+  <text class="s-key" x="330" y="138" text-anchor="middle">① 存</text>
+  <text class="s-key" x="520" y="236" text-anchor="middle">② sp ← B 的 sp</text>
+  <path class="s-arrow" d="M776 150 L644 150" marker-end="url(#step36-switch)"/>
+  <text class="s-key" x="710" y="138" text-anchor="middle">③ 還原</text>
+  <text class="s-key" x="520" y="262" text-anchor="middle">④ mret：到 B 的 mepc</text>
+  <text class="s-lbl" x="20" y="304">沒在跑的工作，就只是記憶體裡的一份存檔。排程器只要記得每個人的 sp。</text>
+  <text class="s-sm" x="20" y="334">B 完全感覺不到自己停過：每一個暫存器都和停下來的那一刻相同，連要做的下一條也是。</text>
+</svg>
+<figcaption>圖 36.1　每個工作有自己的堆疊。STM32 上的 RTOS 也是這樣，只是有一半的暫存器由硬體幫忙存。</figcaption>
+</figure>
+<figure class="code" data-src="fw/minirtos/switch.S" data-start="55" data-end="62" data-rev="WORKTREE"><figcaption><span class="src">fw/minirtos/switch.S:55–62</span> — 前後各有一排 sw 與 lw。中間這一條 mv 就是換工作<span class="lang">asm</span></figcaption><pre><code><span class="ln" data-n="55">    mv    a0, sp</span><span class="ln" data-n="56">    csrr  a1, mcause</span><span class="ln" data-n="57">    call  sched_switch</span><span class="ln hl" data-n="58">    mv    sp, a0                 # 換工作</span><span class="ln" data-n="59">    lw    t0, 0(sp)</span><span class="ln" data-n="60">    csrw  mepc, t0</span><span class="ln" data-n="61">    lw    t0, 8(sp)</span><span class="ln" data-n="62">    csrw  mstatus, t0            # MPIE、MPP：mret 之後回到 M 模式、中斷打開</span></code></pre></figure>
+<figure class="code" data-src="fw/minirtos/sched.c" data-start="100" data-end="106" data-rev="WORKTREE"><figcaption><span class="src">fw/minirtos/sched.c:100–106</span> — sched_switch：記下舊的 sp，回傳新的<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="100">    CLINT_MSIP = 0;</span><span class="ln" data-n="101">    if (current == MAIN) main_sp = sp;</span><span class="ln" data-n="102">    else tasks[current].sp = sp;</span><span class="ln" data-n="103">    current = next_task();</span><span class="ln" data-n="104">    ++switches;</span><span class="ln" data-n="105">    set_timer(now() + slice_steps);</span><span class="ln" data-n="106">    return current == MAIN ? main_sp : tasks[current].sp;</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-first">3　第一次：假造一份存檔</h2>
+<figure class="fig" id="fig-36-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="存檔裡有 32 個字。被打斷的工作存的是當時的值；從來沒跑過的工作，由 task_create 假造一份：mepc 填函式的位址，ra 填 task_exit">
+  <text class="s-lbl" x="20" y="24">存檔的 32 個字（每格 4 位元組）</text>
+  <rect class="s-box" x="20" y="36" width="80" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="60" y="57.5" text-anchor="middle">mepc</text>
+  <rect class="s-box" x="104" y="36" width="80" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="144" y="57.5" text-anchor="middle">x1</text>
+  <rect class="s-box" x="188" y="36" width="80" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="228" y="57.5" text-anchor="middle">mstatus</text>
+  <rect class="s-box" x="272" y="36" width="80" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="312" y="57.5" text-anchor="middle">x3</text>
+  <rect class="s-box" x="356" y="36" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="396" y="57.5" text-anchor="middle">x4</text>
+  <rect class="s-box" x="440" y="36" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="480" y="57.5" text-anchor="middle">x5</text>
+  <rect class="s-box" x="524" y="36" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="564" y="57.5" text-anchor="middle">x6</text>
+  <rect class="s-box" x="608" y="36" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="648" y="57.5" text-anchor="middle">x7</text>
+  <rect class="s-box" x="20" y="74" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="60" y="95.5" text-anchor="middle">x8</text>
+  <rect class="s-box" x="104" y="74" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="144" y="95.5" text-anchor="middle">x9</text>
+  <rect class="s-box" x="188" y="74" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="228" y="95.5" text-anchor="middle">x10</text>
+  <rect class="s-box" x="272" y="74" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="312" y="95.5" text-anchor="middle">x11</text>
+  <rect class="s-box" x="356" y="74" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="396" y="95.5" text-anchor="middle">x12</text>
+  <rect class="s-box" x="440" y="74" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="480" y="95.5" text-anchor="middle">x13</text>
+  <rect class="s-box" x="524" y="74" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="564" y="95.5" text-anchor="middle">x14</text>
+  <rect class="s-box" x="608" y="74" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="648" y="95.5" text-anchor="middle">x15</text>
+  <rect class="s-box" x="20" y="112" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="60" y="133.5" text-anchor="middle">x16</text>
+  <rect class="s-box" x="104" y="112" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="144" y="133.5" text-anchor="middle">x17</text>
+  <rect class="s-box" x="188" y="112" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="228" y="133.5" text-anchor="middle">x18</text>
+  <rect class="s-box" x="272" y="112" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="312" y="133.5" text-anchor="middle">x19</text>
+  <rect class="s-box" x="356" y="112" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="396" y="133.5" text-anchor="middle">x20</text>
+  <rect class="s-box" x="440" y="112" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="480" y="133.5" text-anchor="middle">x21</text>
+  <rect class="s-box" x="524" y="112" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="564" y="133.5" text-anchor="middle">x22</text>
+  <rect class="s-box" x="608" y="112" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="648" y="133.5" text-anchor="middle">x23</text>
+  <rect class="s-box" x="20" y="150" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="60" y="171.5" text-anchor="middle">x24</text>
+  <rect class="s-box" x="104" y="150" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="144" y="171.5" text-anchor="middle">x25</text>
+  <rect class="s-box" x="188" y="150" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="228" y="171.5" text-anchor="middle">x26</text>
+  <rect class="s-box" x="272" y="150" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="312" y="171.5" text-anchor="middle">x27</text>
+  <rect class="s-box" x="356" y="150" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="396" y="171.5" text-anchor="middle">x28</text>
+  <rect class="s-box" x="440" y="150" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="480" y="171.5" text-anchor="middle">x29</text>
+  <rect class="s-box" x="524" y="150" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="564" y="171.5" text-anchor="middle">x30</text>
+  <rect class="s-box" x="608" y="150" width="80" height="34" rx="6"/>
+  <text class="s-mono" x="648" y="171.5" text-anchor="middle">x31</text>
+  <text class="s-sm" x="720" y="60">x0 永遠是 0，不用存</text>
+  <text class="s-sm" x="720" y="82">x2 就是 sp，記在別處</text>
+  <text class="s-sm" x="720" y="104">兩個空位剛好放另外兩個</text>
+  <text class="s-lbl" x="20" y="222">第一次：還沒跑過，就假造一份「被打斷的樣子」</text>
+  <rect class="s-box" x="150" y="238" width="130" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="215" y="259.5" text-anchor="middle">函式的位址</text>
+  <rect class="s-box" x="284" y="238" width="130" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="349" y="259.5" text-anchor="middle">task_exit</text>
+  <rect class="s-box" x="418" y="238" width="130" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="483" y="259.5" text-anchor="middle">0x1880</text>
+  <rect class="s-box" x="552" y="238" width="130" height="34" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="617" y="259.5" text-anchor="middle">gp</text>
+  <rect class="s-box" x="686" y="238" width="130" height="34" rx="6"/>
+  <text class="s-mono" x="751" y="259.5" text-anchor="middle">0</text>
+  <text class="s-sm" x="215" y="292" text-anchor="middle">mepc</text>
+  <text class="s-sm" x="345" y="292" text-anchor="middle">x1（ra）</text>
+  <text class="s-sm" x="475" y="292" text-anchor="middle">mstatus</text>
+  <text class="s-sm" x="605" y="292" text-anchor="middle">x3</text>
+  <text class="s-sm" x="735" y="292" text-anchor="middle">其他</text>
+  <text class="s-key" x="20" y="320">還原之後，正好站在函式的第一條指令，中斷是開的。函式 return 就會走進 task_exit。</text>
+</svg>
+<figcaption>圖 36.2　綠色是有特別意義的格子。</figcaption>
+</figure>
+<figure class="code" data-src="fw/minirtos/sched.c" data-start="70" data-end="73" data-rev="WORKTREE"><figcaption><span class="src">fw/minirtos/sched.c:70–73</span> — task_create 填的四格<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="70">    frame[0] = (uint32_t)(uintptr_t)func;      /* mepc */</span><span class="ln" data-n="71">    frame[1] = (uint32_t)(uintptr_t)task_exit; /* ra */</span><span class="ln" data-n="72">    frame[2] = MSTATUS_FIRST;                  /* mstatus */</span><span class="ln" data-n="73">    __asm__ volatile(&quot;mv %0, gp&quot; : &quot;=r&quot;(frame[3])); /* 全部的工作用同一個 gp */</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-all">4　為什麼 16 個不夠</h2>
+<figure class="fig" id="fig-36-3">
+<svg viewBox="0 0 1040 300" role="img" aria-label="普通的中斷只要存 16 個暫存器，因為 C 函式保證把 s0 到 s11 還原。換工作的時候，C 函式回來之前別的工作已經跑過了，s0 被改掉沒有人還原">
+  <text class="s-lbl" x="20" y="26">普通的中斷（第 18 章）：回到同一個人</text>
+  <rect x="20" y="38" width="196" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.4" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="118" y="63" text-anchor="middle">A：s0 = 7</text>
+  <rect x="220" y="38" width="356" height="40" rx="4" fill="var(--c-host)" fill-opacity="0.3" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="398" y="63" text-anchor="middle">C 函式：用了 s0，離開前還原</text>
+  <rect x="580" y="38" width="296" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.4" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="728" y="63" text-anchor="middle">A：s0 還是 7</text>
+  <text class="s-ok" x="886" y="63">存 16 個就夠</text>
+  <text class="s-lbl" x="20" y="126">換工作：中間隔了一個完全不相干的人</text>
+  <rect x="20" y="138" width="196" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.4" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="118" y="163" text-anchor="middle">A：s0 = 7</text>
+  <rect x="220" y="138" width="86" height="40" rx="4" fill="var(--c-host)" fill-opacity="0.3" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="263" y="163" text-anchor="middle">換</text>
+  <rect x="310" y="138" width="266" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="443" y="163" text-anchor="middle">B：s0 = 99</text>
+  <rect x="580" y="138" width="86" height="40" rx="4" fill="var(--c-host)" fill-opacity="0.3" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="623" y="163" text-anchor="middle">換</text>
+  <rect x="670" y="138" width="206" height="40" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <text class="s-lbl" x="773" y="163" text-anchor="middle">A：s0 = 99</text>
+  <text class="s-bad" x="886" y="163">只存 16 個</text>
+  <text class="s-key" x="20" y="218">s0–s11 的約定是「呼叫的人和被呼叫的人」之間的。A 沒有呼叫 B，B 不欠它任何東西。</text>
+  <text class="s-sm" x="20" y="250">所以全部都要存：30 個暫存器，加上 mepc 和 mstatus。</text>
+</svg>
+<figcaption>圖 36.3　這個約定寫在 psABI：s0–s11 由被呼叫的函式負責還原，其他由呼叫的人自己存。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-every">5　每一條指令都被打斷過</h2>
+<p>跑一次沒壞，可能只是切換點剛好落在好的地方。所以時間片從 100 步到 200 步各跑一次，再從紀錄裡確認：檢查用的迴圈有 31 條指令，每一條都被打斷過。</p>
+<p>反過來也要確認：真的壞了，測試說得出是誰。把 <code>switch.S</code> 存 <code>x9</code> 的那一行刪掉：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step36/skip.sh 9</code></pre></div>
+<div class="out" data-run="step36/skip.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">bad x9 task 0 slice 100<span class="mark">①</span></span><span class="ol">  中斷 93 次（不算在 trap 裡）</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">30 個暫存器各刪一次，30 次都指對。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-shared">6　兩個人改同一個變數</h2>
+<figure class="fig" id="fig-36-4">
+<svg viewBox="0 0 1040 330" role="img" aria-label="共用計數器的真實紀錄：A 讀到 32 被換出去，B 一路加到 40，A 回來把 33 寫回去，B 的 8 次都不見了">
+  <defs><marker id="step36-lost" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">shared++ 是三條指令：讀、加、寫</text>
+  <text class="s-lbl" x="20" y="72">A</text>
+  <text class="s-lbl" x="20" y="142">B</text>
+  <rect x="90" y="46" width="156" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.4" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="168" y="71" text-anchor="middle">讀：32</text>
+  <rect x="250" y="46" width="496" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="498" y="71" text-anchor="middle">停在這裡，手上拿著 32</text>
+  <rect x="750" y="46" width="200" height="40" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <text class="s-lbl" x="850" y="71" text-anchor="middle">加 1，寫回 33</text>
+  <rect x="250" y="116" width="496" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.4" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="498" y="141" text-anchor="middle">讀、加、寫、讀、加、寫……寫到 40</text>
+  <text class="s-lbl" x="20" y="206">記憶體</text>
+  <rect x="90" y="180" width="76" height="40" rx="4" fill="var(--line)" fill-opacity="0.3" stroke="var(--line)"/>
+  <text class="s-lbl" x="128" y="206" text-anchor="middle">32</text>
+  <rect x="670" y="180" width="76" height="40" rx="4" fill="var(--ok)" fill-opacity="0.3" stroke="var(--ok)"/>
+  <text class="s-lbl" x="708" y="206" text-anchor="middle">40</text>
+  <rect x="874" y="180" width="76" height="40" rx="4" fill="var(--bad)" fill-opacity="0.3" stroke="var(--bad)"/>
+  <text class="s-lbl" x="912" y="206" text-anchor="middle">33</text>
+  <path class="s-arrow" d="M170 200 L666 200" marker-end="url(#step36-lost)"/>
+  <path class="s-arrow" d="M750 200 L870 200" marker-end="url(#step36-lost)"/>
+  <text class="s-key" x="20" y="262">A 寫回去的時候，不知道自己手上的 32 已經過期。</text>
+  <text class="s-sm" x="20" y="294">關中斷，就是保證「讀、加、寫」做完之前不會換人。只包這三條：關著的時候，誰都插不進來。</text>
+</svg>
+<figcaption>圖 36.4　數字取自這支程式的執行紀錄。你在 C++ 用 mutex 保護的，就是同一件事。</figcaption>
+</figure>
+<figure class="code" data-src="fw/apps/two_tasks.c" data-start="78" data-end="80" data-rev="WORKTREE"><figcaption><span class="src">fw/apps/two_tasks.c:78–80</span> — 還原成原本的樣子，不是直接打開：外面可能本來就關著<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="78">        const uint32_t old = irq_save();</span><span class="ln" data-n="79">        shared++;</span><span class="ln" data-n="80">        irq_restore(old);</span></code></pre></figure>
+<div class="box warn">
+  <h4>少掉的次數，換一台機器就不同</h4>
+  <p>同一個 ELF 在 Spike 上只少 28 次：它每 5000 條指令才看一次時間，換得少，撞到的機會就少。真的韌體也是這樣，可能幾個月才撞到一次。</p>
+</div>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step36/spike.sh</code></pre></div>
+<div class="out" data-run="step36/spike.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">registers ok</span><span class="ol">switches 336</span><span class="ol">letters AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB</span><span class="ol">unsafe 3972<span class="mark">①</span></span><span class="ol">safe 4000</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">和時間有關的三行不同，<code>registers</code> 與 <code>safe</code> 相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake --build build/dev
+bash docs/examples/step36/two.sh
+bash docs/examples/step36/skip.sh 20   # 換成 1、3 到 31 任何一個
+bash tests/test_minirtos.sh build/dev/bitexact build/dev/fw</code></pre></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>拿中斷處理程式的入口來換工作</dd>
+  <dt>後果</dt><dd><code>s0</code>–<code>s11</code> 變成別人的值</dd>
+  <dt>正解</dt><dd>全部存</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>新工作一還原就跳到位址 0</dd>
+  <dt>後果</dt><dd>存檔沒有先假造</dd>
+  <dt>正解</dt><dd><code>mepc</code> 填函式的位址，<code>ra</code> 填結束時要去的地方</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>時間片設得很短，想要反應快</dd>
+  <dt>後果</dt><dd>換一次要 138 條指令：時間片 100 步的話，大半時間都在換</dd>
+  <dt>正解</dt><dd>時間片要比換一次的成本大很多</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>while (!done) wfi</code> 永遠出不來</dd>
+  <dt>後果</dt><dd>編譯器以為沒有人會改 <code>done</code>，只讀一次</dd>
+  <dt>正解</dt><dd>告訴它記憶體會變：<code>volatile</code>，或 <code>asm</code> 加上 <code>"memory"</code></dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：RTOS 的 context switch 做了哪些事？和一般的中斷處理差在哪裡？</p>
+  <p>結論：<strong>把全部暫存器、<code>mepc</code>、<code>mstatus</code> 存到目前工作的堆疊，換成另一個工作的 <code>sp</code>，再從那邊還原，<code>mret</code></strong>。理由：一般的中斷會回到同一段程式，被呼叫端保存的暫存器有 C 函式負責還原，只要存 16 個；換工作時中間跑的是別人，約定不成立，要全部存。新的工作沒有存檔，就先假造一份。我自己的例子：我寫過一個最小版，把時間片從 100 掃到 200 步，用執行紀錄確認迴圈的 31 條指令每一條都被打斷過；再把每個暫存器各漏存一次，30 次測試都說得出是哪一個。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>換工作 = 存全部 → 換 <code>sp</code> → 還原全部 → <code>mret</code>。</li>
+  <li>第一次沒有存檔，就假造一份。</li>
+  <li>共用的變數，讀到寫之間不能換人。</li>
+  <li><strong class="ok">結果：切換 12800 次，暫存器都沒有壞；本模擬器與 Spike 的結果相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：把 FreeRTOS 搬上來。它的移植層裡，有一段和這一章的 <code>switch.S</code> 做一樣的事。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼存檔放在工作自己的堆疊，不放在一個全域陣列？</summary>
+<p>兩種都行。放堆疊的好處是不用另外配記憶體，排程器只要記一個 <code>sp</code>；FreeRTOS 也這樣做。</p></details>
+<details><summary>2. <code>x1</code> 已經存了，為什麼還要存 <code>mepc</code>？它們不都是「要回去的地方」嗎？</summary>
+<p><code>x1</code> 是目前的函式 return 要去的地方；<code>mepc</code> 是被打斷的那一條指令。中斷可以落在任何地方，不是呼叫。</p></details>
+<details><summary>3. 工作的函式 return 之後會怎樣？</summary>
+<p>走到存檔裡假造的 <code>ra</code>，也就是 <code>task_exit</code>：標記自己做完，讓出 CPU，再也不會輪到它。</p></details>
+<details><summary>4. 用兩個工作各加 2000 次，共用計數器最少可能是多少？</summary>
+<p>2。A 讀到 0 停住；B 做完 1999 次；A 寫回 1；B 讀到 1 停住；A 做完剩下的 1999 次；B 寫回 2。</p></details>
+<details><summary>5. 為什麼進入點要重設 <code>gp</code>？</summary>
+<p>排程器的 C 程式用 <code>gp</code> 找全域變數。被打斷的工作要是拿 <code>gp</code> 去放別的東西（檢查用的迴圈就這樣做），不重設就會讀到錯的地方。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step35.html">← Step 35：CLINT</a><span class="off">Step 37：FreeRTOS 移植（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

@@ -46,7 +46,7 @@ ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-
 golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases golden-pipeline report-cpi-tests isa-coverage-tests rtl-coverage-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
 AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
-fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw rtl-e2e rtl-fw"
+fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos rtl-e2e rtl-fw"
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
 if [[ -n "$ONLY" ]]; then
@@ -319,6 +319,8 @@ else
     # 韌體驅動與中斷（Step 18）：韌體經 MMIO 與中斷跑完 100 張，每層檢查碼與預測 == 功能模型；
     # 輪詢版與中斷版相同；錯的參數讓韌體以非 0 結束；拿掉 NPU 的純 CPU 部分和 Spike 逐指令相同。
     item npu-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW"
+    # 最小的工作切換（Step 36）：每一條指令都被打斷過，暫存器不變；少存一個就說得出是誰；和 Spike 的輸出相同。
+    item minirtos bash "$ROOT/tests/test_minirtos.sh" "$BX" "$FW"
     # RTL 接上模擬器（Step 26）：300 張和 NumPy 逐位元相同、每層的統計 == 架構模型；同一支韌體驅動 RTL 跑 100 張。
     item rtl-e2e bash "$ROOT/tests/test_rtl_e2e.sh" "$BX"
     item rtl-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW" --rtl
