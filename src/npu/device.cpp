@@ -156,6 +156,12 @@ void NpuDevice::tick() {
     job_.reset();
 }
 
+void NpuDevice::run_to_event() {
+    if (!job_) return;
+    if (!job_->engine) job_->remaining = 1;
+    tick();
+}
+
 void NpuDevice::start() {
     uint32_t& st = reg(NPU_STATUS_OFFSET);
     st &= ~(NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK);  // 規格 7.1：先清 DONE、ERROR（ERR_CODE 不清）

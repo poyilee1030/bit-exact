@@ -1,0 +1,14 @@
+== bitexact
+stats infer 8203442
+stats background 35576
+stats npu_cycles 245300
+correct 96/100
+background ok
+PASS     build/rel/fw/npu_rtos_bg.elf（8465844 步）
+== bitexact-tlm
+stats infer 8203442
+stats background 35576
+stats npu_cycles 245300
+correct 96/100
+background ok
+PASS     build/rel/fw/npu_rtos_bg.elf（8465844 步）

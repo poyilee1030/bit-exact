@@ -105,7 +105,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 38 — FreeRTOS 上的 NPU 推論
 - [x] Step 39 — SystemC 起步
 - [x] Step 40 — TLM 匯流排：核心、RAM、console、tohost
-- [ ] Step 41 — NPU、CLINT 與中斷：LT 平台跑完整個韌體
+- [x] Step 41 — NPU、CLINT 與中斷：LT 平台跑完整個韌體
 - [ ] Step 42 — AT 模型：兩個 master 搶匯流排
 
 另有兩份規劃文件（Step 1 建立）：

@@ -45,6 +45,8 @@ class RunLog {
   public:
     // pc：這一步開始時的 PC。退休的指令寫一行到 trace（可以是 nullptr）。
     void record(uint32_t pc, const StepResult& s, const Commit& commit, std::FILE* trace);
+    // 停在 wfi 的 n 步，一次記完（TLM 平台直接跳過去，Step 41）。
+    void skip_waiting(uint64_t n) { r_.steps += n, r_.waiting += n; }
     RunResult finish(const ToHost& tohost);
     uint64_t steps() const { return r_.steps; }
 
