@@ -2,7 +2,7 @@
 //
 //   bitexact --version
 //   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache] [--npu-model=cycle|functional|rtl]
-//                    [--cpu-model=pipeline [--no-forwarding] [--pipeline-view A:B]]
+//                    [--cpu-model=pipeline [--no-forwarding] [--branch-predictor=none|bht|btb] [--pipeline-view A:B]]
 //                                                       載入 ELF、跑到 tohost 有結果
 //   bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle|rtl]
 //                    [--npu-buffers=I,W,O] [--csv FILE]
@@ -16,6 +16,7 @@
 // --cpu-model=pipeline：同一串指令再走一次五級管線（docs/cpu-timing-spec.md），多印週期數、CPI 與停頓的原因。
 //   只看不改：執行的結果、--trace 的內容都和沒開時相同；NPU 的時間也還是照「一步一個週期」。
 // --no-forwarding：關掉 forwarding（規格 4.1），對照用。
+// --branch-predictor=：猜跳躍的作法（規格 4.6），預設 none（一律猜不跳）。
 // --pipeline-view A:B：再印第 A 到 B 條的管線圖（從 1 數，最多 200 條；例外也佔一條）。
 // run 的 --npu-model：匯流排上 NPU（0x1001_0000）用哪個模型；預設 cycle（架構模型），functional 固定 16 個週期完成，
 // rtl 是 Verilator 編出來的 SystemVerilog（Step 26；建置時關掉 BITEXACT_RTL 就沒有），放不進緩衝區的層拒收、不切塊。
@@ -64,7 +65,8 @@ int usage() {
     std::fprintf(stderr,
                  "用法：bitexact --version\n"
                  "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n"
-                 "                   [--npu-model=cycle|functional|rtl] [--cpu-model=pipeline [--no-forwarding] [--pipeline-view A:B]]\n"
+                 "                   [--npu-model=cycle|functional|rtl] [--cpu-model=pipeline [--no-forwarding]\n"
+                 "                   [--branch-predictor=none|bht|btb] [--pipeline-view A:B]]\n"
                  "      bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle|rtl]\n"
                  "                       [--npu-buffers=I,W,O] [--csv FILE]\n"
                  "      bitexact npu-run <model> <images> --explain I,L,Y,X,C [--npu-model=…] [--npu-buffers=…]\n"
@@ -138,6 +140,13 @@ std::optional<ViewRange> parse_view(std::string_view v) {
     const std::optional<uint64_t> b = parse_count(std::string(v.substr(colon + 1)).c_str());
     if (!a || !b || *b < *a || *b - *a >= kMaxView) return std::nullopt;
     return ViewRange{*a, *b};
+}
+
+std::optional<bitexact::PredictorKind> parse_predictor(std::string_view v) {
+    if (v == "none") return bitexact::PredictorKind::None;
+    if (v == "bht") return bitexact::PredictorKind::Bht;
+    if (v == "btb") return bitexact::PredictorKind::Btb;
+    return std::nullopt;
 }
 
 int run(const std::string& path, uint64_t max_insns, const char* trace_path, bool stats,
@@ -457,6 +466,7 @@ int main(int argc, char** argv) {
         bool no_cache = false;
         bool pipeline = false;
         bool no_forwarding = false;
+        std::optional<bitexact::PredictorKind> predictor;
         std::optional<ViewRange> view;
         std::optional<NpuModel> npu_mode;
         for (int i = 3; i < argc; i += 2) {
@@ -465,6 +475,12 @@ int main(int argc, char** argv) {
             if (opt.substr(0, 12) == "--npu-model=" && !npu_mode) {
                 npu_mode = parse_npu_model(opt.substr(12));
                 if (!npu_mode) return usage();
+                --i;
+                continue;
+            }
+            if (opt.substr(0, 19) == "--branch-predictor=" && !predictor) {
+                predictor = parse_predictor(opt.substr(19));
+                if (!predictor) return usage();
                 --i;
                 continue;
             }
@@ -493,9 +509,10 @@ int main(int argc, char** argv) {
                 return usage();
             }
         }
-        if ((view || no_forwarding) && !pipeline) return usage();
+        if ((view || no_forwarding || predictor) && !pipeline) return usage();
         bitexact::PipelineConfig config;
         config.forwarding = !no_forwarding;
+        config.predictor = predictor.value_or(bitexact::PredictorKind::None);
         return run(argv[2], max_insns, trace_path, stats, !no_cache,
                    npu_mode.value_or(NpuModel::Cycle), pipeline, config, view);
     }

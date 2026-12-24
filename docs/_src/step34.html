@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 34 — 分支預測：先猜，猜對就不丟週期 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step33.html">← Step 33：Forwarding</a><span class="off">Step 35：CLINT 計時器與真正的 WFI（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 34</span>
+  <h1>分支預測：先猜，猜對就不丟週期</h1>
+  <p class="lede">剩下最大的一塊是跳躍作廢，約占兩成的週期。這一章讓 IF <strong class="key">先猜再抓</strong>：猜對就不丟週期。
+三支 C 程式的 CPI 降到 1.15 到 1.25，並看得到排序為什麼最難猜。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-bht">3</a>、<a href="#sec-btb">4</a></td><td class="new">include/bitexact/branch_predictor.h、src/branch_predictor.cpp</td><td>三種預測器</td></tr>
+  <tr><td><a href="#sec-time">5</a></td><td>src/pipeline.cpp、docs/cpu-timing-spec.md</td><td>猜對、猜錯各丟幾個週期（規格 1.1）</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">scripts/report_cpi.py</td><td>每支程式的 CPI 拆成幾塊</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>分支有習慣，記下來就猜得準。</div>
+  <div><h4>這一章的互動雙方</h4>IF（現在就要知道下一條在哪）⇄ EX（兩個週期後才知道答案）。</div>
+  <div><h4>這一步不做</h4>不做更複雜的預測器、不做快取；管線的週期不接回 <code>mcycle</code> 與 NPU。</div>
+</div>
+
+<div class="legend"><span class="ref">猜對之後抓的</span><span class="host">腳本、乘除法</span><span class="npu">預測的表</span><span class="guest">RV32 程式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<!--@@fig {"name": "cpi", "no": "34.1", "cap": "黃色是作廢。數字在下面的輸出。"}@@-->
+<!--@@run {"file": "step34/report.txt", "cmd": "bash docs/examples/step34/report.sh", "marks": {"crc32-O2": 1, "75.4%": 2, "每一列加起來": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">每一欄是「平均每條指令多花幾個週期」。</li>
+  <li data-m="②">排序只猜對四分之三，第 6 節看原因。</li>
+  <li data-m="③">拆開的加回去要等於總週期。漏記一種停頓，這裡就會紅。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-two">2　要猜兩件事</h2>
+<!--@@fig {"name": "two_questions", "no": "34.2", "cap": "所以有兩張表。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-bht">3　跳不跳：2 位元計數器（BHT）</h2>
+<!--@@fig {"name": "counter", "no": "34.3", "cap": "每條分支一個，共 256 個。"}@@-->
+<!--@@fig {"name": "ten_rounds", "no": "34.4", "cap": "迴圈結束那一次，誰都猜不到。差別在「下一次進來」。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-btb">4　跳去哪：BTB</h2>
+<!--@@fig {"name": "btb", "no": "34.5", "cap": "副程式的返回（jalr）目標會變，BTB 只會猜「和上次一樣」。"}@@-->
+<!--@@excerpt {"src": "src/branch_predictor.cpp", "from": "        const Entry& e = table_[index(pc)];", "to": "        return {to, to};", "cap": "查一次 BTB。回傳兩個位址：IF 接著抓哪裡、到 ID 之後改抓哪裡", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-time">5　丟幾個週期</h2>
+<!--@@run {"file": "step34/loop.txt", "cmd": "bash docs/examples/step34/loop.sh", "marks": {"總週期 19": 1, "總週期 17": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">只有 BHT：中間幾圈方向都對，但是到 ID 才算出目標，每圈還是丟 1 個。</li>
+  <li data-m="②">加上 BTB：中間的 <code>bne</code> 後面直接接 <code>addi</code>，一格都沒空。</li>
+</ol>
+<!--@@excerpt {"src": "src/pipeline.cpp", "from": "size_t PipelineModel::predict", "to": "    return kID;", "cap": "三種結果：猜錯等 EX、只有方向對等 ID、全對不用等", "lang": "cpp"}@@-->
+<div class="box tip">
+  <h4>表什麼時候更新？</h4>
+  <p>在 EX 知道答案時寫，下一個週期進 IF 的才看得到。只有<strong>猜錯</strong>的更新會改變下一次的答案，而猜錯之後本來就要重抓，
+  所以寫早一點沒有差，寫晚一個週期就會多錯一次。測試用「自己跳自己」的 <code>jal</code> 抓這一點。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-sort">6　排序為什麼難猜</h2>
+<!--@@run {"file": "step34/worst.txt", "cmd": "bash docs/examples/step34/worst.sh", "marks": {"pivot) --j": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">四條都是「比 pivot 大還是小」。資料是亂的，答案也是亂的，沒有習慣可以學。</li>
+</ol>
+<p>另外兩支程式的分支幾乎都是固定圈數的迴圈，所以猜對九成五以上。預測器猜的是<strong>規律</strong>，不是未來。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-check">7　怎麼知道算對</h2>
+<table>
+  <tr><th style="width:22rem">比什麼</th><th>結果</th></tr>
+  <tr><td>計數器的每一種轉換、十圈的迴圈、撞在同一格</td><td>單元測試，數字都是手算的</td></tr>
+  <tr><td>新增 3 個手畫的例子</td><td>逐格相同</td></tr>
+  <tr><td>6 支 C 程式、1 支有中斷的、100 支隨機的</td><td>四種設定，C++ 和 Python 公式的每一個數字（含猜錯幾次）都相同</td></tr>
+  <tr><td>故意改壞 4 處：猜錯時不更新、不看 PC 是不是自己、晚一個週期更新、IF 認錯是誰關的</td><td>單元測試都抓到</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "cmake --build build/dev\nbash docs/examples/step34/report.sh\nbash docs/examples/step34/worst.sh\nbash tests/test_pipeline_model.sh build/dev/bitexact build/dev"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>猜錯時忘了更新計數器</dd>
+  <dt>後果</dt><dd>永遠學不會，但是程式照樣跑對，只是慢</dd>
+  <dt>正解</dt><dd>每一次都更新；用手算的猜錯次數當測試</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>BTB 沒有比對完整的 PC</dd>
+  <dt>後果</dt><dd>別條指令的目標拿來用</dd>
+  <dt>正解</dt><dd>PC 不同就當成沒查到</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>只看「猜對率」比好壞</dd>
+  <dt>後果</dt><dd>BHT 和 BTB 幾乎一樣準，CPI 卻差很多</dd>
+  <dt>正解</dt><dd>看丟掉幾個週期</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>預測器放進功能模型裡</dd>
+  <dt>後果</dt><dd>寫錯會改到程式的結果</dd>
+  <dt>正解</dt><dd>只放在時序模型：猜錯只是慢，不會算錯</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：為什麼用 2 位元計數器，不用 1 位元？</p>
+  <p>結論：<strong>迴圈每跑一遍，1 位元會錯兩次，2 位元只錯一次</strong>。理由：1 位元在離開迴圈時就改成「不跳」，下次進來第一圈又錯；2 位元要連錯兩次才改變主意。我自己的例子：我手算十圈的迴圈跑兩遍，不預測錯 18 次、2 位元錯 3 次，拿來當單元測試；接到管線模型後，crc32 的猜對率從 12% 到 97%，CPI 從 1.41 降到 1.15，但是快速排序只到 75%，因為它的分支在比較亂數資料，沒有規律可以學。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>BHT 猜跳不跳，BTB 猜跳去哪；少了 BTB，猜對也要丟 1 個週期。</li>
+  <li>2 位元：離開迴圈錯一次，下次進來不會再錯。</li>
+  <li>沒有規律的分支（和亂數比大小）猜不準。</li>
+  <li><strong class="ok">結果：三支 -O2 程式的 CPI，從沒有 forwarding 的 1.74–2.20，到有 forwarding 的 1.33–1.52，再到加上預測的 1.15–1.25。Phase 8 完成</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Phase 9 讓這顆 CPU 跑作業系統。第 35 章先加一個會定時叫醒 CPU 的計時器。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 一條分支固定「跳、不跳、跳、不跳」，2 位元計數器猜對幾成？</summary>
+<p>最差的情況是 0：停在 1 和 2 之間來回，每次都剛好猜反。從 3 開始的話是一半。</p></details>
+<details><summary>2. BHT 的猜對率 97%，為什麼 crc32 的作廢還有 0.141？</summary>
+<p>方向對，但是目標到 ID 才知道，每次跳還是丟 1 個週期。它有一萬多次跳。</p></details>
+<details><summary>3. 副程式在三個地方被呼叫，返回的 <code>jalr</code> 用 BTB 猜得準嗎？</summary>
+<p>不準。BTB 猜「和上次一樣」，換一個呼叫的地方就錯。真的 CPU 另外用一個堆疊記返回位址。</p></details>
+<details><summary>4. 預測器寫錯，和 Spike 的逐指令比對抓得到嗎？</summary>
+<p>抓不到。它不影響結果，只影響時間。要靠手算的次數，和另一份公式。</p></details>
+<details><summary>5. 沒有預測時，crc32 為什麼還有 12% 猜對？</summary>
+<p>「一律不跳」也是一種猜法：真的沒跳的那些就算猜對。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step33.html">← Step 33：Forwarding</a><span class="off">Step 35：CLINT 計時器與真正的 WFI（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

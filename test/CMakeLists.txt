@@ -3,6 +3,7 @@ find_package(GTest 1.11 REQUIRED)
 include(GoogleTest)
 
 add_executable(bitexact_tests
+    test_branch_predictor.cpp
     test_bus.cpp
     test_console.cpp
     test_conv2d.cpp

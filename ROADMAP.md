@@ -98,7 +98,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 31 — CPU 的時序規格
 - [x] Step 32 — 管線模型與資料 hazard（沒有 forwarding）
 - [x] Step 33 — Forwarding、load-use 與多週期運算
-- [ ] Step 34 — 分支預測與 CPI 報告
+- [x] Step 34 — 分支預測與 CPI 報告
 - [ ] Step 35 — CLINT：計時器、軟體中斷與真的會停的 wfi
 - [ ] Step 36 — 自己寫一個最小的工作切換
 - [ ] Step 37 — FreeRTOS 移植
@@ -239,7 +239,7 @@ Phase 6–10 新增的工具（2026-12-22 查證，版本與實測在 `docs/plan
 | int8 量化規格 | Phase 3 的量化與再量化 | 選一份公開的整數量化規格（例如 TensorFlow Lite 的 int8 量化規格）當「硬體規格」，Step 11 決定並寫下 |
 | `docs/npu-spec.md`（本 repo 自己寫） | Phase 4、5 的 NPU 架構、暫存器表 | Step 14 寫成，之後的模型與韌體都照它；Phase 6 的 RTL 也照它，寫 RTL 才發現的缺漏補成 1.3 版 |
 | IEEE 1800（SystemVerilog） | Phase 6、7 的 RTL 與斷言 | 只用可合成的部分加上 SVA、covergroup |
-| `docs/cpu-timing-spec.md`（本 repo 自己寫） | Phase 8 的管線規則 | 1.0（Step 31，2026-12-24） |
+| `docs/cpu-timing-spec.md`（本 repo 自己寫） | Phase 8 的管線規則 | 1.1（Step 34，2026-12-24） |
 | RISC-V 特權規格的計時器與 `wfi` | Phase 9 | CLINT 的位址照 Spike |
 | IEEE 1666（SystemC、TLM-2.0） | Phase 10 | — |
 | `docs/bus-spec.md`（本 repo 自己寫） | Phase 10 的仲裁與時間 | Step 42 寫成 |

@@ -1,0 +1,24 @@
+== loop_bht（有 forwarding、BHT）
+                        1    2    3    4    5    6    7    8    9    10   11   12   13   14   15   16   17   18   19
+addi x1, x1, -1         IF   ID   EX   MEM  WB
+bne x1, x0, 0x80000000       IF   ID   EX   MEM  WB
+addi x1, x1, -1                             IF   ID   EX   MEM  WB
+bne x1, x0, 0x80000000                           IF   ID   EX   MEM  WB
+addi x1, x1, -1                                            IF   ID   EX   MEM  WB
+bne x1, x0, 0x80000000                                          IF   ID   EX   MEM  WB
+addi x1, x1, -1                                                           IF   ID   EX   MEM  WB
+bne x1, x0, 0x80000000                                                         IF   ID   EX   MEM  WB
+addi x2, x0, 2                                                                                IF   ID   EX   MEM  WB
+總週期 19 = 9 + 4 + 控制 6
+== loop_btb（有 forwarding、BHT 加 BTB）
+                        1    2    3    4    5    6    7    8    9    10   11   12   13   14   15   16   17
+addi x1, x1, -1         IF   ID   EX   MEM  WB
+bne x1, x0, 0x80000000       IF   ID   EX   MEM  WB
+addi x1, x1, -1                             IF   ID   EX   MEM  WB
+bne x1, x0, 0x80000000                           IF   ID   EX   MEM  WB
+addi x1, x1, -1                                       IF   ID   EX   MEM  WB
+bne x1, x0, 0x80000000                                     IF   ID   EX   MEM  WB
+addi x1, x1, -1                                                 IF   ID   EX   MEM  WB
+bne x1, x0, 0x80000000                                               IF   ID   EX   MEM  WB
+addi x2, x0, 2                                                                      IF   ID   EX   MEM  WB
+總週期 17 = 9 + 4 + 控制 4

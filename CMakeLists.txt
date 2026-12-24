@@ -42,6 +42,7 @@ endif()
 # 模擬器的核心邏輯放在靜態函式庫，執行檔與單元測試都連它：同一份程式碼只編一次，
 # 單元測試測到的就是執行檔用的那一份。
 add_library(bitexact_core STATIC
+    src/branch_predictor.cpp
     src/bus.cpp
     src/console.cpp
     src/csr.cpp

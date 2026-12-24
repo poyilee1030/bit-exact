@@ -13,15 +13,6 @@ namespace {
 
 constexpr size_t kIF = 0, kID = 1, kEX = 2, kMEM = 3, kWB = 4;
 
-bool is_jump(Op op) {
-    switch (op) {
-        case Op::JAL: case Op::JALR:
-        case Op::BEQ: case Op::BNE: case Op::BLT: case Op::BGE: case Op::BLTU: case Op::BGEU:
-            return true;
-        default: return false;
-    }
-}
-
 // 排空的指令（規格第 3 節）：會改變後面指令的意思。
 bool is_drain(Op op) {
     switch (op) {
@@ -42,7 +33,7 @@ bool is_div(Op op) { return op == Op::DIV || op == Op::DIVU || op == Op::REM || 
 }  // namespace
 
 PipelineModel::PipelineModel(const PipelineConfig& config, Observer observer)
-    : config_(config), observer_(std::move(observer)) {
+    : config_(config), predictor_(make_predictor(config.predictor)), observer_(std::move(observer)) {
     if (config.mul == 0 || config.div == 0) throw std::invalid_argument("PipelineModel：乘除法至少佔 EX 1 個週期");
 }
 
@@ -53,14 +44,14 @@ PipelineSlot slot_of(uint32_t pc, const StepResult& step, const Commit& commit) 
 
 void PipelineModel::push(const PipelineSlot& slot) {
     if (finished_) throw std::logic_error("PipelineModel::push：已經 finish() 了");
-    if (held_) fetch(*held_, slot.pc != held_->pc + 4);
+    if (held_) fetch(*held_, slot.pc);
     held_ = slot;
 }
 
 void PipelineModel::finish() {
     if (finished_) return;
     finished_ = true;
-    if (held_) fetch(*held_, false);
+    if (held_) fetch(*held_, held_->pc + 4);
     held_.reset();
     while (!empty()) clock(std::nullopt);
 }
@@ -69,19 +60,20 @@ bool PipelineModel::empty() const {
     return std::none_of(now_.begin(), now_.end(), [](const Cell& c) { return c.item.has_value(); });
 }
 
-// 等到 IF 空出來，把這一條放進去。moved：再下一條不是 PC + 4。
-void PipelineModel::fetch(const PipelineSlot& slot, bool moved) {
+// 等到 IF 空出來，把這一條放進去。after：它的下一條真的在哪裡。
+void PipelineModel::fetch(const PipelineSlot& slot, uint32_t after) {
     Item item;
     item.rec.slot = slot;
     if (slot.trap) {
         item.drain = true;
     } else {
-        const Decoded d = decode(slot.insn);  // 沒有用到的欄位是 0，正好等於「不相依」
+        const Decoded d = decode(slot.insn);
+        item.op = d.op;
+        item.after = after;
         item.drain = is_drain(d.op);
-        item.jump = moved && is_jump(d.op);
         item.load = is_load(d.op);
         item.left = is_mul(d.op) ? config_.mul : is_div(d.op) ? config_.div : 1;
-        item.rd = d.rd;
+        item.rd = d.rd;  // 沒有用到的欄位是 0，正好等於「不相依」
         item.rs1 = d.rs1;
         item.rs2 = d.rs2;
     }
@@ -90,20 +82,30 @@ void PipelineModel::fetch(const PipelineSlot& slot, bool moved) {
         if (empty()) throw std::logic_error("PipelineModel：IF 關著，但是管線裡已經沒有指令（模型的錯）");
         clock(std::nullopt);
     }
-    closed_.reset();
-    if (item.drain) closed_ = Stall::Drain;
-    if (item.jump) closed_ = Stall::Control;
+    // 現在查表：看得到這個週期以前（含）在 EX 更新的。
+    open_when_ = item.drain ? kWB : is_jump(item.op) ? predict(slot, after) : 0;
+    item.serial = ++last_;
     clock(std::move(item));
+}
+
+// 猜一次。回傳 IF 從哪一級的下一個週期起才抓得到對的（0 = 一路都對）。
+size_t PipelineModel::predict(const PipelineSlot& slot, uint32_t after) {
+    const Guess g = predictor_->guess(slot.pc, decode(slot.insn));
+    ++stats_.jumps;
+    if (after != g.at_id) {
+        ++stats_.wrong;
+        return kEX;  // 在 EX 才知道猜錯
+    }
+    if (g.at_if == g.at_id) return 0;
+    ++stats_.late;
+    return kID;  // 方向猜對，但是到 ID 才算得出目標
 }
 
 // 下一個週期 IF 能不能放新的一條。
 bool PipelineModel::can_fetch() const {
-    if (closed_) {
-        // 跳躍在 EX 決定、排空的在 WB 寫回：都是下一個週期才從新的位址抓。
-        // 要認清楚是不是關上 IF 的那一條：排空的還在 EX 時，WB 裡可能是更早的跳躍。
-        if (*closed_ == Stall::Control) return now_[kEX].item && now_[kEX].item->jump;
-        return now_[kWB].item && now_[kWB].item->drain;
-    }
+    // 關著的時候，要等關上它的那一條（就是最後抓的那一條）走到說好的那一級；下一個週期才從新的位址抓。
+    // 認編號，不認種類：同一級裡可能是更早的另一條跳躍。
+    if (open_when_) return now_[open_when_].item && now_[open_when_].item->serial == last_;
     return !now_[kID].item || can_issue(*now_[kID].item);
 }
 
@@ -136,18 +138,18 @@ void PipelineModel::clock(std::optional<Item> incoming) {
         next[kEX] = now_[kEX];
         --next[kEX].item->left;
         next[kID] = id;
-        next[kIF] = now_[kIF];
+        next[kIF] = incoming ? Cell{std::move(incoming), {}} : now_[kIF];
     } else if (!id.item || can_issue(*id.item)) {
         next[kMEM] = now_[kEX];
         next[kEX] = id;
         next[kID] = now_[kIF];
-        next[kIF] = incoming ? Cell{std::move(incoming), {}} : Cell{std::nullopt, closed_.value_or(Stall::Control)};
+        next[kIF] = incoming ? Cell{std::move(incoming), {}} : Cell{std::nullopt, open_when_ == kWB ? Stall::Drain : Stall::Control};
     } else {
         // 停：ID、IF 留在原地，EX 收到一個空格，右邊照走。
         next[kMEM] = now_[kEX];
         next[kEX] = {std::nullopt, id.item->drain ? Stall::Drain : Stall::Data};
         next[kID] = id;
-        next[kIF] = now_[kIF];
+        next[kIF] = incoming ? Cell{std::move(incoming), {}} : now_[kIF];  // IF 空著時，停的時候也抓得進來
     }
 
     for (size_t s = 0; s < kStages; ++s)
@@ -159,6 +161,9 @@ void PipelineModel::clock(std::optional<Item> incoming) {
         if (observer_) observer_(done->rec);
     }
     now_ = std::move(next);
+    // 在 EX 知道答案，更新預測的表：這個週期之後才進 IF 的看得到。
+    if (const std::optional<Item>& ex = now_[kEX].item; ex && is_jump(ex->op))
+        predictor_->update(ex->rec.slot.pc, decode(ex->rec.slot.insn), ex->after);
 }
 
 // 每個週期看 EX 收到什麼。空格先記著，等到下一條真的進來才算：最後一條後面的空格不是停頓。
@@ -176,13 +181,16 @@ void PipelineModel::count(const Cell& ex) {
 }
 
 std::string format_pipeline(const PipelineStats& s) {
-    char buf[240];
-    std::snprintf(buf, sizeof buf, "PIPELINE 週期 %llu = 退休 %llu + 4 + 資料 %llu + 控制 %llu + 排空 %llu + 多週期 %llu，CPI %.3f",
+    char buf[400];
+    std::snprintf(buf, sizeof buf, "PIPELINE 週期 %llu = 退休 %llu + 4 + 資料 %llu + 控制 %llu + 排空 %llu + 多週期 %llu，CPI %.3f\n"
+                  "PREDICT  跳躍 %llu：猜錯 %llu、方向對但目標晚一級 %llu",
                   static_cast<unsigned long long>(s.cycles), static_cast<unsigned long long>(s.retired),
                   static_cast<unsigned long long>(s.stall(Stall::Data)),
                   static_cast<unsigned long long>(s.stall(Stall::Control)),
                   static_cast<unsigned long long>(s.stall(Stall::Drain)),
-                  static_cast<unsigned long long>(s.stall(Stall::Multi)), s.cpi());
+                  static_cast<unsigned long long>(s.stall(Stall::Multi)), s.cpi(),
+                  static_cast<unsigned long long>(s.jumps), static_cast<unsigned long long>(s.wrong),
+                  static_cast<unsigned long long>(s.late));
     return buf;
 }
 

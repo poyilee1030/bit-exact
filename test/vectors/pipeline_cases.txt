@@ -1,6 +1,6 @@
 # test/vectors/pipeline_cases.txt — 五級管線的手畫例子（docs/cpu-timing-spec.md 第 7 節），Step 32–34 的測試直接拿來比。
 #
-#   case <名字> <選項…>        選項：forwarding=on|off|any（any：開不開都一樣）、mul=<EX 佔幾個週期>、div=<同左>
+#   case <名字> <選項…>        選項：forwarding=on|off|any（any：開不開都一樣）、mul=<EX 佔幾個週期>、div=<同左>、predictor=none|bht|btb（沒寫是 none）
 #   note <這個例子在看什麼>
 #   <pc> <指令字> <IF> <ID> <EX> <MEM> <WB> <組合語言>    五個數字是第一次進到那一級的週期；進下一級之前都待在原地
 #   trap …                    同上，但這條發生例外：走完管線，不退休
@@ -95,6 +95,39 @@ note 目標就是下一條：已經抓進來的那條剛好是對的，不用作
 80000000 004000ef 1 2 3 4 5 jal x1, 0x80000004
 80000004 00100113 2 3 4 5 6 addi x2, x0, 1
 total 6 = 2 + 4 + data 0 + control 0 + drain 0 + multi 0
+
+case loop_bht forwarding=on predictor=bht
+note 迴圈四圈，只有 BHT：第一次還不認得（錯，2 個），中間猜對但到 ID 才知道去哪（各 1 個），離開時錯（2 個）
+80000000 fff08093 1 2 3 4 5 addi x1, x1, -1
+80000004 fe009ee3 2 3 4 5 6 bne x1, x0, 0x80000000
+80000000 fff08093 5 6 7 8 9 addi x1, x1, -1
+80000004 fe009ee3 6 7 8 9 10 bne x1, x0, 0x80000000
+80000000 fff08093 8 9 10 11 12 addi x1, x1, -1
+80000004 fe009ee3 9 10 11 12 13 bne x1, x0, 0x80000000
+80000000 fff08093 11 12 13 14 15 addi x1, x1, -1
+80000004 fe009ee3 12 13 14 15 16 bne x1, x0, 0x80000000
+80000008 00200113 15 16 17 18 19 addi x2, x0, 2
+total 19 = 9 + 4 + data 0 + control 6 + drain 0 + multi 0
+
+case loop_btb forwarding=on predictor=btb
+note 同一個迴圈，加上 BTB：中間兩次在 IF 就知道去哪，一個週期都不丟
+80000000 fff08093 1 2 3 4 5 addi x1, x1, -1
+80000004 fe009ee3 2 3 4 5 6 bne x1, x0, 0x80000000
+80000000 fff08093 5 6 7 8 9 addi x1, x1, -1
+80000004 fe009ee3 6 7 8 9 10 bne x1, x0, 0x80000000
+80000000 fff08093 7 8 9 10 11 addi x1, x1, -1
+80000004 fe009ee3 8 9 10 11 12 bne x1, x0, 0x80000000
+80000000 fff08093 9 10 11 12 13 addi x1, x1, -1
+80000004 fe009ee3 10 11 12 13 14 bne x1, x0, 0x80000000
+80000008 00200113 13 14 15 16 17 addi x2, x0, 2
+total 17 = 9 + 4 + data 0 + control 4 + drain 0 + multi 0
+
+case jump_while_waiting forwarding=on mul=3 predictor=bht
+note jal 在 ID 等乘法時就改抓目標了：那 1 個週期藏在等待裡，不另外付
+80000000 023100b3 1 2 3 6 7 mul x1, x2, x3
+80000004 0080006f 2 3 6 7 8 jal x0, 0x8000000c
+8000000c 00100213 4 6 7 8 9 addi x4, x0, 1
+total 9 = 3 + 4 + data 0 + control 0 + drain 0 + multi 2
 
 case multiply forwarding=on mul=3
 note 乘法佔住 EX 三個週期：後面不相依的也過不去
