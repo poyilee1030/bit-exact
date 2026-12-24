@@ -2,6 +2,7 @@
 //
 //   bitexact --version
 //   bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache] [--npu-model=cycle|functional|rtl]
+//                    [--cpu-model=pipeline [--pipeline-view A:B]]
 //                                                       載入 ELF、跑到 tohost 有結果
 //   bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle|rtl]
 //                    [--npu-buffers=I,W,O] [--csv FILE]
@@ -12,6 +13,10 @@
 // --trace：每條退休的指令寫一行紀錄到 FILE（格式和 Spike 的 --log-commits 相同，trace.h）。
 // --stats：結果之後多印指令數、秒數、MIPS 與解碼快取的命中次數（stats.h；scripts/bench.sh 用它量速度）。
 // --no-decode-cache：關掉解碼快取（量「沒有快取」的速度、懷疑快取時對照用）。
+// --cpu-model=pipeline：同一串指令再走一次五級管線（docs/cpu-timing-spec.md），多印週期數、CPI 與停頓的原因。
+//   這一步還沒有 forwarding，乘除法也先當成 1 個週期（規格的預設是有、3、34；Step 33 補）。
+//   只看不改：執行的結果、--trace 的內容都和沒開時相同；NPU 的時間也還是照「一步一個週期」。
+// --pipeline-view A:B：再印第 A 到 B 條的管線圖（從 1 數，最多 200 條；例外也佔一條）。
 // run 的 --npu-model：匯流排上 NPU（0x1001_0000）用哪個模型；預設 cycle（架構模型），functional 固定 16 個週期完成，
 // rtl 是 Verilator 編出來的 SystemVerilog（Step 26；建置時關掉 BITEXACT_RTL 就沒有），放不進緩衝區的層拒收、不切塊。
 //
@@ -46,6 +51,7 @@
 #ifdef BITEXACT_HAVE_RTL
 #include "bitexact/npu/rtl_engine.h"
 #endif
+#include "bitexact/pipeline.h"
 #include "bitexact/stats.h"
 #include "bitexact/system.h"
 #include "bitexact/version.h"
@@ -58,7 +64,7 @@ int usage() {
     std::fprintf(stderr,
                  "用法：bitexact --version\n"
                  "      bitexact run <elf> [--max-insns N] [--trace FILE] [--stats] [--no-decode-cache]\n"
-                 "                   [--npu-model=cycle|functional|rtl]\n"
+                 "                   [--npu-model=cycle|functional|rtl] [--cpu-model=pipeline [--pipeline-view A:B]]\n"
                  "      bitexact npu-run <model> <images> [--count N] [--dump FILE] [--npu-model=functional|cycle|rtl]\n"
                  "                       [--npu-buffers=I,W,O] [--csv FILE]\n"
                  "      bitexact npu-run <model> <images> --explain I,L,Y,X,C [--npu-model=…] [--npu-buffers=…]\n"
@@ -120,8 +126,22 @@ bool make_engine(NpuModel m, std::unique_ptr<RtlEngine>& engine) {
 #endif
 }
 
+// --pipeline-view A:B：第 A 到 B 條，從 1 數。
+struct ViewRange {
+    uint64_t first = 0, last = 0;
+};
+constexpr uint64_t kMaxView = 200;
+std::optional<ViewRange> parse_view(std::string_view v) {
+    const size_t colon = v.find(':');
+    if (colon == std::string_view::npos) return std::nullopt;
+    const std::optional<uint64_t> a = parse_count(std::string(v.substr(0, colon)).c_str());
+    const std::optional<uint64_t> b = parse_count(std::string(v.substr(colon + 1)).c_str());
+    if (!a || !b || *b < *a || *b - *a >= kMaxView) return std::nullopt;
+    return ViewRange{*a, *b};
+}
+
 int run(const std::string& path, uint64_t max_insns, const char* trace_path, bool stats,
-        bool decode_cache, NpuModel npu_model) {
+        bool decode_cache, NpuModel npu_model, bool pipeline_on, std::optional<ViewRange> view) {
     using Outcome = bitexact::RunResult::Outcome;
     using Mode = bitexact::npu::NpuDevice::Mode;
     std::unique_ptr<RtlEngine> engine;  // 活得比 sys 久
@@ -144,9 +164,15 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
             return 2;
         }
     }
+    std::vector<bitexact::PipelineModel::Record> viewed;
+    uint64_t seen = 0;
+    bitexact::PipelineModel pipeline([&](const bitexact::PipelineModel::Record& rec) {
+        ++seen;
+        if (view && seen >= view->first && seen <= view->last) viewed.push_back(rec);
+    });
     // 只計 run：載入 ELF、配置 RAM 不算在模擬速度裡。
     const auto t0 = std::chrono::steady_clock::now();
-    const bitexact::RunResult r = sys.run(max_insns, trace);
+    const bitexact::RunResult r = sys.run(max_insns, trace, pipeline_on ? &pipeline : nullptr);
     const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - t0;
     // fprintf 失敗會留下錯誤旗標；fclose 只回報最後一次寫出。兩個都要看，不然截斷的紀錄看起來像分歧。
     const bool trace_failed = trace && std::ferror(trace);
@@ -180,10 +206,18 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
             break;
     }
     if (rc != 0) print_traps(r);
+    if (pipeline_on) {
+        std::fprintf(stderr, "%s\n%s", bitexact::format_pipeline(pipeline.stats()).c_str(),
+                     bitexact::pipeline_view(viewed).c_str());
+        if (view && viewed.empty())
+            std::fprintf(stderr, "--pipeline-view：只有 %llu 條，沒有第 %llu 條\n", static_cast<unsigned long long>(seen),
+                         static_cast<unsigned long long>(view->first));
+    }
     if (stats) {
         std::fprintf(stderr, "%s\n", bitexact::format_stats({r.steps, elapsed.count()}).c_str());
         // 寫逐指令紀錄比模擬本身慢得多：這時的 MIPS 不是模擬速度。
         if (trace_path) std::fprintf(stderr, "STATS    （同時寫了 --trace：時間包含寫逐指令紀錄，不代表模擬速度）\n");
+        if (pipeline_on) std::fprintf(stderr, "STATS    （同時開了 --cpu-model=pipeline：時間包含管線模型，不代表模擬速度）\n");
         const bitexact::Hart& h = sys.hart();
         std::fprintf(stderr, "%s\n",
                      bitexact::format_cache_stats(h.decode_cache_hits(), h.decode_cache_misses()).c_str());
@@ -420,6 +454,8 @@ int main(int argc, char** argv) {
         bool seen_max = false;
         bool stats = false;
         bool no_cache = false;
+        bool pipeline = false;
+        std::optional<ViewRange> view;
         std::optional<NpuModel> npu_mode;
         for (int i = 3; i < argc; i += 2) {
             const std::string_view opt = argv[i];
@@ -431,8 +467,9 @@ int main(int argc, char** argv) {
                 continue;
             }
             // 不帶值的選項：只吃一個參數。
-            if ((opt == "--stats" && !stats) || (opt == "--no-decode-cache" && !no_cache)) {
-                (opt == "--stats" ? stats : no_cache) = true;
+            if ((opt == "--stats" && !stats) || (opt == "--no-decode-cache" && !no_cache) ||
+                (opt == "--cpu-model=pipeline" && !pipeline)) {
+                (opt == "--stats" ? stats : opt == "--no-decode-cache" ? no_cache : pipeline) = true;
                 --i;
                 continue;
             }
@@ -444,12 +481,16 @@ int main(int argc, char** argv) {
                 seen_max = true;
             } else if (opt == "--trace" && !trace_path && *argv[i + 1] != '\0') {
                 trace_path = argv[i + 1];
+            } else if (opt == "--pipeline-view" && !view) {
+                view = parse_view(argv[i + 1]);
+                if (!view) return usage();
             } else {
                 return usage();
             }
         }
+        if (view && !pipeline) return usage();
         return run(argv[2], max_insns, trace_path, stats, !no_cache,
-                   npu_mode.value_or(NpuModel::Cycle));
+                   npu_mode.value_or(NpuModel::Cycle), pipeline, view);
     }
     if (argc >= 4 && std::string_view(argv[1]) == "npu-run") {
         std::optional<uint64_t> count;

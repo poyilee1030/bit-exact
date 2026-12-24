@@ -1,0 +1,3 @@
+[  PASSED  ] 9 tests.
+[  FAILED  ] Pipeline.StallsAddUpToTheTotal
+C 程式：6 支和公式相同；隨機程式：100 支不同

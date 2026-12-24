@@ -43,9 +43,9 @@ FW="$ROOT/build/regress-$FIRST_CC/fw"
 
 # 全部的項目，照執行的順序（--only 拿它檢查名字；加新項目時兩邊都要加）。
 ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
-golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases isa-coverage-tests rtl-coverage-tests rtl-lint"
+golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases golden-pipeline isa-coverage-tests rtl-coverage-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
-AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests
+AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw rtl-e2e rtl-fw"
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
@@ -240,6 +240,8 @@ item gen-random-tests python3 "$ROOT/tests/test_gen_random_rv32.py"
 item shrink-tests python3 "$ROOT/tests/test_shrink.py"
 # CPU 管線規格的手畫例子（Step 31）：指令字、每一格、總週期都和公式相同；規格裡的圖也是。
 item pipeline-cases python3 "$ROOT/tests/test_pipeline_cases.py"
+# 管線的公式與「從逐指令紀錄找出 trap」（Step 32）。
+item golden-pipeline python3 "$ROOT/tests/test_golden_pipeline.py"
 # 指令集的覆蓋率（Step 28）：次數和手算的相同，描述檔寫錯會拒收，解碼和 GNU 工具產生的向量相同。
 item isa-coverage-tests python3 "$ROOT/tests/test_isa_coverage.py"
 # RTL 的覆蓋率報告本身（Step 29）：合併、和理由雙向對帳、壞檔。
@@ -295,6 +297,8 @@ else
     item shrunk-isa bash "$ROOT/tests/test_shrunk.sh" "$BX"
     # 每晚換種子的那支腳本本身的測試（RTL 那一半用假的）。
     item nightly-random-tests bash "$ROOT/tests/test_nightly_random.sh" "$BX"
+    # CPU 的管線模型（Step 32）：C 程式、中斷、100 支隨機程式，C++ 逐週期 == Python 的公式；開不開，紀錄都相同。
+    item pipeline-model bash "$ROOT/tests/test_pipeline_model.sh" "$BX" "$ROOT/build/regress-$FIRST_CC"
     # 韌體的 C 程式：模擬器的輸出 == x86 版 == Spike（Step 9），與跑它的腳本本身的測試。
     item fw-apps-tests bash "$ROOT/tests/test_fw_apps.sh" "$BX" "$FW"
     item fw-apps bash "$ROOT/scripts/run_fw_apps.sh" --bitexact "$BX" --fw-dir "$FW"

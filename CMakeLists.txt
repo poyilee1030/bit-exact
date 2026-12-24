@@ -58,6 +58,7 @@ add_library(bitexact_core STATIC
     src/npu/tiling.cpp
     src/npu/model.cpp
     src/npu/quant.cpp
+    src/pipeline.cpp
     src/ram.cpp
     src/stats.cpp
     src/system.cpp

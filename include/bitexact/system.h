@@ -14,6 +14,7 @@
 #include "bitexact/console.h"
 #include "bitexact/elf.h"
 #include "bitexact/hart.h"
+#include "bitexact/pipeline.h"
 #include "bitexact/npu/device.h"
 #include "bitexact/ram.h"
 #include "bitexact/tohost.h"
@@ -54,7 +55,8 @@ class System {
 
     // 一直跑到 tohost 有結果，或跑滿 max_steps 步。
     // trace 不是 nullptr 時，每條退休的指令寫一行逐指令紀錄（trace.h 的格式）。
-    RunResult run(uint64_t max_steps, std::FILE* trace = nullptr);
+    // pipeline 不是空的時，每一步也餵給管線的週期模型（pipeline.h）；它只看，不影響執行。
+    RunResult run(uint64_t max_steps, std::FILE* trace = nullptr, PipelineModel* pipeline = nullptr);
 
     Hart& hart() { return hart_; }
     SystemBus& bus() { return bus_; }

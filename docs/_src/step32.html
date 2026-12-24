@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 32 — 管線模型：值還沒寫回，就停在 ID · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step31.html">← Step 31：CPU 的時序規格</a><span class="off">Step 33：Forwarding、load-use 與多週期運算（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 32</span>
+  <h1>管線模型：值還沒寫回，就停在 ID</h1>
+  <p class="lede">照上一章的規格寫出管線模型：五格、一個週期往前推一次，值還沒寫回就<strong class="key">停在 ID</strong>。
+跑真的 C 程式，看得到平均一條指令要 1.6 到 2.1 個週期，多出來的去了哪裡。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-stall">2</a>–<a href="#sec-ahead">4</a></td><td class="new">include/bitexact/pipeline.h、src/pipeline.cpp</td><td>管線模型</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td>src/system.cpp、src/main.cpp</td><td><code>--cpu-model=pipeline</code>、<code>--pipeline-view</code></td></tr>
+  <tr><td><a href="#sec-formula">5</a></td><td class="new">scripts/golden/pipeline.py</td><td>只用公式算，不走週期</td></tr>
+  <tr><td><a href="#sec-bug">6</a></td><td class="new">test/test_pipeline.cpp、tests/test_pipeline_model.sh</td><td>手畫的例子逐格比；C 程式與隨機程式比總數</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>前面兩格（EX、MEM）裡有人要寫我要讀的暫存器，我就停。</div>
+  <div><h4>這一章的互動雙方</h4>C++ 逐週期的模型 ⇄ Python 的公式。</div>
+  <div><h4>這一步不做</h4>沒有 forwarding；乘除法先當成 1 個週期（都在第 33 章）；不預測跳躍（第 34 章）。</div>
+</div>
+
+<div class="legend"><span class="ref">規格的例子</span><span class="host">Python 的公式</span><span class="npu">C++ 的管線模型</span><span class="guest">RV32 程式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<p>一支加 5 個數的組語，印出迴圈的一圈：</p>
+<!--@@run {"file": "step32/view.txt", "cmd": "bash docs/examples/step32/view.sh", "marks": {"PIPELINE": 1, "80000014  add": 2, "80000018  addi": 3, "80000020  bne": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">33 條指令 71 個週期。扣掉開頭固定的 4 個，多出來的 34 個都有名字。</li>
+  <li data-m="②"><code>add</code> 等 <code>lw</code>：ID 出現三次，多 2 個週期。</li>
+  <li data-m="③">不相干的 <code>addi</code> 也跟著停在 IF：前面沒走，它過不去。</li>
+  <li data-m="④"><code>bne</code> 等 <code>addi</code>，然後跳回去：下一個 <code>lw</code> 晚了 2 個週期才抓。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-stall">2　停：ID、IF 不動，右邊照走</h2>
+<!--@@fig {"name": "snapshot", "no": "32.1", "cap": "和上面同一段，週期 8 到 12。"}@@-->
+<!--@@excerpt {"src": "src/pipeline.cpp", "from": "bool PipelineModel::can_issue", "to": "    return true;", "hl": ["        if (older->rd != 0 && (older->rd == i.rs1 || older->rd == i.rs2)) return false;"], "cap": "停不停就是這個函式。不看 WB：那一格這個週期的前半就寫完了", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-two">3　兩段式更新</h2>
+<!--@@fig {"name": "two_step", "no": "32.2", "cap": "和第 15 章的 MAC 陣列同一個作法。"}@@-->
+<!--@@excerpt {"src": "src/pipeline.cpp", "from": "    std::array<Cell, kStages> next{};", "to": "        next[kIF] = now_[kIF];", "cap": "一個週期。停的時候 EX 收到空格，並記下為什麼空", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-ahead">4　跳了沒有：晚一條才抓</h2>
+<!--@@fig {"name": "lookahead", "no": "32.3", "cap": "模擬器已經知道答案，模型只負責時間。"}@@-->
+<p>模型只看指令流，所以開不開它，執行的結果都一樣：逐指令紀錄逐位元組相同，有測試守著。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-formula">5　另一份：Python 的公式</h2>
+<!--@@fig {"name": "find_trap", "no": "32.4", "cap": "發生例外的指令不在紀錄裡，但是它佔了管線的一格，一定要找出來。"}@@-->
+<!--@@run {"file": "step32/programs.txt", "cmd": "bash docs/examples/step32/programs.sh", "marks": {"== crc32-O2": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">上面一行是 C++，下面一行是 Python，每一個數字都要相同。</li>
+</ol>
+<!--@@fig {"name": "breakdown", "no": "32.5", "cap": "上面的數字畫成圖。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-bug">6　真的寫錯過：誰關的門，誰來開</h2>
+<!--@@fig {"name": "wrong_owner", "no": "32.6", "cap": "第一版的錯。空格與停頓都對，只有這個順序錯。"}@@-->
+<p>把那個錯放回去，看哪些測試抓得到：</p>
+<!--@@run {"file": "step32/mutate.txt", "cmd": "bash docs/examples/step32/mutate.sh", "marks": {"Pipeline.StallsAddUpToTheTotal": 1, "C 程式：": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">10 個單元測試只有這一個抓到，手畫的例子也都照過。</li>
+  <li data-m="②">C 程式完全沒感覺，隨機程式每一支都抓到。第 27 章的產生器在這裡派上用場。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/verilator/bin:$HOME/.local/spike/bin:$PATH\ncmake --build build/dev\nbash docs/examples/step32/view.sh\nbash tests/test_pipeline_model.sh build/dev/bitexact build/dev"}@@-->
+<p>打開模型會變慢：<code>bench</code>（4786 萬條）從 63 MIPS 降到約 10 MIPS，所以預設不開。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>停的時候整條管線都停</dd>
+  <dt>後果</dt><dd>要等的那一條也不走，永遠等不到</dd>
+  <dt>正解</dt><dd>只有 ID、IF 停；EX 收到空格，MEM、WB 照走</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>相依檢查連 WB 也看</dd>
+  <dt>後果</dt><dd>每次多等 1 個週期</dd>
+  <dt>正解</dt><dd>照規格：前半寫、後半讀，WB 不用等</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>最後一條後面的空格也算成停頓</dd>
+  <dt>後果</dt><dd>加起來比總週期多 2</dd>
+  <dt>正解</dt><dd>空格先記著，下一條真的進 EX 才算進去</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>模型的錯變成無窮迴圈</dd>
+  <dt>後果</dt><dd>測試不是紅，是不動；CI 等到逾時</dd>
+  <dt>正解</dt><dd>管線空了、門還關著就丟例外，說出哪裡不對</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼驗證一個週期模型是對的？</p>
+  <p>結論：<strong>用另一種算法再算一次，而且要用會碰到角落的輸入去比</strong>。理由：把同一套逐週期的邏輯用另一種語言重寫，很容易犯同樣的錯；換成一條遞迴公式，錯的地方就不會一樣。我自己的例子：我的管線模型第一版有一個錯，跳躍之後緊接 CSR 指令會提早抓指令；手畫的例子和三支 C 程式都沒有抓到，另外寫的混合測試抓到了，把錯放回去，100 支隨機程式也全部抓到。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>要讀的暫存器，EX 或 MEM 裡有人要寫，就停在 ID。</li>
+  <li>停的時候 ID、IF 不動，EX 收到空格，右邊照走。</li>
+  <li>先算下一個週期的五格，再一起換上。</li>
+  <li>模型只看指令流，不影響執行的結果。</li>
+  <li><strong class="ok">結果：8 個手畫的例子逐格相同；6 支 C 程式、1 支中斷、100 支隨機程式，C++ 和公式的每一個數字都相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：等值佔了兩到四成的週期，而那些值其實早就算好了。第 33 章加上 forwarding，看能省掉多少；乘除法也在那裡佔住 EX。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. <code>add x1</code> 後面連續三條都讀 x1，總共停幾個週期？</summary>
+<p>2 個。第一條停 2 個之後，後面的都離得夠遠了。</p></details>
+<details><summary>2. 為什麼 -O0 的 CPI 比 -O2 高？</summary>
+<p>-O0 每個變數都存回記憶體再讀出來，讀完馬上用，到處都是相隔 1 條的相依。</p></details>
+<details><summary>3. 停在 IF 的那一條，為什麼不算另一種停頓？</summary>
+<p>它是被前面擋住的。同一個週期 EX 只收到一個空格，原因記在擋路的那一條，不會重複算。</p></details>
+<details><summary>4. 模型為什麼不自己判斷分支要不要跳？</summary>
+<p>暫存器的值在模擬器裡，它已經算過了。模型再算一次只會多一個出錯的地方；它只要看下一條的位址。</p></details>
+<details><summary>5. C++ 和 Python 的總週期相同，但分到「等值」和「作廢」的數字不同，算通過嗎？</summary>
+<p>不算。規格寫了先算誰，兩邊照著分就要相同。不同表示有一邊沒有照規格，只是剛好加起來一樣。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step31.html">← Step 31：CPU 的時序規格</a><span class="off">Step 33：Forwarding、load-use 與多週期運算（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>
