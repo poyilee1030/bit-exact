@@ -90,9 +90,17 @@ StepResult Hart::step() {
     commit_ = Commit{};
     commit_.pc = pc_;
 
-    // 0. 中斷（特權規格）：MEIP、MEIE、MIE 都是 1 就在這條指令之前進 trap，mepc 是還沒執行的這一條。
-    if ((csrs_.mstatus() & mstatus::kMie) && (csrs_.mie() & csrs_.mip() & mip::kMeip))
-        return raise(cause::kMachineExternalInterrupt, 0);
+    // 0. 中斷（特權規格）：mstatus.MIE 是 1，而且有一個「致能而且待決」的，就在這條指令之前進 trap，
+    // mepc 是還沒執行的這一條。好幾個一起來時：外部 > 軟體 > 計時器。
+    // 停在 wfi 的那一條例外：先讓 wfi 做完（退休），下一步才進 trap，所以 mepc 是 wfi 的下一條（規格這樣寫）。
+    const uint32_t pending = csrs_.mie() & csrs_.mip();
+    const bool was_waiting = waiting_;
+    waiting_ = false;
+    if (pending && (csrs_.mstatus() & mstatus::kMie) && !was_waiting)
+        return raise(pending & mip::kMeip   ? cause::kMachineExternalInterrupt
+                     : pending & mip::kMsip ? cause::kMachineSoftwareInterrupt
+                                            : cause::kMachineTimerInterrupt,
+                     0);
 
     // 1. 取指令。沒有 C 擴充，指令一定 4 位元組對齊。
     if (pc_ % 4 != 0) return raise(cause::kInstrAddrMisaligned, pc_);
@@ -221,7 +229,16 @@ StepResult Hart::step() {
             record_csr(csr::kMstatush);  // Spike 在 mret 時也印 mstatush（RV32 的 mstatus 高半部）
             break;
 
-        case Op::WFI: break;  // 等中斷：規格允許當成 nop（中斷照樣在下一條之前進來）
+        // 等中斷。看的是 mie & mip，不看 mstatus.MIE：關著中斷也叫得醒（只是不進 trap）。
+        case Op::WFI:
+            waiting_ = pending == 0;
+            if (waiting_) {
+                csrs_.discard();  // 沒有退休：PC 不動，下一步再看一次
+                StepResult r;
+                r.waiting = true;
+                return r;
+            }
+            break;
 
         case Op::CSRRW:
         case Op::CSRRS:

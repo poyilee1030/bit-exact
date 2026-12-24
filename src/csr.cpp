@@ -53,10 +53,12 @@ bool CsrFile::read(uint16_t addr, uint32_t& value) const {
         case csr::kMinstret: value = lo(minstret_); return true;
         case csr::kMcycleh: value = hi(mcycle_); return true;
         case csr::kMinstreth: value = hi(minstret_); return true;
-        // Zicntr：使用者層的唯讀別名（time 要等 Step 18 的計時器）。
+        // Zicntr：使用者層的唯讀別名。
         case csr::kCycle: value = lo(mcycle_); return true;
+        case csr::kTime: value = lo(time_); return true;
         case csr::kInstret: value = lo(minstret_); return true;
         case csr::kCycleh: value = hi(mcycle_); return true;
+        case csr::kTimeh: value = hi(time_); return true;
         case csr::kInstreth: value = hi(minstret_); return true;
         // 沒有 trigger：tselect 只能是 0，tdata1 的 type = 0 表示「這裡沒有 trigger」。
         case csr::kTselect:
@@ -87,7 +89,7 @@ bool CsrFile::write(uint16_t addr, uint32_t value) {
         case csr::kMstatus: set_mstatus(value); return true;
         case csr::kMisa: return true;  // 可寫但不可改（WARL 的合法值只有一個）
         case csr::kMie: mie_ = value & kMieWritable; return true;
-        case csr::kMip: return true;  // 唯一的待決位元 MEIP 是裝置拉的：寫入沒有作用（WARL）
+        case csr::kMip: return true;  // 三個待決位元都是裝置拉的：寫入沒有作用（WARL）
         case csr::kMtvec: mtvec_ = value & ~3u; return true;  // 只支援 direct 模式（D12）
         case csr::kMscratch: mscratch_ = value; return true;
         case csr::kMepc: set_mepc(value); return true;

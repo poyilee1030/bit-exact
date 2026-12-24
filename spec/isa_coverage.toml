@@ -261,7 +261,7 @@ name = "{d} mip"
 ops = ["csr"]
 each = { d = ["讀", "寫"] }
 when = 'csr == 0x344 and (writes if d == "寫" else rd != 0)'
-skip = "Spike 的計時器一開機就讓 mip.MTIP = 1，本模型到 Step 35 才有計時器；test_interrupt 測"
+skip = "值由裝置決定，隨機程式不碰；test/asm/mip.S 和 Spike 逐指令比（回歸的 spike-diff）"
 
 # ---------- 例外 ----------
 [[cover]]

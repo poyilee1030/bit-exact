@@ -61,10 +61,16 @@ static uint32_t wait_done(void) {
         NPU_REG(NPU_STATUS_OFFSET) = s & (NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK);
         return s;
     }
-    /* 等中斷。查旗標和 wfi 之間來了中斷也沒關係：中斷線是位準，wfi 看到待決的中斷不會睡
-     * （這個模型的 wfi 本來就是 nop，見 docs/npu-spec.md 7.4）。 */
-    while (g_irq_status == 0) __asm__ volatile("wfi");
-    return g_irq_status;
+    /* 等中斷：關中斷 → 查旗標 → wfi → 開中斷。
+     * 開著中斷查旗標會睡死：中斷剛好落在「查完旗標」與 wfi 之間時，處理程式已經把中斷線放開，wfi 等不到人
+     * （test/asm/wfi_race.inc 把中斷放在每一個位置試）。wfi 不看 mstatus.MIE：關著中斷，待決了照樣醒。 */
+    for (;;) {
+        __asm__ volatile("csrc mstatus, %0" ::"r"(MSTATUS_MIE));
+        const uint32_t s = g_irq_status;
+        if (s == 0) __asm__ volatile("wfi");
+        __asm__ volatile("csrs mstatus, %0" ::"r"(MSTATUS_MIE)); /* 待決的中斷在這之後的下一條之前進來 */
+        if (s != 0) return s;
+    }
 }
 
 int npu_run(const npu_job_t* job, npu_result_t* result) {

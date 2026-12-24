@@ -22,6 +22,7 @@ struct StepResult {
     bool trapped = false;
     uint32_t cause = 0;  // cause:: 裡的編號
     uint32_t tval = 0;  // 附帶的值：出錯的位址、非法的指令字…（之後寫進 mtval）
+    bool waiting = false;  // 停在 wfi：這一步什麼都沒做，也沒有退休（Step 35）
 };
 
 class Hart {
@@ -38,8 +39,9 @@ class Hart {
     CsrFile& csrs() { return csrs_; }
     const CsrFile& csrs() const { return csrs_; }
     void set_pc(uint32_t pc) { pc_ = pc; }
-    // 外部中斷線（mip.MEIP）。位準訊號：裝置拉住就一直在，直到裝置放開。
-    void set_external_interrupt(bool on) { csrs_.set_meip(on); }
+    // 三條中斷線（mip 的 MSIP、MTIP、MEIP）。位準訊號：裝置拉住就一直在，直到裝置放開。
+    void set_interrupts(uint32_t mip_bits) { csrs_.set_mip(mip_bits); }
+    void set_external_interrupt(bool on) { set_interrupts((csrs_.mip() & ~mip::kMeip) | (on ? mip::kMeip : 0)); }
     // 上一次 step() 退休的指令改了什麼（逐指令紀錄用）。上一步發生例外時內容沒有意義。
     const Commit& last_commit() const { return commit_; }
 
@@ -63,6 +65,7 @@ class Hart {
     std::array<uint32_t, 32> x_{};  // {} 讓 32 個暫存器都從 0 開始
     uint32_t pc_;
     Commit commit_;
+    bool waiting_ = false;  // 上一步停在 wfi
 
     struct DecodeCacheEntry {
         uint32_t key = 0;  // 指令字

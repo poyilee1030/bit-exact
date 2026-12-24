@@ -213,6 +213,8 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
             break;
         case Outcome::Timeout:
             std::fprintf(stderr, "TIMEOUT  %s：跑了 %llu 步還沒寫 tohost\n", path.c_str(), steps);
+            if (r.ended_waiting)
+                std::fprintf(stderr, "  停在 wfi（pc=0x%08x），步數用完時還沒有致能的中斷進來\n", sys.hart().pc());
             break;
     }
     if (rc != 0) print_traps(r);
@@ -224,7 +226,9 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
                          static_cast<unsigned long long>(view->first));
     }
     if (stats) {
-        std::fprintf(stderr, "%s\n", bitexact::format_stats({r.steps, elapsed.count()}).c_str());
+        std::fprintf(stderr, "%s\n", bitexact::format_stats({r.steps - r.waiting, elapsed.count()}).c_str());
+        if (r.waiting) std::fprintf(stderr, "STATS    停在 wfi %llu 步（%.1f %%）\n", static_cast<unsigned long long>(r.waiting),
+                                    100.0 * static_cast<double>(r.waiting) / static_cast<double>(r.steps));
         // 寫逐指令紀錄比模擬本身慢得多：這時的 MIPS 不是模擬速度。
         if (trace_path) std::fprintf(stderr, "STATS    （同時寫了 --trace：時間包含寫逐指令紀錄，不代表模擬速度）\n");
         if (pipeline_on) std::fprintf(stderr, "STATS    （同時開了 --cpu-model=pipeline：時間包含管線模型，不代表模擬速度）\n");

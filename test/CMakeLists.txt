@@ -5,6 +5,7 @@ include(GoogleTest)
 add_executable(bitexact_tests
     test_branch_predictor.cpp
     test_bus.cpp
+    test_clint.cpp
     test_console.cpp
     test_conv2d.cpp
     test_conv_vectors.cpp
@@ -84,14 +85,16 @@ list(APPEND ASM_BINS ${ASM_OUT}/elf_sample.elf)
 #   selfmod：自己改寫自己的程式，解碼快取要看到新的指令（Step 10），回歸裡也和 Spike 比
 #   npu_relu：經 MMIO 啟動 NPU 跑一層，量出第幾條指令看得到 DONE（Step 17）
 #   npu_irq：同一層改用中斷，量出核心在哪一條指令之前進 trap（Step 18）
-foreach(name muldiv_sweep console_hello console_regs selfmod npu_relu npu_irq)
+#   mip：開機時的 mip、寫 mip、設好 mtimecmp 之後的 mip，回歸裡和 Spike 比（Step 35）
+#   wfi_race：計時器中斷落在「查旗標」與 wfi 之間的每一個位置，都要醒得來（Step 35）；wfi_race_bad 是會睡死的寫法
+foreach(name muldiv_sweep console_hello console_regs selfmod mip npu_relu npu_irq wfi_race wfi_race_bad)
     add_custom_command(
         OUTPUT ${ASM_OUT}/${name}.elf
         COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}
         COMMAND ${RV_GCC} -march=rv32im_zicsr_zifencei -mabi=ilp32 -nostdlib
-                -T ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
+                -I${CMAKE_CURRENT_SOURCE_DIR}/asm -T ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
                 -o ${ASM_OUT}/${name}.elf ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/asm/${name}.S ${CMAKE_CURRENT_SOURCE_DIR}/asm/wfi_race.inc ${CMAKE_CURRENT_SOURCE_DIR}/asm/elf_sample.ld
         COMMENT "組譯 test/asm/${name}.S"
         VERBATIM)
     list(APPEND ASM_BINS ${ASM_OUT}/${name}.elf)

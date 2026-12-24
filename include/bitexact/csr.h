@@ -2,7 +2,7 @@
 //
 // 依據：RISC-V 特權規格（Machine-Level ISA）的 CSR 表與各 CSR 的欄位說明。
 // 只做 M-mode：沒有 S／U-mode、沒有虛擬記憶體；PMP 只存值不檢查（D15）。
-// 中斷只有機器模式外部中斷（Step 18）：mip.MEIP 由外面的裝置拉住，mie.MEIE 與 mstatus.MIE 決定要不要進 trap。
+// 三種中斷（Step 18、35）：mip 的 MEIP、MSIP、MTIP 都由外面的裝置拉住，mie 的對應位元與 mstatus.MIE 決定要不要進 trap。
 #pragma once
 
 #include <array>
@@ -28,8 +28,10 @@ constexpr uint16_t kMinstret = 0xB02;
 constexpr uint16_t kMcycleh = 0xB80;
 constexpr uint16_t kMinstreth = 0xB82;
 constexpr uint16_t kCycle = 0xC00;  // Zicntr：使用者層的唯讀別名
+constexpr uint16_t kTime = 0xC01;  // CLINT 的 mtime
 constexpr uint16_t kInstret = 0xC02;
 constexpr uint16_t kCycleh = 0xC80;
+constexpr uint16_t kTimeh = 0xC81;
 constexpr uint16_t kInstreth = 0xC82;
 constexpr uint16_t kTselect = 0x7A0;  // Sdtrig（debug trigger）：只做「沒有 trigger」的最小形式
 constexpr uint16_t kTdata1 = 0x7A1;
@@ -56,6 +58,8 @@ constexpr uint32_t kMpp = 3u << 11;  // 進 trap 前的特權等級；只有 M-m
 
 // mie／mip 的位元（兩個 CSR 位置相同）。
 namespace mip {
+constexpr uint32_t kMsip = 1u << 3;   // 軟體中斷（mie 裡叫 MSIE）
+constexpr uint32_t kMtip = 1u << 7;   // 計時器中斷（MTIE）
 constexpr uint32_t kMeip = 1u << 11;  // 機器模式外部中斷（mie 裡同一個位元叫 MEIE）
 }  // namespace mip
 
@@ -90,14 +94,17 @@ class CsrFile {
     void set_mcause(uint32_t v) { mcause_ = v; }
     void set_mtval(uint32_t v) { mtval_ = v; }
     uint32_t mie() const { return mie_; }
-    // mip.MEIP：外部中斷線的位準（裝置拉住，軟體寫 mip 改不了它）。
-    void set_meip(bool on) { meip_ = on; }
-    uint32_t mip() const { return meip_ ? mip::kMeip : 0; }
+    // mip 的三個待決位元：裝置的中斷線（位準），軟體寫 mip 改不了。bits 只留 MSIP、MTIP、MEIP。
+    void set_mip(uint32_t bits) { mip_ = bits & (mip::kMsip | mip::kMtip | mip::kMeip); }
+    uint32_t mip() const { return mip_; }
+    // time、timeh 讀到的值（CLINT 的 mtime）。
+    void set_time(uint64_t t) { time_ = t; }
 
   private:
     uint32_t mstatus_ = mstatus::kMpp;
     uint32_t mie_ = 0;
-    bool meip_ = false;
+    uint32_t mip_ = 0;
+    uint64_t time_ = 0;
     uint32_t mtvec_ = 0;
     uint32_t mscratch_ = 0;
     uint32_t mepc_ = 0;
