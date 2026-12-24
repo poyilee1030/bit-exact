@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """scripts/isa_coverage.py — 指令集的功能覆蓋率：規格列出的情況，哪些真的發生過（Step 28）。
 
-用法：scripts/isa_coverage.py --set 名字 <紀錄>… [--set 名字 <紀錄>…] [--bins spec/isa_coverage.toml] [--missing]
+用法：scripts/isa_coverage.py --set 名字 <紀錄>… [--set 名字 <紀錄>…] [--bins spec/isa_coverage.toml]
+                               [--missing] [--floor spec/coverage_floor.toml]
 
 讀 bitexact run --trace 的逐指令紀錄（格式和 Spike 的 --log-commits 相同），照 spec/isa_coverage.toml 數每一個情況
 （bin）發生幾次。每一個 --set 是一欄（例如官方測試、隨機程式），最後一欄把它們合併。
   --missing  逐條列出合併之後還沒發生過的情況
+  --floor    和下限比（Step 30）：任何一欄低於下限就是 1
 
 紀錄裡只有「寫進暫存器的值」，沒有來源的值：這裡自己記著 32 個暫存器現在是多少，執行到誰就查誰。
 覆蓋率只說「發生過」，不說「結果對」：對不對由 scripts/diff_spike.sh 負責。
 
-結束碼：0 = 算好了（有沒發生過的也是 0：門檻是另一回事）、1 = 紀錄讀不懂、2 = 描述檔或用法有錯。
+結束碼：0 = 算好了（有沒發生過的也是 0）、1 = 紀錄讀不懂或低於下限、2 = 描述檔或用法有錯。
 """
 import argparse
 import ast
@@ -21,6 +23,7 @@ from itertools import product
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import coverage_floor  # noqa: E402
 import diff_trace  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -257,6 +260,7 @@ def main(argv):
     ap.add_argument("--set", action="append", nargs="+", required=True, metavar="名字 紀錄")
     ap.add_argument("--bins", default=str(BINS))
     ap.add_argument("--missing", action="store_true")
+    ap.add_argument("--floor")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
@@ -275,7 +279,17 @@ def main(argv):
         print(f"紀錄讀不懂：{e}", file=sys.stderr)
         return 1
     print(report(bins, columns, args.missing))
-    return 0
+    if not args.floor:
+        return 0
+    counted = [i for i, b in enumerate(bins) if not b.skip]
+    everything = columns + [("合併", sum((c for _, c in columns), Counter()))]
+    try:
+        low, lines = coverage_floor.check(args.floor, "isa", {n: sum(c[i] > 0 for i in counted) for n, c in everything})
+    except coverage_floor.FloorError as e:
+        print(f"下限檔有錯：{e}", file=sys.stderr)
+        return 2
+    print("\n".join(lines))
+    return 1 if low else 0
 
 
 if __name__ == "__main__":

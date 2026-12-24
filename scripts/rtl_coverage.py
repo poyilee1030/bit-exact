@@ -2,6 +2,7 @@
 """scripts/rtl_coverage.py — RTL 的覆蓋率：讀 Verilator 的計數檔，和入庫的理由對帳（Step 29）。
 
 用法：scripts/rtl_coverage.py --set 名字 <.dat 檔…> [--set …] [--reasons spec/rtl_coverage.toml]
+                              [--floor spec/coverage_floor.toml]
 
 三種覆蓋率分開數：
   行      每一個分支（always、if、case 的每一支）跑過沒有
@@ -11,7 +12,8 @@
 只算設計本身：rtl/sva、rtl/cov 與 Verilator 自己的檔案不算（covergroup 除外）。
 
 --reasons 逐條說明「為什麼不會發生」。對帳是雙向的：沒碰到、又沒有理由 → 缺口；理由說不會發生的卻發生了 → 理由錯了。
-結束碼：0 = 每個洞都有理由、1 = 有缺口或理由錯了、2 = 檔案讀不懂。
+--floor 和下限比（Step 30）：「行」「翻轉」「情況」每一欄碰到幾個。
+結束碼：0 = 每個洞都有理由、1 = 有缺口、理由錯了或低於下限、2 = 檔案讀不懂。
 """
 import argparse
 import functools
@@ -21,6 +23,9 @@ import tomllib
 from collections import Counter, defaultdict, namedtuple
 from pathlib import Path
 from unicodedata import east_asian_width
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import coverage_floor  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 KINDS = {"line": "行", "toggle": "翻轉", "covergroup": "情況"}
@@ -173,6 +178,7 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--set", action="append", nargs="+", required=True, metavar="名字 檔案")
     ap.add_argument("--reasons", default=str(ROOT / "spec" / "rtl_coverage.toml"))
+    ap.add_argument("--floor")
     args = ap.parse_args(argv)
     try:
         if any(len(s) < 2 for s in args.set):
@@ -207,7 +213,16 @@ def main(argv):
             print("  " + line)
     for r in unused:
         print(f"理由對不到任何東西：{r.name.pattern}（{r.why}）")
-    return 1 if holes or wrong or unused else 0
+    low = False
+    if args.floor:
+        got = {f"{title}：{n}": sum(v > 0 for k, v in c.items() if k[0] == kind) for kind, title in KINDS.items() for n, c, _ in shown}
+        try:
+            low, lines = coverage_floor.check(args.floor, "rtl", got)
+        except coverage_floor.FloorError as e:
+            print(f"下限檔有錯：{e}", file=sys.stderr)
+            return 2
+        print("\n".join(lines))
+    return 1 if holes or wrong or unused or low else 0
 
 
 if __name__ == "__main__":

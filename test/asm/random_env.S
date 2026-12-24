@@ -21,6 +21,14 @@ _start:
     li    tp, 0
     .endm
 
+# 縮短後的程式用（scripts/shrink.py）：設初值的 li 可能被刪掉，那時讀到的是開機後的殘值，本模型和 Spike 本來就不同
+# （Spike 的開機程式會動 x5、x10、x11）。先全部清成 0，留下來的才是真的那個錯。
+    .macro RANDOM_ZERO
+    .irp r, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    li    x\r, 0
+    .endr
+    .endm
+
     .macro RANDOM_END
     li    t0, 1
     la    t1, tohost

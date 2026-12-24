@@ -23,20 +23,21 @@
 
 namespace bitexact::test {
 
+// 一層的形狀。cout：conv2d、全連接的輸出通道；depthwise 的輸出通道是輸入的 mult 倍。
+struct LayerPlan {
+    npu::LayerType type = npu::LayerType::Relu;
+    npu::Shape in{1, 1, 1, 1};
+    int fh = 1, fw = 1, sh = 1, sw = 1;
+    npu::Padding pad = npu::Padding::Valid;
+    int cout = 1, mult = 1;
+};
+
 struct RandomLayer {
     npu::Layer layer;
     npu::Tensor<int8_t> input{npu::Shape{1, 1, 1, 1}};
     npu::LayerGeometry geometry;
+    LayerPlan plan;
     npu::LayerConfig config() const { return npu::layer_config(layer, geometry); }
-};
-
-// 一層的形狀。cout：conv2d、全連接的輸出通道；depthwise 的輸出通道是輸入的 mult 倍。
-struct LayerPlan {
-    npu::LayerType type;
-    npu::Shape in;
-    int fh = 1, fw = 1, sh = 1, sw = 1;
-    npu::Padding pad = npu::Padding::Valid;
-    int cout = 1, mult = 1;
 };
 
 class LayerGenerator {
@@ -58,6 +59,7 @@ class LayerGenerator {
     // 形狀固定，其他（數值、zero point、上下限）隨機。
     RandomLayer fill(const LayerPlan& s) {
         RandomLayer r;
+        r.plan = s;
         npu::Layer& L = r.layer;
         L.type = s.type;
         r.input = tensor(s.in, -128);

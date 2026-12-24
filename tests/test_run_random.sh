@@ -39,7 +39,7 @@ check() {
 cat > "$WORK/bad_bitexact" <<SH
 #!/usr/bin/env bash
 rc=0; "$BITEXACT" "\$@" || rc=\$?
-[[ "\$*" == *seed5.elf* ]] || exit \$rc
+[[ "\$*" == *seed5.elf* || "\$*" == */p.elf* ]] || exit \$rc
 while [[ \$# -gt 0 ]]; do [[ "\$1" == --trace ]] && trace="\$2"; shift; done
 python3 - "\$trace" <<'PY'
 import re, sys
@@ -57,7 +57,7 @@ check "8 支都和 Spike 相同 → 0" 0 "相同 8、不同 0（共 8 支）" \
     "$SCRIPT" --bitexact "$BITEXACT" --count 8 --seed 1 --keep "$WORK/k1"
 check "都相同時不留東西" 0 "^沒有$" bash -c "test ! -e '$WORK/k1' && echo 沒有"
 check "種子 5 被改壞 → 1，說得出是哪個種子、第幾支、哪個值、怎麼重現" 1 \
-    "DIFF +種子 5（第 3 支|0xdeadbeef|--seed 5 --count 1 --length 200 --weight csr=9|相同 7、不同 1" \
+    "DIFF +種子 5（第 3 支|0xdeadbeef|--seed 5 --count 1 --length 200 --weight csr=9|縮短：[0-9]+ 條 → [0-9]+ 條|相同 7、不同 1" \
     "$SCRIPT" --bitexact "$WORK/bad_bitexact" --count 8 --seed 3 --length 200 --weight csr=9 --keep "$WORK/k2"
 check "留下程式、ELF 與兩邊的紀錄" 0 "seed5.S|seed5.elf|seed5.elf.ours.log|seed5.elf.spike.log" ls "$WORK/k2"
 check "留下的程式就是那個種子產生的那一支" 0 "^相同$" bash -c \

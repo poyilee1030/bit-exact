@@ -1,0 +1,9 @@
+# 縮短後的層（Step 30）：test/rtl/test_npu_random.cpp 的 ShrunkLayers 每次都跑，三個模型要相同。格式見 test/shrink_layer.h：
+#   種類 高 寬 通道 窗口高 窗口寬 stride高 stride寬 same|valid 輸出通道 倍數 數值的種子
+# 來源：把 RTL 各改壞一個地方，隨機的層抓到之後自動縮短（docs/examples/step30/shrink_layer.sh）。
+# 部分和的暫存器少 1 位元
+conv2d 1 1 8 1 1 1 1 valid 1 1 3
+# 平均沒有補半個除數
+avg_pool 1 3 1 1 2 1 1 valid 1 1 6
+# bias 每一塊都加一次
+conv2d 1 1 1 3 3 1 1 same 1 1 1

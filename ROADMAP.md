@@ -54,8 +54,8 @@ Step 編號跨 Phase 連續。
 Phase 6–10 的先後是建議順序，實際的相依只有這些（箭頭是「要先做完」）：
 
 ```text
-Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase 7 的 Step 29、30（隨機層、RTL 覆蓋率）
-                    ├─▶ Phase 7 的 Step 27、28（隨機指令、指令集覆蓋率）
+Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase 7 的 Step 29、30（隨機層、RTL 覆蓋率；已完成）
+                    ├─▶ Phase 7 的 Step 27、28（隨機指令、指令集覆蓋率；已完成）
                     ├─▶ Phase 8 管線模型
                     └─▶ Phase 9 計時器、FreeRTOS ─▶ Phase 10 的 Step 41（TLM 平台跑 FreeRTOS）
                         Phase 10 的 Step 39、40 只需要 Phase 5
@@ -94,7 +94,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 27 — 隨機指令產生器，和 Spike 比對
 - [x] Step 28 — 指令集的覆蓋率
 - [x] Step 29 — NPU 的隨機測試、斷言與 RTL 覆蓋率
-- [ ] Step 30 — 縮小失敗的案例、每晚隨機與覆蓋率門檻
+- [x] Step 30 — 縮小失敗的案例、每晚隨機與覆蓋率門檻
 - [ ] Step 31 — CPU 的時序規格
 - [ ] Step 32 — 管線模型與資料 hazard（沒有 forwarding）
 - [ ] Step 33 — Forwarding、load-use 與多週期運算

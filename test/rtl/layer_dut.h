@@ -136,6 +136,7 @@ class LayerDut {
     }
     int assertion_errors() const { return dut_.errors(); }
     uint64_t now() const { return dut_.now(); }
+    void ignore_assertions() { dut_.expect_errors = true; }  // 縮短時：已經知道會錯，不要每次都記一筆失敗
     // 做完了，而且輸出區後面的記號還在。
     static bool clean(const LayerRun& r) { return r.finished && r.memory_error.empty() && r.guard == std::vector<uint8_t>(8, 0xCC); }
     // record：整筆層紀錄。limit：超過這麼多週期還沒 done 就停，不讓壞掉的 RTL 卡住測試。

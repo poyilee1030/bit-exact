@@ -65,6 +65,15 @@ class Counting(Tool):
         self.assertIn("  翻轉｜pe.sv｜x 位元 0-2,5\n  翻轉｜pe.sv｜x 位元 7（只缺 1→0）\n  翻轉｜pe.sv｜y[0,2] 位元 3\n", out)
 
 
+    def test_floor(self):
+        a = self.dat("a", toggle(1, "x[0]:0->1"), toggle(1, "x[1]:0->1"))
+        for floor, rc, say in ((2, 0, "都在下限以上"), (3, 1, "低於下限：翻轉：合併：3 → 2"), (1, 0, "可以把下限調高")):
+            (self.d / "f.toml").write_text(f'[rtl]\n"翻轉：合併" = {floor}\n', encoding="utf-8")
+            got, out = self.run_tool(("左", a), ("右", a, "--floor", self.d / "f.toml"))
+            self.assertEqual(got, rc, out)
+            self.assertIn(say, out)
+
+
 class Reasons(Tool):
     NEVER = '[[never]]\nkind = "toggle"\nname = "x"\n{more}why = "因為"\n'
 
