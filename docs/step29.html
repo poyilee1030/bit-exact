@@ -351,7 +351,7 @@ details summary { cursor: pointer; color: var(--head); }
 <!-- ============================================================ -->
 <h2 id="sec-early">4　早多少發現</h2>
 <figure class="fig" id="fig-29-4">
-<svg viewBox="0 0 1040 360" role="img" aria-label="同一層、同一個錯，斷言和最後的比對各在第幾個週期發現。排空少等一個週期：斷言 163，比對 493。計數器多數一個：151 對 514。輸出沒擋：164 對 500。DMA 沒等回應：斷言第 7 個週期，比對要等到跑過頭才停。另外三個錯斷言沒有叫，只有比對抓到">
+<svg viewBox="0 0 1040 360" role="img" aria-label="同一層、同一個錯，斷言和最後的比對各在第幾個週期發現。排空少等一個週期：斷言 163，比對 493。計數器多數一個：150 對 514。輸出沒擋：164 對 500。DMA 沒等回應：斷言第 7 個週期，比對要等到跑過頭才停。另外三個錯斷言沒有叫，只有比對抓到">
   <text class="s-sm" x="270" y="24">週期 0（這一層開始）</text>
   <text class="s-sm" x="910" y="24" text-anchor="end">做完才比答案</text>
   <text class="s-sm" x="20" y="60">排空少等一個週期</text>
@@ -361,8 +361,8 @@ details summary { cursor: pointer; color: var(--head); }
   <text class="s-sm" x="841.429" y="60">比對 493</text>
   <text class="s-sm" x="20" y="100">計數器多數一個</text>
   <rect x="270" y="82" width="587.429" height="26" rx="3" fill="var(--c-ref)" opacity="0.35"/>
-  <rect x="270" y="82" width="172.571" height="26" rx="3" fill="var(--c-tool)" opacity="0.9"/>
-  <text class="s-key" x="450.571" y="100">斷言 151</text>
+  <rect x="270" y="82" width="171.429" height="26" rx="3" fill="var(--c-tool)" opacity="0.9"/>
+  <text class="s-key" x="449.429" y="100">斷言 150</text>
   <text class="s-sm" x="865.429" y="100">比對 514</text>
   <text class="s-sm" x="20" y="140">輸出沒有擋超出 M 的行</text>
   <rect x="270" y="122" width="571.429" height="26" rx="3" fill="var(--c-ref)" opacity="0.35"/>
@@ -387,7 +387,7 @@ details summary { cursor: pointer; color: var(--head); }
 <figcaption>圖 29.4　種子 1 的那一層。越早叫，要看的波形越短。</figcaption>
 </figure>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step29/mutate.sh</code></pre></div>
-<div class="out" data-run="step29/mutate.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== 排空少等一個週期</span><span class="ol">  斷言  週期 163：g[7].accumulate_before_requant: 再量化開始了，第 7 行的部分和還在寫進累加器<span class="mark">①</span></span><span class="ol">  比對  第一個不同：種子 1：計算週期、位元組、總週期：RTL 315、983、491，架構模型 322、983、498<span class="mark">②</span></span><span class="ol">        這一層是模擬的週期 1 到 493</span><span class="ol">== 計數器多數一個</span><span class="ol">  斷言  週期 151：stream_p_cycles: 送輸入應該剛好 P 個週期</span><span class="ol">  比對  第一個不同：種子 1：寫到輸出區以外</span><span class="ol">        這一層是模擬的週期 1 到 514</span><span class="ol">== DMA 少搬最後一筆<span class="mark">③</span></span><span class="ol">  斷言  沒有叫</span><span class="ol">  比對  第一個不同：種子 1：外部記憶體：搬到一半換了位址或方向</span><span class="ol">        這一層是模擬的週期 1 到 6994</span><span class="ol">== DMA 沒等回應，位址就往前</span><span class="ol">  斷言  週期 7：hold_until_ack: DMA 的請求還沒被接受，位址、長度或方向就變了（或放下了請求）<span class="mark">④</span></span><span class="ol">  比對  第一個不同：種子 1：外部記憶體：搬到一半換了位址或方向</span><span class="ol">        這一層是模擬的週期 1 到 6596</span><span class="ol">== 輸出沒有擋超出 M 的行</span><span class="ol">  斷言  週期 164：g[3].column_beyond_m_not_written: 超出 M 的行（第 3 行）寫了輸出</span><span class="ol">  比對  第一個不同：種子 1：累加值，座標 (y=0, x=0, c=3)：RTL 29538（寫了 2 次），模型 29538</span><span class="ol">        這一層是模擬的週期 1 到 500</span><span class="ol">== 部分和的暫存器少 1 位元<span class="mark">⑤</span></span><span class="ol">  斷言  沒有叫</span><span class="ol">  比對  第一個不同：種子 19：累加值，座標 (y=1, x=12, c=19)：RTL -49796（寫了 1 次），模型 212348</span><span class="ol">        這一層是模擬的週期 38719 到 61272</span><span class="ol">== 平均直接截斷，沒有補半個除數</span><span class="ol">  斷言  沒有叫</span><span class="ol">  比對  第一個不同：種子 10：輸出，座標 (y=0, x=0, c=3)：RTL 2，模型 3</span><span class="ol">        這一層是模擬的週期 16517 到 17075</span></code></pre></div>
+<div class="out" data-run="step29/mutate.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== 排空少等一個週期</span><span class="ol">  斷言  週期 163：g[7].accumulate_before_requant: 再量化開始了，第 7 行的部分和還在寫進累加器<span class="mark">①</span></span><span class="ol">  比對  第一個不同：種子 1：計算週期、位元組、總週期：RTL 315、983、491，架構模型 322、983、498<span class="mark">②</span></span><span class="ol">        這一層是模擬的週期 1 到 493</span><span class="ol">== 計數器多數一個</span><span class="ol">  斷言  週期 150：stream_not_longer: 送完 P 個輸入向量還在送</span><span class="ol">  比對  第一個不同：種子 1：寫到輸出區以外</span><span class="ol">        這一層是模擬的週期 1 到 514</span><span class="ol">== DMA 少搬最後一筆<span class="mark">③</span></span><span class="ol">  斷言  沒有叫</span><span class="ol">  比對  第一個不同：種子 1：外部記憶體：搬到一半換了位址或方向</span><span class="ol">        這一層是模擬的週期 1 到 6994</span><span class="ol">== DMA 沒等回應，位址就往前</span><span class="ol">  斷言  週期 7：hold_until_ack: DMA 的請求還沒被接受，位址、長度或方向就變了（或放下了請求）<span class="mark">④</span></span><span class="ol">  比對  第一個不同：種子 1：外部記憶體：搬到一半換了位址或方向</span><span class="ol">        這一層是模擬的週期 1 到 6596</span><span class="ol">== 輸出沒有擋超出 M 的行</span><span class="ol">  斷言  週期 164：g[3].column_beyond_m_not_written: 超出 M 的行（第 3 行）寫了輸出</span><span class="ol">  比對  第一個不同：種子 1：累加值，座標 (y=0, x=0, c=3)：RTL 29538（寫了 2 次），模型 29538</span><span class="ol">        這一層是模擬的週期 1 到 500</span><span class="ol">== 部分和的暫存器少 1 位元<span class="mark">⑤</span></span><span class="ol">  斷言  沒有叫</span><span class="ol">  比對  第一個不同：種子 19：累加值，座標 (y=1, x=12, c=19)：RTL -49796（寫了 1 次），模型 212348</span><span class="ol">        這一層是模擬的週期 38719 到 61272</span><span class="ol">== 平均直接截斷，沒有補半個除數</span><span class="ol">  斷言  沒有叫</span><span class="ol">  比對  第一個不同：種子 10：輸出，座標 (y=0, x=0, c=3)：RTL 2，模型 3</span><span class="ol">        這一層是模擬的週期 16517 到 17075</span></code></pre></div>
 <ol class="marks">
   <li data-m="①">再量化已經開始，部分和還在寫：直接說出是哪兩件事撞在一起。</li>
   <li data-m="②">比對只知道總共少了 7 個週期，原因要自己找。</li>

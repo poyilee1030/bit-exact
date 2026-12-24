@@ -1675,7 +1675,7 @@ mret 回去的那一條馬上又出例外時，舊版看不出來：它不知道
 | 突變 | 斷言 | 比對 |
 |---|---|---|
 | 排空少等一個週期 | 163（`accumulate_before_requant`） | 493 |
-| 計數器多數一個 | 151（`stream_p_cycles`） | 514 |
+| 計數器多數一個 | 150（`stream_not_longer`） | 514 |
 | DMA 沒等回應，位址就往前 | 7（`hold_until_ack`） | 不會停，到期限 6596 |
 | 輸出沒有擋超出 M 的行 | 164（`column_beyond_m_not_written`） | 500 |
 | DMA 少搬最後一筆 | 沒有叫 | 有 |
