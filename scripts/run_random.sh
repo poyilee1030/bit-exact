@@ -35,11 +35,17 @@ done
 for v in "$COUNT" "$LENGTH" "$JOBS"; do
     [[ "$v" =~ ^[1-9][0-9]*$ ]] || die2 "--count、--length、--jobs 要是正整數：$v"
 done
-[[ "$SEED" =~ ^(0|[1-9][0-9]*)$ ]] || die2 "--seed 要是 0 以上的整數：$SEED"
+[[ "$SEED" =~ ^(0|[1-9][0-9]{0,17})$ ]] || die2 "--seed 要是 0 以上、18 位數以內的整數：$SEED"
+[[ ${#COUNT} -le 9 && ${#LENGTH} -le 9 ]] || die2 "--count、--length 太大：$COUNT、$LENGTH"
 command -v riscv64-unknown-elf-gcc >/dev/null 2>&1 || die2 "找不到 riscv64-unknown-elf-gcc（照 docs/setup.md 安裝）"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+# 步數上限。程式一定會結束，上限只是保險：一項最多在 6 圈的迴圈裡，每圈最多幾條，再加上例外的處理程式（約 10 條），
+# 算 100 條綽綽有餘。Spike 每個例外少算 5000 步（diff_spike.sh 的 --spike-insns），一項最多 6 個例外。
+MAX=$((LENGTH * 100 + 10000))
+SPIKE_MAX=$((LENGTH * 30000 + MAX))
 
 # 一支程式：產生 → 組譯 → 比對。結果寫進 <種子>.out，結束碼寫進 <種子>.rc。
 one() {
@@ -49,24 +55,28 @@ one() {
         riscv64-unknown-elf-gcc -march=rv32im_zicsr_zifencei -mabi=ilp32 -nostdlib -nostartfiles \
             -I"$ROOT/test/asm" -T "$ROOT/test/asm/elf_sample.ld" "$d/seed$seed.S" -o "$d/seed$seed.elf" 2>"$d/$seed.out" ||
         { echo 2 > "$d/$seed.rc"; return 0; }
-    # 步數上限：程式一定會結束，100000 綽綽有餘；Spike 的另外放寬，因為每個例外都讓它少算 5000 步。
-    bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BITEXACT" --max-insns 100000 --spike-insns 5000000 \
+    bash "$ROOT/scripts/diff_spike.sh" --bitexact "$BITEXACT" --max-insns "$MAX" --spike-insns "$SPIKE_MAX" \
         --keep "$d/log$seed" "$d/seed$seed.elf" >"$d/$seed.out" 2>&1 || rc=$?
+    # 兩邊都跑到上限，diff_spike.sh 說「到那裡為止相同」；但這裡的程式一定要結束，沒有結束就是產生器或外框壞了。
+    if [[ "$rc" == 0 ]] && ! grep -qE '^SAME.*：[0-9]+ 條逐指令一致' "$d/$seed.out"; then
+        echo "程式沒有結束（跑了 $MAX 步還沒寫 tohost）" > "$d/$seed.out"
+        rc=2
+    fi
     echo "$rc" > "$d/$seed.rc"
     [[ "$rc" != 0 ]] || rm -rf "$d/log$seed" "$d/seed$seed.elf"
 }
 export -f one
-export WORK ROOT LENGTH BITEXACT
+export WORK ROOT LENGTH BITEXACT MAX SPIKE_MAX
 
 seq "$SEED" $((SEED + COUNT - 1)) | xargs -P "$JOBS" -I{} bash -c 'one "$@"' _ {} "${WEIGHTS[@]}"
 
-same=0; insns=0; bad=()
+same=0; insns=0; bad=(); broken=()
 for ((s = SEED; s < SEED + COUNT; ++s)); do
     rc="$(cat "$WORK/$s.rc" 2>/dev/null || echo 2)"
     case "$rc" in
         0) same=$((same + 1)); insns=$((insns + $(sed -nE 's/^SAME.*：([0-9]+) 條.*/\1/p' "$WORK/$s.out"))) ;;
         1) bad+=("$s") ;;
-        *) die2 "種子 $s：$(head -3 "$WORK/$s.out")" ;;
+        *) broken+=("$s") ;;
     esac
 done
 
@@ -81,4 +91,6 @@ if [[ ${#bad[@]} -gt 0 ]]; then
     echo "不同的種子：${bad[*]}"
 fi
 echo "相同 $same、不同 ${#bad[@]}（共 $COUNT 支），相同的程式合計 $insns 條指令"
+# 比不了的最後才說：不能讓它蓋掉真的分歧。
+[[ ${#broken[@]} -eq 0 ]] || die2 "${#broken[@]} 支比不了，第一支是種子 ${broken[0]}：$(head -3 "$WORK/${broken[0]}.out" 2>/dev/null)"
 [[ ${#bad[@]} -eq 0 ]]

@@ -65,6 +65,25 @@ check "留下的程式就是那個種子產生的那一支" 0 "^相同$" bash -c
 # 每個例外讓 Spike 的步數上限少算 5000：全是例外的程式也要比到最後（scripts/diff_spike.sh 的 --spike-insns）
 check "例外很多的程式也比到結尾" 0 "相同 2、不同 0" \
     "$SCRIPT" --bitexact "$BITEXACT" --count 2 --weight exception=200 --keep "$WORK/k3"
+check "很長、例外又多的程式：上限跟著 --length 放大，不會誤報成不同" 0 "相同 1、不同 0" \
+    "$SCRIPT" --bitexact "$BITEXACT" --count 1 --length 1500 --weight exception=400 --keep "$WORK/k3"
+
+# 沒有寫 tohost 的外框：兩邊都跑到上限。程式應該結束而沒有結束，不能當成「相同」。
+mkdir -p "$WORK/repo"; cp -r "$ROOT/scripts" "$ROOT/test" "$WORK/repo/" 2>/dev/null
+sed -i 's/^    sw    t0, 0(t1) .*/    nop/' "$WORK/repo/test/asm/random_env.S"
+check "程式沒有結束 → 2，不能算相同" 2 "沒有結束|種子 1" \
+    "$WORK/repo/scripts/run_random.sh" --bitexact "$BITEXACT" --count 1 --length 5 --keep "$WORK/k4"
+# 種子 5 真的不同、種子 6 比不了：兩件事都要說。
+cat > "$WORK/half_bitexact" <<SH
+#!/usr/bin/env bash
+[[ "\$*" != *seed6.elf* ]] || { echo "載入失敗" >&2; exit 2; }
+exec "$WORK/bad_bitexact" "\$@"
+SH
+chmod +x "$WORK/half_bitexact"
+check "一支比不了，也不能蓋掉另一支的分歧" 2 "DIFF +種子 5|1 支比不了，第一支是種子 6|不同 1" \
+    "$SCRIPT" --bitexact "$WORK/half_bitexact" --count 4 --seed 4 --keep "$WORK/k5"
+check "（上一項）分歧的程式留下來了" 0 "seed5.S" ls "$WORK/k5"
+check "--seed 大到加法會溢位 → 2" 2 "18 位數" "$SCRIPT" --bitexact "$BITEXACT" --count 2 --seed 9223372036854775807
 check "權重寫錯 → 2" 2 "無法比對.*種子 1|nosuch" "$SCRIPT" --bitexact "$BITEXACT" --count 1 --weight nosuch=1
 check "--count 0 → 2" 2 "正整數" "$SCRIPT" --bitexact "$BITEXACT" --count 0
 check "沒有 --bitexact → 2" 2 "--bitexact" "$SCRIPT" --count 1
