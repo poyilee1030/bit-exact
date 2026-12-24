@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 25 — PPU、DMA 與一整層：2453 個週期自己走出來 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step24.html">← Step 24：緩衝區與位址產生</a><span class="off">Step 26：RTL 接上模擬器：同一支韌體驅動真的 NPU（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 25</span>
+  <h1>PPU、DMA 與一整層：2453 個週期自己走出來</h1>
+  <p class="lede">前一章的層從緩衝區算到緩衝區，資料是測試塞進去的。這一章補上最後兩塊：搬資料的 <strong class="key">DMA</strong>，和算池化、ReLU 的<strong class="key">後處理單元</strong>。
+小 CNN 的 7 層各跑一次，從外部記憶體讀、寫回外部記憶體，總共剛好 2453 個週期，和第 14 章用紙筆算的表一列一列相同。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-hand">3</a>、<a href="#sec-strb">4</a></td><td class="new">rtl/dma.sv</td><td>一次搬運：要求、一筆一筆數、最後一筆</td></tr>
+  <tr><td><a href="#sec-ppu">5</a>、<a href="#sec-avg">6</a></td><td class="new">rtl/ppu.sv</td><td>最大池化、平均池化、ReLU</td></tr>
+  <tr><td><a href="#sec-map">2</a></td><td>rtl/npu_core.sv</td><td>最上層：五段的狀態機，緩衝區改由 DMA 進出</td></tr>
+  <tr><td><a href="#sec-map">2</a></td><td>include/bitexact/npu/layer_config.h、src/npu/layer_config.cpp</td><td>池化、ReLU 與三次搬運的長度</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">test/rtl/test_ppu.cpp、test_npu_core.cpp</td><td>後處理單獨測；7 層整層測</td></tr>
+  <tr><td><a href="#sec-hand">3</a></td><td>test/rtl/layer_dut.h</td><td>測試扮演外部記憶體：等 16 個週期、每個週期一筆</td></tr>
+  <tr><td>—</td><td>rtl/CMakeLists.txt</td><td>Debug 建置的 RTL 也開 -O1（第 9 節）</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>DMA 舉手說「我要搬」，記憶體準備好了才點頭；點一次頭搬 8 個位元組，數到夠為止。</div>
+  <div><h4>這一章的互動雙方</h4>NPU（<code>mem_req</code>）⇄ 外部記憶體（<code>mem_ack</code>）。</div>
+  <div><h4>這一步不做</h4>層紀錄的解析留在 C++；搬運和計算不重疊；放不進緩衝區的層不處理。</div>
+</div>
+
+<div class="legend"><span class="npu">RTL：我們寫的硬體</span><span class="model">我們寫的 C++（模型與測試）</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：7 層，2453 個週期</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>cmake -S . -B build/dev -G Ninja &gt; /dev/null &amp;&amp;
+cmake --build build/dev &gt; /dev/null &amp;&amp;
+./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter=&#x27;NpuCore.*:Ppu.*&#x27; --gtest_print_time=0 | grep -E &#x27;OK|第 . 層|合計|略過&#x27;</code></pre></div>
+<div class="out" data-run="step25/tests.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">第 0 層 conv2d：總共 388、計算 236、搬 220 + 64 + 512 位元組<span class="mark">①</span></span><span class="ol">第 1 層 max_pool：總共 201、計算 64、搬 36 + 512 + 128 位元組</span><span class="ol">第 2 層 depthwise_conv2d：總共 848、計算 736、搬 220 + 128 + 128 位元組</span><span class="ol">第 3 層 relu：總共 101、計算 16、搬 8 + 128 + 128 位元組<span class="mark">②</span></span><span class="ol">第 4 層 conv2d：總共 255、計算 108、搬 372 + 128 + 256 位元組</span><span class="ol">第 5 層 avg_pool：總共 129、計算 32、搬 36 + 256 + 64 位元組</span><span class="ol">第 6 層 fully_connected：總共 531、計算 370、搬 792 + 64 + 10 位元組</span><span class="ol">合計：2453 週期、4190 位元組<span class="mark">③</span></span><span class="ol">[       OK ] NpuCore.TinyCnn</span><span class="ol">[       OK ] NpuCore.TwentyBytes</span><span class="ol">[       OK ] NpuCore.EveryTransferLength<span class="mark">④</span></span><span class="ol">[       OK ] NpuCore.OverflowKeepsTheTiming</span><span class="ol">[       OK ] Ppu.AverageRoundsHalfAwayFromZero</span><span class="ol">[       OK ] Ppu.PaddingIsNotCounted</span><span class="ol">最大 502、平均 509、ReLU 300 組；濾波器比圖大而略過 189 組<span class="mark">⑤</span></span><span class="ol">[       OK ] Ppu.RandomLayers</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">「搬」的三個數字是層紀錄、輸入、輸出。層紀錄用的是模型檔裡真正的位元組。</li>
+  <li data-m="②">ReLU 只有 16 個計算週期，搬運和等待卻要 85 個。小層的時間都花在搬資料。</li>
+  <li data-m="③">規格 9.1 的表：2453 個週期、4190 個位元組。5 張影像都是。</li>
+  <li data-m="④">輸出 1 到 17 個位元組各搬一次，輸出區後面的位元組一個都不能動到。</li>
+  <li data-m="⑤">1311 個隨機的池化與 ReLU，和功能模型逐位元相同。</li>
+</ol>
+<figure class="fig" id="fig-25-1">
+<svg viewBox="0 0 1040 400" role="img" aria-label="小 CNN 每一層的週期拆成等待、搬運、計算。第 0 層 conv2d 共 388，計算 236、搬運 100、等待 52；第 1 層 max_pool 共 201，計算 64、搬運 85、等待 52；第 2 層 depthwise 共 848，計算 736、搬運 60、等待 52；第 3 層 relu 共 101，計算 16、搬運 33、等待 52；第 4 層 conv2d 共 255，計算 108、搬運 95、等待 52；第 5 層 avg_pool 共 129，計算 32、搬運 45、等待 52；第 6 層 fully_connected 共 531，計算 370、搬運 109、等待 52。合計 2453">
+  <text class="s-lbl" x="20" y="26">一張影像：2453 個週期花在哪裡</text>
+  <text class="s-mono" x="20" y="65">0　conv2d</text>
+  <rect x="190" y="46" width="42.72" height="28" rx="3" fill="var(--c-tool)" opacity="0.55"/>
+  <rect x="234.72" y="46" width="84" height="28" rx="3" fill="var(--c-model)" opacity="0.55"/>
+  <rect x="320.72" y="46" width="200.96" height="28" rx="3" fill="var(--c-npu)" opacity="0.55"/>
+  <text class="s-mono" x="531.68" y="65">388</text>
+  <text class="s-mono" x="20" y="105">1　max_pool</text>
+  <rect x="190" y="86" width="42.72" height="28" rx="3" fill="var(--c-tool)" opacity="0.55"/>
+  <rect x="234.72" y="86" width="71.1" height="28" rx="3" fill="var(--c-model)" opacity="0.55"/>
+  <rect x="307.82" y="86" width="53.04" height="28" rx="3" fill="var(--c-npu)" opacity="0.55"/>
+  <text class="s-mono" x="370.86" y="105">201</text>
+  <text class="s-mono" x="20" y="145">2　depthwise</text>
+  <rect x="190" y="126" width="42.72" height="28" rx="3" fill="var(--c-tool)" opacity="0.55"/>
+  <rect x="234.72" y="126" width="49.6" height="28" rx="3" fill="var(--c-model)" opacity="0.55"/>
+  <rect x="286.32" y="126" width="630.96" height="28" rx="3" fill="var(--c-npu)" opacity="0.55"/>
+  <text class="s-mono" x="927.28" y="145">848</text>
+  <text class="s-mono" x="20" y="185">3　relu</text>
+  <rect x="190" y="166" width="42.72" height="28" rx="3" fill="var(--c-tool)" opacity="0.55"/>
+  <rect x="234.72" y="166" width="26.38" height="28" rx="3" fill="var(--c-model)" opacity="0.55"/>
+  <rect x="263.1" y="166" width="11.76" height="28" rx="3" fill="var(--c-npu)" opacity="0.55"/>
+  <text class="s-mono" x="284.86" y="185">101</text>
+  <text class="s-mono" x="20" y="225">4　conv2d</text>
+  <rect x="190" y="206" width="42.72" height="28" rx="3" fill="var(--c-tool)" opacity="0.55"/>
+  <rect x="234.72" y="206" width="79.7" height="28" rx="3" fill="var(--c-model)" opacity="0.55"/>
+  <rect x="316.42" y="206" width="90.88" height="28" rx="3" fill="var(--c-npu)" opacity="0.55"/>
+  <text class="s-mono" x="417.3" y="225">255</text>
+  <text class="s-mono" x="20" y="265">5　avg_pool</text>
+  <rect x="190" y="246" width="42.72" height="28" rx="3" fill="var(--c-tool)" opacity="0.55"/>
+  <rect x="234.72" y="246" width="36.7" height="28" rx="3" fill="var(--c-model)" opacity="0.55"/>
+  <rect x="273.42" y="246" width="25.52" height="28" rx="3" fill="var(--c-npu)" opacity="0.55"/>
+  <text class="s-mono" x="308.94" y="265">129</text>
+  <text class="s-mono" x="20" y="305">6　fully_connected</text>
+  <rect x="190" y="286" width="42.72" height="28" rx="3" fill="var(--c-tool)" opacity="0.55"/>
+  <rect x="234.72" y="286" width="91.74" height="28" rx="3" fill="var(--c-model)" opacity="0.55"/>
+  <rect x="328.46" y="286" width="316.2" height="28" rx="3" fill="var(--c-npu)" opacity="0.55"/>
+  <text class="s-mono" x="654.66" y="305">531</text>
+  <rect x="190" y="342" width="18" height="18" rx="3" fill="var(--c-tool)" opacity="0.55"/>
+  <text class="s-sm" x="216" y="356">等待 364</text>
+  <rect x="390" y="342" width="18" height="18" rx="3" fill="var(--c-model)" opacity="0.55"/>
+  <text class="s-sm" x="416" y="356">搬運 527</text>
+  <rect x="590" y="342" width="18" height="18" rx="3" fill="var(--c-npu)" opacity="0.55"/>
+  <text class="s-sm" x="616" y="356">計算 1562</text>
+  <text class="s-sm" x="20" y="388">這張表在第 14 章是用公式算的，第 15 章是 C++ 模型數出來的，現在是電路自己走出來的：三個來源，同一個數字。</text>
+</svg>
+<figcaption>圖 25.1　每一層都有 52 個週期在等：啟動 4 個，加上三次搬運各等 16 個。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-map">2　最上層：五段，一個接一個</h2>
+<figure class="fig" id="fig-25-2">
+<svg viewBox="0 0 1040 390" role="img" aria-label="NPU 的最上層。外部記憶體經過 DMA 進出。DMA 把層紀錄裡的參數與權重放進 WBUF，把輸入放進 IBUF。計算有兩個單元：矩陣乘法 npu_compute 用 IBUF 與 WBUF，後處理單元 ppu 只用 IBUF，一層只用其中一個，結果都寫進 OBUF，再由 DMA 搬回外部記憶體">
+  <defs><marker id="step25-top" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box model" x="20" y="150" width="130" height="90" rx="6"/>
+  <text class="s-lbl" x="85" y="190.5" text-anchor="middle">外部記憶體</text>
+  <text class="s-sm" x="85" y="209.5" text-anchor="middle">測試扮演</text>
+  <rect class="s-box npu" x="230" y="150" width="130" height="90" rx="6"/>
+  <text class="s-lbl" x="295" y="190.5" text-anchor="middle">dma</text>
+  <text class="s-sm" x="295" y="209.5" text-anchor="middle">一個，輪流用</text>
+  <rect class="s-box npu" x="440" y="60" width="130" height="70" rx="6"/>
+  <text class="s-lbl" x="505" y="90.5" text-anchor="middle">WBUF</text>
+  <text class="s-sm" x="505" y="109.5" text-anchor="middle">參數、權重</text>
+  <rect class="s-box npu" x="440" y="190" width="130" height="70" rx="6"/>
+  <text class="s-lbl" x="505" y="220.5" text-anchor="middle">IBUF</text>
+  <text class="s-sm" x="505" y="239.5" text-anchor="middle">輸入</text>
+  <rect class="s-box npu" x="660" y="60" width="170" height="90" rx="6"/>
+  <text class="s-lbl" x="745" y="100.5" text-anchor="middle">npu_compute</text>
+  <text class="s-sm" x="745" y="119.5" text-anchor="middle">第 24 章</text>
+  <rect class="s-box npu" x="660" y="190" width="170" height="90" rx="6"/>
+  <text class="s-lbl" x="745" y="230.5" text-anchor="middle">ppu</text>
+  <text class="s-sm" x="745" y="249.5" text-anchor="middle">池化、ReLU</text>
+  <rect class="s-box npu" x="900" y="125" width="120" height="90" rx="6"/>
+  <text class="s-lbl" x="960" y="165.5" text-anchor="middle">OBUF</text>
+  <text class="s-sm" x="960" y="184.5" text-anchor="middle">輸出</text>
+  <path class="s-arrow" d="M150 185 L228 185" marker-end="url(#step25-top)"/>
+  <path class="s-arrow" d="M230 215 L152 215" marker-end="url(#step25-top)"/>
+  <path class="s-arrow" d="M360 175 L400 175 L400 95 L438 95" marker-end="url(#step25-top)"/>
+  <path class="s-arrow" d="M360 215 L438 215" marker-end="url(#step25-top)"/>
+  <path class="s-arrow" d="M570 95 L658 95" marker-end="url(#step25-top)"/>
+  <path class="s-arrow" d="M570 210 L615 210 L615 125 L658 125" marker-end="url(#step25-top)"/>
+  <path class="s-arrow" d="M570 235 L658 235" marker-end="url(#step25-top)"/>
+  <path class="s-arrow" d="M830 105 L865 105 L865 155 L898 155" marker-end="url(#step25-top)"/>
+  <path class="s-arrow" d="M830 235 L865 235 L865 185 L898 185" marker-end="url(#step25-top)"/>
+  <path class="s-arrow" d="M960 215 L960 320 L295 320 L295 242" marker-end="url(#step25-top)"/>
+  <text class="s-sm" x="630" y="312" text-anchor="middle">搬輸出</text>
+  <text class="s-sm" x="20" y="352">npu_compute 和 ppu 一層只用一個，所以 IBUF 的位址與 OBUF 的寫入各接一個二選一。</text>
+  <text class="s-sm" x="20" y="376">控制只有一個狀態機：啟動 → 讀紀錄 → 讀輸入 → 計算 → 寫輸出，前一段的最後一個週期決定下一段。</text>
+</svg>
+<figcaption>圖 25.2　新的是 dma、ppu 和控制；npu_compute 與緩衝區照用。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/npu_core.sv" data-start="91" data-end="99" data-rev="WORKTREE"><figcaption><span class="src">rtl/npu_core.sv:91–99</span> — 每一段的最後一個週期決定下一段，中間不空週期<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="91">    case (state)</span><span class="ln" data-n="92">      IDLE:    if (start) next = START;</span><span class="ln" data-n="93">      START:   if (start_cnt == 2&#x27;d3) next = RECORD;</span><span class="ln" data-n="94">      RECORD:  if (last_beat) next = INPUT;</span><span class="ln hl" data-n="95">      INPUT:   if (last_beat) next = COMPUTE;</span><span class="ln" data-n="96">      COMPUTE: if (compute_done) next = OUTPUT;</span><span class="ln" data-n="97">      OUTPUT:  if (last_beat) next = IDLE;</span><span class="ln" data-n="98">      default: next = IDLE;</span><span class="ln" data-n="99">    endcase</span></code></pre></figure>
+<p>計算要在「最後一筆輸入寫進 IBUF 的下一個週期」就開始，所以 <code>start</code> 是在搬最後一筆的那個週期按下去的。晚一個週期，總數就變成 2460，測試會說是哪一層多了 1。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-hand">3　交握：誰先舉手、資料在哪個週期有效</h2>
+<figure class="fig" id="fig-25-3">
+<svg viewBox="0 0 1040 330" role="img" aria-label="一次搬 20 個位元組的交握。mem_req 從第 0 個週期舉到第 18 個週期。前 16 個週期 mem_ack 是 0，都在等。第 16、17、18 個週期 mem_ack 是 1，各搬一筆，第三筆只有 4 個位元組有效，也是最後一筆。總共 19 個週期">
+  <text class="s-lbl" x="20" y="26">搬 20 個位元組：16 ＋ ceil(20 ÷ 8) ＝ 19 個週期</text>
+  <text class="s-sm" x="174" y="58" text-anchor="middle">0</text>
+  <text class="s-sm" x="262" y="58" text-anchor="middle">1</text>
+  <text class="s-sm" x="350" y="58" text-anchor="middle">2</text>
+  <text class="s-sm" x="438" y="58" text-anchor="middle">…</text>
+  <text class="s-sm" x="526" y="58" text-anchor="middle">14</text>
+  <text class="s-sm" x="614" y="58" text-anchor="middle">15</text>
+  <text class="s-sm" x="702" y="58" text-anchor="middle">16</text>
+  <text class="s-sm" x="790" y="58" text-anchor="middle">17</text>
+  <text class="s-sm" x="878" y="58" text-anchor="middle">18</text>
+  <text class="s-sm" x="966" y="58" text-anchor="middle">19</text>
+  <text class="s-mono" x="20" y="94">mem_req</text>
+  <path d="M130 76 L174 76 L218 76 L262 76 L306 76 L350 76 L394 76 L438 76 L482 76 L526 76 L570 76 L614 76 L658 76 L702 76 L746 76 L790 76 L834 76 L878 76 L922 76 L922 76 L922 100 L966 100 L1010 100" fill="none" stroke="var(--c-npu)" stroke-width="2"/>
+  <text class="s-mono" x="20" y="144">mem_ack</text>
+  <path d="M130 150 L174 150 L218 150 L262 150 L306 150 L350 150 L394 150 L438 150 L482 150 L526 150 L570 150 L614 150 L658 150 L658 150 L658 126 L702 126 L746 126 L790 126 L834 126 L878 126 L922 126 L922 126 L922 150 L966 150 L1010 150" fill="none" stroke="var(--c-npu)" stroke-width="2"/>
+  <rect class="s-box npu" x="661" y="170" width="82" height="34" rx="6"/>
+  <text class="s-mono" x="702" y="190.5" text-anchor="middle">0–7</text>
+  <rect class="s-box npu" x="749" y="170" width="82" height="34" rx="6"/>
+  <text class="s-mono" x="790" y="190.5" text-anchor="middle">8–15</text>
+  <rect class="s-box npu" x="837" y="170" width="82" height="34" rx="6"/>
+  <text class="s-mono" x="878" y="190.5" text-anchor="middle">16–19</text>
+  <text class="s-sm" x="20" y="192">搬哪幾個</text>
+  <rect class="s-box npu" x="20" y="226" width="490" height="80" rx="6"/>
+  <text class="s-lbl" x="34" y="252">mem_req：我要搬</text>
+  <text class="s-sm" x="34" y="271">DMA 舉起來就不放，連同位址、方向、總長度，</text>
+  <text class="s-sm" x="34" y="290">直到最後一筆搬完。</text>
+  <rect class="s-box model" x="530" y="226" width="490" height="80" rx="6"/>
+  <text class="s-lbl" x="544" y="252">mem_ack：這個週期搬一筆</text>
+  <text class="s-sm" x="544" y="271">由記憶體決定。等 16 個週期是記憶體的事，</text>
+  <text class="s-sm" x="544" y="290">換成快一點的記憶體，DMA 一個字都不用改。</text>
+</svg>
+<figcaption>圖 25.3　兩條線就夠：一條說要，一條說好。</figcaption>
+</figure>
+<h3>先跑一次：一層 20 個位元組的 ReLU</h3>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step25/handshake.sh</code></pre></div>
+<div class="out" data-run="step25/handshake.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">週期    階段  mem_req  mem_ack  mem_write  mem_addr  mem_bytes  有效0  有效4  done</span><span class="ol">   1    閒著        0        0          0     32771         20      0      0     0</span><span class="ol">   2    啟動        0        0          0     32771         20      0      0     0<span class="mark">①</span></span><span class="ol">   ⋮  （同上 3 個週期）</span><span class="ol">   6  讀紀錄        1        0          0         4          8      1      1     0</span><span class="ol">   ⋮  （同上 15 個週期）</span><span class="ol">  22  讀紀錄        1        1          0         4          8      1      1     0<span class="mark">②</span></span><span class="ol">  23  讀輸入        1        0          0     16385         20      1      1     0</span><span class="ol">   ⋮  （同上 15 個週期）</span><span class="ol">  39  讀輸入        1        1          0     16385         20      1      1     0</span><span class="ol">  40  讀輸入        1        1          0     16393         20      1      1     0</span><span class="ol">  41  讀輸入        1        1          0     16401         20      1      0     0<span class="mark">③</span></span><span class="ol">  42    計算        0        0          0     32771         20      0      0     0<span class="mark">④</span></span><span class="ol">   ⋮  （同上 2 個週期）</span><span class="ol">  45  寫輸出        1        0          1     32771         20      1      1     0</span><span class="ol">   ⋮  （同上 15 個週期）</span><span class="ol">  61  寫輸出        1        1          1     32771         20      1      1     0</span><span class="ol">  62  寫輸出        1        1          1     32779         20      1      1     0</span><span class="ol">  63  寫輸出        1        1          1     32787         20      1      0     1<span class="mark">⑤</span></span><span class="ol">  64    閒著        0        0          0     32771         20      0      0     0</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">波形的週期 2 是這一層的第一個週期。啟動固定 4 個週期。</li>
+  <li data-m="②">等了 16 個週期，<code>mem_ack</code> 舉起來。層紀錄只有 8 個位元組，一筆就搬完，下一個週期直接換讀輸入。</li>
+  <li data-m="③">第三筆：位址加了 16，第 4 個位元組起沒有效（有效4 是 0）。</li>
+  <li data-m="④">20 個通道，一次 8 個，3 個週期。</li>
+  <li data-m="⑤">最後一筆寫出去的那個週期 <code>done</code> 是 1。從 2 到 63，剛好 62 個週期。</li>
+</ol>
+<table>
+  <tr><th style="width:24rem">C++ 會怎麼寫</th><th>硬體的寫法</th></tr>
+  <tr><td><code>memcpy(ibuf, ram + addr, n)</code></td><td>舉起 <code>mem_req</code>，之後每看到一次 <code>mem_ack</code> 就收 8 個位元組</td></tr>
+  <tr><td>函式回來就是搬完了</td><td>自己數搬了幾個，數到最後一筆才進下一段</td></tr>
+  <tr><td>不知道記憶體有多慢</td><td>也不需要知道：沒有 ack 就停在原地</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-strb">4　不滿 8 個的那一筆</h2>
+<figure class="fig" id="fig-25-4">
+<svg viewBox="0 0 1040 330" role="img" aria-label="每一筆 8 個位元組，哪幾個有效。寫 20 個位元組分三筆，最後一筆只有前 4 個有效，其他 4 個不能寫，否則會蓋掉後面別人的資料。讀第 0 層的層紀錄時，前 52 個位元組是標頭，不存進 WBUF，所以第 6 筆只存後 4 個，從 WBUF 的位址 0 開始">
+  <text class="s-lbl" x="20" y="26">寫 20 個位元組：mem_strb 說哪幾個有效</text>
+  <text class="s-sm" x="20" y="62.5">第 0 筆</text>
+  <rect class="s-box" x="90" y="40" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="116" y="62.5" text-anchor="middle">0</text>
+  <rect class="s-box" x="146" y="40" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="172" y="62.5" text-anchor="middle">1</text>
+  <rect class="s-box" x="202" y="40" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="228" y="62.5" text-anchor="middle">2</text>
+  <rect class="s-box" x="258" y="40" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="284" y="62.5" text-anchor="middle">3</text>
+  <rect class="s-box" x="314" y="40" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="340" y="62.5" text-anchor="middle">4</text>
+  <rect class="s-box" x="370" y="40" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="396" y="62.5" text-anchor="middle">5</text>
+  <rect class="s-box" x="426" y="40" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="452" y="62.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="482" y="40" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="508" y="62.5" text-anchor="middle">7</text>
+  <text class="s-sm" x="20" y="102.5">第 1 筆</text>
+  <rect class="s-box" x="90" y="80" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="116" y="102.5" text-anchor="middle">8</text>
+  <rect class="s-box" x="146" y="80" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="172" y="102.5" text-anchor="middle">9</text>
+  <rect class="s-box" x="202" y="80" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="228" y="102.5" text-anchor="middle">10</text>
+  <rect class="s-box" x="258" y="80" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="284" y="102.5" text-anchor="middle">11</text>
+  <rect class="s-box" x="314" y="80" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="340" y="102.5" text-anchor="middle">12</text>
+  <rect class="s-box" x="370" y="80" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="396" y="102.5" text-anchor="middle">13</text>
+  <rect class="s-box" x="426" y="80" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="452" y="102.5" text-anchor="middle">14</text>
+  <rect class="s-box" x="482" y="80" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="508" y="102.5" text-anchor="middle">15</text>
+  <text class="s-sm" x="20" y="142.5">第 2 筆</text>
+  <rect class="s-box" x="90" y="120" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="116" y="142.5" text-anchor="middle">16</text>
+  <rect class="s-box" x="146" y="120" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="172" y="142.5" text-anchor="middle">17</text>
+  <rect class="s-box" x="202" y="120" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="228" y="142.5" text-anchor="middle">18</text>
+  <rect class="s-box" x="258" y="120" width="52" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="284" y="142.5" text-anchor="middle">19</text>
+  <rect class="s-box" x="314" y="120" width="52" height="36" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="340" y="142.5" text-anchor="middle">不寫</text>
+  <rect class="s-box" x="370" y="120" width="52" height="36" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="396" y="142.5" text-anchor="middle">不寫</text>
+  <rect class="s-box" x="426" y="120" width="52" height="36" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="452" y="142.5" text-anchor="middle">不寫</text>
+  <rect class="s-box" x="482" y="120" width="52" height="36" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-bad" x="508" y="142.5" text-anchor="middle">不寫</text>
+  <text class="s-bad" x="20" y="186">少了這個記號，就會蓋掉輸出區後面的 4 個位元組。</text>
+  <text class="s-lbl" x="560" y="26">讀層紀錄：前 52 個位元組是標頭</text>
+  <text class="s-sm" x="560" y="62.5">第 5 筆</text>
+  <rect class="s-box" x="630" y="40" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="653" y="62.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="680" y="40" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="703" y="62.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="730" y="40" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="753" y="62.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="780" y="40" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="803" y="62.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="830" y="40" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="853" y="62.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="880" y="40" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="903" y="62.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="930" y="40" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="953" y="62.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="980" y="40" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="1003" y="62.5" text-anchor="middle">標頭</text>
+  <text class="s-sm" x="560" y="102.5">第 6 筆</text>
+  <rect class="s-box" x="630" y="80" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="653" y="102.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="680" y="80" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="703" y="102.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="730" y="80" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="753" y="102.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="780" y="80" width="46" height="36" rx="6"/>
+  <text class="s-sm" x="803" y="102.5" text-anchor="middle">標頭</text>
+  <rect class="s-box" x="830" y="80" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="853" y="102.5" text-anchor="middle">0</text>
+  <rect class="s-box" x="880" y="80" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="903" y="102.5" text-anchor="middle">1</text>
+  <rect class="s-box" x="930" y="80" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="953" y="102.5" text-anchor="middle">2</text>
+  <rect class="s-box" x="980" y="80" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="1003" y="102.5" text-anchor="middle">3</text>
+  <text class="s-sm" x="560" y="142.5">第 7 筆</text>
+  <rect class="s-box" x="630" y="120" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="653" y="142.5" text-anchor="middle">4</text>
+  <rect class="s-box" x="680" y="120" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="703" y="142.5" text-anchor="middle">5</text>
+  <rect class="s-box" x="730" y="120" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="753" y="142.5" text-anchor="middle">6</text>
+  <rect class="s-box" x="780" y="120" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="803" y="142.5" text-anchor="middle">7</text>
+  <rect class="s-box" x="830" y="120" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="853" y="142.5" text-anchor="middle">8</text>
+  <rect class="s-box" x="880" y="120" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="903" y="142.5" text-anchor="middle">9</text>
+  <rect class="s-box" x="930" y="120" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="953" y="142.5" text-anchor="middle">10</text>
+  <rect class="s-box" x="980" y="120" width="46" height="36" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-ok" x="1003" y="142.5" text-anchor="middle">11</text>
+  <text class="s-sm" x="560" y="186">數字是 WBUF 的位址。標頭照樣搬、照樣花週期，只是不存。</text>
+  <rect class="s-box npu" x="20" y="214" width="1000" height="92" rx="6"/>
+  <text class="s-lbl" x="34" y="246">最後一筆怎麼判斷</text>
+  <text class="s-sm" x="34" y="265">at 是已經搬了幾個位元組（0、8、16…）。這一筆搬完就夠了，也就是 at ＋ 8 ≥ 總長度，而且這個週期真的有 ack。</text>
+  <text class="s-sm" x="34" y="284">寫成 at ＋ 8 &gt; 總長度，剛好是 8 的倍數時會多搬一筆；只數整筆的，不滿 8 個的那一筆就丟了（第 7 節的突變）。</text>
+</svg>
+<figcaption>圖 25.4　長度很少剛好是 8 的倍數，頭尾都要處理。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/dma.sv" data-start="36" data-end="41" data-rev="WORKTREE"><figcaption><span class="src">rtl/dma.sv:36–41</span> — 整個 DMA 的狀態只有一個數字：已經搬了幾個位元組<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="36">  logic [LEN_W-1:0] at;  // 已經搬了幾個位元組：0、8、16…</span><span class="ln hl" data-n="37">  assign last_beat = run &amp;&amp; mem_ack &amp;&amp; (LEN_W + 1)&#x27;(at) + (LEN_W + 1)&#x27;(BUS) &gt;= (LEN_W + 1)&#x27;(bytes);</span><span class="ln" data-n="38"></span><span class="ln" data-n="39">  always_ff @(posedge clk) begin</span><span class="ln" data-n="40">    if (!rst_n || !run || last_beat) at &lt;= &#x27;0;</span><span class="ln" data-n="41">    else if (mem_ack) at &lt;= at + LEN_W&#x27;(BUS);</span></code></pre></figure>
+<div class="box tip">
+  <h4>真的匯流排會多一筆</h4>
+  <p>測試故意把輸入放在 <code>0x4001</code>、輸出放在 <code>0x8003</code>，都沒有對齊 8 個位元組，週期數照樣是 ceil(n ÷ 8)。這是規格明寫的簡化：這塊玩具記憶體可以從任何位址起給 8 個相鄰的位元組。
+  真的匯流排一筆只能給對齊的 8 個，起點沒對齊時前後各缺一塊，會多花一筆。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-ppu">5　後處理單元：一條通道長什麼樣</h2>
+<figure class="fig" id="fig-25-5">
+<svg viewBox="0 0 1040 360" role="img" aria-label="一條通道的內容。每個週期看窗口的一格：如果在圖裡，就更新目前最大與目前總和。N 條通道共用一個計數器，數圖裡有幾格。走到最後一格的同一個週期，選最大或平均，夾在活化範圍裡，寫進 OBUF">
+  <defs><marker id="step25-lane" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box npu" x="20" y="60" width="150" height="70" rx="6"/>
+  <text class="s-lbl" x="95" y="90.5" text-anchor="middle">這一格的 x</text>
+  <text class="s-sm" x="95" y="109.5" text-anchor="middle">從 IBUF 來</text>
+  <rect class="s-box npu" x="260" y="20" width="200" height="66" rx="6"/>
+  <text class="s-lbl" x="360" y="48.5" text-anchor="middle">目前最大</text>
+  <text class="s-sm" x="360" y="67.5" text-anchor="middle">x 比較大就換</text>
+  <rect class="s-box npu" x="260" y="106" width="200" height="66" rx="6"/>
+  <text class="s-lbl" x="360" y="134.5" text-anchor="middle">目前總和</text>
+  <text class="s-sm" x="360" y="153.5" text-anchor="middle">加上 x</text>
+  <rect class="s-box npu" x="260" y="200" width="200" height="66" rx="6"/>
+  <text class="s-lbl" x="360" y="228.5" text-anchor="middle">圖裡有幾格</text>
+  <text class="s-sm" x="360" y="247.5" text-anchor="middle">8 條通道共用一個</text>
+  <rect class="s-box npu" x="560" y="106" width="190" height="66" rx="6"/>
+  <text class="s-lbl" x="655" y="134.5" text-anchor="middle">補半個除數，再除</text>
+  <text class="s-sm" x="655" y="153.5" text-anchor="middle">只有平均用</text>
+  <rect class="s-box npu" x="850" y="60" width="170" height="70" rx="6"/>
+  <text class="s-lbl" x="935" y="90.5" text-anchor="middle">選一個、夾值</text>
+  <text class="s-sm" x="935" y="109.5" text-anchor="middle">最後一格才寫出去</text>
+  <path class="s-arrow" d="M170 85 L215 85 L215 53 L258 53" marker-end="url(#step25-lane)"/>
+  <path class="s-arrow" d="M170 105 L215 105 L215 139 L258 139" marker-end="url(#step25-lane)"/>
+  <path class="s-arrow" d="M460 36 L935 36 L935 58" marker-end="url(#step25-lane)"/>
+  <path class="s-arrow" d="M460 139 L558 139" marker-end="url(#step25-lane)"/>
+  <path class="s-arrow" d="M460 233 L655 233 L655 174" marker-end="url(#step25-lane)"/>
+  <path class="s-arrow" d="M750 139 L800 139 L800 95 L848 95" marker-end="url(#step25-lane)"/>
+  <text class="s-sm" x="20" y="296">窗口有幾格就花幾個週期，圖外的也算（規格第 5 節）；圖外的只是不更新。</text>
+  <text class="s-sm" x="20" y="320">8 條通道一次處理 8 個相鄰的通道，所以是 OH × OW × FH × FW × ceil(C ÷ 8) 個週期。</text>
+  <text class="s-sm" x="20" y="344">除法和最後一格在同一個週期做完：玩具架構的簡化。真的晶片用查表乘倒數，或多花幾個週期。</text>
+</svg>
+<figcaption>圖 25.5　8 條通道各有一份「最大」和「總和」。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/ppu.sv" data-start="130" data-end="140" data-rev="WORKTREE"><figcaption><span class="src">rtl/ppu.sv:130–140</span> — 這個週期的新值先算好：最後一格的那個週期，用的就是包含這一格的結果<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="130">    always_comb begin</span><span class="ln" data-n="131">      best = first_cell ? 8&#x27;sh80 : best_q;  // 從 −128 開始</span><span class="ln" data-n="132">      sum  = first_cell ? &#x27;0 : sum_q;</span><span class="ln" data-n="133">      if (in_image) begin</span><span class="ln hl" data-n="134">        if (x &gt; best) best = x;</span><span class="ln hl" data-n="135">        sum = sum + SUM_W&#x27;(x);</span><span class="ln" data-n="136">      end</span><span class="ln" data-n="137">      // 平均：離 0 遠的方向補半個除數，再向 0 截斷（docs/quant-spec.md 8.1）。圖裡至少有 1 點，不會除以 0。</span><span class="ln" data-n="138">      half = $signed(SUM_W&#x27;(count &gt;&gt; 1));</span><span class="ln hl" data-n="139">      quotient = (sum &gt; 0 ? sum + half : sum - half) / $signed(SUM_W&#x27;(count));</span><span class="ln" data-n="140">      value = average ? quotient : SUM_W&#x27;(best);</span></code></pre></figure>
+<p><strong>ReLU 不用另外的硬體</strong>：1×1 的最大池化，把下限設成 zero point，就是 max(q, zero point)。C++ 端把 ReLU 換算成這樣的設定，RTL 裡沒有「ReLU」這個字。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-avg">6　平均：進位和分母</h2>
+<figure class="fig" id="fig-25-6">
+<svg viewBox="0 0 1040 300" role="img" aria-label="平均池化的兩個陷阱。左邊：總和 2、除以 4 是 0.5，規格要往離 0 遠的方向進位，得 1；負 2 除以 4 得負 1。做法是先補半個除數再向 0 截斷。右邊：3 乘 3 same 的角落，9 格裡只有 4 格在圖裡，要除以 4">
+  <text class="s-lbl" x="20" y="26">進位：先往離 0 遠的方向補半個除數</text>
+  <text class="s-sm" x="80" y="54" text-anchor="middle">要算的</text>
+  <text class="s-sm" x="204" y="54" text-anchor="middle">真正的值</text>
+  <text class="s-sm" x="328" y="54" text-anchor="middle">實際做的</text>
+  <text class="s-sm" x="452" y="54" text-anchor="middle">結果</text>
+  <rect class="s-box" x="20" y="64" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="80" y="86.5" text-anchor="middle">2 ÷ 4</text>
+  <rect class="s-box" x="144" y="64" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="204" y="86.5" text-anchor="middle">0.5</text>
+  <rect class="s-box" x="268" y="64" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="328" y="86.5" text-anchor="middle">(2 + 2) ÷ 4</text>
+  <rect class="s-box" x="392" y="64" width="120" height="36" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="452" y="86.5" text-anchor="middle">1</text>
+  <rect class="s-box" x="20" y="104" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="80" y="126.5" text-anchor="middle">−2 ÷ 4</text>
+  <rect class="s-box" x="144" y="104" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="204" y="126.5" text-anchor="middle">−0.5</text>
+  <rect class="s-box" x="268" y="104" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="328" y="126.5" text-anchor="middle">(−2 − 2) ÷ 4</text>
+  <rect class="s-box" x="392" y="104" width="120" height="36" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="452" y="126.5" text-anchor="middle">−1</text>
+  <rect class="s-box" x="20" y="144" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="80" y="166.5" text-anchor="middle">−6 ÷ 4</text>
+  <rect class="s-box" x="144" y="144" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="204" y="166.5" text-anchor="middle">−1.5</text>
+  <rect class="s-box" x="268" y="144" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="328" y="166.5" text-anchor="middle">(−6 − 2) ÷ 4</text>
+  <rect class="s-box" x="392" y="144" width="120" height="36" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="452" y="166.5" text-anchor="middle">−2</text>
+  <rect class="s-box" x="20" y="184" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="80" y="206.5" text-anchor="middle">1 ÷ 4</text>
+  <rect class="s-box" x="144" y="184" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="204" y="206.5" text-anchor="middle">0.25</text>
+  <rect class="s-box" x="268" y="184" width="120" height="36" rx="6"/>
+  <text class="s-mono" x="328" y="206.5" text-anchor="middle">(1 + 2) ÷ 4</text>
+  <rect class="s-box" x="392" y="184" width="120" height="36" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="452" y="206.5" text-anchor="middle">0</text>
+  <text class="s-sm" x="20" y="250">除法本身向 0 截斷，和 C++ 的 / 一樣。</text>
+  <text class="s-lbl" x="560" y="26">角落的窗口：圖外的不算</text>
+  <rect class="s-box" x="560" y="40" width="80" height="44" rx="6"/>
+  <text class="s-sm" x="600" y="66.5" text-anchor="middle">圖外</text>
+  <rect class="s-box" x="644" y="40" width="80" height="44" rx="6"/>
+  <text class="s-sm" x="684" y="66.5" text-anchor="middle">圖外</text>
+  <rect class="s-box" x="728" y="40" width="80" height="44" rx="6"/>
+  <text class="s-sm" x="768" y="66.5" text-anchor="middle">圖外</text>
+  <rect class="s-box" x="560" y="88" width="80" height="44" rx="6"/>
+  <text class="s-sm" x="600" y="114.5" text-anchor="middle">圖外</text>
+  <rect class="s-box" x="644" y="88" width="80" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="684" y="114.5" text-anchor="middle">−90</text>
+  <rect class="s-box" x="728" y="88" width="80" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="768" y="114.5" text-anchor="middle">−90</text>
+  <rect class="s-box" x="560" y="136" width="80" height="44" rx="6"/>
+  <text class="s-sm" x="600" y="162.5" text-anchor="middle">圖外</text>
+  <rect class="s-box" x="644" y="136" width="80" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="684" y="162.5" text-anchor="middle">−90</text>
+  <rect class="s-box" x="728" y="136" width="80" height="44" rx="6" style="stroke:var(--key)"/>
+  <text class="s-key" x="768" y="162.5" text-anchor="middle">−90</text>
+  <text class="s-ok" x="560" y="212">−360 ÷ 4 = −90</text>
+  <text class="s-bad" x="700" y="212">−360 ÷ 9 = −40</text>
+  <text class="s-sm" x="560" y="250">分母是「圖裡有幾格」，不是窗口的大小。</text>
+</svg>
+<figcaption>圖 25.6　兩個都是第 13 章定好的規格，硬體照做。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-mutate">7　三種最常見的寫錯</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step25/mutate.sh</code></pre></div>
+<div class="out" data-run="step25/mutate.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== DMA 少搬最後一筆不滿 8 個位元組的資料<span class="mark">①</span></span><span class="ol">第一個不同：影像 0、第 0 層（conv2d）、外部記憶體：搬到一半換了位址或方向</span><span class="ol">== 平均直接截斷，沒有補半個除數<span class="mark">②</span></span><span class="ol">第一個不同：輸出座標 (y=0, x=0, c=0)：RTL 0，模型 1；寫了 1 次</span><span class="ol">第一個不同：輸出座標 (y=0, x=0, c=0)：RTL 0，模型 -1；寫了 1 次</span><span class="ol">第一個不同：輸出座標 (y=0, x=0, c=0)：RTL -1，模型 -2；寫了 1 次</span><span class="ol">== 平均除以窗口大小，不是圖裡的點數<span class="mark">③</span></span><span class="ol">第一個不同：輸出座標 (y=0, x=0, c=0)：RTL -40，模型 -90；寫了 1 次</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">只數整筆的，尾巴丟了。第 0 層的層紀錄有 220 個位元組，要 28 筆；NPU 搬完 27 筆就以為好了，轉頭去讀輸入。記憶體也在數，它還等著第 28 筆，看到位址忽然換掉就喊停。兩邊都照約定數，錯的那個週期就抓得到。</li>
+  <li data-m="②">截斷：0.5 變成 0。</li>
+  <li data-m="③">角落的 −90 變成 −40，就是圖 25.6 右邊的例子。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>export PATH=$HOME/.local/verilator/bin:$PATH
+scripts/record_runs.py step25</code></pre></div>
+<p>第 3 節的表需要 <code>fst2vcd</code>（<code>sudo apt install gtkwave</code>）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>輸出全對，後面另一塊資料卻被改了</dd>
+  <dt>後果</dt><dd>最後一筆寫滿 8 個位元組，蓋過輸出區的結尾</dd>
+  <dt>正解</dt><dd>每個位元組各有一條「有效」線；測試在輸出區後面放記號，跑完檢查還在不在</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>換一塊快一點的記憶體，DMA 就壞了</dd>
+  <dt>後果</dt><dd>DMA 自己數了 16 個週期，而不是等 ack</dd>
+  <dt>正解</dt><dd>等多久是對方的事，自己只看 ack</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>平均池化只有邊緣錯</dd>
+  <dt>後果</dt><dd>分母用了窗口的大小</dd>
+  <dt>正解</dt><dd>數圖裡有幾格</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>RTL 的單元測試越來越慢（這一步真的遇到：一組從 4 秒變 16 秒）</dd>
+  <dt>後果</dt><dd>Debug 建置的產生碼沒有最佳化，模組一大就拖慢每次回歸</dd>
+  <dt>正解</dt><dd>只替「每個週期都會跑到」的檔案開 -O1（Verilator 的 <code>OPT_FAST</code>），同一組變成 1.5 秒；只跑一次的初始化不開，否則重編要多花一分多鐘</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：valid／ready 這類交握是什麼？為什麼要兩條線？</p>
+  <p>結論：<strong>一方說「我準備好了」，另一方說「我收」，兩條線同一個週期都是 1 才算搬了一筆</strong>。理由：兩邊的快慢不同，而且都不必知道對方多慢；沒搬成的那幾個週期，各自停在原地就好。我寫過一個 DMA，請求一直舉到最後一筆，記憶體每 ack 一次搬 8 個位元組；記憶體等 16 個週期的事全部在測試端，換掉也不用改 RTL。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>交握讓兩邊各走各的；等多久由對方決定。</li>
+  <li>搬運最容易錯在頭尾：標頭不存，最後一筆不滿。</li>
+  <li>ReLU 是池化的特例，平均的分母是圖裡的格數。</li>
+  <li><strong class="ok">結果：六種層都能從外部記憶體跑到外部記憶體；小 CNN 的 7 層合計 2453 個週期、4190 個位元組，和規格的表逐列相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 26 把這個 <code>npu_core</code> 接到模擬器的匯流排上，換掉 C++ 的模型。同一支韌體，一個位元組不改，驅動真的 RTL。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 搬 64 個位元組要幾個週期？65 個呢？</summary>
+<p>16 + 8 = 24 個；65 個要 9 筆，16 + 9 = 25 個。</p></details>
+<details><summary>2. 為什麼 <code>last_beat</code> 裡要有 <code>mem_ack</code>？</summary>
+<p>等待的那 16 個週期，<code>at</code> 可能已經停在最後一筆的位置（例如只有一筆時）。沒有 ack 就還沒搬，不能算搬完。</p></details>
+<details><summary>3. avg_pool 2×2、輸入 4×4×16，計算要幾個週期？</summary>
+<p>輸出 2×2，窗口 4 格，16 個通道分兩次：2 × 2 × 4 × 2 = 32，就是第 5 層。</p></details>
+<details><summary>4. 層紀錄的標頭 52 個位元組不存，為什麼還要搬？</summary>
+<p>規格的時間算的是整筆紀錄。真的 NPU 要自己讀標頭才知道這一層是什麼；這裡先由 C++ 解析，但時間照規格算。</p></details>
+<details><summary>5. 累加值溢位時，RTL 為什麼不馬上停？</summary>
+<p>規格 7.2：照常走完總週期，最後才報錯。這樣不管有沒有溢位，時間都一樣，C++ 模型和 RTL 才對得起來。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step24.html">← Step 24：緩衝區與位址產生</a><span class="off">Step 26：RTL 接上模擬器：同一支韌體驅動真的 NPU（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

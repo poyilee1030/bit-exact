@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 25 — PPU、DMA 與一整層：2453 個週期自己走出來 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step24.html">← Step 24：緩衝區與位址產生</a><span class="off">Step 26：RTL 接上模擬器：同一支韌體驅動真的 NPU（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 25</span>
+  <h1>PPU、DMA 與一整層：2453 個週期自己走出來</h1>
+  <p class="lede">前一章的層從緩衝區算到緩衝區，資料是測試塞進去的。這一章補上最後兩塊：搬資料的 <strong class="key">DMA</strong>，和算池化、ReLU 的<strong class="key">後處理單元</strong>。
+小 CNN 的 7 層各跑一次，從外部記憶體讀、寫回外部記憶體，總共剛好 2453 個週期，和第 14 章用紙筆算的表一列一列相同。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-hand">3</a>、<a href="#sec-strb">4</a></td><td class="new">rtl/dma.sv</td><td>一次搬運：要求、一筆一筆數、最後一筆</td></tr>
+  <tr><td><a href="#sec-ppu">5</a>、<a href="#sec-avg">6</a></td><td class="new">rtl/ppu.sv</td><td>最大池化、平均池化、ReLU</td></tr>
+  <tr><td><a href="#sec-map">2</a></td><td>rtl/npu_core.sv</td><td>最上層：五段的狀態機，緩衝區改由 DMA 進出</td></tr>
+  <tr><td><a href="#sec-map">2</a></td><td>include/bitexact/npu/layer_config.h、src/npu/layer_config.cpp</td><td>池化、ReLU 與三次搬運的長度</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">test/rtl/test_ppu.cpp、test_npu_core.cpp</td><td>後處理單獨測；7 層整層測</td></tr>
+  <tr><td><a href="#sec-hand">3</a></td><td>test/rtl/layer_dut.h</td><td>測試扮演外部記憶體：等 16 個週期、每個週期一筆</td></tr>
+  <tr><td>—</td><td>rtl/CMakeLists.txt</td><td>Debug 建置的 RTL 也開 -O1（第 9 節）</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>DMA 舉手說「我要搬」，記憶體準備好了才點頭；點一次頭搬 8 個位元組，數到夠為止。</div>
+  <div><h4>這一章的互動雙方</h4>NPU（<code>mem_req</code>）⇄ 外部記憶體（<code>mem_ack</code>）。</div>
+  <div><h4>這一步不做</h4>層紀錄的解析留在 C++；搬運和計算不重疊；放不進緩衝區的層不處理。</div>
+</div>
+
+<div class="legend"><span class="npu">RTL：我們寫的硬體</span><span class="model">我們寫的 C++（模型與測試）</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：7 層，2453 個週期</h2>
+<!--@@run {"file": "step25/tests.txt", "cmd": "cmake -S . -B build/dev -G Ninja > /dev/null &&\ncmake --build build/dev > /dev/null &&\n./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuCore.*:Ppu.*' --gtest_print_time=0 | grep -E 'OK|第 . 層|合計|略過'", "marks": {"第 0 層": 1, "第 3 層": 2, "合計": 3, "EveryTransferLength": 4, "最大 502": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">「搬」的三個數字是層紀錄、輸入、輸出。層紀錄用的是模型檔裡真正的位元組。</li>
+  <li data-m="②">ReLU 只有 16 個計算週期，搬運和等待卻要 85 個。小層的時間都花在搬資料。</li>
+  <li data-m="③">規格 9.1 的表：2453 個週期、4190 個位元組。5 張影像都是。</li>
+  <li data-m="④">輸出 1 到 17 個位元組各搬一次，輸出區後面的位元組一個都不能動到。</li>
+  <li data-m="⑤">1311 個隨機的池化與 ReLU，和功能模型逐位元相同。</li>
+</ol>
+<!--@@fig {"name": "layers", "no": "25.1", "cap": "每一層都有 52 個週期在等：啟動 4 個，加上三次搬運各等 16 個。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-map">2　最上層：五段，一個接一個</h2>
+<!--@@fig {"name": "top", "no": "25.2", "cap": "新的是 dma、ppu 和控制；npu_compute 與緩衝區照用。"}@@-->
+<!--@@excerpt {"src": "rtl/npu_core.sv", "from": "    case (state)", "to": "    endcase", "hl": ["      INPUT:   if (last_beat) next = COMPUTE;"], "cap": "每一段的最後一個週期決定下一段，中間不空週期", "lang": "systemverilog"}@@-->
+<p>計算要在「最後一筆輸入寫進 IBUF 的下一個週期」就開始，所以 <code>start</code> 是在搬最後一筆的那個週期按下去的。晚一個週期，總數就變成 2460，測試會說是哪一層多了 1。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-hand">3　交握：誰先舉手、資料在哪個週期有效</h2>
+<!--@@fig {"name": "handshake", "no": "25.3", "cap": "兩條線就夠：一條說要，一條說好。"}@@-->
+<h3>先跑一次：一層 20 個位元組的 ReLU</h3>
+<!--@@run {"file": "step25/handshake.txt", "cmd": "bash docs/examples/step25/handshake.sh", "marks": {"   2    啟動": 1, "  22  讀紀錄": 2, "  41  讀輸入": 3, "  42    計算": 4, "  63  寫輸出": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">波形的週期 2 是這一層的第一個週期。啟動固定 4 個週期。</li>
+  <li data-m="②">等了 16 個週期，<code>mem_ack</code> 舉起來。層紀錄只有 8 個位元組，一筆就搬完，下一個週期直接換讀輸入。</li>
+  <li data-m="③">第三筆：位址加了 16，第 4 個位元組起沒有效（有效4 是 0）。</li>
+  <li data-m="④">20 個通道，一次 8 個，3 個週期。</li>
+  <li data-m="⑤">最後一筆寫出去的那個週期 <code>done</code> 是 1。從 2 到 63，剛好 62 個週期。</li>
+</ol>
+<table>
+  <tr><th style="width:24rem">C++ 會怎麼寫</th><th>硬體的寫法</th></tr>
+  <tr><td><code>memcpy(ibuf, ram + addr, n)</code></td><td>舉起 <code>mem_req</code>，之後每看到一次 <code>mem_ack</code> 就收 8 個位元組</td></tr>
+  <tr><td>函式回來就是搬完了</td><td>自己數搬了幾個，數到最後一筆才進下一段</td></tr>
+  <tr><td>不知道記憶體有多慢</td><td>也不需要知道：沒有 ack 就停在原地</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-strb">4　不滿 8 個的那一筆</h2>
+<!--@@fig {"name": "strobe", "no": "25.4", "cap": "長度很少剛好是 8 的倍數，頭尾都要處理。"}@@-->
+<!--@@excerpt {"src": "rtl/dma.sv", "from": "  logic [LEN_W-1:0] at;", "to": "    else if (mem_ack) at", "hl": ["  assign last_beat = run && mem_ack &&"], "cap": "整個 DMA 的狀態只有一個數字：已經搬了幾個位元組", "lang": "systemverilog"}@@-->
+<div class="box tip">
+  <h4>真的匯流排會多一筆</h4>
+  <p>測試故意把輸入放在 <code>0x4001</code>、輸出放在 <code>0x8003</code>，都沒有對齊 8 個位元組，週期數照樣是 ceil(n ÷ 8)。這是規格明寫的簡化：這塊玩具記憶體可以從任何位址起給 8 個相鄰的位元組。
+  真的匯流排一筆只能給對齊的 8 個，起點沒對齊時前後各缺一塊，會多花一筆。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-ppu">5　後處理單元：一條通道長什麼樣</h2>
+<!--@@fig {"name": "lane", "no": "25.5", "cap": "8 條通道各有一份「最大」和「總和」。"}@@-->
+<!--@@excerpt {"src": "rtl/ppu.sv", "from": "    always_comb begin", "from_nth": 1, "to": "      value = average", "hl": ["        if (x > best) best = x;", "        sum = sum + SUM_W'(x);", "      quotient ="], "cap": "這個週期的新值先算好：最後一格的那個週期，用的就是包含這一格的結果", "lang": "systemverilog"}@@-->
+<p><strong>ReLU 不用另外的硬體</strong>：1×1 的最大池化，把下限設成 zero point，就是 max(q, zero point)。C++ 端把 ReLU 換算成這樣的設定，RTL 裡沒有「ReLU」這個字。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-avg">6　平均：進位和分母</h2>
+<!--@@fig {"name": "average", "no": "25.6", "cap": "兩個都是第 13 章定好的規格，硬體照做。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-mutate">7　三種最常見的寫錯</h2>
+<!--@@run {"file": "step25/mutate.txt", "cmd": "bash docs/examples/step25/mutate.sh", "marks": {"== DMA": 1, "== 平均直接": 2, "== 平均除以": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">只數整筆的，尾巴丟了。第 0 層的層紀錄有 220 個位元組，要 28 筆；NPU 搬完 27 筆就以為好了，轉頭去讀輸入。記憶體也在數，它還等著第 28 筆，看到位址忽然換掉就喊停。兩邊都照約定數，錯的那個週期就抓得到。</li>
+  <li data-m="②">截斷：0.5 變成 0。</li>
+  <li data-m="③">角落的 −90 變成 −40，就是圖 25.6 右邊的例子。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/verilator/bin:$PATH\nscripts/record_runs.py step25"}@@-->
+<p>第 3 節的表需要 <code>fst2vcd</code>（<code>sudo apt install gtkwave</code>）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>輸出全對，後面另一塊資料卻被改了</dd>
+  <dt>後果</dt><dd>最後一筆寫滿 8 個位元組，蓋過輸出區的結尾</dd>
+  <dt>正解</dt><dd>每個位元組各有一條「有效」線；測試在輸出區後面放記號，跑完檢查還在不在</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>換一塊快一點的記憶體，DMA 就壞了</dd>
+  <dt>後果</dt><dd>DMA 自己數了 16 個週期，而不是等 ack</dd>
+  <dt>正解</dt><dd>等多久是對方的事，自己只看 ack</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>平均池化只有邊緣錯</dd>
+  <dt>後果</dt><dd>分母用了窗口的大小</dd>
+  <dt>正解</dt><dd>數圖裡有幾格</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>RTL 的單元測試越來越慢（這一步真的遇到：一組從 4 秒變 16 秒）</dd>
+  <dt>後果</dt><dd>Debug 建置的產生碼沒有最佳化，模組一大就拖慢每次回歸</dd>
+  <dt>正解</dt><dd>只替「每個週期都會跑到」的檔案開 -O1（Verilator 的 <code>OPT_FAST</code>），同一組變成 1.5 秒；只跑一次的初始化不開，否則重編要多花一分多鐘</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：valid／ready 這類交握是什麼？為什麼要兩條線？</p>
+  <p>結論：<strong>一方說「我準備好了」，另一方說「我收」，兩條線同一個週期都是 1 才算搬了一筆</strong>。理由：兩邊的快慢不同，而且都不必知道對方多慢；沒搬成的那幾個週期，各自停在原地就好。我寫過一個 DMA，請求一直舉到最後一筆，記憶體每 ack 一次搬 8 個位元組；記憶體等 16 個週期的事全部在測試端，換掉也不用改 RTL。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>交握讓兩邊各走各的；等多久由對方決定。</li>
+  <li>搬運最容易錯在頭尾：標頭不存，最後一筆不滿。</li>
+  <li>ReLU 是池化的特例，平均的分母是圖裡的格數。</li>
+  <li><strong class="ok">結果：六種層都能從外部記憶體跑到外部記憶體；小 CNN 的 7 層合計 2453 個週期、4190 個位元組，和規格的表逐列相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Step 26 把這個 <code>npu_core</code> 接到模擬器的匯流排上，換掉 C++ 的模型。同一支韌體，一個位元組不改，驅動真的 RTL。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 搬 64 個位元組要幾個週期？65 個呢？</summary>
+<p>16 + 8 = 24 個；65 個要 9 筆，16 + 9 = 25 個。</p></details>
+<details><summary>2. 為什麼 <code>last_beat</code> 裡要有 <code>mem_ack</code>？</summary>
+<p>等待的那 16 個週期，<code>at</code> 可能已經停在最後一筆的位置（例如只有一筆時）。沒有 ack 就還沒搬，不能算搬完。</p></details>
+<details><summary>3. avg_pool 2×2、輸入 4×4×16，計算要幾個週期？</summary>
+<p>輸出 2×2，窗口 4 格，16 個通道分兩次：2 × 2 × 4 × 2 = 32，就是第 5 層。</p></details>
+<details><summary>4. 層紀錄的標頭 52 個位元組不存，為什麼還要搬？</summary>
+<p>規格的時間算的是整筆紀錄。真的 NPU 要自己讀標頭才知道這一層是什麼；這裡先由 C++ 解析，但時間照規格算。</p></details>
+<details><summary>5. 累加值溢位時，RTL 為什麼不馬上停？</summary>
+<p>規格 7.2：照常走完總週期，最後才報錯。這樣不管有沒有溢位，時間都一樣，C++ 模型和 RTL 才對得起來。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step24.html">← Step 24：緩衝區與位址產生</a><span class="off">Step 26：RTL 接上模擬器：同一支韌體驅動真的 NPU（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

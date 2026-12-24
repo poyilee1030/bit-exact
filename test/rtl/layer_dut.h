@@ -1,4 +1,4 @@
-// npu_core 的測試外框（Step 24）：把一層放進緩衝區、跑、把輸出讀回來。
+// npu_core 的測試外框：一塊外部記憶體（照規格第 9 節計時），加上「跑一層」。
 #pragma once
 
 #include <Vnpu_core.h>
@@ -8,20 +8,18 @@
 #include <vector>
 
 #include "bitexact/npu/layer_config.h"
-#include "bitexact/npu/tensor.h"
 #include "dut.h"
 
 namespace bitexact::rtl_test {
 
-// 位址產生器與 npu_core 有同名的接腳：同一個函式填。位址只留低 13 位元（rtl/addr_gen.sv）。
+// addr_gen、ppu、npu_core 有同名的接腳：同一個函式填。位址只留低 13 位元（rtl/addr_gen.sv）。
 template <class Dut>
-void set_addr_config(Dut& d, const npu::LayerConfig& c) {
+void set_window(Dut& d, const npu::LayerConfig& c) {
     const auto addr = [](int64_t v) { return static_cast<uint16_t>(to_bits<13>(v)); };
     d.in_h = static_cast<uint16_t>(c.in_h);
     d.in_w = static_cast<uint16_t>(c.in_w);
     d.out_w = static_cast<uint16_t>(c.out_w);
     d.filter_w = static_cast<uint16_t>(c.filter_w);
-    d.filter_c = static_cast<uint16_t>(c.filter_c);
     d.stride_h = static_cast<uint16_t>(c.stride_h);
     d.stride_w = static_cast<uint16_t>(c.stride_w);
     d.first_iy = static_cast<uint16_t>(to_bits<16>(c.first_iy));
@@ -33,29 +31,141 @@ void set_addr_config(Dut& d, const npu::LayerConfig& c) {
     d.org_dy = addr(c.org_dy);
 }
 
+// 一次搬運：RTL 舉起 mem_req 的第一個週期看到的位址與長度，和真的搬了幾筆。
+struct Transfer {
+    bool write;
+    uint32_t addr, bytes;
+    int beats;
+    bool operator==(const Transfer&) const = default;
+};
+
+// 規格第 9 節的外部記憶體：每次搬運先等 16 個週期，之後每個週期一筆 8 個位元組，從任何位址開始都可以。
+class ExternalMemory {
+  public:
+    explicit ExternalMemory(size_t size) : bytes(size, 0) {}
+    std::vector<uint8_t> bytes;
+    std::vector<Transfer> transfers;
+    std::string error;  // 第一個不合約定的地方
+
+    void put(uint32_t addr, const std::vector<uint8_t>& data) { std::copy(data.begin(), data.end(), bytes.begin() + addr); }
+
+    // 這個週期的回應：看 RTL 的請求，決定要不要 ack，讀的話把資料放上來。
+    template <class Model>
+    void respond(Model& d) {
+        d.mem_ack = 0;
+        for (size_t i = 0; i < 8; ++i) d.mem_rdata[i] = 0xA5;  // 沒有 ack、或沒有效的位元組：垃圾值
+        if (!d.mem_req) {
+            if (left_ > 0) fail("一次搬運還沒搬完就放下 mem_req");
+            return;
+        }
+        if (left_ == 0) {  // 新的一次
+            transfers.push_back({static_cast<bool>(d.mem_write), d.mem_addr, d.mem_bytes, 0});
+            left_ = d.mem_bytes;
+            next_ = d.mem_addr;
+            wait_ = 16;
+            if (left_ == 0) fail("要求搬 0 個位元組");
+        }
+        if (wait_ > 0) {
+            --wait_;
+            return;
+        }
+        if (d.mem_addr != next_ || d.mem_write != transfers.back().write) return fail("搬到一半換了位址或方向");
+        d.mem_ack = 1;
+        for (uint32_t i = 0; i < 8; ++i) {
+            if (d.mem_strb[i] != (i < left_)) return fail("mem_strb 和剩下的位元組數不合");
+            if (i >= left_) continue;
+            if (next_ + i >= bytes.size()) return fail("位址超出外部記憶體");
+            if (d.mem_write) bytes[next_ + i] = d.mem_wdata[i];
+            else d.mem_rdata[i] = bytes[next_ + i];
+        }
+        ++transfers.back().beats;
+        next_ += 8;
+        left_ = left_ > 8 ? left_ - 8 : 0;
+    }
+
+  private:
+    void fail(const char* why) {
+        if (error.empty()) error = why;
+    }
+    uint32_t left_ = 0, next_ = 0;
+    int wait_ = 0;
+};
+
 struct LayerRun {
-    uint64_t cycles = 0;  // 計算週期：start 之後的第一個週期到 done
+    uint64_t cycles = 0, compute = 0;  // 一層的總週期；其中的計算週期
     bool overflow = false;
-    std::vector<int64_t> acc;     // 照 OBUF 的位址排；和輸出一樣是 NHWC
-    std::vector<int> writes;      // OBUF 的每個位址寫了幾次：每個都要剛好 1 次
-    int stray = 0;                // 寫到輸出範圍以外幾次：要是 0
-    std::vector<int8_t> out;
+    std::vector<Transfer> transfers;
+    std::string memory_error;
+    std::vector<int64_t> acc;  // 照 OBUF 的位址排；和輸出一樣是 NHWC（池化、ReLU 沒有，都是 0）
+    std::vector<int> writes;   // OBUF 的每個位址寫了幾次累加值：每個都要剛好 1 次
+    int stray = 0;             // 寫到輸出範圍以外幾次：要是 0
+    std::vector<int8_t> out;   // 外部記憶體裡的輸出區
+    std::vector<uint8_t> guard;  // 輸出區後面的 8 個位元組：不能被動到（原本是 0xCC）
 };
 
 class LayerDut {
   public:
+    // 故意不對齊 8 位元組：這個玩具記憶體可以從任何位址開始。
+    static constexpr uint32_t kRecord = 0x0004, kInput = 0x4001, kOutput = 0x8003;
+
     explicit LayerDut(const std::string& name) : dut_(name) {
+        dut_->mem_ack = 0;
         dut_->rst_n = 0;
         dut_.tick();
         dut_->rst_n = 1;
     }
-    // limit：超過這麼多週期還沒 done 就停（cycles = limit），不讓壞掉的 RTL 卡住測試。
-    LayerRun run(const npu::LayerConfig& c, const std::vector<uint8_t>& wbuf, const std::vector<int8_t>& input,
-                 size_t out_bytes, uint64_t limit) {
-        load(wbuf, dut_->wbuf_we);
-        load({input.begin(), input.end()}, dut_->ibuf_we);
-        set_addr_config(*dut_, c);
+    // record：整筆層紀錄。limit：超過這麼多週期還沒 done 就停，不讓壞掉的 RTL 卡住測試。
+    LayerRun run(const npu::LayerConfig& c, const std::vector<uint8_t>& record, const std::vector<int8_t>& input, uint64_t limit) {
+        ExternalMemory mem(0x10000);
+        mem.put(kRecord, record);
+        mem.put(kInput, {input.begin(), input.end()});
+        const auto out_bytes = static_cast<size_t>(c.out_bytes);
+        mem.put(kOutput, std::vector<uint8_t>(out_bytes + 8, 0xCC));
+        configure(c);
+        LayerRun r;
+        r.acc.assign(out_bytes, 0);
+        r.writes.assign(out_bytes, 0);
+        dut_->start = 1;
+        dut_.tick();
+        dut_->start = 0;
+        for (bool done = false; !done && r.cycles < limit; ++r.cycles) {
+            dut_.settle();  // 先看它要什麼，再回應（同一個週期）
+            mem.respond(*dut_);
+            dut_.settle();
+            for (size_t i = 0; i < 8; ++i) {
+                const size_t at = dut_->acc_addr + i;
+                if (!dut_->acc_valid[i]) continue;
+                if (at >= out_bytes) {
+                    ++r.stray;
+                    continue;
+                }
+                r.acc[at] = static_cast<int64_t>(dut_->acc[i] << 31) >> 31;  // 33 位元有號數
+                ++r.writes[at];
+            }
+            r.compute += dut_->stage == 4;  // COMPUTE
+            r.overflow = dut_->overflow;
+            done = dut_->done;
+            dut_.tick();
+        }
+        dut_->mem_ack = 0;
+        const auto from = mem.bytes.begin() + kOutput;
+        r.out.assign(from, from + static_cast<std::ptrdiff_t>(out_bytes));
+        r.guard.assign(from + static_cast<std::ptrdiff_t>(out_bytes), from + static_cast<std::ptrdiff_t>(out_bytes) + 8);
+        r.transfers = mem.transfers;
+        r.memory_error = mem.error;
+        return r;
+    }
+
+  private:
+    void configure(const npu::LayerConfig& c) {
+        set_window(*dut_, c);
         const auto addr = [](int v) { return static_cast<uint16_t>(to_bits<13>(v)); };
+        const auto byte = [](int v) { return static_cast<uint8_t>(to_bits<8>(v)); };
+        dut_->use_ppu = c.use_ppu;
+        dut_->average = c.average;
+        dut_->filter_h = static_cast<uint16_t>(c.filter_h);
+        dut_->filter_c = static_cast<uint16_t>(c.filter_c);
+        dut_->out_h = static_cast<uint16_t>(c.out_h);
         dut_->dim_p = static_cast<uint16_t>(c.dim_p);
         dut_->dim_k = static_cast<uint16_t>(c.dim_k);
         dut_->dim_m = static_cast<uint16_t>(c.dim_m);
@@ -64,52 +174,17 @@ class LayerDut {
         dut_->weight_dk = addr(c.weight_dk);
         dut_->weight_dm = addr(c.weight_dm);
         dut_->out_channels = addr(c.out_channels);
-        dut_->in_zp = static_cast<uint8_t>(to_bits<8>(c.in_zp));
-        dut_->out_zp = static_cast<uint8_t>(to_bits<8>(c.out_zp));
-        dut_->act_min = static_cast<uint8_t>(to_bits<8>(c.act_min));
-        dut_->act_max = static_cast<uint8_t>(to_bits<8>(c.act_max));
-        LayerRun r;
-        r.acc.assign(out_bytes, 0);
-        r.writes.assign(out_bytes, 0);
-        dut_->start = 1;
-        dut_.tick();
-        dut_->start = 0;
-        for (bool done = false; !done && r.cycles < limit; ++r.cycles) {
-            dut_.settle();
-            for (size_t i = 0; i < 8; ++i) {
-                const size_t at = dut_->obuf_addr + i;
-                if (!dut_->obuf_we[i]) continue;
-                if (at >= out_bytes) {
-                    ++r.stray;
-                    continue;
-                }
-                r.acc[at] = static_cast<int64_t>(dut_->acc[i] << 31) >> 31;  // 33 位元有號數
-                ++r.writes[at];
-            }
-            r.overflow = dut_->overflow;  // 一旦舉起就到 start 才放下：看最後一個週期的就夠
-            done = dut_->done;
-            dut_.tick();
-        }
-        for (size_t at = 0; at < out_bytes; at += 8) {
-            dut_->out_addr = static_cast<uint16_t>(at);
-            dut_.settle();
-            for (size_t i = 0; i < 8 && at + i < out_bytes; ++i) r.out.push_back(static_cast<int8_t>(dut_->out_data[i]));
-        }
-        return r;
-    }
-
-  private:
-    template <class Enable>
-    void load(const std::vector<uint8_t>& bytes, Enable& we) {  // 一個週期寫 8 個位元組，和 DMA 一樣
-        for (size_t at = 0; at < bytes.size(); at += 8) {
-            dut_->load_addr = static_cast<uint16_t>(at);
-            for (size_t i = 0; i < 8; ++i) {
-                we[i] = at + i < bytes.size();
-                dut_->load_data[i] = at + i < bytes.size() ? bytes[at + i] : 0;
-            }
-            dut_.tick();
-        }
-        for (size_t i = 0; i < 8; ++i) we[i] = 0;
+        dut_->in_zp = byte(c.in_zp);
+        dut_->out_zp = byte(c.out_zp);
+        dut_->act_min = byte(c.act_min);
+        dut_->act_max = byte(c.act_max);
+        dut_->record_addr = kRecord;
+        dut_->in_addr = kInput;
+        dut_->out_addr = kOutput;
+        dut_->record_bytes = static_cast<uint16_t>(c.record_bytes);
+        dut_->header_bytes = static_cast<uint16_t>(c.header_bytes);
+        dut_->in_bytes = static_cast<uint16_t>(c.in_bytes);
+        dut_->out_bytes = static_cast<uint16_t>(c.out_bytes);
     }
     ClockedDut<Vnpu_core> dut_;
 };

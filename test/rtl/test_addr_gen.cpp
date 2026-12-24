@@ -48,7 +48,8 @@ bool matches(ClockedDut<Vaddr_gen>& dut, const Geometry& a, int* outside = nullp
     npu::Layer L;
     L.type = g.type;
     const npu::LayerConfig cfg = npu::layer_config(L, g);
-    bitexact::rtl_test::set_addr_config(*dut, cfg);
+    bitexact::rtl_test::set_window(*dut, cfg);
+    dut->filter_c = static_cast<uint16_t>(cfg.filter_c);
     dut->loading = 0;
     dut->streaming = 0;
     dut->rewind = 1;

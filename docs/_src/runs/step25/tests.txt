@@ -1,0 +1,16 @@
+第 0 層 conv2d：總共 388、計算 236、搬 220 + 64 + 512 位元組
+第 1 層 max_pool：總共 201、計算 64、搬 36 + 512 + 128 位元組
+第 2 層 depthwise_conv2d：總共 848、計算 736、搬 220 + 128 + 128 位元組
+第 3 層 relu：總共 101、計算 16、搬 8 + 128 + 128 位元組
+第 4 層 conv2d：總共 255、計算 108、搬 372 + 128 + 256 位元組
+第 5 層 avg_pool：總共 129、計算 32、搬 36 + 256 + 64 位元組
+第 6 層 fully_connected：總共 531、計算 370、搬 792 + 64 + 10 位元組
+合計：2453 週期、4190 位元組
+[       OK ] NpuCore.TinyCnn
+[       OK ] NpuCore.TwentyBytes
+[       OK ] NpuCore.EveryTransferLength
+[       OK ] NpuCore.OverflowKeepsTheTiming
+[       OK ] Ppu.AverageRoundsHalfAwayFromZero
+[       OK ] Ppu.PaddingIsNotCounted
+最大 502、平均 509、ReLU 300 組；濾波器比圖大而略過 189 組
+[       OK ] Ppu.RandomLayers

@@ -28,12 +28,22 @@ struct LayerConfig {
     int weight_dk = 1, weight_dm = 1;    // k、m 加 1，權重的位址加多少
     int out_channels = 1;
     int in_zp = 0, out_zp = 0, act_min = -128, act_max = 127;
+
+    // 池化與 ReLU（rtl/ppu.sv）。ReLU 就是 1×1 的最大池化，下限是 zero point。
+    bool use_ppu = false, average = false;
+    int filter_h = 1, out_h = 1;
+
+    // 三次搬運各幾個位元組（規格第 9 節；rtl/dma.sv）。
+    int record_bytes = 8, header_bytes = 8;  // 整筆層紀錄；其中參數之前的部分不存進 WBUF
+    int in_bytes = 1;                        // 只搬用得到的列（規格 8.1 的 r_in）
+    int out_bytes = 1;
 };
 
-// conv2d、depthwise、全連接。整層要放得進緩衝區（plan_tiles 只有一塊），由呼叫者先檢查。
+// 六種層都可以。整層要放得進緩衝區（plan_tiles 只有一塊），由呼叫者先檢查。
 LayerConfig layer_config(const Layer& layer, const LayerGeometry& g);
 
 // WBUF 的內容：每個輸出通道的 (m, s, bias) 各 4 位元組、小端序，後面接權重（和層紀錄的順序相同）。
+// 池化與 ReLU 沒有參數，是空的。
 std::vector<uint8_t> weight_buffer(const Layer& layer);
 
 }  // namespace bitexact::npu
