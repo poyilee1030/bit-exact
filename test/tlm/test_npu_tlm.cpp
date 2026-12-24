@@ -135,13 +135,13 @@ std::vector<uint8_t> noise(size_t n) {
     for (uint8_t& x : v) x = static_cast<uint8_t>(rng());
     return v;
 }
+const std::pair<uint32_t, uint32_t> kLayerRegs[] = {
+    {NPU_LAYER_ADDR_OFFSET, kRamBase + 0x100}, {NPU_IN_ADDR_OFFSET, kIn}, {NPU_OUT_ADDR_OFFSET, kOut},
+    {NPU_IN_H_OFFSET, 28}, {NPU_IN_W_OFFSET, 28}, {NPU_IN_C_OFFSET, 1}, {NPU_IN_ZP_OFFSET, 0x80}};
 void setup_layer(Bench& b) {
     b.load(kRamBase + 0x100, first_layer());
     b.load(kIn, noise(28 * 28));
-    const std::pair<uint32_t, uint32_t> regs[] = {
-        {NPU_LAYER_ADDR_OFFSET, kRamBase + 0x100}, {NPU_IN_ADDR_OFFSET, kIn}, {NPU_OUT_ADDR_OFFSET, kOut},
-        {NPU_IN_H_OFFSET, 28}, {NPU_IN_W_OFFSET, 28}, {NPU_IN_C_OFFSET, 1}, {NPU_IN_ZP_OFFSET, 0x80}};
-    for (const auto& [off, v] : regs) {
+    for (const auto& [off, v] : kLayerRegs) {
         ASSERT_EQ(b.cpu.write(kNpuBase + off, 4, v), MemResult::Ok);
         ASSERT_EQ(b.ref_npu.write(off, 4, v), MemResult::Ok);
     }
@@ -210,6 +210,63 @@ void random_npu(uint64_t ahead, Dma dma = kFormula) {
 TEST(TlmNpu, RandomRegisterTrafficMatchesTickByTick) { random_npu(1); }
 TEST(TlmNpu, RegistersStayExactWhenTheCoreRunsAhead) { random_npu(500); }
 TEST(TlmNpu, RandomTrafficBurstByBurst) { random_npu(1, kArbitrated); }  // 也包含搬到一半被重設
+
+// 突發還在排隊的時候重設、馬上又啟動（docs/bus-spec.md 第 6 節）：舊的那一筆照樣做完，新的一層結果要對。
+TEST(TlmNpu, RestartWhileABurstIsStillQueued) {
+    run_bench([](Bench& b) {
+        setup_layer(b);
+        const auto start = [&] { ASSERT_EQ(b.cpu.write(kNpuBase + NPU_CTRL_OFFSET, 4, NPU_CTRL_START_MASK), MemResult::Ok); };
+        const auto next = [&] { b.next(1); };
+        const auto finish = [&] {
+            uint32_t st = 0, n = 0;
+            do {
+                sc_core::wait(kPeriod * 50.0 - sc_time::from_value(sc_core::sc_time_stamp().value() % kPeriod.value()));
+                ASSERT_EQ(b.cpu.read(kNpuBase + NPU_STATUS_OFFSET, 4, st), MemResult::Ok);
+                sc_core::wait(kPeriod - sc_time::from_value(sc_core::sc_time_stamp().value() % kPeriod.value()));
+            } while (!(st & NPU_STATUS_DONE_MASK) && ++n < 1000);
+            EXPECT_TRUE(st & NPU_STATUS_DONE_MASK);
+        };
+        start();
+        next();
+        for (int i = 0; i < 18; ++i) next();
+        // 從第 19 個週期開始，核心每個週期都用匯流排而且優先：第一筆突發（第 20 個週期送出）一直輪不到。
+        b.cpu.arbitrated = true;
+        const auto hold = [&](uint32_t off, uint32_t v) {
+            ASSERT_EQ(b.cpu.write(off, 4, v), MemResult::Ok);
+            sc_core::wait(kPeriod - sc_time::from_value(sc_core::sc_time_stamp().value() % kPeriod.value()));
+        };
+        for (int i = 0; i < 5; ++i) hold(kRamBase, 0);
+        EXPECT_EQ(b.arbiter.stats(1).count, 0u);
+        hold(kNpuBase + NPU_CTRL_OFFSET, NPU_CTRL_SOFT_RESET_MASK);
+        for (const auto& [off, v] : kLayerRegs) hold(kNpuBase + off, v);
+        hold(kNpuBase + NPU_CTRL_OFFSET, NPU_CTRL_START_MASK);
+        for (int i = 0; i < 40; ++i) hold(kRamBase, 0);
+        EXPECT_EQ(b.arbiter.stats(1).count, 0u) << "舊的那一筆還在排隊";
+        finish();
+        const bitexact::tlm::MasterStats first = b.arbiter.stats(1);
+        uint32_t cycles = 0;
+        ASSERT_EQ(b.cpu.read(kNpuBase + NPU_CYCLES_OFFSET, 4, cycles), MemResult::Ok);
+        sc_core::wait(kPeriod - sc_time::from_value(sc_core::sc_time_stamp().value() % kPeriod.value()));
+        // 沒有人打擾，再算一次同一層：剛才多出來的就是舊的那一筆，16 個週期。
+        hold(kNpuBase + NPU_CTRL_OFFSET, NPU_CTRL_START_MASK);
+        sc_core::wait(kPeriod * 5000.0);
+        finish();
+        EXPECT_EQ(first.count, b.arbiter.stats(1).count - first.count + 1);
+        EXPECT_EQ(first.busy, b.arbiter.stats(1).busy - first.busy + 16);
+        uint32_t clean = 0;
+        ASSERT_EQ(b.cpu.read(kNpuBase + NPU_CYCLES_OFFSET, 4, clean), MemResult::Ok);
+        EXPECT_GT(cycles, clean) << "等舊的那一筆";
+        // 內容和原版相同。
+        ASSERT_EQ(b.ref_npu.write(NPU_CTRL_OFFSET, 4, NPU_CTRL_START_MASK), MemResult::Ok);
+        while (b.ref_npu.busy()) b.ref_npu.tick();
+        for (uint32_t a = kOut - kRamBase; a < kRamSize; a += 4) {
+            uint32_t got = 0, want = 0;
+            ASSERT_EQ(b.ram.read(a, 4, got), MemResult::Ok);
+            ASSERT_EQ(b.ref_ram.read(a, 4, want), MemResult::Ok);
+            ASSERT_EQ(got, want) << std::hex << a;
+        }
+    }, kArbitrated);
+}
 
 void random_clint(uint64_t ahead) {
     run_bench([ahead](Bench& b) {

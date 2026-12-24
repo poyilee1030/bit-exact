@@ -55,7 +55,7 @@
 <h2 id="sec-phase">2　為什麼上一章看不到</h2>
 <!--@@fig {"name": "why", "no": "42.2", "cap": "LT（loosely-timed）快，但是看不到搶；AT（approximately-timed）看得到。"}@@-->
 <!--@@fig {"name": "phases", "no": "42.3", "cap": "TLM-2.0 規定的四個階段。"}@@-->
-<!--@@excerpt {"src": "tlm/bus_port.cpp", "from": "        trans_.acquire();", "to": "        trans_.release();", "hl": ["        sc_core::wait(response_);"], "cap": "核心那一邊：送出要求，等做完，放開封包", "lang": "cpp"}@@-->
+<!--@@excerpt {"src": "tlm/bus_port.cpp", "from": "    trans.acquire();", "to": "    trans.release();", "hl": ["    sc_core::wait(burst ? burst_response_ : response_);"], "cap": "核心那一邊：送出要求，等做完，放開封包", "lang": "cpp"}@@-->
 <!--@@fig {"name": "place", "no": "42.4", "cap": "仲裁器插在中間，兩邊都不用改。"}@@-->
 
 <!-- ============================================================ -->

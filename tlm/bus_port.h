@@ -33,6 +33,7 @@ class BusPort : public Bus, private ::tlm::tlm_mm_interface {
     MemResult fetch(uint32_t addr, uint32_t& insn) override;
 
     // 佔用匯流排、不搬內容的一筆突發（TLM_IGNORE_COMMAND）：NPU 的 DMA 用。等到做完才回來，要在 SC_THREAD 裡呼叫。
+    // 送出之後不能收回（真的匯流排協定也一樣）。
     void occupy(uint32_t bytes);
 
     // read、write 要不要經過仲裁。
@@ -43,12 +44,14 @@ class BusPort : public Bus, private ::tlm::tlm_mm_interface {
   private:
     MemResult transport(::tlm::tlm_command cmd, uint32_t addr, unsigned char* data, unsigned size, bool arbitrate);
     ::tlm::tlm_sync_enum nb_transport_bw(::tlm::tlm_generic_payload& trans, ::tlm::tlm_phase& phase, sc_core::sc_time& t);
-    void free(::tlm::tlm_generic_payload*) override { in_use_ = false; }
+    void queue(::tlm::tlm_generic_payload& trans);  // nb_transport：送出要求，等到做完
+    void free(::tlm::tlm_generic_payload* trans) override { (trans == &burst_ ? burst_in_use_ : in_use_) = false; }
 
     // 重複用同一個封包：b_transport 回來之後就沒有人留著它；nb_transport 則要等大家都放手（引用數歸零，free 被叫）。
-    ::tlm::tlm_generic_payload trans_{this};
-    bool in_use_ = false;
-    sc_core::sc_event response_;
+    // 突發自己有一個：NPU 被重設又馬上啟動時，上一筆突發可能還在排隊，這時 NPU 模型又要讀層紀錄。
+    ::tlm::tlm_generic_payload trans_{this}, burst_{this};
+    bool in_use_ = false, burst_in_use_ = false;
+    sc_core::sc_event response_, burst_response_;
 };
 
 }  // namespace bitexact::tlm

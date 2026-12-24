@@ -93,8 +93,9 @@ int run(int argc, char** argv) {
         }
     }
     if (!cfg.arbitrate && (seen.count("--bus-policy") || seen.count("--bus-width"))) return usage();
-    if (cfg.arbitrate && (cfg.quantum != 1 || cfg.npu_mode == Mode::Rtl)) {
-        std::fprintf(stderr, "--bus=at：每一筆存取都要排隊，所以不能配 --quantum；RTL 的 NPU 自己走時脈，也不能配\n");
+    if (cfg.arbitrate && (cfg.quantum != 1 || cfg.npu_mode != Mode::Cycle)) {
+        std::fprintf(stderr, "--bus=at：每一筆存取都要排隊，所以不能配 --quantum；NPU 只能用 cycle 模型"
+                             "（rtl 自己走時脈，functional 沒有搬運的時間）\n");
         return 2;
     }
     std::unique_ptr<bitexact::npu::LayerEngine> engine;  // 活得比 platform 久
@@ -133,9 +134,10 @@ int run(int argc, char** argv) {
         if (r.waiting) std::fprintf(stderr, "STATS    停在 wfi %llu 步\n", static_cast<unsigned long long>(r.waiting));
         const bitexact::tlm::IrqLatency& l = platform->irq_latency();
         if (const bitexact::tlm::ArbiterTlm* bus = platform->arbiter()) print_bus(*bus, platform->cycles());
-        if (l.count) std::fprintf(stderr, "STATS    中斷線拉起 %llu 次，到進 trap 平均 %.1f 步、最多 %llu 步\n",
-                                  static_cast<unsigned long long>(l.count), static_cast<double>(l.total) / static_cast<double>(l.count),
-                                  static_cast<unsigned long long>(l.max));
+        const char* unit = cfg.arbitrate ? "個週期" : "步";  // 搶匯流排時一步可能不只一個週期
+        if (l.count) std::fprintf(stderr, "STATS    中斷線拉起 %llu 次，到進 trap 平均 %.1f %s、最多 %llu %s\n",
+                                  static_cast<unsigned long long>(l.count), static_cast<double>(l.total) / static_cast<double>(l.count), unit,
+                                  static_cast<unsigned long long>(l.max), unit);
     }
     return rc;
 }

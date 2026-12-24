@@ -28,14 +28,19 @@ void NpuTlm::b_transport(::tlm::tlm_generic_payload& trans, sc_core::sc_time& de
     const bool was_busy = npu_.busy();
     access_device(npu_, trans);
     if (!trans.is_write()) return;
-    if (burst_bytes_ && was_busy != npu_.busy()) {
+    if (!was_busy && npu_.busy()) {  // START：這一步就是第 1 個週期
         ++job_;
         start_ = sc_core::sc_time_stamp().value() / period_.value();
-        job_changed_.notify();
-    } else if (!was_busy && npu_.busy())  // START：這一步就是第 1 個週期
-        step_.notify(sc_core::sc_time::from_value(npu_.cycles_to_event() * period_.value() - period_.value() / 2));
-    else if (was_busy && !npu_.busy())  // SOFT_RESET：正在算的層中止
+        // 做完的時刻現在就知道（不模擬匯流排，或是啟動檢查出錯、一次都不用搬）：排好就不用管了。
+        if (!burst_bytes_ || npu_.phases().empty())
+            step_.notify(sc_core::sc_time::from_value(npu_.cycles_to_event() * period_.value() - period_.value() / 2));
+        else
+            job_changed_.notify();
+    } else if (was_busy && !npu_.busy()) {  // SOFT_RESET：正在算的層中止
+        ++job_;
         step_.cancel();
+        job_changed_.notify();
+    }
     if (npu_.irq() == irq.read()) return;
     changed_.notify();
     sc_core::wait(sc_core::SC_ZERO_TIME);  // 讓中斷線換上新值：核心的下一條指令就要看得到
@@ -60,10 +65,12 @@ uint64_t NpuTlm::play_phases(uint64_t job) {
     uint64_t cycle = start_;
     for (const npu::BusPhase& p : phases) {
         cycle += p.idle;
+        // 上一次啟動留下的那一筆拖到現在才做完的話，從下一個週期的開頭開始。
+        if (const uint64_t now = sc_core::sc_time_stamp().value(); now > cycle * period_.value()) cycle = now / period_.value() + 1;
         for (uint64_t left = p.bytes; left > 0;) {
             if (!wait_until(cycle, job)) return 0;
             const auto n = static_cast<uint32_t>(std::min<uint64_t>(left, burst_bytes_));
-            dma.occupy(n);  // 已經送上匯流排的這一筆，被重設也會做完
+            dma.occupy(n);  // 送出去就收不回來：這時被重設，這一筆還是會做完
             left -= n;
             cycle = sc_core::sc_time_stamp().value() / period_.value() + 1;
         }
@@ -76,16 +83,10 @@ void NpuTlm::play() {
     while (true) {
         while (played == job_) wait(job_changed_);
         played = job_;
-        if (!npu_.busy()) continue;
-        uint64_t end = 0;
-        if (npu_.phases().empty()) {  // 啟動檢查出錯、功能模型：不用匯流排，時間固定
-            end = start_ + npu_.cycles_to_event();
-            if (!wait_until(end - 1, played)) continue;
-            wait(period_ / 2);
-        } else {
-            end = play_phases(played);  // 最後一筆的回應在它的最後一個週期裡，所以這時還在第 end 個週期之前
-        }
-        if (end == 0 || played != job_) continue;
+        if (!npu_.busy() || npu_.phases().empty()) continue;
+        // 最後一筆的回應在它的最後一個週期裡，所以這時還在第 end 個週期之前。
+        const uint64_t end = play_phases(played);
+        if (end == 0) continue;
         npu_.finish(end - start_);
         changed_.notify();
     }

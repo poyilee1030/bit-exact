@@ -26,7 +26,7 @@ at() { # 名字 ELF 其他參數…
 answers() { grep -E '^(layer|pred|correct|background ok)' "$1" || true; }
 npu_cycles() { sed -n 's/^stats npu_cycles //p' "$1"; }
 field() { # 檔案 master 樣式：匯流排那幾行裡的一個數字
-    grep "$2" "$1" | grep -oE "$3" | grep -oE '[0-9]+' | head -1
+    grep "$2" "$1" | grep -oE "$3" | grep -oE '[0-9]+' | head -1 || true
 }
 total() { field "$1" '匯流排' '[0-9]+ 個週期'; }
 
@@ -66,6 +66,7 @@ for e in npu_demo_poll npu_rtos_bg; do
             answers "$WORK/x.out" > "$WORK/x.ans"
             cw="$(field "$WORK/x.err" '核心' '等了 [0-9]+')"; dw="$(field "$WORK/x.err" DMA '等了 [0-9]+')"
             [[ "$rc" == 0 && -s "$WORK/ref.ans" ]] && cmp -s "$WORK/ref.ans" "$WORK/x.ans" || bad+=" 寬 $w 的答案不同（結束碼 $rc）"
+            if [[ -z "$cw" || -z "$dw" ]]; then bad+=" 寬 $w：沒有印統計（結束碼 $rc：$(head -1 "$WORK/x.err")）"; continue; fi
             (( cw > 0 && dw > 0 )) || bad+=" 寬 $w：應該有人等（核心 $cw、DMA $dw）"
             (( $(npu_cycles "$WORK/x.out") == formula[$w] + dw )) || bad+=" 寬 $w：CYCLES $(npu_cycles "$WORK/x.out") ≠ ${formula[$w]} + $dw"
             if [[ "$p" == rr ]] && (( $(field "$WORK/x.err" DMA '最久一次 [0-9]+') > 1 )); then bad+=" 寬 $w：輪流時 DMA 等了超過 1 個週期"; fi
@@ -81,7 +82,7 @@ lt="$("$BX" run "$FW/npu_demo_poll.elf" --max-insns "$MAX" 2>&1 >/dev/null | gre
 if (( $(total "$WORK/x.err") >= lt )); then pass "輪詢版的總時間 $(total "$WORK/x.err") ≥ 沒有人搶的 $lt"; else fail "總時間 $(total "$WORK/x.err") < $lt"; fi
 
 bad=""
-for args in "--bus=at --quantum 10" "--bus=at --npu-model=rtl" "--bus-width=4" "--bus=at --bus-width=5" "--bus=at --bus-policy=x"; do
+for args in "--bus=at --quantum 10" "--bus=at --npu-model=rtl" "--bus=at --npu-model=functional" "--bus-width=4" "--bus=at --bus-width=5" "--bus=at --bus-policy=x"; do
     # shellcheck disable=SC2086
     rc=0; "$TLM" run "$FW/npu_demo_bad.elf" $args > /dev/null 2>&1 || rc=$?
     [[ "$rc" == 2 ]] || bad+=" $args（$rc）"

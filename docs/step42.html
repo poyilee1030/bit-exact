@@ -236,7 +236,7 @@ details summary { cursor: pointer; color: var(--head); }
 <!-- ============================================================ -->
 <h2 id="sec-phase">2　為什麼上一章看不到</h2>
 <figure class="fig" id="fig-42-2">
-<svg viewBox="0 0 1040 330" role="img" aria-label="LT：核心和 DMA 都在第 3 週期開始用匯流排，兩筆疊在一起，沒有人發現。AT：DMA 先，核心要等它做完，等了 5 個週期">
+<svg viewBox="0 0 1040 330" role="img" aria-label="LT：DMA 從第 1 週期用到第 7 週期，核心在第 3 週期也用，兩筆疊在一起，沒有人發現。AT：核心要等 DMA 做完，等了 5 個週期，第 8 週期才用">
   <text class="s-lbl" x="20" y="64">LT</text>
   <text class="s-sm" x="60" y="64">上一章</text>
   <text class="s-sm" x="190" y="56" text-anchor="end">DMA</text>
@@ -301,7 +301,7 @@ details summary { cursor: pointer; color: var(--head); }
 </svg>
 <figcaption>圖 42.3　TLM-2.0 規定的四個階段。</figcaption>
 </figure>
-<figure class="code" data-src="tlm/bus_port.cpp" data-start="24" data-end="30" data-rev="WORKTREE"><figcaption><span class="src">tlm/bus_port.cpp:24–30</span> — 核心那一邊：送出要求，等做完，放開封包<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="24">        trans_.acquire();</span><span class="ln" data-n="25">        ::tlm::tlm_phase phase = ::tlm::BEGIN_REQ;</span><span class="ln" data-n="26">        sc_core::sc_time t = sc_core::SC_ZERO_TIME;</span><span class="ln" data-n="27">        const ::tlm::tlm_sync_enum r = socket-&gt;nb_transport_fw(trans_, phase, t);</span><span class="ln" data-n="28">        require(r == ::tlm::TLM_ACCEPTED, &quot;BusPort：BEGIN_REQ 沒有被接受&quot;);</span><span class="ln hl" data-n="29">        sc_core::wait(response_);</span><span class="ln" data-n="30">        trans_.release();</span></code></pre></figure>
+<figure class="code" data-src="tlm/bus_port.cpp" data-start="34" data-end="40" data-rev="WORKTREE"><figcaption><span class="src">tlm/bus_port.cpp:34–40</span> — 核心那一邊：送出要求，等做完，放開封包<span class="lang">cpp</span></figcaption><pre><code><span class="ln" data-n="34">    trans.acquire();</span><span class="ln" data-n="35">    ::tlm::tlm_phase phase = ::tlm::BEGIN_REQ;</span><span class="ln" data-n="36">    sc_core::sc_time t = sc_core::SC_ZERO_TIME;</span><span class="ln" data-n="37">    const ::tlm::tlm_sync_enum r = socket-&gt;nb_transport_fw(trans, phase, t);</span><span class="ln" data-n="38">    require(r == ::tlm::TLM_ACCEPTED, &quot;BusPort：BEGIN_REQ 沒有被接受&quot;);</span><span class="ln hl" data-n="39">    sc_core::wait(burst ? burst_response_ : response_);</span><span class="ln" data-n="40">    trans.release();</span></code></pre></figure>
 <figure class="fig" id="fig-42-4">
 <svg viewBox="0 0 1040 290" role="img" aria-label="核心與 NPU 的 DMA 都把要求送到仲裁器，仲裁器一次放一筆過去，後面是原本的位址解碼與裝置。取指令走另一條路，不用排隊">
   <defs><marker id="step42-place" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>

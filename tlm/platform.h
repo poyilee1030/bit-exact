@@ -29,7 +29,7 @@ class Platform : public sc_core::sc_module {
         npu::NpuDevice::Mode npu_mode = npu::NpuDevice::Mode::Cycle;
         npu::LayerEngine* npu_engine = nullptr;  // Mode::Rtl 才要
         uint64_t quantum = 1;                    // 核心每走幾步對時一次；1 = 每一步
-        // 模擬兩個 master 搶匯流排（docs/bus-spec.md）。quantum 要是 1，NPU 不能是 RTL。
+        // 模擬兩個 master 搶匯流排（docs/bus-spec.md）。quantum 要是 1，NPU 要用架構模型（Cycle）。
         bool arbitrate = false;
         BusPolicy policy = BusPolicy::Fixed;
         uint32_t bus_width = 8;  // 一個週期幾個位元組

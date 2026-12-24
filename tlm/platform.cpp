@@ -19,7 +19,7 @@ Platform::Platform(const sc_core::sc_module_name& name, const ElfImage& image, c
                                  cfg.arbitrate ? cfg.bus_width * kBurstBeats : 0), cpu_("cpu", period(), clint_) {
     tlm_utils::tlm_quantumkeeper::set_global_quantum(sc_core::sc_time::from_value(cfg.quantum * period().value()));
     if (cfg.arbitrate) {  // master → 仲裁 → 查位址表；先接的優先
-        require(cfg.quantum == 1 && cfg.npu_mode != npu::NpuDevice::Mode::Rtl, "Platform：arbitrate 不能配 quantum 或 RTL");
+        require(cfg.quantum == 1 && cfg.npu_mode == npu::NpuDevice::Mode::Cycle, "Platform：arbitrate 要 quantum = 1、架構模型");
         arbiter_ = std::make_unique<ArbiterTlm>("arbiter", period(), cfg.policy, cfg.bus_width);
         cpu_.bus.socket.bind(arbiter_->in);
         npu_.dma.socket.bind(arbiter_->in);
