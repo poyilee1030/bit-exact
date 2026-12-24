@@ -15,11 +15,10 @@ std::string hex(uint32_t v) {
     std::snprintf(buf, sizeof buf, "0x%08x", v);
     return buf;
 }
-}  // namespace
 
 // RAM 的一段視窗：把 [offset, offset + size) 這一段當成一個獨立的裝置掛上匯流排。
 // tohost 在 RAM 中間，用兩個視窗把它前後的 RAM 接上去，中間留給 ToHost。
-class System::RamView : public Device {
+class RamView : public Device {
   public:
     RamView(Ram& ram, uint32_t offset, uint32_t size) : ram_(ram), offset_(offset), size_(size) {}
     uint32_t size() const override { return size_; }
@@ -34,6 +33,63 @@ class System::RamView : public Device {
     Ram& ram_;
     uint32_t offset_, size_;
 };
+}  // namespace
+
+LoadedImage load_image(const ElfImage& image, uint32_t ram_base, Ram& ram, ToHost& tohost) {
+    const uint64_t ram_end = uint64_t{ram_base} + ram.size();
+    // 先全部檢查完才寫 RAM：載入失敗時 RAM 保持原樣，不會留下半個程式。
+    for (const ElfSegment& seg : image.segments)
+        if (seg.addr < ram_base || uint64_t{seg.addr} + seg.memsz > ram_end)
+            throw ElfError("段 " + hex(seg.addr) + "（" + std::to_string(seg.memsz) +
+                           " 位元組）不在 RAM [" + hex(ram_base) + ", " +
+                           hex(static_cast<uint32_t>(ram_end - 1)) + "] 裡");
+    if (!image.tohost) throw ElfError("找不到 tohost 符號：程式沒辦法回報結果");
+    const uint32_t t = *image.tohost;
+    if (t < ram_base || uint64_t{t} + tohost.size() > ram_end || t % 8 != 0)
+        throw ElfError("tohost 不在 RAM 裡，或沒有對齊 8 位元組");
+    // 直接寫進 RAM 本體：tohost 那 8 個位元組也寫（是 0），但之後被 ToHost 裝置蓋住，看不到。
+    for (const ElfSegment& seg : image.segments)
+        ram.load(seg.addr - ram_base, seg.bytes);  // .bss：Ram 一開始就是 0，不用另外補
+
+    const uint32_t lo = t - ram_base;
+    const uint32_t hi = lo + tohost.size();
+    LoadedImage out;
+    out.tohost_base = t;
+    if (lo > 0) out.low = std::make_unique<RamView>(ram, 0, lo);
+    if (hi < ram.size()) out.high = std::make_unique<RamView>(ram, hi, ram.size() - hi);
+    return out;
+}
+
+void RunLog::record(uint32_t pc, const StepResult& s, const Commit& commit, std::FILE* trace) {
+    ++r_.steps;
+    r_.ended_waiting = s.waiting;
+    if (s.waiting) {
+        ++r_.waiting;
+    } else if (s.trapped && (s.cause & cause::kInterrupt)) {
+        ++r_.interrupts;
+    } else if (s.trapped) {
+        if (!r_.first_trap) {
+            r_.first_trap = s;
+            r_.first_trap_pc = pc;
+        }
+        r_.last_trap = s;
+        r_.last_trap_pc = pc;
+    } else if (trace) {
+        std::fprintf(trace, "%s\n", format_commit(commit).c_str());
+    }
+}
+
+RunResult RunLog::finish(const ToHost& tohost) {
+    r_.tohost_value = tohost.value();
+    r_.test_number = tohost.test_number();
+    switch (tohost.state()) {
+        case ToHost::State::Passed: r_.outcome = RunResult::Outcome::Passed; break;
+        case ToHost::State::Failed: r_.outcome = RunResult::Outcome::Failed; break;
+        case ToHost::State::Unsupported: r_.outcome = RunResult::Outcome::Unsupported; break;
+        case ToHost::State::Running: r_.outcome = RunResult::Outcome::Timeout; break;
+    }
+    return r_;
+}
 
 static_assert(System::kNpuBase == NPU_BASE_ADDR, "NPU 的位址要和暫存器表（spec/npu_regs.toml）一致");
 
@@ -49,32 +105,10 @@ System::~System() = default;
 
 void System::load(const ElfImage& image) {
     if (loaded_) throw ElfError("System::load 只能呼叫一次");
-    const uint64_t ram_end = uint64_t{kRamBase} + ram_.size();
-    // 先全部檢查完才寫 RAM：載入失敗時 RAM 保持原樣，不會留下半個程式。
-    for (const ElfSegment& seg : image.segments)
-        if (seg.addr < kRamBase || uint64_t{seg.addr} + seg.memsz > ram_end)
-            throw ElfError("段 " + hex(seg.addr) + "（" + std::to_string(seg.memsz) +
-                           " 位元組）不在 RAM [" + hex(kRamBase) + ", " +
-                           hex(static_cast<uint32_t>(ram_end - 1)) + "] 裡");
-    if (!image.tohost) throw ElfError("找不到 tohost 符號：程式沒辦法回報結果");
-    const uint32_t t = *image.tohost;
-    if (t < kRamBase || uint64_t{t} + tohost_.size() > ram_end || t % 8 != 0)
-        throw ElfError("tohost 不在 RAM 裡，或沒有對齊 8 位元組");
-    // 直接寫進 RAM 本體：tohost 那 8 個位元組也寫（是 0），但之後被 ToHost 裝置蓋住，看不到。
-    for (const ElfSegment& seg : image.segments)
-        ram_.load(seg.addr - kRamBase, seg.bytes);  // .bss：Ram 一開始就是 0，不用另外補
-
-    const uint32_t lo = t - kRamBase;
-    const uint32_t hi = lo + tohost_.size();
-    if (lo > 0) {
-        low_ = std::make_unique<RamView>(ram_, 0, lo);
-        bus_.map(kRamBase, *low_);
-    }
-    bus_.map(t, tohost_);
-    if (hi < ram_.size()) {
-        high_ = std::make_unique<RamView>(ram_, hi, ram_.size() - hi);
-        bus_.map(t + tohost_.size(), *high_);
-    }
+    ram_parts_ = load_image(image, kRamBase, ram_, tohost_);
+    if (ram_parts_.low) bus_.map(kRamBase, *ram_parts_.low);
+    bus_.map(ram_parts_.tohost_base, tohost_);
+    if (ram_parts_.high) bus_.map(ram_parts_.high_base(), *ram_parts_.high);
     hart_.set_pc(image.entry);
     loaded_ = true;
 }
@@ -87,41 +121,18 @@ void System::sample_devices() {
 }
 
 RunResult System::run(uint64_t max_steps, std::FILE* trace, PipelineModel* pipeline) {
-    RunResult r;
-    while (!tohost_.done() && r.steps < max_steps) {
+    RunLog log;
+    while (!tohost_.done() && log.steps() < max_steps) {
         const uint32_t pc = hart_.pc();
         const StepResult s = hart_.step();
         if (pipeline && !s.waiting) pipeline->push(slot_of(pc, s, hart_.last_commit()));
         npu_.tick();  // 這一步（退休一條指令或一次 trap）NPU 走一個週期：寫 START 的那一步就是第 1 個週期
         clint_.tick();  // 停在 wfi 的那一步也算：時間照走，才有人叫得醒它
         sample_devices();
-        ++r.steps;
-        r.ended_waiting = s.waiting;
-        if (s.waiting) {
-            ++r.waiting;
-        } else if (s.trapped && (s.cause & cause::kInterrupt)) {
-            ++r.interrupts;
-        } else if (s.trapped) {
-            if (!r.first_trap) {
-                r.first_trap = s;
-                r.first_trap_pc = pc;
-            }
-            r.last_trap = s;
-            r.last_trap_pc = pc;
-        } else if (trace) {
-            std::fprintf(trace, "%s\n", format_commit(hart_.last_commit()).c_str());
-        }
+        log.record(pc, s, hart_.last_commit(), trace);
     }
     if (pipeline) pipeline->finish();
-    r.tohost_value = tohost_.value();
-    r.test_number = tohost_.test_number();
-    switch (tohost_.state()) {
-        case ToHost::State::Passed: r.outcome = RunResult::Outcome::Passed; break;
-        case ToHost::State::Failed: r.outcome = RunResult::Outcome::Failed; break;
-        case ToHost::State::Unsupported: r.outcome = RunResult::Outcome::Unsupported; break;
-        case ToHost::State::Running: r.outcome = RunResult::Outcome::Timeout; break;
-    }
-    return r;
+    return log.finish(tohost_);
 }
 
 }  // namespace bitexact

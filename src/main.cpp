@@ -33,7 +33,6 @@
 // run 的結束碼：0 = 通過；1 = 失敗、逾時或不支援的 tohost 值；2 = 用法錯誤或載入失敗。
 // 程式寫到 console（0x10000000）的字印到 stdout；結果（PASS／FAIL…）印到 stderr。
 #include <array>
-#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -44,6 +43,7 @@
 #include <string>
 #include <string_view>
 
+#include "bitexact/cli.h"
 #include "bitexact/elf.h"
 #include "bitexact/npu/device.h"
 #include "bitexact/npu/explain.h"
@@ -72,34 +72,6 @@ int usage() {
                  "      bitexact npu-run <model> <images> --explain I,L,Y,X,C [--npu-model=…] [--npu-buffers=…]\n"
                  "          [--wave FILE]   （只配 --npu-model=rtl：把第 L 層錄成 FST 波形）\n");
     return 2;
-}
-
-void print_trap(const char* label, uint32_t pc, const bitexact::StepResult& t) {
-    std::fprintf(stderr, "  %s trap：pc=0x%08x mcause=%u mtval=0x%08x\n", label, pc, t.cause,
-                 t.tval);
-}
-
-// 失敗、逾時時印出第一次與最後一次 trap。第一次：程式在設好 mtvec 之前出事，之後的 trap 會蓋掉
-// 原因。最後一次：程式自己的處理程式接手之後的事（riscv-tests 的第一次多半是開機時的 CSR 試探）。
-// 這兩個只算例外；中斷（Step 18）是正常的事，另外印次數。
-void print_traps(const bitexact::RunResult& r) {
-    if (r.first_trap) {
-        print_trap("第一次", r.first_trap_pc, *r.first_trap);
-        if (r.last_trap_pc != r.first_trap_pc || r.last_trap->cause != r.first_trap->cause)
-            print_trap("最後一次", r.last_trap_pc, *r.last_trap);
-    }
-    if (r.interrupts)
-        std::fprintf(stderr, "  中斷 %llu 次（不算在 trap 裡）\n", static_cast<unsigned long long>(r.interrupts));
-}
-
-// 只收十進位數字：strtoull 會接受前面的空白、'+'、'-'（"-1" 變成 2^64 - 1），所以先自己檢查。
-std::optional<uint64_t> parse_count(const char* s) {
-    if (*s < '0' || *s > '9') return std::nullopt;
-    errno = 0;
-    char* end = nullptr;
-    const uint64_t v = std::strtoull(s, &end, 10);
-    if (*end != '\0' || errno == ERANGE || v == 0) return std::nullopt;
-    return v;
 }
 
 // NPU 用哪個模型（--npu-model=）。Rtl 要建置時有開 BITEXACT_RTL。
@@ -136,8 +108,8 @@ constexpr uint64_t kMaxView = 200;
 std::optional<ViewRange> parse_view(std::string_view v) {
     const size_t colon = v.find(':');
     if (colon == std::string_view::npos) return std::nullopt;
-    const std::optional<uint64_t> a = parse_count(std::string(v.substr(0, colon)).c_str());
-    const std::optional<uint64_t> b = parse_count(std::string(v.substr(colon + 1)).c_str());
+    const std::optional<uint64_t> a = bitexact::parse_count(std::string(v.substr(0, colon)).c_str());
+    const std::optional<uint64_t> b = bitexact::parse_count(std::string(v.substr(colon + 1)).c_str());
     if (!a || !b || *b < *a || *b - *a >= kMaxView) return std::nullopt;
     return ViewRange{*a, *b};
 }
@@ -152,7 +124,6 @@ std::optional<bitexact::PredictorKind> parse_predictor(std::string_view v) {
 int run(const std::string& path, uint64_t max_insns, const char* trace_path, bool stats,
         bool decode_cache, NpuModel npu_model, bool pipeline_on,
         const bitexact::PipelineConfig& pipeline_config, std::optional<ViewRange> view) {
-    using Outcome = bitexact::RunResult::Outcome;
     using Mode = bitexact::npu::NpuDevice::Mode;
     std::unique_ptr<RtlEngine> engine;  // 活得比 sys 久
     if (!make_engine(npu_model, engine)) return 2;
@@ -190,34 +161,8 @@ int run(const std::string& path, uint64_t max_insns, const char* trace_path, boo
         std::fprintf(stderr, "寫入紀錄檔 %s 失敗\n", trace_path);
         return 2;
     }
-    const auto steps = static_cast<unsigned long long>(r.steps);
-    std::fflush(stdout);  // 程式印的字先出去，結果那一行才接在後面（同一個終端機時順序才對）
-    // 程式印的字寫不出去（磁碟滿、/dev/full）時不能報 PASS：拿去比對的就是這些輸出。
-    if (std::ferror(stdout)) {
-        std::fprintf(stderr, "寫入程式的輸出（stdout）失敗\n");
-        return 2;
-    }
-    int rc = 1;
-    switch (r.outcome) {
-        case Outcome::Passed:
-            std::fprintf(stderr, "PASS     %s（%llu 步）\n", path.c_str(), steps);
-            rc = 0;
-            break;
-        case Outcome::Failed:
-            std::fprintf(stderr, "FAIL     %s：第 %u 項（tohost = %u，%llu 步）\n", path.c_str(),
-                         r.test_number, r.tohost_value, steps);
-            break;
-        case Outcome::Unsupported:
-            std::fprintf(stderr, "FAIL     %s：tohost 寫入不支援的值 0x%08x（%llu 步）\n",
-                         path.c_str(), r.tohost_value, steps);
-            break;
-        case Outcome::Timeout:
-            std::fprintf(stderr, "TIMEOUT  %s：跑了 %llu 步還沒寫 tohost\n", path.c_str(), steps);
-            if (r.ended_waiting)
-                std::fprintf(stderr, "  停在 wfi（pc=0x%08x），步數用完時還沒有致能的中斷進來\n", sys.hart().pc());
-            break;
-    }
-    if (rc != 0) print_traps(r);
+    const int rc = bitexact::report_run(path, r, sys.hart().pc());
+    if (rc == 2) return rc;
     if (pipeline_on) {
         std::fprintf(stderr, "%s\n%s", bitexact::format_pipeline(pipeline.stats()).c_str(),
                      bitexact::pipeline_view(viewed).c_str());
@@ -252,7 +197,7 @@ std::optional<bitexact::npu::NpuConfig> parse_buffers(std::string_view v) {
         const size_t comma = v.find(',');
         if ((k < 2) != (comma != std::string_view::npos)) return std::nullopt;  // 剛好 3 個
         const std::string one(v.substr(0, comma));
-        const std::optional<uint64_t> n = parse_count(one.c_str());
+        const std::optional<uint64_t> n = bitexact::parse_count(one.c_str());
         if (!n || *n > (uint64_t{1} << 24)) return std::nullopt;
         *fields[k] = static_cast<size_t>(*n);
         if (k < 2) v = v.substr(comma + 1);
@@ -500,7 +445,7 @@ int main(int argc, char** argv) {
             }
             if (i + 1 >= argc) return usage();
             if (opt == "--max-insns" && !seen_max) {
-                const std::optional<uint64_t> n = parse_count(argv[i + 1]);
+                const std::optional<uint64_t> n = bitexact::parse_count(argv[i + 1]);
                 if (!n) return usage();
                 max_insns = *n;
                 seen_max = true;
@@ -545,7 +490,7 @@ int main(int argc, char** argv) {
             }
             if (i + 1 >= argc) return usage();
             if (opt == "--count" && !count) {
-                count = parse_count(argv[i + 1]);
+                count = bitexact::parse_count(argv[i + 1]);
                 if (!count) return usage();
             } else if (opt == "--dump" && !dump_path && *argv[i + 1] != '\0') {
                 dump_path = argv[i + 1];

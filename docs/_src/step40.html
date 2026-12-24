@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 40 — TLM 匯流排：核心、RAM、console、tohost · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step39.html">← Step 39：SystemC 起步</a><span class="off">Step 41：NPU、CLINT 與中斷接上 TLM（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 40</span>
+  <h1>TLM 匯流排：核心、RAM、console、tohost</h1>
+  <p class="lede">每家公司的模型，匯流排介面都不一樣，接不起來。<strong class="key">TLM-2.0</strong> 是大家講好的那一種：
+一次函式呼叫，就是一筆完整的讀或寫。這一章把整個模擬器的連線換成它，並證明什麼都沒變。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-trip">3</a></td><td class="new">tlm/bus_tlm.h、.cpp</td><td>查位址表、轉送</td></tr>
+  <tr><td><a href="#sec-wrap">2</a></td><td class="new">tlm/device_tlm.h、.cpp</td><td>把任何一個裝置包成 TLM 的</td></tr>
+  <tr><td><a href="#sec-wrap">2</a></td><td class="new">tlm/cpu_tlm.h、.cpp</td><td>把 <code>Hart</code> 包起來：呼叫變封包</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">tlm/platform.h、main.cpp</td><td>接起來；<code>bitexact-tlm run</code></td></tr>
+  <tr><td><a href="#sec-wrap">2</a></td><td>src/system.cpp、src/cli.cpp</td><td>載入、記錄、印結果的部分搬出來，兩個執行檔共用</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>舊的模型不動，外面包一層標準介面。</div>
+  <div><h4>這一章的互動雙方</h4>發起交易的人（initiator，核心）⇄ 回應的人（target，RAM 這些裝置）。</div>
+  <div><h4>這一步不做</h4>NPU、CLINT 還沒接（下一章）。不做 DMI：直接給記憶體指標的捷徑，先有基線再說。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的模型</span><span class="guest">封包</span><span class="host">SystemC 換人</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<p>同一個 ELF，原本的模擬器和 TLM 平台各跑一次，逐指令紀錄的指紋相同：</p>
+<!--@@run {"file": "step40/same.txt", "cmd": "bash docs/examples/step40/same.sh"}@@-->
+<p>全部的官方測試與 C 程式都這樣比過：</p>
+<!--@@run {"file": "step40/tests.txt", "cmd": "bash docs/examples/step40/tests.sh", "marks": {"官方測試": 1, "步數用完": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">印的字、結束碼、每一條指令的紀錄，都逐位元組相同。</li>
+  <li data-m="②">出錯的時候說的話也一樣。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-wrap">2　包起來，不改寫</h2>
+<!--@@fig {"name": "wrap", "no": "40.1", "cap": "上下兩排的頭尾是同一份程式。"}@@-->
+<!--@@excerpt {"src": "tlm/cpu_tlm.cpp", "from": "    trans_.set_command(cmd);", "to": "    return trans_.is_response_ok()", "hl": ["    socket->b_transport(trans_, delay_);"], "cap": "BusPort：一次 read 或 write 變成一個封包", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-trip">3　一筆交易的來回</h2>
+<!--@@fig {"name": "trip", "no": "40.2", "cap": "數字取自單元測試：匯流排 3 奈秒、RAM 5 奈秒。"}@@-->
+<!--@@excerpt {"src": "tlm/bus_tlm.cpp", "from": "        trans.set_address(addr - r.base);", "to": "        trans.set_address(addr);", "cap": "匯流排只有這三行是重點", "lang": "cpp"}@@-->
+<!--@@fig {"name": "payload", "no": "40.3", "cap": "黃框是容易弄錯的地方。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-errors">4　出錯怎麼說</h2>
+<!--@@fig {"name": "errors", "no": "40.4", "cap": "前兩種由匯流排回答，裝置根本不知道有人來過。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-cost">5　標準介面的代價</h2>
+<!--@@run {"file": "step40/speed.txt", "cmd": "bash docs/examples/step40/speed.sh"}@@-->
+<!--@@fig {"name": "cost", "no": "40.5", "cap": "中間那一列是暫時拿掉 wait() 量的。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">6　自己重現這一章</h2>
+<!--@@cmd {"cmd": "cmake --build build/dev\nscripts/run_riscv_tests.sh --bitexact build/dev/bitexact   # 官方測試的清單\nbash docs/examples/step40/same.sh\nbash docs/examples/step40/tests.sh\ncmake -S . -B build/rel -DCMAKE_BUILD_TYPE=Release && cmake --build build/rel\nbash docs/examples/step40/speed.sh"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">7　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>重複用同一個封包，沒有重設回應狀態</dd>
+  <dt>後果</dt><dd>沒有人處理的交易，看起來是上一筆的 OK</dd>
+  <dt>正解</dt><dd>每次都先設成 <code>TLM_INCOMPLETE_RESPONSE</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>匯流排換了位址，沒有換回去</dd>
+  <dt>後果</dt><dd>發起的人拿封包裡的位址去印錯誤訊息，印出來的是位移</dd>
+  <dt>正解</dt><dd>還回去的時候要和收到的一樣</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>裝置忽略看不懂的欄位（例如 byte enable）</dd>
+  <dt>後果</dt><dd>回了 OK，其實寫錯</dd>
+  <dt>正解</dt><dd>不支援就明白地回錯誤</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>程式的輸出裡混進一行 <code>Simulation stopped by user</code></dd>
+  <dt>後果</dt><dd>和原本的模擬器比，第一行就不同</dd>
+  <dt>正解</dt><dd>那是 <code>sc_stop()</code> 印的，用 <code>sc_report_handler</code> 關掉</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：TLM 的 <code>b_transport</code> 是什麼？和接訊號線的模型差在哪裡？</p>
+  <p>結論：<strong>一次阻塞的函式呼叫就是一筆完整的交易，帶著封包和「到目前為止花了多久」；它不模擬每一根線、每一個週期，所以快得多</strong>。理由：韌體開發要的是「讀這個位址會得到什麼」，不是握手的波形；時間用一個數字往下傳，每一層加上自己的延遲就好。我自己的例子：我把自己寫的 RISC-V 模擬器包成 TLM 平台，73 支程式的逐指令紀錄和原本的完全相同；再把代價拆開量，封包每條指令多 15 奈秒，真正貴的是每條指令都 <code>wait()</code> 一次，多 86 奈秒。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">8　小結與下一步</h2>
+<ul>
+  <li>initiator 發起，target 回應；中間的匯流排只換位址、加時間。</li>
+  <li>錯誤寫在封包的回應狀態，不丟例外。</li>
+  <li>用 adapter 包起來：舊模型不動，隨時能對答案。</li>
+  <li><strong class="ok">結果：67 支官方測試、6 支 C 程式，逐指令紀錄都相同；速度剩七分之一</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：接上 NPU 與 CLINT，跑完整的韌體；再讓核心一次多走幾步，把速度拿回來，看看要付什麼代價。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. <code>b_transport</code> 回來的時候，模擬的時間有往前走嗎？</summary>
+<p>沒有。延遲只是記在參數裡，發起的人自己決定什麼時候 <code>wait()</code>。</p></details>
+<details><summary>2. 為什麼跨過兩塊 RAM 邊界的讀取要失敗，明明兩邊都有資料？</summary>
+<p>一筆交易只能有一個 target。原本的 <code>SystemBus</code> 也這樣規定，行為才會相同。真的要跨，由發起的人拆成兩筆。</p></details>
+<details><summary>3. 封包裡的資料指標指到誰的記憶體？</summary>
+<p>發起的人的。裝置要在 <code>b_transport</code> 回來之前用完，不能留著指標。</p></details>
+<details><summary>4. 為什麼說「包一層」比「改寫成 SystemC」好？</summary>
+<p>改寫會有兩份 <code>Hart</code>，錯了不知道是哪一份錯。包一層只有一份，結果不同就一定是外面那層的問題。</p></details>
+<details><summary>5. DMI 能省下圖 40.5 的哪一塊？</summary>
+<p>「封包」那 15 奈秒：核心直接拿 RAM 的指標，不用每次組封包、查表。省不了 <code>wait()</code> 的 86 奈秒。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step39.html">← Step 39：SystemC 起步</a><span class="off">Step 41：NPU、CLINT 與中斷接上 TLM（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>
