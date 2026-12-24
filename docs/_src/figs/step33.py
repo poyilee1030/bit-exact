@@ -36,7 +36,7 @@ def before_after():
 
 
 def loop():
-    f = Fig(300, "第 32 章的迴圈打開 forwarding。add 只等 lw 一個週期，bne 不用等 addi；一圈從 13 個週期變成 8 個")
+    f = Fig(300, "第 32 章的迴圈打開 forwarding。add 只等 lw 一個週期，bne 不用等 addi；一圈從 11 個週期變成 8 個")
     rows = [("lw   t0, 0(a1)", (5, 6, 7, 8, 9)), ("add  a0, a0, t0", (6, 7, 9, 10, 11)), ("addi a1, a1, 4", (7, 9, 10, 11, 12)),
             ("addi a2, a2, -1", (9, 10, 11, 12, 13)), ("bne  a2, x0, loop", (10, 11, 12, 13, 14)), ("lw   t0, 0(a1)", (13, 14, 15, 16, 17))]
     shifted = [(n, tuple(c - 4 for c in at)) for n, at in rows]
@@ -46,7 +46,7 @@ def loop():
     a, b = pos(7, 3), pos(8, 4)
     f.arrow((a[0] + 46, a[1] + 30), (b[0] + 6, b[1] - 1))
     f.text(20, 272, "上面的箭頭從 MEM 出來：要等 1 個（load-use）。下面的從 EX 出來：不用等。", "key")
-    f.text(20, 294, "週期從這一圈的 lw 開始數。一圈：沒有 forwarding 13 個週期，有 8 個。", "sm")
+    f.text(20, 294, "週期從這一圈的 lw 開始數。一圈：沒有 forwarding 11 個週期，有 8 個。", "sm")
     return f
 
 

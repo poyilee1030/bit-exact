@@ -28,8 +28,9 @@ one() {
     "$BIN" run "$elf" --max-insns 5000000 --cpu-model=pipeline --no-forwarding 2>&1 >/dev/null | grep '^PIPELINE' >>"$d/cxx"
     for f in on off; do python3 "$ROOT/scripts/golden/pipeline.py" --forwarding $f --trace "$d/on.log"; done >"$d/py" 2>&1 || true
     cmp -s "$d/cxx" "$d/py" || { echo "FAIL $2：C++ 和公式不同"; cat "$d/cxx" "$d/py"; return 1; }
-    echo "same $2；mret $(grep -c '(0x30200073)' "$d/on.log" || true) 次"
-    sed "1s/^/  有 forwarding    /; 2s/^/  沒有 forwarding  /" "$d/cxx"
+    # 一次寫出去：好幾支同時跑，分開寫會混在一起。
+    printf '%s\n' "same $2；mret $(grep -c '(0x30200073)' "$d/on.log" || true) 次
+$(sed "1s/^/  有 forwarding    /; 2s/^/  沒有 forwarding  /" "$d/cxx")"
     rm -rf "$d"
 }
 random_one() {
@@ -48,7 +49,7 @@ names=(fw/{crc32,sort,matmul}-O{2,0} test/asm/npu_irq)
 printf '%s\n' "${names[@]}" | xargs -P "$(nproc)" -I{} bash -c 'one "$1/$2.elf" "$(basename "$2")"' _ "$BUILD" {} >"$WORK/fw.txt" || fail=1
 cat "$WORK/fw.txt"
 seq 1 "$COUNT" | xargs -P "$(nproc)" -I{} bash -c 'random_one "$1"' _ {} >"$WORK/random.txt" || fail=1
-grep -A2 '^FAIL' "$WORK/random.txt" || true
+grep -A4 '^FAIL' "$WORK/random.txt" || true
 echo "隨機程式：$COUNT 支，$(grep -c '^same' "$WORK/random.txt" || true) 支相同"
 # 排空也可能只是 CSR 指令；真的從 trap 回來過，才算測到「從紀錄裡找 trap」。
 grep -q 'mret [1-9]' "$WORK/random.txt" || { echo "FAIL 隨機程式裡沒有任何 mret：沒有測到 trap"; fail=1; }
