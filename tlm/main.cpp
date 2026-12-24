@@ -108,7 +108,7 @@ int run(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", bitexact::format_stats({r.steps - r.waiting, elapsed.count()}).c_str());
         if (r.waiting) std::fprintf(stderr, "STATS    停在 wfi %llu 步\n", static_cast<unsigned long long>(r.waiting));
         const bitexact::tlm::IrqLatency& l = platform->irq_latency();
-        if (l.count) std::fprintf(stderr, "STATS    %llu 次中斷，從線拉起到進 trap 平均 %.1f 步、最多 %llu 步\n",
+        if (l.count) std::fprintf(stderr, "STATS    中斷線拉起 %llu 次，到進 trap 平均 %.1f 步、最多 %llu 步\n",
                                   static_cast<unsigned long long>(l.count), static_cast<double>(l.total) / static_cast<double>(l.count),
                                   static_cast<unsigned long long>(l.max));
     }

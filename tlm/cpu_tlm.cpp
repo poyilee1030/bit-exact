@@ -76,9 +76,11 @@ void CpuTlm::sleep() {
 
 void CpuTlm::record_latency(uint32_t cause) {
     if (cause != cause::kMachineExternalInterrupt && cause != cause::kMachineTimerInterrupt) return;
-    const sc_core::sc_time since = cause == cause::kMachineExternalInterrupt ? external_since_ : timer_since_;
+    std::optional<sc_core::sc_time>& since = cause == cause::kMachineExternalInterrupt ? external_since_ : timer_since_;
+    if (!since) return;
     const sc_core::sc_time now = sc_core::sc_time_stamp() + bus.local_time;
-    const uint64_t steps = now <= since ? 0 : (now - since).value() / period_.value();
+    const uint64_t steps = now <= *since ? 0 : (now - *since).value() / period_.value();
+    since.reset();
     ++latency_.count;
     latency_.total += steps;
     latency_.max = std::max(latency_.max, steps);

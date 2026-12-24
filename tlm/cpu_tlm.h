@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 
 #include "bitexact/hart.h"
 #include "bitexact/system.h"
@@ -20,7 +21,8 @@
 
 namespace bitexact::tlm {
 
-// 從中斷線拉起到核心進 trap，隔了幾步（只算開著中斷、在等的那幾次也包含在內）。
+// 從中斷線拉起到核心進 trap，隔了幾步（包含韌體自己關著中斷的時間）。拉起一次算一次：
+// 線一直沒放下、連續進好幾次 trap 時，後面那幾次沒有「拉起」可以量。
 struct IrqLatency {
     uint64_t count = 0, total = 0, max = 0;
 };
@@ -55,7 +57,7 @@ class CpuTlm : public sc_core::sc_module {
     const ToHost* tohost_ = nullptr;
     uint64_t max_steps_ = 0;
     std::FILE* trace_ = nullptr;
-    sc_core::sc_time external_since_, timer_since_;  // 線拉起來的時刻
+    std::optional<sc_core::sc_time> external_since_, timer_since_;  // 線拉起來的時刻；量過就清掉
     IrqLatency latency_;
 };
 

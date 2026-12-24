@@ -25,8 +25,9 @@ run_one() { # 名字 執行檔 參數…：.out、.err、.rc、.sha
     local n="$1" bin="$2" rc=0; shift 2
     mkfifo "$WORK/$n.fifo"
     sha256sum < "$WORK/$n.fifo" > "$WORK/$n.sha" & local hash=$!
+    local hold; exec {hold}<> "$WORK/$n.fifo"  # 執行檔沒開紀錄檔就結束的話，還是有人關掉它，上面那個才等得到結尾
     "$bin" run "$@" --max-insns "$MAX" --trace "$WORK/$n.fifo" > "$WORK/$n.out" 2> "$WORK/$n.err" || rc=$?
-    wait "$hash"; rm "$WORK/$n.fifo"
+    exec {hold}>&-; wait "$hash"; rm "$WORK/$n.fifo"
     echo "$rc" > "$WORK/$n.rc"
 }
 same() { # a 和 b 的四樣都相同？

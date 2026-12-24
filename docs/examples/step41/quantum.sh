@@ -3,5 +3,5 @@
 for q in 1 10 100 1000; do
     echo "== 每 $q 步對時一次"
     build/rel/bitexact-tlm run build/rel/fw/npu_rtos_bg.elf --max-insns 30000000 --stats --quantum "$q" 2>&1 |
-        grep -E '^correct|background [0-9]|條指令|次中斷' | sed 's/^STATS */  /; s/^stats /  /; s/^correct/  correct/'
+        grep -E '^correct|background [0-9]|條指令|中斷線' | sed 's/^STATS */  /; s/^stats /  /; s/^correct/  correct/'
 done

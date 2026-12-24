@@ -483,34 +483,34 @@ details summary { cursor: pointer; color: var(--head); }
 <!-- ============================================================ -->
 <h2 id="sec-cost">5　換到多少，付出什麼</h2>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step41/quantum.sh</code></pre></div>
-<div class="out" data-run="step41/quantum.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== 每 1 步對時一次</span><span class="ol">  background 35576</span><span class="ol">  correct 96/100<span class="mark">①</span></span><span class="ol">  8465844 條指令、1.265 秒、6.69 MIPS</span><span class="ol">  1535 次中斷，從線拉起到進 trap 平均 9.7 步、最多 394 步</span><span class="ol">== 每 10 步對時一次</span><span class="ol">  background 36650</span><span class="ol">  correct 96/100</span><span class="ol">  8464332 條指令、0.415 秒、20.41 MIPS</span><span class="ol">  1535 次中斷，從線拉起到進 trap 平均 11.3 步、最多 178 步</span><span class="ol">== 每 100 步對時一次</span><span class="ol">  background 77798</span><span class="ol">  correct 96/100</span><span class="ol">  8473723 條指令、0.317 秒、26.69 MIPS</span><span class="ol">  1535 次中斷，從線拉起到進 trap 平均 69.8 步、最多 385 步</span><span class="ol">== 每 1000 步對時一次</span><span class="ol">  background 340677<span class="mark">②</span></span><span class="ol">  correct 96/100</span><span class="ol">  8619997 條指令、0.312 秒、27.64 MIPS</span><span class="ol">  1550 次中斷，從線拉起到進 trap 平均 625.3 步、最多 951 步<span class="mark">③</span></span></code></pre></div>
+<div class="out" data-run="step41/quantum.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== 每 1 步對時一次</span><span class="ol">  background 35576</span><span class="ol">  correct 96/100<span class="mark">①</span></span><span class="ol">  8465844 條指令、1.277 秒、6.63 MIPS</span><span class="ol">  中斷線拉起 1535 次，到進 trap 平均 9.7 步、最多 394 步</span><span class="ol">== 每 10 步對時一次</span><span class="ol">  background 36650</span><span class="ol">  correct 96/100</span><span class="ol">  8464332 條指令、0.419 秒、20.18 MIPS</span><span class="ol">  中斷線拉起 1535 次，到進 trap 平均 11.3 步、最多 178 步</span><span class="ol">== 每 100 步對時一次</span><span class="ol">  background 77798</span><span class="ol">  correct 96/100</span><span class="ol">  8473723 條指令、0.320 秒、26.46 MIPS</span><span class="ol">  中斷線拉起 1535 次，到進 trap 平均 69.8 步、最多 385 步</span><span class="ol">== 每 1000 步對時一次</span><span class="ol">  background 340677<span class="mark">②</span></span><span class="ol">  correct 96/100</span><span class="ol">  8619997 條指令、0.314 秒、27.43 MIPS</span><span class="ol">  中斷線拉起 1550 次，到進 trap 平均 625.3 步、最多 951 步<span class="mark">③</span></span></code></pre></div>
 <ol class="marks">
   <li data-m="①">答案不變：每一層的檢查碼都和原本相同（測試裡比過）。</li>
   <li data-m="②">背景的工作多跑了 9 倍：NPU 早就做完了，核心晚了幾百步才知道，這段時間都給了背景。</li>
   <li data-m="③">中斷平均晚 625 步，最多不超過 1000 步。</li>
 </ol>
 <figure class="fig" id="fig-41-6">
-<svg viewBox="0 0 1040 300" role="img" aria-label="對時間隔 1、10、100、1000 步：速度 6.7、20.4、26.6、27.6 MIPS；中斷平均晚 9.7、11.3、69.8、625.3 步。原本的模擬器是 50 MIPS">
+<svg viewBox="0 0 1040 300" role="img" aria-label="對時間隔 1、10、100、1000 步：速度 6.6、20.2、26.5、27.4 MIPS；中斷平均晚 9.7、11.3、69.8、625.3 步。原本的模擬器是 50 MIPS">
   <text class="s-lbl" x="150" y="26">速度（MIPS）</text>
   <text class="s-lbl" x="620" y="26">中斷平均晚幾步</text>
   <text class="s-mono" x="20" y="62">Q = 1</text>
-  <rect x="150.0" y="40" width="80.4" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
-  <text class="s-sm" x="238.4" y="60">6.7</text>
+  <rect x="150.0" y="40" width="79.2" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="237.2" y="60">6.6</text>
   <rect x="620.0" y="40" width="4.8" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
   <text class="s-sm" x="634.85" y="60">9.7</text>
   <text class="s-mono" x="20" y="108">Q = 10</text>
-  <rect x="150.0" y="86" width="244.8" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
-  <text class="s-sm" x="402.8" y="106">20.4</text>
+  <rect x="150.0" y="86" width="242.4" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="400.4" y="106">20.2</text>
   <rect x="620.0" y="86" width="5.7" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
   <text class="s-sm" x="635.65" y="106">11.3</text>
   <text class="s-mono" x="20" y="154">Q = 100</text>
-  <rect x="150.0" y="132" width="319.2" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
-  <text class="s-sm" x="477.2" y="152">26.6</text>
+  <rect x="150.0" y="132" width="318.0" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="476" y="152">26.5</text>
   <rect x="620.0" y="132" width="34.9" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
   <text class="s-sm" x="664.9" y="152">69.8</text>
   <text class="s-mono" x="20" y="200">Q = 1000</text>
-  <rect x="150.0" y="178" width="331.2" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
-  <text class="s-sm" x="489.2" y="198">27.6</text>
+  <rect x="150.0" y="178" width="328.8" height="30" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-sm" x="486.8" y="198">27.4</text>
   <rect x="620.0" y="178" width="312.6" height="30" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
   <text class="s-sm" x="942.65" y="198">625.3</text>
   <text class="s-key" x="20" y="246">Q 從 1 到 100，快了 4 倍；再往上幾乎沒有好處，中斷卻一路變晚。這裡會選 100。</text>
@@ -545,13 +545,13 @@ bash tests/test_tlm_fw.sh build/rel/bitexact build/rel/bitexact-tlm build/rel/fw
   <dt>正解</dt><dd>裝置更新訊號之後等一個 <code>SC_ZERO_TIME</code>，核心也重新看一次線</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>計時器設成最大值，當作「關掉」，換算成時間卻溢位</dd>
   <dt>後果</dt><dd>立刻響</dd>
-  <dt>正解</dt><dd>太遠的就不排</dd></dl></div>
+  <dt>正解</dt><dd>一次只排到放得下的最遠處，到了再排一次</dd></dl></div>
 </div>
 
 <div class="box ask">
   <h4>面試怎麼答</h4>
   <p class="q">Q：什麼是 temporal decoupling？quantum 怎麼選？</p>
-  <p>結論：<strong>讓核心先跑一段再和模擬的時間對齊，用中斷的準確度換速度；quantum 選在「速度已經不再變快」的那個轉折點</strong>。理由：模擬最貴的常常不是算東西，是在程序之間切換；核心大部分時間只碰 RAM，不需要每一步都等別人。要注意的是，讀寫裝置的暫存器還是得先對時，不然會讀到舊的狀態。我自己的例子：FreeRTOS 上的推論，quantum 從 1 調到 100，速度從 6.7 變 26.5 MIPS；調到 1000 只多一點點，中斷卻從平均晚 70 步變成 625 步，所以我會選 100。推論的檢查碼在每一種設定下都相同。</p>
+  <p>結論：<strong>讓核心先跑一段再和模擬的時間對齊，用中斷的準確度換速度；quantum 選在「速度已經不再變快」的那個轉折點</strong>。理由：模擬最貴的常常不是算東西，是在程序之間切換；核心大部分時間只碰 RAM，不需要每一步都等別人。要注意的是，讀寫裝置的暫存器還是得先對時，不然會讀到舊的狀態。我自己的例子：FreeRTOS 上的推論，quantum 從 1 調到 100，速度從 6.6 變 26.5 MIPS；調到 1000 只多一點點，中斷卻從平均晚 70 步變成 625 步，所以我會選 100。推論的檢查碼在每一種設定下都相同。</p>
 </div>
 
 <!-- ============================================================ -->

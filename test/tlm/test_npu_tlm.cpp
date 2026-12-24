@@ -235,6 +235,18 @@ void random_clint(uint64_t ahead) {
 TEST(TlmClint, RandomTrafficMatchesTickByTick) { random_clint(1); }
 TEST(TlmClint, RegistersStayExactWhenTheCoreRunsAhead) { random_clint(500); }
 
+TEST(TlmClint, VeryFarDeadlineStillFires) {
+    run_bench([](Bench& b) {
+        const uint64_t at = (uint64_t{1} << 41) + 1000;  // 比一次排得到的還遠；中間沒有事，模擬直接跳過去
+        ASSERT_EQ(b.cpu.write(kClintBase + Clint::kMtimecmp + 4, 4, static_cast<uint32_t>(at >> 32)), MemResult::Ok);
+        ASSERT_EQ(b.cpu.write(kClintBase + Clint::kMtimecmp, 4, static_cast<uint32_t>(at)), MemResult::Ok);
+        sc_core::wait(sc_time::from_value((at - 1) * kPeriod.value()) - sc_core::sc_time_stamp());
+        EXPECT_FALSE(b.mtip.read()) << "差一步";
+        sc_core::wait(kPeriod);
+        EXPECT_TRUE(b.mtip.read());
+    });
+}
+
 TEST(TlmClint, RejectsBadAccess) {
     run_bench([](Bench& b) {
         uint32_t v = 0;

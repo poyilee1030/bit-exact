@@ -1,12 +1,14 @@
 #include "clint_tlm.h"
 
+#include <algorithm>
+
 #include "target_access.h"
 
 namespace bitexact::tlm {
 
 namespace {
-// 比這更遠的計時器就不排了（mtimecmp 常被設成最大，當作「關掉」）：sc_time 是 64 位元，會溢位。
-constexpr uint64_t kFarAway = uint64_t{1} << 40;
+// 一次最多排這麼遠（mtimecmp 常被設成最大，當作「關掉」）：sc_time 是 64 位元，再遠會溢位。到了再排一次。
+constexpr uint64_t kFarthest = uint64_t{1} << 40;
 }  // namespace
 
 ClintTlm::ClintTlm(const sc_core::sc_module_name& name, sc_core::sc_time period) : sc_core::sc_module(name), period_(period) {
@@ -35,9 +37,9 @@ void ClintTlm::update() {
     software_irq.write(clint_.software_irq());
     timer_irq.write(mtime >= cmp);
     changed_.cancel();
-    if (mtime < cmp && cmp - mtime < kFarAway) {
+    if (mtime < cmp) {
         // 第 (next_cycle + cmp − mtime) 步要看得到，所以在它的半個週期之前。
-        const uint64_t at = (next_cycle + (cmp - mtime)) * period_.value() - period_.value() / 2;
+        const uint64_t at = (next_cycle + std::min(cmp - mtime, kFarthest)) * period_.value() - period_.value() / 2;
         changed_.notify(sc_core::sc_time::from_value(at) - sc_core::sc_time_stamp());
     }
 }
