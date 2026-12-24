@@ -2,8 +2,8 @@
 # scripts/regress.sh — 一鍵回歸。本機與 CI（.github/workflows/ci.yml）跑的是同一支。
 #
 # 用法：scripts/regress.sh [--quick] [--only 項目,項目,…]
-#   --quick  開 PR 時用的快速版：只用 GCC 建一次，略過兩項很慢的「回歸腳本本身的測試」
-#            （regress-self-test、regress-locate-tests）。CI 每晚與手動觸發時跑完整版。
+#   --quick  開 PR 時用的快速版：只用 GCC 建一次，略過三項很慢的：「回歸腳本本身的測試」
+#            （regress-self-test、regress-locate-tests）與 RTL 的覆蓋率（rtl-coverage，要另外建一份）。CI 每晚與手動觸發時跑完整版。
 #   --only   只跑列出的項目（名字就是每一行的項目名；要自己列出它依賴的，例如 build-gcc）。
 #
 # 每一項印一行：PASS／FAIL、項目名、細節。失敗時印出 log 的最後幾行，再呼叫 scripts/locate_failure.py
@@ -43,11 +43,11 @@ FW="$ROOT/build/regress-$FIRST_CC/fw"
 
 # 全部的項目，照執行的順序（--only 拿它檢查名字；加新項目時兩邊都要加）。
 ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
-golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests isa-coverage-tests rtl-lint"
+golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests isa-coverage-tests rtl-coverage-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
 AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw rtl-e2e rtl-fw"
-SLOW="regress-self-test regress-locate-tests"  # --quick 略過
+SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
 if [[ -n "$ONLY" ]]; then
     for name in ${ONLY//,/ }; do
@@ -238,6 +238,8 @@ item gen-regs-tests python3 "$ROOT/tests/test_gen_regs.py"
 item gen-random-tests python3 "$ROOT/tests/test_gen_random_rv32.py"
 # 指令集的覆蓋率（Step 28）：次數和手算的相同，描述檔寫錯會拒收，解碼和 GNU 工具產生的向量相同。
 item isa-coverage-tests python3 "$ROOT/tests/test_isa_coverage.py"
+# RTL 的覆蓋率報告本身（Step 29）：合併、和理由雙向對帳、壞檔。
+item rtl-coverage-tests python3 "$ROOT/tests/test_rtl_coverage.py"
 # RTL 的靜態檢查（Step 20）：每個模組各當一次頂層，Verilator 的警告全開、有警告就算失敗。
 item rtl-lint bash "$ROOT/scripts/lint_rtl.sh"
 for cc in $COMPILERS; do
@@ -305,6 +307,8 @@ else
     item rtl-e2e bash "$ROOT/tests/test_rtl_e2e.sh" "$BX"
     item rtl-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW" --rtl
 fi
+# RTL 的覆蓋率（Step 29）：另外建一份帶計數器的 RTL，固定的測試加 1000 個隨機層；有洞沒寫理由、或理由寫錯就紅。
+item rtl-coverage bash "$ROOT/scripts/rtl_coverage.sh"
 # 回歸腳本本身：結束碼的契約（tests/test_regress.sh），與四種突變的自動定位（tests/test_regress_locate.sh）。
 # 兩項都在副本裡重跑本腳本，很慢：--quick 略過。
 item regress-self-test bash "$ROOT/tests/test_regress.sh"

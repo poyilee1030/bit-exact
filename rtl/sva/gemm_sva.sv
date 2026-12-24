@@ -1,0 +1,38 @@
+// rtl/gemm.sv 的斷言：超出 K、M 的部分不能影響答案（docs/npu-spec.md 4.1「補 0」）。讀法見 rtl/sva/dma_sva.sv 的開頭。
+module gemm_sva #(
+    parameter int unsigned N   = npu_pkg::ARRAY_N,
+    parameter int unsigned K_W = npu_pkg::K_W,
+    parameter int unsigned M_W = npu_pkg::M_W
+) (
+    input logic                              clk,
+    input logic                              rst_n,
+    input logic                              loading,
+    input logic                              streaming,
+    input logic                              requant,
+    input logic        [            K_W-1:0] dim_k,
+    input logic        [            M_W-1:0] dim_m,
+    input logic        [            K_W-1:0] k_base,
+    input logic        [            M_W-1:0] m_base,
+    input logic signed [npu_pkg::INT8_W-1:0] load_w[N],
+    input logic signed [npu_pkg::XOFF_W-1:0] in_x[N],
+    input logic                              psum_valid[N],
+    input logic                              out_valid[N]
+);
+  default clocking @(posedge clk); endclocking
+  default disable iff (!rst_n);
+
+  base_in_range : assert property (loading || streaming || requant |-> k_base < dim_k && m_base < dim_m)
+    else $error("這一塊的起點已經超出 K 或 M");
+
+  for (genvar i = 0; i < N; i++) begin : g
+    column_beyond_m_not_written : assert property (out_valid[i] |-> requant && 32'(m_base) + i < 32'(dim_m))
+      else $error("超出 M 的行（第 %0d 行）寫了輸出", i);
+    column_beyond_m_is_zero : assert property (loading && 32'(m_base) + i >= 32'(dim_m) |-> load_w[i] == 0)
+      else $error("超出 M 的行（第 %0d 行）載入的權重不是 0", i);
+    row_beyond_k_is_zero : assert property (streaming && 32'(k_base) + i >= 32'(dim_k) |-> in_x[i] == 0)
+      else $error("超出 K 的列（第 %0d 列）送的輸入不是 0", i);
+    // 累加器一邊寫一邊讀，讀到的就可能是還沒加完的值。
+    accumulate_before_requant : assert property (requant |-> !psum_valid[i])
+      else $error("再量化開始了，第 %0d 行的部分和還在寫進累加器", i);
+  end
+endmodule

@@ -45,12 +45,14 @@ struct Transfer {
 // stall_seed 不是 0 時換成一塊快慢不定的記憶體：先等 0–20 個週期，每一筆之間再隨機停 0–3 個週期。
 class ExternalMemory {
   public:
-    explicit ExternalMemory(size_t size, uint32_t stall_seed = 0) : bytes(size, 0), stall_(stall_seed != 0), rng_(stall_seed) {}
+    // bytes[0] 的位址是 base。
+    explicit ExternalMemory(size_t size, uint32_t stall_seed = 0, uint32_t base = 0)
+        : bytes(size, 0), base_(base), stall_(stall_seed != 0), rng_(stall_seed) {}
     std::vector<uint8_t> bytes;
     std::vector<Transfer> transfers;
     std::string error;  // 第一個不合約定的地方
 
-    void put(uint32_t addr, const std::vector<uint8_t>& data) { std::copy(data.begin(), data.end(), bytes.begin() + addr); }
+    void put(uint32_t addr, const std::vector<uint8_t>& data) { std::copy(data.begin(), data.end(), bytes.begin() + (addr - base_)); }
 
     // 這個週期的回應：看 RTL 的請求，決定要不要 ack，讀的話把資料放上來。
     template <class Model>
@@ -77,9 +79,10 @@ class ExternalMemory {
         for (uint32_t i = 0; i < 8; ++i) {
             if (d.mem_strb[i] != (i < left_)) return fail("mem_strb 和剩下的位元組數不合");
             if (i >= left_) continue;
-            if (next_ + i >= bytes.size()) return fail("位址超出外部記憶體");
-            if (d.mem_write) bytes[next_ + i] = d.mem_wdata[i];
-            else d.mem_rdata[i] = bytes[next_ + i];
+            const uint32_t at = next_ + i - base_;
+            if (at >= bytes.size()) return fail("位址超出外部記憶體");
+            if (d.mem_write) bytes[at] = d.mem_wdata[i];
+            else d.mem_rdata[i] = bytes[at];
         }
         ++transfers.back().beats;
         next_ += 8;
@@ -93,6 +96,7 @@ class ExternalMemory {
     }
     uint32_t left_ = 0, next_ = 0;
     int wait_ = 0;
+    uint32_t base_;
     bool stall_;
     std::mt19937 rng_;
 };
@@ -110,28 +114,42 @@ struct LayerRun {
     std::vector<uint8_t> guard;  // 輸出區後面的 8 個位元組：不能被動到（原本是 0xCC）
 };
 
+// 三塊資料放在外部記憶體的哪裡。
+struct Places {
+    uint32_t base, record, input, output;
+};
+
 class LayerDut {
   public:
     // 故意不對齊 8 位元組：這個玩具記憶體可以從任何位址開始。
     static constexpr uint32_t kRecord = 0x0004, kInput = 0x4001, kOutput = 0x8003;
 
     explicit LayerDut(const std::string& name) : dut_(name) {
+        reset();
+    }
+    // 重置一個週期。做到一半的層就此中止。
+    void reset() {
         dut_->mem_ack = 0;
         dut_->rst_n = 0;
         dut_.tick();
         dut_->rst_n = 1;
     }
+    int assertion_errors() const { return dut_.errors(); }
+    uint64_t now() const { return dut_.now(); }
     // 做完了，而且輸出區後面的記號還在。
     static bool clean(const LayerRun& r) { return r.finished && r.memory_error.empty() && r.guard == std::vector<uint8_t>(8, 0xCC); }
     // record：整筆層紀錄。limit：超過這麼多週期還沒 done 就停，不讓壞掉的 RTL 卡住測試。
     LayerRun run(const npu::LayerConfig& c, const std::vector<uint8_t>& record, const std::vector<int8_t>& input, uint64_t limit,
-                 uint32_t stall_seed = 0) {
-        ExternalMemory mem(0x10000, stall_seed);
-        mem.put(kRecord, record);
-        mem.put(kInput, {input.begin(), input.end()});
+                 uint32_t stall_seed = 0, const Places& at_addr = {0, kRecord, kInput, kOutput}) {
+        ExternalMemory mem(0x10000, stall_seed, at_addr.base);
+        mem.put(at_addr.record, record);
+        mem.put(at_addr.input, {input.begin(), input.end()});
         const auto out_bytes = static_cast<size_t>(c.out_bytes);
-        mem.put(kOutput, std::vector<uint8_t>(out_bytes + 8, 0xCC));
+        mem.put(at_addr.output, std::vector<uint8_t>(out_bytes + 8, 0xCC));
         configure(c);
+        dut_->record_addr = at_addr.record;
+        dut_->in_addr = at_addr.input;
+        dut_->out_addr = at_addr.output;
         LayerRun r;
         r.acc.assign(out_bytes, 0);
         r.writes.assign(out_bytes, 0);
@@ -158,7 +176,7 @@ class LayerDut {
             dut_.tick();
         }
         dut_->mem_ack = 0;
-        const auto from = mem.bytes.begin() + kOutput;
+        const auto from = mem.bytes.begin() + (at_addr.output - at_addr.base);
         r.out.assign(from, from + static_cast<std::ptrdiff_t>(out_bytes));
         r.guard.assign(from + static_cast<std::ptrdiff_t>(out_bytes), from + static_cast<std::ptrdiff_t>(out_bytes) + 8);
         r.transfers = mem.transfers;
@@ -188,9 +206,6 @@ class LayerDut {
         dut_->out_zp = byte(c.out_zp);
         dut_->act_min = byte(c.act_min);
         dut_->act_max = byte(c.act_max);
-        dut_->record_addr = kRecord;
-        dut_->in_addr = kInput;
-        dut_->out_addr = kOutput;
         dut_->record_bytes = static_cast<uint16_t>(c.record_bytes);
         dut_->header_bytes = static_cast<uint16_t>(c.header_bytes);
         dut_->in_bytes = static_cast<uint16_t>(c.in_bytes);

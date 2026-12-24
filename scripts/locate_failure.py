@@ -84,11 +84,19 @@ def locate_unit(log, **_):
 RTL_SMALL_FIRST = ["SatClamp", "SkewDelay", "Requant", "AddrGen", "MacArrayRtl", "GemmRtl", "Ppu", "LayerCompute", "NpuCore"]
 
 
+ASSERTION = re.compile(r"^\[(\d+)\] %Error: (\S+): Assertion failed in \S*?([^.\s]+): (.*)$", re.M)
+
+
 def locate_rtl_unit(log, **_):
     """RTL 的測試失敗時會印一行「週期 t、…」或「第一個不同：…」：把它放到第一行，比測試名有用。沒有的話照一般單元測試。
     好幾個模組的測試都紅時，取最小的那個模組的。"""
     lines = locate_unit(log)
     if not lines:
+        # 沒有 FAILED 那一行：可能是模擬器裡的 RTL 遇到斷言，整個程式停掉。
+        for part in re.split(r"^\[ RUN      \] ", log, flags=re.M)[1:]:
+            m = ASSERTION.search(part)
+            if m and "$stop" in part[m.end():]:
+                return [f"定位：{part.split()[0]}：斷言在週期 {int(m[1]) // 10} 叫了：{Path(m[2]).name} {m[3]}：{m[4]}"]
         return None
 
     def size(test):
@@ -109,6 +117,11 @@ def locate_rtl_unit(log, **_):
     check = re.findall(r"(\S+):(\d+): Failure", text[:m.start()] if m else text)
     if check:  # 沒過的檢查也換成同一個測試的
         lines[1] = f"  第一個沒過的檢查：{Path(check[-1][0]).name}:{check[-1][1]}"
+    # 斷言（rtl/sva/）在違規的那個週期就叫。只看這個測試自己的輸出：Sva 那幾個測試故意違規，也會印。
+    own = text.rsplit("[ RUN ", 1)[-1]
+    m = ASSERTION.search(own)
+    if m:
+        lines.insert(1, f"  更早叫的斷言：週期 {int(m[1]) // 10}，{Path(m[2]).name} {m[3]}：{m[4]}")
     return lines
 
 

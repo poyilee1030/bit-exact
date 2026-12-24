@@ -93,7 +93,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 26 — RTL 接上模擬器：同一支韌體驅動真的 NPU
 - [x] Step 27 — 隨機指令產生器，和 Spike 比對
 - [x] Step 28 — 指令集的覆蓋率
-- [ ] Step 29 — NPU 的隨機測試、斷言與 RTL 覆蓋率
+- [x] Step 29 — NPU 的隨機測試、斷言與 RTL 覆蓋率
 - [ ] Step 30 — 縮小失敗的案例、每晚隨機與覆蓋率門檻
 - [ ] Step 31 — CPU 的時序規格
 - [ ] Step 32 — 管線模型與資料 hazard（沒有 forwarding）

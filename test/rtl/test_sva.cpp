@@ -1,0 +1,181 @@
+// 斷言本身的測試（rtl/sva/）：直接撥檢查模組的輸入。照規矩走一遍，一條都不能叫；故意違規一次，剛好那一條要叫。
+//
+// 沒有這一份，「斷言從來沒叫過」有兩種可能：設計是對的，或斷言寫錯了、永遠不會叫。
+#include <Vdma_sva.h>
+#include <Vgemm_ctrl_sva.h>
+#include <Vgemm_sva.h>
+#include <Vnpu_core_sva.h>
+#include <gtest/gtest.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "dut.h"
+
+namespace {
+using bitexact::rtl_test::ClockedDut;
+
+// 重置兩個週期，再走 cycles 個週期；每個週期由 drive(t) 決定輸入。回傳斷言叫了幾次、說了什麼（Verilator 印在 stdout）。
+struct Heard {
+    int errors;
+    std::string text;
+    bool only(const std::string& name) const {  // 每一次都是這一條
+        size_t n = 0;
+        for (size_t at = 0; (at = text.find("Assertion failed", at)) != std::string::npos; ++at) ++n;
+        size_t mine = 0;
+        for (size_t at = 0; (at = text.find("." + name + ":", at)) != std::string::npos; ++at) ++mine;
+        return n > 0 && n == mine;
+    }
+};
+template <class Model>
+Heard run(int cycles, const std::function<void(Model&, int)>& drive) {
+    testing::internal::CaptureStdout();
+    int errors = 0;
+    {
+        ClockedDut<Model> dut("sva");
+        dut.expect_errors = true;
+        dut->rst_n = 0;
+        drive(*dut, 0);
+        dut.tick();
+        dut.tick();
+        dut->rst_n = 1;
+        for (int t = 0; t < cycles; ++t) {
+            drive(*dut, t);
+            dut.tick();
+        }
+        errors = dut.errors();
+    }
+    return {errors, testing::internal::GetCapturedStdout()};
+}
+
+// 一個違規：在合法的走法上改掉一點點（break_it 在 drive 之後呼叫），應該叫的斷言是 name。
+template <class Model>
+struct Violation {
+    const char* name;
+    std::function<void(Model&, int)> break_it;
+};
+template <class Model>
+void check(int cycles, const std::function<void(Model&, int)>& legal, const std::vector<Violation<Model>>& violations) {
+    const Heard quiet = run<Model>(cycles, legal);
+    EXPECT_EQ(quiet.errors, 0) << "照規矩走，斷言卻叫了：\n" << quiet.text;
+    for (const auto& v : violations) {
+        const Heard h = run<Model>(cycles, [&](Model& d, int t) {
+            legal(d, t);
+            v.break_it(d, t);
+        });
+        EXPECT_GT(h.errors, 0) << v.name << " 沒有叫";
+        EXPECT_TRUE(h.errors == 0 || h.only(v.name)) << "應該只有 " << v.name << " 叫：\n" << h.text;
+    }
+}
+
+// ---- dma：讀 20 個位元組。第 1 個週期起要求，等 3 個週期，3 筆。 ----
+void dma_legal(Vdma_sva& d, int t) {
+    const bool req = t >= 1 && t <= 6, ack = t >= 4 && t <= 6;
+    d.write = d.mem_write = 0;
+    d.mem_req = req;
+    d.mem_ack = ack;
+    d.last_beat = t == 6;
+    d.mem_addr = 0x100 + (t > 4 && req ? static_cast<uint32_t>(t - 4) * 8 : 0);
+    d.mem_bytes = 20;
+    for (size_t i = 0; i < 8; ++i) d.buf_we[i] = ack && (t < 6 || i < 4);
+}
+TEST(Sva, Dma) {
+    using D = Vdma_sva;
+    check<D>(9, dma_legal,
+             {{"hold_until_ack", [](D& d, int t) { if (t == 2) d.mem_addr += 8; }},
+              {"hold_until_ack", [](D& d, int t) { if (t == 3) d.mem_bytes = 21; }},
+              {"next_beat", [](D& d, int t) { if (t >= 5) d.mem_addr -= 8; }},
+              {"next_beat", [](D& d, int t) { if (t == 6) d.mem_bytes = 21; }},
+              {"ack_needs_req", [](D& d, int t) { if (t == 8) d.mem_ack = 1; }},
+              {"write_buffer_only_on_ack", [](D& d, int t) { if (t == 2) d.buf_we[3] = 1; }},
+              {"write_buffer_only_on_ack", [](D& d, int) { d.write = 1; }}});
+}
+
+// ---- gemm_ctrl：N = 8、P = 3、一塊。載入 8、送 3、排空 14、再量化 3。 ----
+void ctrl_legal(Vgemm_ctrl_sva& d, int t) {
+    const int at = t - 2;  // start 在 t = 1
+    d.dim_p = at < 28 ? 3 : 5;  // 做完的下一個週期，外面可以換成下一次的 P
+    d.start = t == 1;
+    d.loading = at >= 0 && at < 8;
+    d.streaming = at >= 8 && at < 11;
+    d.requant = at >= 25 && at < 28;
+    d.cnt = static_cast<uint16_t>(at < 0 ? 0 : at < 8 ? at : at < 11 ? at - 8 : at < 25 ? at - 11 : at < 28 ? at - 25 : 0);
+    d.done = at == 27;
+    d.ready = at < 0 || at >= 27;
+}
+TEST(Sva, GemmCtrl) {
+    using D = Vgemm_ctrl_sva;
+    const auto shift = [](D& d, int t, int from, int by) {  // 從 from 起，時間表整個移 by 個週期
+        if (t >= from) ctrl_legal(d, t + by);
+    };
+    check<D>(33, ctrl_legal,
+             {{"start_loads", [](D& d, int t) { if (t == 32) d.start = d.ready = 1; else if (t == 31) d.start = d.ready = 1; }},
+              {"load_n_cycles", [&](D& d, int t) { shift(d, t, 9, 1); }},              // 只載入 7 個週期
+              {"stream_p_cycles", [&](D& d, int t) { shift(d, t, 12, 1); }},            // 只送 2 個
+              {"stream_not_longer", [&](D& d, int t) { shift(d, t, 13, -1); }},         // 最後一個送了兩次
+              {"requant_not_longer", [&](D& d, int t) { shift(d, t, 30, -1); }},        // 最後一個位置寫了兩次
+              {"drain_cycles", [&](D& d, int t) { shift(d, t, 20, 1); }},               // 排空少 1 個
+              {"drain_cycles", [&](D& d, int t) { shift(d, t, 20, -1); }},              // 排空多 1 個
+              {"requant_p_cycles", [&](D& d, int t) { shift(d, t, 28, 2); d.done = 0; }},  // 只寫 1 個位置
+              {"one_thing_at_a_time", [](D& d, int t) { if (t == 5) d.requant = 1; if (t == 4 || t == 5) d.cnt = 2; }},
+              {"done_is_last_requant", [](D& d, int t) { if (t == 28) d.done = 1; }}});
+}
+
+// ---- gemm：K = 10、M = 11，第二塊（k_base = m_base = 8）：列 0–1、行 0–2 有效。 ----
+void gemm_legal(Vgemm_sva& d, int t) {
+    d.dim_k = 10;
+    d.dim_m = 11;
+    d.k_base = d.m_base = 8;
+    d.loading = t >= 1 && t < 9;
+    d.streaming = t >= 9 && t < 12;
+    d.requant = t >= 26 && t < 29;
+    for (size_t i = 0; i < 8; ++i) {
+        d.load_w[i] = i < 3 ? 7 : 0;
+        d.in_x[i] = i < 2 ? 5 : 0;
+        d.psum_valid[i] = t >= 15 && t < 25;
+        d.out_valid[i] = d.requant && i < 3;
+    }
+}
+TEST(Sva, Gemm) {
+    using D = Vgemm_sva;
+    check<D>(31, gemm_legal,
+             {{"base_in_range", [](D& d, int t) { if (t == 1) d.k_base = 16; }},
+              {"column_beyond_m_not_written", [](D& d, int t) { if (t == 27) d.out_valid[3] = 1; }},
+              {"column_beyond_m_not_written", [](D& d, int t) { if (t == 24) d.out_valid[0] = 1; }},
+              {"column_beyond_m_is_zero", [](D& d, int t) { if (t == 4) d.load_w[3] = 0xFF; }},
+              {"row_beyond_k_is_zero", [](D& d, int t) { if (t == 10) d.in_x[7] = 1; }},
+              {"accumulate_before_requant", [](D& d, int t) { if (t == 26) d.psum_valid[7] = 1; }}});
+}
+
+// ---- npu_core：每段各幾個週期。 ----
+void core_legal(Vnpu_core_sva& d, int t) {
+    const int length[] = {2, 4, 3, 2, 5, 2, 3};  // 閒、啟動、層紀錄、輸入、計算、輸出、閒
+    int stage = 0, at = t;
+    while (stage < 6 && at >= length[stage]) at -= length[stage++];
+    d.stage = static_cast<uint8_t>(stage % 6);
+    d.start = t == 1;
+    d.ready = d.stage == 0;
+    d.done = d.stage == 5 && at == 1;
+    d.mem_req = d.stage == 2 || d.stage == 3 || d.stage == 5;
+    d.mem_write = d.stage == 5;
+    d.cfg = 1;
+    for (size_t i = 0; i < 8; ++i) d.obuf_we[i] = d.stage == 4 && at > 2;
+}
+TEST(Sva, NpuCore) {
+    using D = Vnpu_core_sva;
+    const auto skip = [](D& d, int t, int from) { if (t >= from) core_legal(d, t + 1); };
+    check<D>(20, core_legal,
+             {{"start_makes_busy", [](D& d, int t) { if (t == 20 - 2) d.start = 1; if (t == 19) d.cfg = 1; }},
+              {"done_one_cycle", [](D& d, int t) { if (t == 16) d.done = 1; }},
+              {"done_when_busy", [](D& d, int t) { if (t == 13) d.done = 1; if (t == 14) { d.ready = 1; } }},
+              {"start_takes_4", [&](D& d, int t) { skip(d, t, 4); }},
+              {"stages_in_order", [](D& d, int t) { if (t == 9 || t == 10) { d.stage = 4; d.mem_req = 0; } }},
+              {"dma_only_in_its_stages", [](D& d, int t) { if (t == 12) d.mem_req = 1; }},
+              {"dma_only_in_its_stages", [](D& d, int t) { if (t == 7) d.mem_req = 0; }},
+              {"write_only_in_output", [](D& d, int t) { if (t == 7) d.mem_write = 1; }},
+              {"config_is_stable", [](D& d, int t) { if (t >= 12) d.cfg = 0; }},
+              {"config_is_stable", [](D& d, int t) { if (t == 1) d.cfg = 0; }},
+              {"obuf_only_in_compute", [](D& d, int t) { if (t == 6) d.obuf_we[5] = 1; }}});
+}
+}  // namespace

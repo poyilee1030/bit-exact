@@ -406,7 +406,7 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 
 - **apt 的 Verilator 5.020 不支援 covergroup**：一個最小的 `covergroup`／`coverpoint` 直接報 `%Error-UNSUPPORTED: … Unsupported: covergroup`。
   上游的 `Changes` 寫 5.050（2026-07-01）加入 covergroup、coverpoint、bins，5.052（2026-09-05）宣稱支援 UVM 2020-3.2（限制見上游 issue 1538）。
-- **5.020 可以用的**：`always_ff`、`always_comb`、`-Wall` 的寬度檢查、`assert property`（含 `|=>` 與 `disable iff`）、`cover property`、
+- **5.020 可以用的**：`always_ff`、`always_comb`、`-Wall` 的寬度檢查、`assert property`（含 `\|=>` 與 `disable iff`）、`cover property`、
   `--coverage` 加 `verilator_coverage --annotate`。用 `-std=c++20` 編譯產生的 C++ 沒有問題。所以 Phase 6 用哪一版都行，Phase 7 的 covergroup 需要 5.050 以上。
 - **Verilator 產生的 C++ 過不了本 repo 的警告設定**：加上 `-Wconversion -Wsign-conversion -Werror` 編 5.020 產生的檔案，報出兩百多行錯誤。要放在獨立的 target，不套這些旗標。
 - **再量化寫成 RTL 是可行的**：約 45 行的組合邏輯原型，和 `test/vectors/requant.bin` 的 100,000 組、另外 2,000,000 組隨機輸入（比 C++ 的 `requantize`）逐位元相同，整批不到 1 秒。
@@ -550,3 +550,16 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D126 | 不會發生、或這個方法量不到的情況寫 `skip` 與理由，留在報告裡、不算進分母 | 刪掉就沒有人記得 | 理由消失時拿掉（`mip` 在 Step 35） |
 | D127 | 程式碼覆蓋率只看 `hart`、`decode`、`csr`、`trap` 四個檔，不進回歸，手動跑 | 要另外建一份；NPU 的部分在 Step 29 用別的方法量 | Step 30 決定每晚要不要跑 |
 | D128 | `mcycle` 可以隨機讀寫，讀到的值立刻蓋掉 | 值和跑了幾條有關，兩邊本來就不同；寫入值得測 | — |
+
+## 2026-12-24 設計（Step 29：NPU 的隨機測試、斷言與 RTL 覆蓋率）
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D129 | 斷言一直開著（`--assert`），測試與 `--npu-model=rtl` 都一樣；測試裡叫了就算失敗，模擬器裡直接停 | Debug 慢約 15 %，換到「哪一個週期、哪一條」 | 慢到受不了再加選項 |
+| D130 | 斷言與覆蓋率用 `bind` 掛上去，放在 `rtl/sva/`、`rtl/cov/`；檢查模組自己也各編一份，每一條故意違規一次 | 設計檔不用改；從來沒叫過的斷言分不出是對還是壞 | — |
+| D131 | 寫轉換用 `!x ##1 x` 與 `\|=>`，不用 `$changed`、`$rose` 開頭；covergroup 在下降緣取樣 | 前者在重置放開時誤報，後者在 Verilator 5.054 讀到更新後的值 | — |
+| D132 | 隨機層只產生一塊放得下的形狀，超過 20000 次窗口運算的重挑；各種上限另外寫 16 個固定的形狀 | RTL 不切塊；大窗口一層抵幾百層；剛好等於上限的機會太小 | — |
+| D133 | RTL 的覆蓋率照「模組」合併：同一個模組好幾份，任何一份碰到就算 | 問的是「這段程式測過沒有」 | — |
+| D134 | 不會發生的點寫在 `spec/rtl_coverage.toml`，和計數雙向對帳；有洞或理由過期都是紅的 | 理由沒有人檢查就會放到過期 | — |
+| D135 | `rtl-coverage` 進完整回歸，`--quick` 略過 | 要另外編一份帶計數器的 RTL（約 2 分鐘） | Step 30 放進每晚 |
+| D136 | 累加器會寫超出 M 的行，斷言只要求不寫 OBUF；phase07.md 照這個改 | 多寫的值沒有人讀，擋它要多一排及閘 | — |
