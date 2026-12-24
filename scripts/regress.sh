@@ -46,7 +46,7 @@ ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-
 golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases golden-pipeline report-cpi-tests isa-coverage-tests rtl-coverage-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
 AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
-fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos rtl-e2e rtl-fw"
+fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos freertos rtl-e2e rtl-fw"
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 ALL_ITEMS+=" $AFTER_BUILD $SLOW"
 if [[ -n "$ONLY" ]]; then
@@ -96,6 +96,11 @@ if [[ "$INNER" != 1 ]]; then
             exit 2
         fi
     done
+    if [[ ! -f "$ROOT/third_party/FreeRTOS-Kernel/tasks.c" ]]; then
+        echo "無法量測：子模組沒有初始化（third_party/FreeRTOS-Kernel 是空的）；" \
+             "先跑 git submodule update --init third_party/FreeRTOS-Kernel" >&2
+        exit 2
+    fi
 fi
 
 mkdir -p "$LOGS"
@@ -321,6 +326,8 @@ else
     item npu-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW"
     # 最小的工作切換（Step 36）：每一條指令都被打斷過，暫存器不變；少存一個就說得出是誰；和 Spike 的輸出相同。
     item minirtos bash "$ROOT/tests/test_minirtos.sh" "$BX" "$FW"
+    # FreeRTOS（Step 37）：兩個工作與一個佇列；出錯的版本說得出原因；和 Spike 的輸出相同。
+    item freertos bash "$ROOT/tests/test_freertos.sh" "$BX" "$FW"
     # RTL 接上模擬器（Step 26）：300 張和 NumPy 逐位元相同、每層的統計 == 架構模型；同一支韌體驅動 RTL 跑 100 張。
     item rtl-e2e bash "$ROOT/tests/test_rtl_e2e.sh" "$BX"
     item rtl-fw bash "$ROOT/tests/test_npu_fw.sh" "$BX" "$FW" --rtl

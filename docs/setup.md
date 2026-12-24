@@ -76,7 +76,17 @@ scripts/run_riscv_tests.sh --bitexact build/dev/bitexact   # 建出 rv32ui-p、r
 
 測試建在 `build/riscv-tests/`，子模組本身保持乾淨。
 
-## 5. 驗證
+## 5. FreeRTOS-Kernel
+
+`third_party/FreeRTOS-Kernel` 是 git submodule，釘在 V11.3.3（`89592801dd`，MIT 授權），不修改。建置韌體時就要用到：
+
+```bash
+git submodule update --init third_party/FreeRTOS-Kernel
+```
+
+它裡面還有兩個子模組（別家與社群的移植層），用不到；第 4 節的 `--recursive` 會連它們一起抓，只是多花時間。
+
+## 6. 驗證
 
 ```bash
 scripts/check_host_env.sh
@@ -84,7 +94,7 @@ scripts/check_host_env.sh
 
 每一項印 `PASS`／`FAIL`／`WARN` 與版本；`FAIL` 會寫出怎麼裝。結束碼 0 = 全過。
 
-## 6. 教學書工具（選用）
+## 7. 教學書工具（選用）
 
 `docs/*.html` 由 `scripts/build_book.py` 從 `docs/_src/` 產生，`scripts/check_book.py` 驗收。
 沒有瀏覽器時可以用 `scripts/render_svgs.py` 把章裡的圖轉成 PNG 檢查，需要：
@@ -93,7 +103,7 @@ scripts/check_host_env.sh
 sudo apt-get install -y librsvg2-bin fonts-noto-cjk
 ```
 
-## 7. 效能量測工具（選用，Step 10）
+## 8. 效能量測工具（選用，Step 10）
 
 `scripts/bench.sh` 只需要 Release 建置；找熱點要 perf：
 

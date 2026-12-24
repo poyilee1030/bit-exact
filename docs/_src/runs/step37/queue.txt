@@ -1,0 +1,8 @@
+received 100, out of order 0, sum 5050
+queue was full and empty
+vTaskDelay(10) took 10 ticks
+full 28
+empty 24
+ticks 44
+PASS     build/dev/fw/rtos_queue_ok.elf（523912 步）
+STATS    停在 wfi 378553 步（72.3 %）

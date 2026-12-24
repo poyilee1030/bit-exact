@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 37 — FreeRTOS 移植 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step36.html">← Step 36：自己寫一個最小的工作切換</a><span class="off">Step 38：FreeRTOS 上的 NPU 推論（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 37</span>
+  <h1>FreeRTOS 移植</h1>
+  <p class="lede">上一章自己寫了 100 多行，現在換成業界真的在用的 <strong class="key">FreeRTOS</strong>。
+核心一行都不改；要寫的只有兩個檔案：計時器在哪裡，還有出錯時要做什麼。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-layers">2</a></td><td class="new">third_party/FreeRTOS-Kernel</td><td>第三方核心，釘在 V11.3.3，不修改</td></tr>
+  <tr><td><a href="#sec-layers">2</a></td><td class="new">fw/rtos/FreeRTOSConfig.h</td><td>計時器的位址、tick、堆積大小</td></tr>
+  <tr><td><a href="#sec-bad">6</a></td><td class="new">fw/rtos/rtos_main.c</td><td>啟動、結束、出錯時印原因</td></tr>
+  <tr><td><a href="#sec-queue">5</a></td><td class="new">fw/apps/rtos_queue.c</td><td>兩個工作、一個佇列</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>FreeRTOS 比上一章多的，是「等」：滿了、空了、時間沒到，就去睡，不佔 CPU。</div>
+  <div><h4>這一章的互動雙方</h4>送的人 ⇄ 收的人，中間一個 4 格的佇列。</div>
+  <div><h4>這一步不做</h4>不接 NPU（下一章）。</div>
+</div>
+
+<div class="legend"><span class="npu">送的人、自己寫的</span><span class="guest">收的人</span><span class="tool">FreeRTOS、模擬器</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<!--@@run {"file": "step37/queue.txt", "cmd": "bash docs/examples/step37/queue.sh", "marks": {"received": 1, "full 28": 2, "vTaskDelay": 3, "停在 wfi": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">100 個數字，一個不少，順序正確。</li>
+  <li data-m="②">送的人碰到 28 次「滿了」，收的人碰到 24 次「空的」，都等得到。</li>
+  <li data-m="③">說睡 10 個 tick，就是 10 個。</li>
+  <li data-m="④">七成的時間核心停著：沒有人在繞圈等。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-layers">2　要寫的只有黃色那三塊</h2>
+<!--@@fig {"name": "layers", "no": "37.1", "cap": "換一顆 CPU，換的是移植層；換一塊板子，換的是設定檔。"}@@-->
+<!--@@excerpt {"src": "fw/rtos/FreeRTOSConfig.h", "from": "#define configMTIME_BASE_ADDRESS", "to": "#define configTICK_RATE_HZ", "cap": "兩個位址來自第 35 章的 CLINT。10 MHz 除以 1000，一個 tick 是 10000 步", "lang": "c"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-port">3　移植層：你已經寫過一次了</h2>
+<!--@@fig {"name": "sides", "no": "37.2", "cap": "右邊那一份有 400 多行，大半是浮點、向量與 64 位元的版本；用得到的和左邊差不多長。"}@@-->
+<p>主動讓出 CPU 用 <code>ecall</code>：它是同步的，下一條就進 trap。<code>mepc</code> 要加 4，不然回來又執行同一條 <code>ecall</code>。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-time">4　實際跑起來的樣子</h2>
+<!--@@fig {"name": "timeline", "no": "37.3", "cap": "時間取自執行紀錄裡「目前的工作」改變的那一刻。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-queue">5　佇列：滿了就睡，有空位叫醒</h2>
+<!--@@fig {"name": "queue", "no": "37.4", "cap": "用過 Qt 的話：像跨執行緒的 queued signal，只是格數固定，滿了送的人要等。"}@@-->
+<!--@@excerpt {"src": "fw/apps/rtos_queue.c", "from": "        if (uxQueueSpacesAvailable(queue) == 0)", "to": "        xQueueSend(", "cap": "送的那一邊。等多久：portMAX_DELAY 是一直等", "lang": "c"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-bad">6　出錯時，要說得出原因</h2>
+<p>FreeRTOS 出錯，預設是停在一個無窮迴圈。韌體開發最花時間的就是這種「不動了」。所以三種常見的錯，都印出原因再結束：</p>
+<!--@@run {"file": "step37/bad.txt", "cmd": "bash docs/examples/step37/bad.sh", "marks": {"STACK": 1, "ASSERT": 2, "TRAP": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">哪一個工作的堆疊用爆了。</li>
+  <li data-m="②">核心的哪一行檢查沒過：這裡是拿 <code>NULL</code> 當佇列。</li>
+  <li data-m="③">哪一條指令、存取了哪個位址。</li>
+</ol>
+<!--@@fig {"name": "overflow", "no": "37.5", "cap": "少了那一次「換出去」，我們的程式會先因為佇列壞掉而當掉，訊息變成 TRAP。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "git submodule update --init third_party/FreeRTOS-Kernel\ncmake --build build/dev\nbash docs/examples/step37/queue.sh\nbash docs/examples/step37/bad.sh\nbash tests/test_freertos.sh build/dev/bitexact build/dev/fw"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>一開始排程就當掉</dd>
+  <dt>後果</dt><dd><code>mtvec</code> 沒有設，第一個 tick 跳到位址 0</dd>
+  <dt>正解</dt><dd>啟動之前把 <code>mtvec</code> 指到 <code>freertos_risc_v_trap_handler</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>工作的函式直接 <code>return</code></dd>
+  <dt>後果</dt><dd>跳到位址 0：FreeRTOS 沒有幫你準備回去的地方</dd>
+  <dt>正解</dt><dd>最後呼叫 <code>vTaskDelete(NULL)</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>tick 設得很密，想要更準</dd>
+  <dt>後果</dt><dd>每個 tick 要 134 條指令，換工作時約 260 條；tick 設成 500 步就吃掉三成以上</dd>
+  <dt>正解</dt><dd>先算換一次佔幾 %</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>拿 <code>vTaskDelay(1)</code> 當「等 1 毫秒」</dd>
+  <dt>後果</dt><dd>只等到「下一個 tick」，可能馬上就到</dd>
+  <dt>正解</dt><dd>至少要等 n 個 tick，就寫 n + 1</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：把 FreeRTOS 移植到一個新平台，要做哪些事？</p>
+  <p>結論：<strong>選對 CPU 的移植層，告訴它計時器在哪裡、tick 多久一次，把 trap 的入口接給它，再把出錯的處理函式寫好；核心不用改</strong>。理由：和 CPU 有關的只有「存、換、還原暫存器」與「設計時器」，官方的 RISC-V 移植層已經寫好。我自己的例子：我把 V11.3.3 搬到自己寫的 RV32IM 模擬器上，先自己寫過一個最小的工作切換，再和 <code>portASM.S</code> 逐段對照；同一個 ELF 在 Spike 上的輸出相同，堆疊用爆、assert 失敗、存取錯誤都會印出原因並以非 0 結束。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>核心和 CPU 無關；移植層只做存、換、還原與計時器。</li>
+  <li>等待的工作不在「可以跑」的名單上，不花指令。</li>
+  <li>堆疊檢查在換出去的時候才做：能找到原因，不能防止。</li>
+  <li><strong class="ok">結果：兩個工作、一個佇列，資料完整、時間正確；和 Spike 的輸出相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：讓 NPU 的推論變成其中一個工作。NPU 在算的時候，CPU 可以去做別的事。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. <code>ecall</code> 進 trap 時 <code>mepc</code> 是哪一條？為什麼計時器中斷不用加 4？</summary>
+<p>是 <code>ecall</code> 自己，已經做完了，回去要跳過它。計時器中斷的 <code>mepc</code> 是還沒執行的那一條，回去就是要執行它。</p></details>
+<details><summary>2. 為什麼中斷要有自己的堆疊？</summary>
+<p>不然每個工作的堆疊都要多留「最深的中斷處理」要用的量。工作愈多，浪費愈多。</p></details>
+<details><summary>3. 送的人和收的人優先權相同。把收的人調高一級，「滿了」的次數會怎麼變？</summary>
+<p>變少。收的人一有東西就搶到 CPU，只有它在睡的時候佇列才會滿。</p></details>
+<details><summary>4. 為什麼測試比的是「過了幾個 tick」，不是幾步？</summary>
+<p>同一個 ELF 在 Spike 上，每個 tick 的指令數不同；tick 的個數是程式的邏輯，兩邊一樣。</p></details>
+<details><summary>5. 閒置工作裡的 <code>wfi</code> 沒有先關中斷，為什麼不會睡死？</summary>
+<p>它不等任何旗標。最壞就是多睡到下一個 tick，下一個 tick 一定會來。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step36.html">← Step 36：自己寫一個最小的工作切換</a><span class="off">Step 38：FreeRTOS 上的 NPU 推論（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

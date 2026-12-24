@@ -93,4 +93,43 @@ add_custom_command(
     DEPENDS ${FW_COMMON} ${TWO_TASKS_SRC} ${FW_DIR}/minirtos/sched.h ${FW_DIR}/lib/fwlib.h ${FW_DIR}/link.ld
     COMMENT "交叉編譯 fw/apps/two_tasks.c"
     VERBATIM)
-add_custom_target(fw_elfs ALL DEPENDS ${FW_ELFS} ${BENCH_ELF} ${NPU_DEMO_ELFS} ${TWO_TASKS_ELF})
+# FreeRTOS（Step 37）。核心是第三方程式：先合成一個 .o，不開 -Werror；自己寫的部分照樣開。
+set(RTOS_SRC ${PROJECT_SOURCE_DIR}/third_party/FreeRTOS-Kernel)
+set(RTOS_PORT ${RTOS_SRC}/portable/GCC/RISC-V)
+set(RTOS_ELFS)
+if(NOT EXISTS ${RTOS_SRC}/tasks.c)
+    message(WARNING "third_party/FreeRTOS-Kernel 是空的，不建 FreeRTOS 的韌體；要的話跑 git submodule update --init third_party/FreeRTOS-Kernel")
+else()
+    set(RTOS_KERNEL_SRC ${RTOS_SRC}/tasks.c ${RTOS_SRC}/queue.c ${RTOS_SRC}/list.c ${RTOS_SRC}/portable/MemMang/heap_4.c
+        ${RTOS_PORT}/port.c ${RTOS_PORT}/portASM.S)
+    set(RTOS_FLAGS -march=rv32im_zicsr -mabi=ilp32 -O2 -g -ffreestanding -nostdlib -nostartfiles
+        -fno-tree-loop-distribute-patterns -I${FW_DIR}/lib -I${FW_DIR}/rtos -I${FW_DIR}/rtos/include
+        -I${RTOS_SRC}/include -I${RTOS_PORT} -I${RTOS_PORT}/chip_specific_extensions/RV32I_CLINT_no_extensions)
+    set(RTOS_HEADERS ${FW_DIR}/rtos/FreeRTOSConfig.h ${FW_DIR}/rtos/rtos_main.h ${FW_DIR}/rtos/include/string.h ${FW_DIR}/rtos/include/stdlib.h)
+    set(RTOS_KERNEL ${CMAKE_CURRENT_BINARY_DIR}/freertos.o)
+    add_custom_command(
+        OUTPUT ${RTOS_KERNEL}
+        COMMAND ${RV_GCC} ${RTOS_FLAGS} -r -o ${RTOS_KERNEL} ${RTOS_KERNEL_SRC}
+        DEPENDS ${RTOS_KERNEL_SRC} ${RTOS_HEADERS}
+        COMMENT "交叉編譯 FreeRTOS-Kernel"
+        VERBATIM)
+    # 示範（佇列）與三種故意出錯的版本。
+    foreach(variant ok stack assert trap)
+        set(defs)
+        if(NOT variant STREQUAL "ok")
+            string(TOUPPER ${variant} upper)
+            set(defs -DRTOS_BAD_${upper})
+        endif()
+        set(elf ${CMAKE_CURRENT_BINARY_DIR}/rtos_queue_${variant}.elf)
+        add_custom_command(
+            OUTPUT ${elf}
+            COMMAND ${RV_GCC} ${RTOS_FLAGS} ${defs} -Wall -Wextra -Werror -Wl,--no-warn-rwx-segments -T ${FW_DIR}/link.ld
+                    -o ${elf} ${FW_COMMON} ${RTOS_KERNEL} ${FW_DIR}/rtos/rtos_main.c ${FW_DIR}/apps/rtos_queue.c -lgcc
+            DEPENDS ${FW_COMMON} ${RTOS_KERNEL} ${RTOS_HEADERS} ${FW_DIR}/rtos/rtos_main.c ${FW_DIR}/apps/rtos_queue.c
+                    ${FW_DIR}/lib/fwlib.h ${FW_DIR}/link.ld
+            COMMENT "交叉編譯 fw/apps/rtos_queue.c（${variant}）"
+            VERBATIM)
+        list(APPEND RTOS_ELFS ${elf})
+    endforeach()
+endif()
+add_custom_target(fw_elfs ALL DEPENDS ${FW_ELFS} ${BENCH_ELF} ${NPU_DEMO_ELFS} ${TWO_TASKS_ELF} ${RTOS_ELFS})

@@ -19,9 +19,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           # 完整歷史：教學書的節錄用 git show 取每一章釘住的 commit，淺層 clone 裡沒有那些 commit。
           fetch-depth: 0
+
+      # 不用 recursive：FreeRTOS-Kernel 裡還有兩個別家移植層的子模組，用不到。
+      - name: Submodules
+        run: |
+          git submodule update --init --recursive --depth 1 third_party/riscv-tests
+          git submodule update --init --depth 1 third_party/FreeRTOS-Kernel
 
       # 和 docs/setup.md 第 2 節同一份清單。
       - name: Install apt packages
