@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "bitexact/branch_predictor.h"
 #include "bitexact/hart.h"
 
 namespace bitexact {
@@ -41,12 +42,15 @@ struct PipelineConfig {
     bool forwarding = true;
     unsigned mul = 3;   // 乘法佔住 EX 幾個週期
     unsigned div = 34;  // 除法與餘數
+    PredictorKind predictor = PredictorKind::None;
 };
 
 struct PipelineStats {
     uint64_t cycles = 0;
     uint64_t retired = 0;
     std::array<uint64_t, kStalls> stalls{};  // 用 Stall 當索引；cycles = retired + 4 + 全部加起來
+    // 分支預測（規格 4.6）：跳躍幾條、猜錯幾次（作廢 2 條）、方向猜對但到 ID 才知道目標幾次（最多作廢 1 條）。
+    uint64_t jumps = 0, wrong = 0, late = 0;
     uint64_t stall(Stall s) const { return stalls[static_cast<size_t>(s)]; }
     double cpi() const { return retired ? static_cast<double>(cycles) / static_cast<double>(retired) : 0.0; }
 };
@@ -77,14 +81,17 @@ class PipelineModel {
         bool load = false;   // 值要到 MEM 結束才有
         unsigned left = 1;   // 還要佔住 EX 幾個週期（含這一個）
         bool drain = false;  // 排空的指令
-        bool jump = false;   // 跳了：抓進來的後面兩條作廢
+        Op op = Op::ILLEGAL;
+        uint32_t after = 0;    // 真的下一條在哪裡
+        uint64_t serial = 0;  // 第幾條抓的
     };
     struct Cell {
         std::optional<Item> item;
         Stall why = Stall::Control;
     };
 
-    void fetch(const PipelineSlot& slot, bool moved);
+    void fetch(const PipelineSlot& slot, uint32_t after);
+    size_t predict(const PipelineSlot& slot, uint32_t after);
     void clock(std::optional<Item> incoming);
     bool ex_busy() const;
     bool can_issue(const Item& i) const;
@@ -93,9 +100,11 @@ class PipelineModel {
     void count(const Cell& ex);
 
     PipelineConfig config_;
+    std::unique_ptr<BranchPredictor> predictor_;
     std::array<Cell, kStages> now_{};  // 這個週期的五格
     std::optional<PipelineSlot> held_;  // 還不知道下一條是誰，先不抓
-    std::optional<Stall> closed_;       // IF 不能抓的原因：等跳躍決定、等排空完
+    size_t open_when_ = 0;              // IF 關著：等最後抓的那一條走到這一級（0 = 開著）
+    uint64_t last_ = 0;                 // 最後抓的是第幾條
     bool started_ = false;              // EX 進過第一條了：在那之前的空格不是停頓
     bool finished_ = false;
     uint64_t cycle_ = 0;
@@ -104,7 +113,7 @@ class PipelineModel {
     PipelineStats stats_;
 };
 
-// bitexact run --cpu-model=pipeline 印的一行；scripts/golden/pipeline.py 印同樣的格式。
+// bitexact run --cpu-model=pipeline 印的兩行（不含最後的換行）；scripts/golden/pipeline.py 印同樣的格式。
 std::string format_pipeline(const PipelineStats& s);
 
 // 管線圖：一列一條、一欄一個週期，停著的時候重複那一級的名字（和規格第 7 節相同）。

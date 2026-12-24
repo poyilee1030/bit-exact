@@ -33,6 +33,10 @@ std::vector<Case> load_cases() {
             for (std::string o; in >> o;) {
                 if (o.rfind("forwarding=", 0) == 0)
                     c.forwarding = o.substr(11);
+                else if (o == "predictor=none" || o == "predictor=bht" || o == "predictor=btb")
+                    c.config.predictor = o.back() == 'e' ? PredictorKind::None : o.back() == 't' ? PredictorKind::Bht : PredictorKind::Btb;
+                else if (o.rfind("mul=", 0) != 0 && o.rfind("div=", 0) != 0)
+                    ADD_FAILURE() << "看不懂的選項：" << o;
                 else  // mul=3、div=5
                     (o[0] == 'm' ? c.config.mul : c.config.div) = static_cast<unsigned>(std::stoul(o.substr(4)));
             }
@@ -101,7 +105,7 @@ void check_cases(bool forwarding, int want) {
     EXPECT_EQ(used, want);
 }
 TEST(Pipeline, HandDrawnCasesWithoutForwarding) { check_cases(false, 9); }
-TEST(Pipeline, HandDrawnCasesWithForwarding) { check_cases(true, 13); }
+TEST(Pipeline, HandDrawnCasesWithForwarding) { check_cases(true, 16); }
 
 TEST(Pipeline, LoadUseWaitsExactlyOneCycle) {
     const PipelineConfig fwd;
@@ -147,6 +151,49 @@ TEST(Pipeline, DrainAfterDivide) {
     EXPECT_EQ(r.rows[1].at, (std::array<uint64_t, 5>{2, 3, 10, 11, 12}));
     EXPECT_EQ(r.stats.stall(Stall::Multi), 4u);
     EXPECT_EQ(r.stats.stall(Stall::Drain), 2u);
+}
+
+// 猜對、猜錯、只有方向對：各丟幾個週期。迴圈四圈的逐格位置在 pipeline_cases.txt。
+TEST(Pipeline, PredictionCostsZeroOneOrTwo) {
+    // 兩條 jal 來回跳三圈，中間隔著不相干的指令
+    const auto run = [](PredictorKind kind) {
+        std::vector<PipelineSlot> slots;
+        for (int i = 0; i < 3; ++i) {
+            slots.push_back({0x80000000, 0x0080006f, false});  // jal x0, +8
+            for (uint32_t k = 0; k < 4; ++k) slots.push_back({0x80000008u + 4 * k, 0x00000013, false});
+            slots.push_back({0x80000018, 0xfe9ff06f, false});  // jal x0, -24
+        }
+        slots.push_back({0x80000000, 0x00000013, false});
+        const Result r = walk(slots, {true, 1, 1, kind});
+        EXPECT_EQ(r.stats.jumps, 6u);
+        EXPECT_EQ(r.stats.stall(Stall::Control), 2 * r.stats.wrong + r.stats.late);
+        return std::array<uint64_t, 3>{r.stats.wrong, r.stats.late, r.stats.stall(Stall::Control)};
+    };
+    using Counts = std::array<uint64_t, 3>;
+    EXPECT_EQ(run(PredictorKind::None), (Counts{6, 0, 12}));
+    EXPECT_EQ(run(PredictorKind::Bht), (Counts{0, 6, 6}));   // jal 一定跳，每次都到 ID 才知道去哪
+    EXPECT_EQ(run(PredictorKind::Btb), (Counts{2, 0, 4}));   // 第一圈兩條都沒見過，之後都對
+}
+
+// 表在 EX 更新，下一個週期進 IF 的就看得到：自己跳自己，第一次錯，第二次就對。
+TEST(Pipeline, TableIsVisibleOneCycleAfterEx) {
+    const std::vector<PipelineSlot> self(4, {0x80000000, 0x0000006f, false});  // jal x0, 0
+    std::vector<PipelineSlot> slots = self;
+    slots.push_back({0x80000000, 0x00000013, false});
+    const Result r = walk(slots, {true, 3, 34, PredictorKind::Btb});
+    EXPECT_EQ(r.stats.wrong, 1u);
+    EXPECT_EQ(r.stats.cycles, 5u + 4 + 2);
+}
+
+// 前一條同類的跳躍還停在 ID 時，新抓的跳躍不能被它打開。
+TEST(Pipeline, YoungerJumpWaitsForItself) {
+    // mul；jal +8（ID 等乘法，先改抓）；jal +8；addi
+    const Result r = walk({{0x80000000, 0x023100b3, false}, {0x80000004, 0x0080006f, false},
+                           {0x8000000c, 0x0080006f, false}, {0x80000014, 0x00100213, false}},
+                          {true, 5, 5, PredictorKind::Bht});
+    EXPECT_EQ(r.rows[1].at, (std::array<uint64_t, 5>{2, 3, 8, 9, 10}));
+    EXPECT_EQ(r.rows[2].at, (std::array<uint64_t, 5>{4, 8, 9, 10, 11}));
+    EXPECT_EQ(r.rows[3].at, (std::array<uint64_t, 5>{9, 10, 11, 12, 13}));
 }
 
 TEST(Pipeline, ZeroCyclesIsRejected) {
@@ -222,7 +269,9 @@ TEST(Pipeline, FormattedLine) {
     s.cycles = 14;
     s.retired = 7;
     s.stalls = {3, 0, 0, 0};
-    EXPECT_EQ(format_pipeline(s), "PIPELINE 週期 14 = 退休 7 + 4 + 資料 3 + 控制 0 + 排空 0 + 多週期 0，CPI 2.000");
+    s.jumps = 2, s.wrong = 1;
+    EXPECT_EQ(format_pipeline(s), "PIPELINE 週期 14 = 退休 7 + 4 + 資料 3 + 控制 0 + 排空 0 + 多週期 0，CPI 2.000\n"
+                                  "PREDICT  跳躍 2：猜錯 1、方向對但目標晚一級 0");
 }
 
 TEST(Pipeline, SlotFromStep) {

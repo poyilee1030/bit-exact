@@ -15,22 +15,30 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail=0
 
-# 一支 ELF：有、沒有 forwarding 各比兩邊的那一行；再比沒開模型時的紀錄與輸出。相同就印出來。
+# 六種設定：forwarding 開、關 × 三種分支預測。
+CONFIGS="on:none on:bht on:btb off:none off:bht off:btb"
+FW_CONFIGS="on:none on:btb off:none off:bht"  # C 程式的紀錄長，只挑四種；六種全部由隨機程式涵蓋
+# 一支 ELF：先比沒開模型時的紀錄與輸出；再每一種設定比 C++ 與公式印的兩行。相同就印出來。
 one() {
-    local elf="$1" d="$WORK/$2" rc=0
+    local elf="$1" d="$WORK/$2" rc=0 c f p opt
     mkdir -p "$d"
     "$BIN" run "$elf" --max-insns 5000000 --cpu-model=pipeline --trace "$d/on.log" >"$d/on.out" 2>"$d/on.err" || rc=$?
     "$BIN" run "$elf" --max-insns 5000000 --trace "$d/off.log" >"$d/off.out" 2>/dev/null || true
     [[ $rc == 0 ]] || { echo "FAIL $2：程式沒有通過：$(tail -n 1 "$d/on.err")"; return 1; }
     cmp -s "$d/on.log" "$d/off.log" && cmp -s "$d/on.out" "$d/off.out" ||
         { echo "FAIL $2：開了模型之後，紀錄或輸出不同"; return 1; }
-    grep '^PIPELINE' "$d/on.err" >"$d/cxx" || { echo "FAIL $2：沒有印 PIPELINE"; return 1; }
-    "$BIN" run "$elf" --max-insns 5000000 --cpu-model=pipeline --no-forwarding 2>&1 >/dev/null | grep '^PIPELINE' >>"$d/cxx"
-    for f in on off; do python3 "$ROOT/scripts/golden/pipeline.py" --forwarding $f --trace "$d/on.log"; done >"$d/py" 2>&1 || true
-    cmp -s "$d/cxx" "$d/py" || { echo "FAIL $2：C++ 和公式不同"; cat "$d/cxx" "$d/py"; return 1; }
+    for c in $CONFIGS; do
+        f="${c%:*}"; p="${c#*:}"; opt=()
+        [[ $f == on ]] || opt=(--no-forwarding)
+        "$BIN" run "$elf" --max-insns 5000000 --cpu-model=pipeline --branch-predictor=$p "${opt[@]}" 2>&1 >/dev/null |
+            grep -E '^(PIPELINE|PREDICT) ' >"$d/cxx" || { echo "FAIL $2：$c 沒有印出週期數"; return 1; }
+        python3 "$ROOT/scripts/golden/pipeline.py" --forwarding $f --predictor $p --trace "$d/on.log" >"$d/py" 2>&1 || true
+        cmp -s "$d/cxx" "$d/py" || { echo "FAIL $2：$c，C++ 和公式不同"; cat "$d/cxx" "$d/py"; return 1; }
+        { echo "  $c"; sed 's/^/    /' "$d/cxx"; } >>"$d/all"
+    done
     # 一次寫出去：好幾支同時跑，分開寫會混在一起。
     printf '%s\n' "same $2；mret $(grep -c '(0x30200073)' "$d/on.log" || true) 次
-$(sed "1s/^/  有 forwarding    /; 2s/^/  沒有 forwarding  /" "$d/cxx")"
+$(cat "$d/all")"
     rm -rf "$d"
 }
 random_one() {
@@ -42,11 +50,11 @@ random_one() {
     one "$WORK/r$s.elf" "random$s"
 }
 export -f one random_one
-export BIN ROOT WORK
+export BIN ROOT WORK CONFIGS
 
 # 三支 C 程式的 O2、O0，加上一支有中斷與 wfi 的組語。
 names=(fw/{crc32,sort,matmul}-O{2,0} test/asm/npu_irq)
-printf '%s\n' "${names[@]}" | xargs -P "$(nproc)" -I{} bash -c 'one "$1/$2.elf" "$(basename "$2")"' _ "$BUILD" {} >"$WORK/fw.txt" || fail=1
+printf '%s\n' "${names[@]}" | CONFIGS="$FW_CONFIGS" xargs -P "$(nproc)" -I{} bash -c 'one "$1/$2.elf" "$(basename "$2")"' _ "$BUILD" {} >"$WORK/fw.txt" || fail=1
 cat "$WORK/fw.txt"
 seq 1 "$COUNT" | xargs -P "$(nproc)" -I{} bash -c 'random_one "$1"' _ {} >"$WORK/random.txt" || fail=1
 grep -A4 '^FAIL' "$WORK/random.txt" || true
@@ -70,6 +78,8 @@ check "開著模型時，--stats 說時間不能當模擬速度" 0 "不代表模
 check "超出範圍有說" 0 "沒有第 4000000 條" run "$elf" --cpu-model=pipeline --pipeline-view 4000000:4000001
 check "只有 --pipeline-view" 2 "用法" run "$elf" --pipeline-view 1:3
 check "只有 --no-forwarding" 2 "用法" run "$elf" --no-forwarding
+check "不認得的預測器" 2 "用法" run "$elf" --cpu-model=pipeline --branch-predictor=tage
+check "只有 --branch-predictor" 2 "用法" run "$elf" --branch-predictor=btb
 check "範圍反過來" 2 "用法" run "$elf" --cpu-model=pipeline --pipeline-view 3:1
 check "範圍太大" 2 "用法" run "$elf" --cpu-model=pipeline --pipeline-view 1:201
 check "不認得的模型" 2 "用法" run "$elf" --cpu-model=ooo

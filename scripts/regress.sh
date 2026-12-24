@@ -43,7 +43,7 @@ FW="$ROOT/build/regress-$FIRST_CC/fw"
 
 # 全部的項目，照執行的順序（--only 拿它檢查名字；加新項目時兩邊都要加）。
 ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
-golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases golden-pipeline isa-coverage-tests rtl-coverage-tests rtl-lint"
+golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases golden-pipeline report-cpi-tests isa-coverage-tests rtl-coverage-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
 AFTER_BUILD="rtl-unit runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw rtl-e2e rtl-fw"
@@ -242,6 +242,8 @@ item shrink-tests python3 "$ROOT/tests/test_shrink.py"
 item pipeline-cases python3 "$ROOT/tests/test_pipeline_cases.py"
 # 管線的公式與「從逐指令紀錄找出 trap」（Step 32）。
 item golden-pipeline python3 "$ROOT/tests/test_golden_pipeline.py"
+# CPI 拆成幾塊的報告（Step 34）。
+item report-cpi-tests python3 "$ROOT/tests/test_report_cpi.py"
 # 指令集的覆蓋率（Step 28）：次數和手算的相同，描述檔寫錯會拒收，解碼和 GNU 工具產生的向量相同。
 item isa-coverage-tests python3 "$ROOT/tests/test_isa_coverage.py"
 # RTL 的覆蓋率報告本身（Step 29）：合併、和理由雙向對帳、壞檔。

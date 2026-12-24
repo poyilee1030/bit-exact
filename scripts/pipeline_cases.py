@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "golden"))
-from pipeline import CAUSES, Formula, fields  # noqa: E402
+from pipeline import CAUSES, PREDICTORS, Formula, fields  # noqa: E402
 
 CASES = ROOT / "test" / "vectors" / "pipeline_cases.txt"
 SPEC = ROOT / "docs" / "cpu-timing-spec.md"
@@ -47,6 +47,7 @@ class Case:
     forwarding: str = "on"  # on、off、any（開不開都一樣：兩種都檢查）
     mul: int = 3
     div: int = 34
+    predictor: str = "none"
     rows: list = field(default_factory=list)
     total: int = 0
     retired: int = 0
@@ -68,6 +69,8 @@ def load(path=CASES):
                     k, v = o.split("=")
                     if k == "forwarding" and v in ("on", "off", "any"):
                         c.forwarding = v
+                    elif k == "predictor" and v in PREDICTORS:
+                        c.predictor = v
                     elif k in ("mul", "div"):
                         setattr(c, k, int(v))
                     else:
@@ -94,7 +97,7 @@ def load(path=CASES):
 # ---------- 規格第 5 節的公式（scripts/golden/pipeline.py） ----------
 def formula(case, forwarding):
     """回傳 (每條的五個週期, 總週期, 退休幾條, 各種原因)。"""
-    f = Formula(forwarding, case.mul, case.div)
+    f = Formula(forwarding, case.mul, case.div, case.predictor)
     times = list(f.times((r.pc, r.insn, r.trap) for r in case.rows))
     return times, f.total, f.retired, f.causes
 
@@ -117,6 +120,7 @@ def draw(case):
 
 def options(case):
     text = {"on": "有 forwarding", "off": "沒有 forwarding", "any": "有沒有 forwarding 都一樣"}[case.forwarding]
+    text += {"none": "", "bht": "、BHT", "btb": "、BHT 加 BTB"}[case.predictor]
     kinds = {fields(r.insn)[2] for r in case.rows if not r.trap}
     return text + "".join(f"、{n} {getattr(case, k)} 個週期" for k, n in (("mul", "乘法"), ("div", "除法")) if k in kinds)
 

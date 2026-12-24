@@ -19,14 +19,14 @@ class Formula(unittest.TestCase):
     def test_hand_drawn_cases(self):
         for c in pipeline_cases.load():
             for forwarding in {"on": (True,), "off": (False,), "any": (True, False)}[c.forwarding]:
-                f = pipeline.Formula(forwarding, c.mul, c.div)
+                f = pipeline.Formula(forwarding, c.mul, c.div, c.predictor)
                 times = list(f.times([(r.pc, r.insn, r.trap) for r in c.rows]))
                 self.assertEqual((times, f.total), ([r.at for r in c.rows], c.total), c.name)
 
     def test_causes_add_up(self):
         for c in pipeline_cases.load():
             for forwarding in (True, False):
-                f = pipeline.Formula(forwarding, c.mul, c.div)
+                f = pipeline.Formula(forwarding, c.mul, c.div, c.predictor)
                 list(f.times([(r.pc, r.insn, r.trap) for r in c.rows]))
                 self.assertEqual(f.total, f.retired + 4 + sum(f.causes.values()), c.name)
 
@@ -95,7 +95,7 @@ class Command(unittest.TestCase):
 
     def test_line(self):
         rc, out = self.run_with(line(0x80000000, 0x00100093, " x1  0x00000001") + line(0x80000004, 0x00108133, " x2  0x00000002"))
-        self.assertEqual((rc, out), (0, "PIPELINE 週期 6 = 退休 2 + 4 + 資料 0 + 控制 0 + 排空 0 + 多週期 0，CPI 3.000\n"))
+        self.assertEqual((rc, out), (0, "PIPELINE 週期 6 = 退休 2 + 4 + 資料 0 + 控制 0 + 排空 0 + 多週期 0，CPI 3.000\nPREDICT  跳躍 0：猜錯 0、方向對但目標晚一級 0\n"))
 
     def test_errors(self):
         for text in ("", "xx\n"):
