@@ -1,0 +1,6 @@
+<     add   a0, a0, t0        # 等 lw
+>     add   a0, a0, t0        # 等 lw
+== small.S
+PIPELINE 週期 50 = 退休 33 + 4 + 資料 5 + 控制 8 + 排空 0 + 多週期 0，CPI 1.515
+== moved.S
+PIPELINE 週期 45 = 退休 33 + 4 + 資料 0 + 控制 8 + 排空 0 + 多週期 0，CPI 1.364

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 33 — Forwarding：算好就能用，不等寫回 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step32.html">← Step 32：管線模型</a><span class="off">Step 34：分支預測與 CPI 報告（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 33</span>
+  <h1>Forwarding：算好就能用，不等寫回</h1>
+  <p class="lede">上一章的 CPU 一直在等值寫回，可是那些值其實早就算好了。這一章<strong class="key">直接從管線暫存器拿</strong>，
+三支 C 程式少跑兩到三成半的週期。省不掉的只剩一種，再加上會佔住位子的乘除法。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-which">2</a>、<a href="#sec-div">5</a></td><td>src/pipeline.cpp、include/bitexact/pipeline.h</td><td>forwarding、load-use、多週期運算</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td>src/main.cpp</td><td><code>--no-forwarding</code>：關掉來對照</td></tr>
+  <tr><td><a href="#sec-check">6</a></td><td>scripts/golden/pipeline.py、tests/test_pipeline_model.sh</td><td>有、沒有 forwarding 都和公式比</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>值算好就能用，不必等它回到暫存器檔。</div>
+  <div><h4>這一章的互動雙方</h4>要用值的指令 ⇄ 還在管線裡的前一條。</div>
+  <div><h4>這一步不做</h4>不預測跳躍（下一章）；不改韌體去配合管線。</div>
+</div>
+
+<div class="legend"><span class="ref">不用等</span><span class="host">乘除法、腳本</span><span class="npu">C++ 的管線模型</span><span class="guest">RV32 程式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<!--@@fig {"name": "before_after", "no": "33.1", "cap": "上面是沒有 forwarding，下面是有。數字在下一段輸出。"}@@-->
+<!--@@run {"file": "step33/programs.txt", "cmd": "bash docs/examples/step33/programs.sh", "marks": {"== crc32-O2": 1, "資料 204": 2, "控制 22024 + 排空 0 + 多週期 17870，CPI 1.524": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">每支兩行：先關、後開。</li>
+  <li data-m="②">排序的等值從五萬多降到 204。</li>
+  <li data-m="③">剩下的大多是跳躍作廢與乘除法，forwarding 幫不上忙。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-which">2　什麼時候還要停</h2>
+<!--@@fig {"name": "which", "no": "33.2", "cap": "三種情況，只有一種要停。"}@@-->
+<!--@@excerpt {"src": "src/pipeline.cpp", "from": "        const bool late = !config_.forwarding", "to": "        if (late && older->rd", "hl": ["        const bool late = !config_.forwarding || (s == kEX && older->load);"], "cap": "和上一章比，只多了 late 這個條件", "lang": "cpp"}@@-->
+<p>同一個迴圈，現在長這樣：</p>
+<!--@@run {"file": "step33/view.txt", "cmd": "bash docs/examples/step33/view.sh"}@@-->
+<!--@@fig {"name": "loop", "no": "33.3", "cap": "箭頭是值走的路。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-reorder">3　load-use 可以靠排順序避開</h2>
+<!--@@run {"file": "step33/reorder.txt", "cmd": "bash docs/examples/step33/reorder.sh", "marks": {"== small.S": 1, "== moved.S": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">原本：<code>add</code> 緊接在 <code>lw</code> 後面，5 圈停 5 次。</li>
+  <li data-m="②">把 <code>add</code> 往後搬兩行，中間放本來就要做的 <code>addi</code>：一次都不停。</li>
+</ol>
+<p>編譯器開 -O2 時自己會這樣排，所以三支 C 程式裡只有 crc32 還剩四千多次：查表的值馬上要用，沒有別的事可以插進去。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-newest">4　兩條都寫同一個暫存器</h2>
+<!--@@fig {"name": "newest", "no": "33.4", "cap": "手畫的例子 newest_writer 就是右邊這一種。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-div">5　乘除法：位子被佔住</h2>
+<!--@@fig {"name": "divide", "no": "33.5", "cap": "和等值是兩回事：後面不相干的也過不去。"}@@-->
+<!--@@excerpt {"src": "src/pipeline.cpp", "from": "    if (ex_busy()) {", "to": "    } else if", "cap": "還沒做完：前三格都不動，MEM 收到空格", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-check">6　怎麼知道算對</h2>
+<table>
+  <tr><th style="width:20rem">比什麼</th><th>結果</th></tr>
+  <tr><td>手畫的 16 個例子</td><td>有 forwarding 的 13 個、沒有的 9 個（6 個兩種都算），逐格相同</td></tr>
+  <tr><td>6 支 C 程式、1 支有中斷的、100 支隨機的</td><td>兩種設定，C++ 和公式的每一個數字都相同</td></tr>
+  <tr><td>故意改壞 4 處</td><td>單元測試都抓得到</td></tr>
+</table>
+<div class="box warn">
+  <h4>第 4 處第一次沒抓到</h4>
+  <p>把「EX 忙的時候不能進指令」拿掉，後面的指令會<strong>整條不見</strong>。原本的測試在除法後面只放 2 條，剛好塞得進 ID 和 IF，看不出來。
+  補了一個排 5 條的，才會紅。佇列的測試，數量要多到塞不下。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "cmake --build build/dev\nbash docs/examples/step33/programs.sh\nbash docs/examples/step33/reorder.sh\nbash tests/test_pipeline_model.sh build/dev/bitexact build/dev"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>兩個來源先看 MEM、再看 EX</dd>
+  <dt>後果</dt><dd>連續兩條寫同一個暫存器時，拿到舊的值</dd>
+  <dt>正解</dt><dd>先看比較新的 EX</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>把乘除法的等待算進「等值」</dd>
+  <dt>後果</dt><dd>以為 forwarding 沒做好</dd>
+  <dt>正解</dt><dd>分開記：一個是值沒到，一個是 EX 沒空</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>以為乘法比除法花時間，因為次數多</dd>
+  <dt>後果</dt><dd>改錯地方</dd>
+  <dt>正解</dt><dd>次數乘上代價再比：110 次除法比 1000 次乘法還貴</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>把寫到 x0 的結果也往前送</dd>
+  <dt>後果</dt><dd>讀 x0 讀到不是 0 的值</dd>
+  <dt>正解</dt><dd>rd 是 x0 時不算有人寫</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：有了 forwarding，為什麼還需要停頓？</p>
+  <p>結論：<strong>載入的值要到 MEM 結束才有，緊接著的指令在同一時刻就要在 EX 用，只能停 1 個週期</strong>。理由：forwarding 只能把已經有的值送過去，不能送還沒讀出來的；所以要有 load-use 的檢查，或靠編譯器把兩條排開。我自己的例子：我的模型打開 forwarding 後，排序程式的資料停頓從 57663 個週期降到 204，剩下的全是 load-use；我把一段組語的載入和使用隔開兩條，5 次停頓就全部消失，週期數從 50 變 45，和公式算的相同。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>運算的結果可以馬上給下一條；載入的要再等 1 個週期。</li>
+  <li>兩條都寫同一個暫存器時，拿比較新的。</li>
+  <li>乘除法佔住 EX，後面不相干的也過不去。</li>
+  <li><strong class="ok">結果：三支 -O2 程式的 CPI 從 1.74–2.20 降到 1.33–1.52，兩種設定都和公式相同</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：剩下最大的一塊是跳躍作廢，大約占兩成的週期。第 34 章讓 IF 先猜跳不跳、跳去哪，猜對就不用付代價。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. <code>add x1</code>、<code>add x2, x1</code>、<code>add x3, x1</code>，x1 各從哪裡拿？</summary>
+<p>第二條從 EX/MEM 拿，第三條從 MEM/WB 拿。都不用停。</p></details>
+<details><summary>2. 為什麼 -O0 打開 forwarding 後，還有那麼多等值？</summary>
+<p>-O0 每個變數都從堆疊讀出來馬上用，正好是 load-use。編譯器也沒有幫忙排開。</p></details>
+<details><summary>3. <code>mul x1</code> 後面接 <code>add x2, x1</code>，有 forwarding，add 停幾個週期？記在哪一類？</summary>
+<p>2 個，全部記在多週期。乘法一做完，值就送過去了，沒有另外等值。</p></details>
+<details><summary>4. 除法改成 10 個週期，sort 會快多少？</summary>
+<p>110 次 × 少 24 個週期 = 2640，總週期 184426，大約 1.4%。值不值得，看你願意多花多少電路。</p></details>
+<details><summary>5. 五級管線把 MEM 拆成兩級（讀記憶體要 2 個週期），load-use 變幾個？</summary>
+<p>2 個。值晚一個週期才有，後面就多等一個；這是把時脈拉高時常付的代價。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step32.html">← Step 32：管線模型</a><span class="off">Step 34：分支預測與 CPI 報告（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

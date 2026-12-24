@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """scripts/golden/pipeline.py — 五級管線的總週期，用公式算（docs/cpu-timing-spec.md 第 5 節）。
 
-用法：scripts/golden/pipeline.py --trace FILE [--forwarding on|off]
+用法：scripts/golden/pipeline.py --trace FILE [--forwarding on|off] [--mul N] [--div N]
 
 讀 bitexact run --trace 的逐指令紀錄，印一行週期數與停頓的原因，格式和 bitexact run --cpu-model=pipeline 相同。
 做法和 C++ 的模型（src/pipeline.cpp）不同：那邊一個週期一個週期推五格，這裡每條指令只算一次「最早能在哪個週期進 EX」。
@@ -98,10 +98,10 @@ class Formula:
             yield prev
             cur = after
 
-    def line(self, multi=True):
+    def line(self):
         c = self.causes
         text = (f"PIPELINE 週期 {self.total} = 退休 {self.retired} + 4 + 資料 {c['data']} + 控制 {c['control']}"
-                f" + 排空 {c['drain']}") + (f" + 多週期 {c['multi']}" if multi else "")
+                f" + 排空 {c['drain']} + 多週期 {c['multi']}")
         return f"{text}，CPI {self.total / self.retired if self.retired else 0:.3f}"
 
 
@@ -155,9 +155,13 @@ def slots(lines):
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--trace", required=True)
-    ap.add_argument("--forwarding", choices=("on", "off"), default="off")
+    ap.add_argument("--forwarding", choices=("on", "off"), default="on")
+    ap.add_argument("--mul", type=int, default=3)
+    ap.add_argument("--div", type=int, default=34)
     args = ap.parse_args(argv)
-    f = Formula(args.forwarding == "on", mul=1, div=1)  # 乘除法佔幾個週期：Step 33
+    if min(args.mul, args.div) < 1:
+        ap.error("--mul、--div 至少是 1")
+    f = Formula(args.forwarding == "on", args.mul, args.div)
     try:
         with open(args.trace, encoding="utf-8") as fp:
             for _ in f.times(slots(fp)):
@@ -168,7 +172,7 @@ def main(argv):
     if not f.total:
         print("無法計算：紀錄是空的", file=sys.stderr)
         return 2
-    print(f.line(multi=False))
+    print(f.line())
     return 0
 
 

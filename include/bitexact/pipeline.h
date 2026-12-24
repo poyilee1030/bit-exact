@@ -33,8 +33,15 @@ enum class Stage : uint8_t { IF, ID, EX, MEM, WB };
 inline constexpr size_t kStages = 5;
 
 // 停頓的原因（規格第 5 節）。
-enum class Stall : uint8_t { Data, Control, Drain };
-inline constexpr size_t kStalls = 3;
+enum class Stall : uint8_t { Data, Control, Drain, Multi };
+inline constexpr size_t kStalls = 4;
+
+// 規格第 6 節的參數。
+struct PipelineConfig {
+    bool forwarding = true;
+    unsigned mul = 3;   // 乘法佔住 EX 幾個週期
+    unsigned div = 34;  // 除法與餘數
+};
 
 struct PipelineStats {
     uint64_t cycles = 0;
@@ -53,7 +60,8 @@ class PipelineModel {
     };
     using Observer = std::function<void(const Record&)>;
 
-    explicit PipelineModel(Observer observer = nullptr) : observer_(std::move(observer)) {}
+    // mul、div 要至少 1，否則丟 std::invalid_argument。
+    explicit PipelineModel(const PipelineConfig& config = {}, Observer observer = nullptr);
 
     // 下一條要進管線的。跳躍要看「下一條是不是 PC + 4」才知道跳了沒有，所以模型晚一條才真的抓。
     void push(const PipelineSlot& slot);
@@ -66,6 +74,8 @@ class PipelineModel {
     struct Item {
         Record rec;
         uint8_t rd = 0, rs1 = 0, rs2 = 0;  // 0 = 沒有（x0 也不算相依）
+        bool load = false;   // 值要到 MEM 結束才有
+        unsigned left = 1;   // 還要佔住 EX 幾個週期（含這一個）
         bool drain = false;  // 排空的指令
         bool jump = false;   // 跳了：抓進來的後面兩條作廢
     };
@@ -76,11 +86,13 @@ class PipelineModel {
 
     void fetch(const PipelineSlot& slot, bool moved);
     void clock(std::optional<Item> incoming);
+    bool ex_busy() const;
     bool can_issue(const Item& i) const;
     bool can_fetch() const;
     bool empty() const;
     void count(const Cell& ex);
 
+    PipelineConfig config_;
     std::array<Cell, kStages> now_{};  // 這個週期的五格
     std::optional<PipelineSlot> held_;  // 還不知道下一條是誰，先不抓
     std::optional<Stall> closed_;       // IF 不能抓的原因：等跳躍決定、等排空完

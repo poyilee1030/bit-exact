@@ -33,7 +33,18 @@ bool is_drain(Op op) {
     }
 }
 
+bool is_load(Op op) {
+    return op == Op::LB || op == Op::LH || op == Op::LW || op == Op::LBU || op == Op::LHU;
+}
+bool is_mul(Op op) { return op == Op::MUL || op == Op::MULH || op == Op::MULHSU || op == Op::MULHU; }
+bool is_div(Op op) { return op == Op::DIV || op == Op::DIVU || op == Op::REM || op == Op::REMU; }
+
 }  // namespace
+
+PipelineModel::PipelineModel(const PipelineConfig& config, Observer observer)
+    : config_(config), observer_(std::move(observer)) {
+    if (config.mul == 0 || config.div == 0) throw std::invalid_argument("PipelineModel：乘除法至少佔 EX 1 個週期");
+}
 
 PipelineSlot slot_of(uint32_t pc, const StepResult& step, const Commit& commit) {
     if (step.trapped) return {pc, 0, true};
@@ -68,6 +79,8 @@ void PipelineModel::fetch(const PipelineSlot& slot, bool moved) {
         const Decoded d = decode(slot.insn);  // 沒有用到的欄位是 0，正好等於「不相依」
         item.drain = is_drain(d.op);
         item.jump = moved && is_jump(d.op);
+        item.load = is_load(d.op);
+        item.left = is_mul(d.op) ? config_.mul : is_div(d.op) ? config_.div : 1;
         item.rd = d.rd;
         item.rs1 = d.rs1;
         item.rs2 = d.rs2;
@@ -94,14 +107,20 @@ bool PipelineModel::can_fetch() const {
     return !now_[kID].item || can_issue(*now_[kID].item);
 }
 
+// 在 EX 的這一條，下一個週期還要留在 EX。
+bool PipelineModel::ex_busy() const { return now_[kEX].item && now_[kEX].item->left > 1; }
+
 // 這個週期在 ID 的這一條，下一個週期能不能進 EX。
 // 前面的在 WB 沒關係：前半個週期寫、後半個週期讀。所以只看 EX 與 MEM。
+// 有 forwarding 時只剩一種要等：要的值是載入，而載入還在 EX（下一個週期才讀記憶體）。
 bool PipelineModel::can_issue(const Item& i) const {
+    if (ex_busy()) return false;
     for (size_t s : {kEX, kMEM}) {
         const std::optional<Item>& older = now_[s].item;
         if (!older) continue;
         if (i.drain) return false;
-        if (older->rd != 0 && (older->rd == i.rs1 || older->rd == i.rs2)) return false;
+        const bool late = !config_.forwarding || (s == kEX && older->load);
+        if (late && older->rd != 0 && (older->rd == i.rs1 || older->rd == i.rs2)) return false;
     }
     return true;
 }
@@ -111,15 +130,21 @@ void PipelineModel::clock(std::optional<Item> incoming) {
     ++cycle_;
     std::array<Cell, kStages> next{};
     next[kWB] = now_[kMEM];
-    next[kMEM] = now_[kEX];
     const Cell& id = now_[kID];
-    const bool id_moves = !id.item || can_issue(*id.item);
-    if (id_moves) {
+    if (ex_busy()) {
+        // 乘除法還沒做完：前三格都不動，MEM 收到一個空格。
+        next[kEX] = now_[kEX];
+        --next[kEX].item->left;
+        next[kID] = id;
+        next[kIF] = now_[kIF];
+    } else if (!id.item || can_issue(*id.item)) {
+        next[kMEM] = now_[kEX];
         next[kEX] = id;
         next[kID] = now_[kIF];
         next[kIF] = incoming ? Cell{std::move(incoming), {}} : Cell{std::nullopt, closed_.value_or(Stall::Control)};
     } else {
-        // 停：ID、IF 留在原地，EX 收到一個空格。
+        // 停：ID、IF 留在原地，EX 收到一個空格，右邊照走。
+        next[kMEM] = now_[kEX];
         next[kEX] = {std::nullopt, id.item->drain ? Stall::Drain : Stall::Data};
         next[kID] = id;
         next[kIF] = now_[kIF];
@@ -127,7 +152,7 @@ void PipelineModel::clock(std::optional<Item> incoming) {
 
     for (size_t s = 0; s < kStages; ++s)
         if (next[s].item && next[s].item->rec.at[s] == 0) next[s].item->rec.at[s] = cycle_;
-    count(next[kEX]);
+    if (!ex_busy()) count(next[kEX]);
     if (const std::optional<Item>& done = next[kWB].item) {
         stats_.cycles = cycle_;
         if (!done->rec.slot.trap) ++stats_.retired;
@@ -146,16 +171,18 @@ void PipelineModel::count(const Cell& ex) {
         for (size_t k = 0; k < kStalls; ++k) stats_.stalls[k] += bubbles_[k];
     started_ = true;  // 第一條之前的 2 個空格算在「+ 4」裡
     bubbles_ = {};
+    stats_.stalls[static_cast<size_t>(Stall::Multi)] += ex.item->left - 1;
     if (ex.item->rec.slot.trap) ++stats_.stalls[static_cast<size_t>(Stall::Drain)];  // 走完但不退休
 }
 
 std::string format_pipeline(const PipelineStats& s) {
-    char buf[200];
-    std::snprintf(buf, sizeof buf, "PIPELINE 週期 %llu = 退休 %llu + 4 + 資料 %llu + 控制 %llu + 排空 %llu，CPI %.3f",
+    char buf[240];
+    std::snprintf(buf, sizeof buf, "PIPELINE 週期 %llu = 退休 %llu + 4 + 資料 %llu + 控制 %llu + 排空 %llu + 多週期 %llu，CPI %.3f",
                   static_cast<unsigned long long>(s.cycles), static_cast<unsigned long long>(s.retired),
                   static_cast<unsigned long long>(s.stall(Stall::Data)),
                   static_cast<unsigned long long>(s.stall(Stall::Control)),
-                  static_cast<unsigned long long>(s.stall(Stall::Drain)), s.cpi());
+                  static_cast<unsigned long long>(s.stall(Stall::Drain)),
+                  static_cast<unsigned long long>(s.stall(Stall::Multi)), s.cpi());
     return buf;
 }
 

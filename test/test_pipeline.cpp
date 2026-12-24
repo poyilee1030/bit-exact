@@ -14,7 +14,7 @@ namespace {
 
 struct Case {
     std::string name, forwarding = "on";
-    bool multi = false;  // 有乘除法
+    PipelineConfig config;
     std::vector<PipelineModel::Record> rows;
     PipelineStats total;
 };
@@ -33,15 +33,16 @@ std::vector<Case> load_cases() {
             for (std::string o; in >> o;) {
                 if (o.rfind("forwarding=", 0) == 0)
                     c.forwarding = o.substr(11);
-                else
-                    c.multi = true;
+                else  // mul=3、div=5
+                    (o[0] == 'm' ? c.config.mul : c.config.div) = static_cast<unsigned>(std::stoul(o.substr(4)));
             }
             out.push_back(c);
         } else if (word == "total") {
             // total 8 = 4 + 4 + data 0 + control 0 + drain 0 + multi 0
             PipelineStats& s = out.back().total;
             std::string t;
-            in >> s.cycles >> t >> s.retired >> t >> t >> t >> t >> s.stalls[0] >> t >> t >> s.stalls[1] >> t >> t >> s.stalls[2];
+            in >> s.cycles >> t >> s.retired >> t >> t >> t >> t >> s.stalls[0] >> t >> t >> s.stalls[1] >> t >> t >> s.stalls[2] >> t >> t >>
+                s.stalls[3];
         } else {
             PipelineModel::Record r;
             r.slot.trap = word == "trap";
@@ -60,30 +61,34 @@ struct Result {
     std::vector<PipelineModel::Record> rows;
     PipelineStats stats;
 };
-Result walk(const std::vector<PipelineSlot>& slots) {
+constexpr PipelineConfig kPlain{false, 1, 1};  // 沒有 forwarding，乘除法 1 個週期
+Result walk(const std::vector<PipelineSlot>& slots, const PipelineConfig& config = kPlain) {
     Result r;
-    PipelineModel p([&](const PipelineModel::Record& x) { r.rows.push_back(x); });
+    PipelineModel p(config, [&](const PipelineModel::Record& x) { r.rows.push_back(x); });
     for (const PipelineSlot& s : slots) p.push(s);
     p.finish();
     r.stats = p.stats();
     return r;
 }
 // 從 0x80000000 起一條接一條
-Result walk_words(const std::vector<uint32_t>& words) {
+Result walk_words(const std::vector<uint32_t>& words, const PipelineConfig& config = kPlain) {
     std::vector<PipelineSlot> slots;
     for (uint32_t w : words) slots.push_back({0x80000000u + 4 * static_cast<uint32_t>(slots.size()), w, false});
-    return walk(slots);
+    return walk(slots, config);
 }
 
-TEST(Pipeline, HandDrawnCasesWithoutForwarding) {
+// 每一個例子；寫 any 的兩種都跑。
+void check_cases(bool forwarding, int want) {
     int used = 0;
     for (const Case& c : load_cases()) {
-        if (c.forwarding == "on" || c.multi) continue;  // Step 33
+        if (c.forwarding == (forwarding ? "off" : "on")) continue;
         SCOPED_TRACE(c.name);
         ++used;
         std::vector<PipelineSlot> slots;
         for (const auto& r : c.rows) slots.push_back(r.slot);
-        const Result got = walk(slots);
+        PipelineConfig config = c.config;
+        config.forwarding = forwarding;
+        const Result got = walk(slots, config);
         ASSERT_EQ(got.rows.size(), c.rows.size());
         for (size_t i = 0; i < c.rows.size(); ++i) {
             EXPECT_EQ(got.rows[i].slot.pc, c.rows[i].slot.pc);
@@ -93,7 +98,60 @@ TEST(Pipeline, HandDrawnCasesWithoutForwarding) {
         EXPECT_EQ(got.stats.retired, c.total.retired);
         EXPECT_EQ(got.stats.stalls, c.total.stalls);
     }
-    EXPECT_EQ(used, 8);
+    EXPECT_EQ(used, want);
+}
+TEST(Pipeline, HandDrawnCasesWithoutForwarding) { check_cases(false, 9); }
+TEST(Pipeline, HandDrawnCasesWithForwarding) { check_cases(true, 13); }
+
+TEST(Pipeline, LoadUseWaitsExactlyOneCycle) {
+    const PipelineConfig fwd;
+    // lw x1, 0(x2)；中間隔 0、1 條；add x3, x1, x4
+    EXPECT_EQ(walk_words({0x00012083, 0x004081b3}, fwd).stats.stall(Stall::Data), 1u);
+    EXPECT_EQ(walk_words({0x00012083, 0x00000013, 0x004081b3}, fwd).stats.stall(Stall::Data), 0u);
+    EXPECT_EQ(walk_words({0x00012083, 0x00000013, 0x004081b3}, kPlain).stats.stall(Stall::Data), 1u);
+}
+
+// 兩條都寫 x1：要等的是比較新的那一條。
+TEST(Pipeline, NewestWriterDecides) {
+    const PipelineConfig fwd;
+    // lw x1；addi x1, x0, 1；add x3, x1, x4：新的那一條是運算，不用等
+    EXPECT_EQ(walk_words({0x00012083, 0x00100093, 0x004081b3}, fwd).stats.stall(Stall::Data), 0u);
+    // 反過來：新的是載入，等 1 個
+    EXPECT_EQ(walk_words({0x00100093, 0x00012083, 0x004081b3}, fwd).stats.stall(Stall::Data), 1u);
+}
+
+// 規格 4.3：除法佔住 EX，後面不相依的也過不去；預設的週期數照第 6 節。
+TEST(Pipeline, MultiplyAndDivideHoldEx) {
+    const PipelineConfig fwd;
+    const Result r = walk_words({0x023140b3, 0x00100213, 0x00100293}, fwd);  // div x1,x2,x3；addi x4；addi x5
+    EXPECT_EQ(r.rows[0].at, (std::array<uint64_t, 5>{1, 2, 3, 37, 38}));
+    EXPECT_EQ(r.rows[1].at, (std::array<uint64_t, 5>{2, 3, 37, 38, 39}));
+    EXPECT_EQ(r.rows[2].at, (std::array<uint64_t, 5>{3, 37, 38, 39, 40}));
+    EXPECT_EQ(r.stats.stall(Stall::Multi), 33u);
+    // 等的時候後面排了好幾條：一條都不能掉
+    const Result queue = walk_words({0x023140b3, 0x00100213, 0x00100213, 0x00100213, 0x00100213, 0x00100213}, fwd);
+    EXPECT_EQ(queue.rows.size(), 6u);
+    EXPECT_EQ(queue.stats.cycles, 6u + 4 + 33);
+    // 最後一條是除法：佔住的週期照樣算進去
+    const Result last = walk_words({0x00100213, 0x023140b3}, fwd);
+    EXPECT_EQ(last.stats.cycles, 2u + 4 + 33);
+    EXPECT_EQ(last.stats.stall(Stall::Multi), 33u);
+    // 八條都認得：mul mulh mulhsu mulhu 3 個，div divu rem remu 34 個
+    for (uint32_t f3 = 0; f3 < 8; ++f3)
+        EXPECT_EQ(walk_words({0x023100b3u | f3 << 12}, fwd).stats.cycles, 5u + (f3 < 4 ? 2 : 33)) << f3;
+}
+
+// 排空的指令前面是除法：等它寫回，不是只等它離開 EX。
+TEST(Pipeline, DrainAfterDivide) {
+    const Result r = walk_words({0x023140b3, 0x34009173}, {true, 3, 5});  // div；csrrw
+    EXPECT_EQ(r.rows[1].at, (std::array<uint64_t, 5>{2, 3, 10, 11, 12}));
+    EXPECT_EQ(r.stats.stall(Stall::Multi), 4u);
+    EXPECT_EQ(r.stats.stall(Stall::Drain), 2u);
+}
+
+TEST(Pipeline, ZeroCyclesIsRejected) {
+    EXPECT_THROW(PipelineModel({true, 0, 34}), std::invalid_argument);
+    EXPECT_THROW(PipelineModel({true, 3, 0}), std::invalid_argument);
 }
 
 TEST(Pipeline, IndependentInstructionsTakeNPlusFour) {
@@ -163,8 +221,8 @@ TEST(Pipeline, FormattedLine) {
     PipelineStats s;
     s.cycles = 14;
     s.retired = 7;
-    s.stalls = {3, 0, 0};
-    EXPECT_EQ(format_pipeline(s), "PIPELINE 週期 14 = 退休 7 + 4 + 資料 3 + 控制 0 + 排空 0，CPI 2.000");
+    s.stalls = {3, 0, 0, 0};
+    EXPECT_EQ(format_pipeline(s), "PIPELINE 週期 14 = 退休 7 + 4 + 資料 3 + 控制 0 + 排空 0 + 多週期 0，CPI 2.000");
 }
 
 TEST(Pipeline, SlotFromStep) {
