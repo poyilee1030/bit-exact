@@ -74,7 +74,7 @@ module gemm_ctrl #(
       m_base <= '0;
     end else begin
       state <= next;
-      // 換狀態時計數器歸零。LOAD 之後可能又是別人的 LOAD，所以看 last，不看「狀態有沒有變」。
+      // 每個狀態都在它的最後一個週期換到下一個，計數器同時歸零；閒著的時候一直是 0。
       cnt   <= (last || state == IDLE) ? '0 : cnt + 1'b1;
       if (state == DRAIN && last) k_base <= last_k ? '0 : k_base + K_W'(N);
       if (state == REQUANT && last) m_base <= last_m ? '0 : m_base + M_W'(N);

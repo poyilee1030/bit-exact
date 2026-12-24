@@ -109,18 +109,23 @@ class Gemm {
         return yes ? what + std::to_string(i) + unit : std::string("沒有");
     }
     std::string compare(const Problem& a, const std::vector<int64_t>& acc, const std::vector<ArrayEvent>& events, bool last) {
-        int load_row = -1, requant_p = -1;
+        int load_row = -1, stream_p = -1, requant_p = -1;
         for (const ArrayEvent& e : events) {
             if (e.kind == ArrayEvent::LoadRow) load_row = e.row;
+            if (e.kind == ArrayEvent::Mac && e.row == 0 && e.col == 0) stream_p = e.p;  // 向量進陣列的那個週期
             if (e.kind == ArrayEvent::Requant) requant_p = e.p;
         }
         if (dut_->loading != (load_row >= 0) || (load_row >= 0 && dut_->cnt != load_row))
             return "RTL " + doing(dut_->loading, "載入第 ", dut_->cnt, " 列") + "，模型 " + doing(load_row >= 0, "載入第 ", load_row, " 列");
+        if (dut_->streaming != (stream_p >= 0) || (stream_p >= 0 && dut_->cnt != stream_p))
+            return "RTL " + doing(dut_->streaming, "送進第 ", dut_->cnt, " 個向量") + "，模型 " +
+                   doing(stream_p >= 0, "送進第 ", stream_p, " 個向量");
         if (dut_->requant != (requant_p >= 0) || (requant_p >= 0 && dut_->cnt != requant_p))
             return "RTL " + doing(dut_->requant, "再量化第 ", dut_->cnt, " 個位置") + "，模型 " +
                    doing(requant_p >= 0, "再量化第 ", requant_p, " 個位置");
         if (dut_->done != last || dut_->ready != last) return "done／ready 只能在最後一個週期是 1";
-        if (requant_p < 0) return "";
+        if (requant_p < 0) return dut_->overflow ? "不在再量化，卻舉起 overflow" : "";
+        bool over = false;  // 這個週期該不該舉起 overflow
         for (int c = 0; c < N; ++c) {
             const int m = dut_->m_base + c;
             if (dut_->out_valid[u(c)] != (m < a.M)) return "第 " + std::to_string(m) + " 個通道的 out_valid 不對";
@@ -130,13 +135,16 @@ class Gemm {
             const int64_t got = static_cast<int64_t>(dut_->out_acc[u(c)] << 31) >> 31;  // 33 位元有號數
             if (got != want) return at + "RTL 的累加值 " + std::to_string(got) + "，模型 " + std::to_string(want);
             if (want < kMin || want > kMax) {
-                if (!dut_->overflow) return at + "累加值 " + std::to_string(want) + " 超出 int32，沒有舉起 overflow";
+                over = true;
                 continue;
             }
             const int out = npu::requantize(static_cast<int32_t>(want), a.mult[u(m)], a.shift[u(m)], a.zp, a.act_min, a.act_max);
             if (from_bits<8>(dut_->out_data[u(c)]) != out)
                 return at + "累加值相同，int8 是 " + std::to_string(from_bits<8>(dut_->out_data[u(c)])) + "，模型 " + std::to_string(out);
         }
+        if (dut_->overflow != over)
+            return "再量化第 " + std::to_string(requant_p) + " 個位置：overflow 是 " + std::to_string(dut_->overflow) +
+                   "，應該是 " + std::to_string(over);
         return "";
     }
     ClockedDut<Model> dut_;
@@ -178,7 +186,7 @@ void random_problems(uint64_t seed, bool back_to_back) {
     std::mt19937_64 rng(seed);
     const auto in = [&](int lo, int hi) { return lo + static_cast<int>(rng() % static_cast<uint64_t>(hi - lo + 1)); };
     for (int i = 0; i < (back_to_back ? 300 : 1000); ++i) {
-        const int P = in(1, i % 100 == 0 ? 256 : 10), K = in(1, 4 * N), M = in(1, 3 * N);  // 偶爾用滿累加器的 256 列
+        const int P = i % 100 == 0 ? 256 : in(1, 10), K = in(1, 4 * N), M = in(1, 3 * N);  // 每 100 題用滿一次累加器的 256 列
         const Problem a = random_problem(rng, P, K, M);
         ASSERT_TRUE(g.matches(a, back_to_back)) << "第 " << i << " 題";
         std::vector<int64_t> acc(u(P * M));

@@ -7,7 +7,7 @@
 用法：scripts/wave_table.py 檔案.fst 訊號... [--from 週期] [--to 週期]
   訊號：名字，或「模組實例.名字」；同名的有好幾個時取最外層的。陣列寫成 q[3]。
     名字後面加 :s 當有號數印；加 :名字0,名字1,… 用名字代替數值（狀態機的狀態）；加 =標題 改欄名。
-結束碼：0 = 成功、1 = 找不到訊號或不只一個符合、2 = 用法錯誤或沒有 fst2vcd。
+結束碼：0 = 成功、1 = 找不到訊號或不只一個符合、2 = 用法錯誤、波形讀不了或沒有 fst2vcd。
 """
 import argparse
 import re
@@ -19,7 +19,11 @@ import sys
 
 def read_vcd(path):
     """回傳（{完整名字: (代號, 寬度)}、[(時間, 代號, 二進位字串)]）。"""
-    text = subprocess.run(["fst2vcd", path], capture_output=True, text=True, check=True).stdout
+    run = subprocess.run(["fst2vcd", path], capture_output=True, text=True)
+    text = run.stdout
+    if run.returncode != 0 or "$enddefinitions" not in text:
+        print(f"{path} 不是讀得了的波形：{(run.stderr or run.stdout).strip()[:200]}", file=sys.stderr)
+        sys.exit(2)
     names, changes, scope, now = {}, [], [], 0
     for line in text.split("\n"):
         if line.startswith("$scope"):
@@ -79,7 +83,8 @@ def main():
             v = int(values.get(code, "0").replace("x", "0").replace("z", "0"), 2)
             if fmt == "s" and v >> (width - 1):
                 v -= 1 << width
-            row.append(fmt.split(",")[v] if fmt not in ("", "s") else str(v))
+            labels = [] if fmt in ("", "s") else fmt.split(",")
+            row.append(labels[v] if 0 <= v < len(labels) else str(v))  # 沒給名字的值照印數字
         if cycle >= a.first:
             rows.append([str(cycle)] + row)
     head = ["週期"] + [c[0] for c in cols]
