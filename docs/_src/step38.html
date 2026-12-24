@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 38 — FreeRTOS 上的 NPU 推論 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step37.html">← Step 37：FreeRTOS 移植</a><span class="off">Step 39：SystemC 起步（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 38</span>
+  <h1>FreeRTOS 上的 NPU 推論</h1>
+  <p class="lede">NPU 在算的時候，CPU 閒著也是閒著，不如<strong class="key">去做別的事</strong>。這正是 RTOS 的用途。
+這一章照著做，答案全對；然後量出來：這顆 NPU 算得太快，換手的成本比等待還貴。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-tasks">2</a></td><td class="new">fw/apps/npu_rtos.c</td><td>三個工作</td></tr>
+  <tr><td><a href="#sec-driver">3</a></td><td class="new">fw/drivers/npu_rtos.c</td><td>等的時候去睡，中斷叫醒，等太久就放棄</td></tr>
+  <tr><td><a href="#sec-tasks">2</a></td><td>fw/apps/tiny_cnn.c</td><td>逐層推論，從 <code>npu_demo.c</code> 搬出來，兩邊共用</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>去睡再醒來要幾百條指令；等的時間比它長，才划算。</div>
+  <div><h4>這一章的互動雙方</h4>推論的工作 ⇄ NPU，中間靠中斷與號誌。</div>
+  <div><h4>這一步不做</h4>不做多個 NPU 工作排隊，不做優先權反轉的實驗。</div>
+</div>
+
+<div class="legend"><span class="model">推論的工作</span><span class="ok">印結果</span><span class="host">背景</span><span class="guest">NPU、中斷</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先看結果</h2>
+<!--@@run {"file": "step38/rtos.txt", "cmd": "bash docs/examples/step38/rtos.sh", "marks": {"correct": 1, "npu_cycles": 2, "rounds": 3, "background ok": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">答對的張數和之前一樣。每一層的檢查碼也相同（測試裡比）。</li>
+  <li data-m="②">NPU 的總週期也相同：換的只是「怎麼等」。</li>
+  <li data-m="③">推論的同時，背景算完 3 輪質數。</li>
+  <li data-m="④">背景被打斷幾百次，答案沒有錯。</li>
+</ol>
+<p>前四行是每個工作用掉的步數。換手的成本也算在裡面，所以比真正做事的時間多。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-tasks">2　三個工作</h2>
+<!--@@fig {"name": "tasks", "no": "38.1", "cap": "優先權高的，只要沒在睡，就一定是它在跑。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-driver">3　驅動：等的時候去睡</h2>
+<!--@@excerpt {"src": "fw/drivers/npu_rtos.c", "from": "    if (xSemaphoreTake(done, NPU_RTOS_TIMEOUT)", "to": "    return npu_finish(", "cap": "拿號誌：還沒好就睡，最多等 20 個 tick", "lang": "c"}@@-->
+<!--@@excerpt {"src": "fw/drivers/npu_rtos.c", "from": "    BaseType_t woken = pdFALSE;", "to": "    portYIELD_FROM_ISR(woken);", "cap": "中斷：放開中斷線，給號誌，需要的話馬上換人", "lang": "c"}@@-->
+<!--@@fig {"name": "isr", "no": "38.2", "cap": "用過 STM32 HAL 的話：HAL_xxx_CpltCallback 裡寫的就是這幾行。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-cost">4　換手要多少</h2>
+<!--@@fig {"name": "layer", "no": "38.3", "cap": "第 2 層（depthwise）的執行紀錄。"}@@-->
+<!--@@fig {"name": "threshold", "no": "38.4", "cap": "綠色以外的時間，都花在「去睡」的路上。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-total">5　三種等法</h2>
+<!--@@fig {"name": "total", "no": "38.5", "cap": "同一個模型、同樣 100 張，答案都相同。"}@@-->
+<div class="box warn">
+  <h4>先量，再決定要不要睡</h4>
+  <p>「等的時候讓出 CPU」聽起來一定比較好。在這裡，七層有五層還沒換到別人就做完了。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-timeout">6　等不到，也要說得出來</h2>
+<p>把 NPU 的中斷關掉，模擬硬體沒有回應：</p>
+<!--@@run {"file": "step38/noirq.txt", "cmd": "bash docs/examples/step38/noirq.sh", "marks": {"TIMEOUT": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">20 個 tick 之後放棄，說得出是哪一張、哪一層。沒有逾時的話，這個工作會永遠睡著，其他工作照常跑，看起來一切正常。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "cmake --build build/dev\nbash docs/examples/step38/rtos.sh\nbash docs/examples/step38/noirq.sh\nbash tests/test_npu_rtos.sh build/dev/bitexact build/dev/fw   # NPU 的三種模型都跑"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>中斷裡呼叫 <code>xSemaphoreGive</code></dd>
+  <dt>後果</dt><dd>核心以為自己在工作裡，改壞內部的名單</dd>
+  <dt>正解</dt><dd>用 <code>xSemaphoreGiveFromISR</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>忘了把 NPU 的完成旗標清掉</dd>
+  <dt>後果</dt><dd>中斷線一直拉著，一離開又進來，誰都跑不動</dd>
+  <dt>正解</dt><dd>給號誌之前先清掉</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>等待寫 <code>portMAX_DELAY</code></dd>
+  <dt>後果</dt><dd>硬體沒回應時，這個工作永遠睡著，沒有人知道</dd>
+  <dt>正解</dt><dd>等硬體一定要有逾時</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>逾時之後直接重試</dd>
+  <dt>後果</dt><dd>上一次遲到的號誌被當成這一次的</dd>
+  <dt>正解</dt><dd>先重設硬體，把號誌清空</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：驅動等硬體，什麼時候用輪詢，什麼時候用中斷加號誌？</p>
+  <p>結論：<strong>比等待的時間和換手的成本；等得比換手久，才值得去睡</strong>。理由：去睡要掛上等待名單、換人，醒來要再換回來；等待比這還短的話，還沒換到別人就好了。我自己的例子：我的平台上去睡要 469 步、叫醒要 316 步，小 CNN 的七層裡只有兩層的等待超過 469，結果 FreeRTOS 版比輪詢多 7 %。實務上短的用輪詢、長的用中斷，而且等硬體一定要有逾時。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>啟動 → 拿號誌去睡 → 中斷給號誌 → 醒來讀結果。</li>
+  <li>中斷裡只用 FromISR 的版本，結尾決定要不要馬上換人。</li>
+  <li>等硬體要有逾時。</li>
+  <li><strong class="ok">結果：100 張的檢查碼不變，NPU 的三種模型都一樣；背景真的有進度，只是不多</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：Phase 10 換一種寫模型的方法。業界的 C-Model 多半用 SystemC 寫，第 39 章從它的時間與行程開始。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. NPU 比核心早做完、號誌先給了，工作才去拿，會怎樣？</summary>
+<p>馬上拿到，不會睡。號誌記得「好了」，不像 <code>wfi</code> 會錯過。</p></details>
+<details><summary>2. 為什麼推論的優先權要比背景高？</summary>
+<p>不然 NPU 做完了也搶不到 CPU，要等背景用完它的時間。背景沒有盡頭，推論會被拖得很慢。</p></details>
+<details><summary>3. NPU 快一倍，FreeRTOS 版會快多少？</summary>
+<p>幾乎不變。去睡的路就要 469 步，NPU 提早做完，也只是更常「還沒換到別人就好了」。</p></details>
+<details><summary>4. 逾時設成 1 個 tick 可以嗎？</summary>
+<p>不行。1 個 tick 是「到下一個 tick 為止」，可能只剩幾步，正常的層也會被當成逾時。</p></details>
+<details><summary>5. RTL 接上去之後，每個工作的步數完全相同，說明了什麼？</summary>
+<p>RTL 和架構模型每一層的週期都一樣，中斷落在同一條指令上，後面的每一次換手也就相同。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step37.html">← Step 37：FreeRTOS 移植</a><span class="off">Step 39：SystemC 起步（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

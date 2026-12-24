@@ -53,8 +53,9 @@ target_include_directories(host_bench PRIVATE ${FW_DIR}/lib)
 # NPU 的驅動與示範程式（Step 18）：同一份 npu_demo.c 用 -D 建四種，tests/test_npu_fw.sh 全部跑一遍。
 #   poll：輪詢 STATUS；irq：等中斷；bad：故意給錯的參數；cpu：不碰 NPU（純 CPU 的部分，和 Spike 逐指令比）
 # 暫存器的標頭用模擬器同一份（include/bitexact/npu/regs.h）；模型檔與影像用 .incbin 放進 ELF（-Wa,-I 給路徑）。
-set(NPU_DEMO_SRC ${FW_DIR}/apps/npu_demo.c ${FW_DIR}/apps/npu_blobs.S ${FW_DIR}/drivers/npu.c ${FW_DIR}/drivers/npu_trap.S)
-set(NPU_DEMO_DEPS ${NPU_DEMO_SRC} ${FW_COMMON} ${FW_DIR}/drivers/npu.h ${FW_DIR}/lib/fwlib.h ${FW_DIR}/link.ld
+set(CNN_SRC ${FW_DIR}/apps/tiny_cnn.c ${FW_DIR}/apps/npu_blobs.S ${FW_DIR}/drivers/npu.c ${FW_DIR}/drivers/npu_trap.S)
+set(NPU_DEMO_SRC ${FW_DIR}/apps/npu_demo.c ${CNN_SRC})
+set(CNN_DEPS ${CNN_SRC} ${FW_COMMON} ${FW_DIR}/apps/tiny_cnn.h ${FW_DIR}/drivers/npu.h ${FW_DIR}/lib/fwlib.h ${FW_DIR}/link.ld
     ${PROJECT_SOURCE_DIR}/include/bitexact/npu/regs.h
     ${PROJECT_SOURCE_DIR}/models/tiny_cnn.bin ${PROJECT_SOURCE_DIR}/models/test_inputs.bin)
 set(NPU_DEMO_ELFS)
@@ -76,7 +77,7 @@ foreach(variant poll irq bad cpu)
                 -I${FW_DIR}/lib -I${FW_DIR}/drivers -I${PROJECT_SOURCE_DIR}/include
                 -Wa,-I${PROJECT_SOURCE_DIR}/models -T ${FW_DIR}/link.ld
                 -o ${elf} ${FW_COMMON} ${NPU_DEMO_SRC} -lgcc
-        DEPENDS ${NPU_DEMO_DEPS}
+        DEPENDS ${FW_DIR}/apps/npu_demo.c ${CNN_DEPS}
         COMMENT "交叉編譯 fw/apps/npu_demo.c（${variant}）"
         VERBATIM)
     list(APPEND NPU_DEMO_ELFS ${elf})
@@ -130,6 +131,25 @@ else()
             DEPENDS ${FW_COMMON} ${RTOS_KERNEL} ${RTOS_HEADERS} ${FW_DIR}/rtos/rtos_main.c ${FW_DIR}/apps/rtos_queue.c
                     ${FW_DIR}/lib/fwlib.h ${FW_DIR}/link.ld
             COMMENT "交叉編譯 fw/apps/rtos_queue.c（${variant}）"
+            VERBATIM)
+        list(APPEND RTOS_ELFS ${elf})
+    endforeach()
+    # NPU 的推論當成一個工作（Step 38）。idle：沒有背景工作，看得出閒置多少；noirq：NPU 的中斷沒開，要逾時。
+    foreach(variant bg idle noirq)
+        set(defs)
+        if(NOT variant STREQUAL "bg")
+            string(TOUPPER ${variant} upper)
+            set(defs -DNPU_RTOS_${upper})
+        endif()
+        set(elf ${CMAKE_CURRENT_BINARY_DIR}/npu_rtos_${variant}.elf)
+        set(src ${FW_DIR}/rtos/rtos_main.c ${FW_DIR}/drivers/npu_rtos.c ${FW_DIR}/apps/npu_rtos.c)
+        add_custom_command(
+            OUTPUT ${elf}
+            COMMAND ${RV_GCC} ${RTOS_FLAGS} ${defs} -Wall -Wextra -Werror -Wl,--no-warn-rwx-segments -T ${FW_DIR}/link.ld
+                    -I${FW_DIR}/drivers -I${PROJECT_SOURCE_DIR}/include -Wa,-I${PROJECT_SOURCE_DIR}/models
+                    -o ${elf} ${FW_COMMON} ${RTOS_KERNEL} ${src} ${CNN_SRC} -lgcc
+            DEPENDS ${RTOS_KERNEL} ${RTOS_HEADERS} ${src} ${FW_DIR}/drivers/npu_rtos.h ${CNN_DEPS}
+            COMMENT "交叉編譯 fw/apps/npu_rtos.c（${variant}）"
             VERBATIM)
         list(APPEND RTOS_ELFS ${elf})
     endforeach()

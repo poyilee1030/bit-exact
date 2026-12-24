@@ -37,8 +37,15 @@ void rtos_assert_failed(const char* file, int line) __attribute__((noreturn));
         if (!(x)) rtos_assert_failed(__FILE__, __LINE__); \
     } while (0)
 
+/* 每個工作用掉多少時間（Step 38）：換手的時候讀一次 mtime 的低 32 位元。中斷的時間算在被打斷的人頭上。 */
+#define configGENERATE_RUN_TIME_STATS 1
+#define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS()
+#define portGET_RUN_TIME_COUNTER_VALUE() (*(volatile uint32_t*)configMTIME_BASE_ADDRESS)
+
 /* 用到的函式。 */
+#define INCLUDE_xTaskGetIdleTaskHandle 1
 #define INCLUDE_vTaskDelay 1
 #define INCLUDE_vTaskDelete 1
+#define INCLUDE_vTaskSuspend 1
 
 #endif
