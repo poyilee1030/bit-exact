@@ -36,7 +36,8 @@ new_fake_bin() {
     done
     make_tool "$dir" lsb_release 'case "$1" in -rs) echo 24.04;; -ds) echo "Ubuntu 24.04.1 LTS";; *) echo 24.04;; esac'
     make_tool "$dir" gcc         'echo "gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0"'
-    make_tool "$dir" g++         'echo "g++ (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0"'
+    # g++ -E 用來讀 SystemC 標頭裡的版本。
+    make_tool "$dir" g++         'case "$1" in -E) printf "#define SC_VERSION_%s\n" "MAJOR 2" "MINOR 3" "PATCH 4";; *) echo "g++ (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0";; esac'
     make_tool "$dir" clang       'echo "Ubuntu clang version 18.1.3 (1ubuntu1)"'
     make_tool "$dir" clang++     'echo "Ubuntu clang version 18.1.3 (1ubuntu1)"'
     make_tool "$dir" cmake       'echo "cmake version 3.28.3"'
@@ -141,6 +142,12 @@ bin="$(new_fake_bin)"
 make_tool "$bin" pkg-config 'exit 1'
 run_case "GoogleTest 不在 → FAIL" 1 "$bin" \
     "FAIL +gtest" "libgtest-dev"
+
+# 6b. SystemC 不在（標頭讀不到）→ FAIL
+bin="$(new_fake_bin)"
+make_tool "$bin" g++ 'case "$1" in -E) exit 1;; *) echo "g++ (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0";; esac'
+run_case "SystemC 不在 → FAIL" 1 "$bin" \
+    "FAIL +systemc" "libsystemc-dev"
 
 # 7. QEMU 不在 → 只是 WARN，結束碼仍為 0（第二參考，非必要）
 bin="$(new_fake_bin)"

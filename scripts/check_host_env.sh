@@ -26,6 +26,7 @@ MIN_CLANG=16
 MIN_CMAKE=3.22
 MIN_NINJA=1.10
 MIN_GTEST=1.11
+MIN_SYSTEMC="2.3.4"
 MIN_PYTHON=3.11  # scripts/gen_regs.py 用 3.11 起內建的 tomllib（Step 14）
 MIN_NUMPY=1.24
 MIN_RV_GCC=12
@@ -125,6 +126,17 @@ if have pkg-config && gtest_ver="$(pkg-config --modversion gtest 2>/dev/null)" &
     fi
 else
     fail "gtest" "pkg-config 找不到 gtest；安裝：sudo apt install libgtest-dev pkg-config"
+fi
+
+# --- SystemC（Step 39，apt 的 libsystemc-dev）：看標頭裡的版本 ---------------
+sc_h="$(echo '#include <sysc/kernel/sc_ver.h>' | g++ -E -x c++ -dM - 2>/dev/null || true)"
+sc_ver="$(sed -nE 's/^#define SC_VERSION_(MAJOR|MINOR|PATCH) +([0-9]+).*/\1 \2/p' <<<"$sc_h" | sort | awk '{v[$1]=$2} END {if ("MAJOR" in v) print v["MAJOR"] "." v["MINOR"] "." v["PATCH"]}')"
+if [[ -z "$sc_ver" ]]; then
+    fail "systemc" "找不到；安裝：sudo apt install libsystemc-dev"
+elif version_ge "$sc_ver" "$MIN_SYSTEMC"; then
+    pass "systemc" "$sc_ver"
+else
+    fail "systemc" "$sc_ver（需要 >= $MIN_SYSTEMC）；安裝：sudo apt install libsystemc-dev"
 fi
 
 # --- RISC-V 交叉編譯器：不只看指令存在，要真的編出 ELF32 的 RISC-V 檔 -------
