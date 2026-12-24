@@ -27,6 +27,7 @@ fresh_copy() {
     echo "$dst"
 }
 
+# 副本都不建 RTL（這裡測的是回歸腳本，不是 RTL；每份副本少編兩分鐘）。
 # expect <name> <want_rc> <dir> <pattern> [KEY=VALUE...] [regress.sh 的參數...]
 expect() {
     local name="$1" want="$2" dir="$3" pat="$4"
@@ -37,7 +38,7 @@ expect() {
     for a in "$@"; do
         if [[ "$a" == --* || ${#args[@]} -gt 0 ]]; then args+=("$a"); else envs+=("$a"); fi
     done
-    out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc ${envs[@]+"${envs[@]}"} bash "$dir/scripts/regress.sh" ${args[@]+"${args[@]}"} 2>&1)" || rc=$?
+    out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc REGRESS_CMAKE_ARGS=-DBITEXACT_RTL=OFF ${envs[@]+"${envs[@]}"} bash "$dir/scripts/regress.sh" ${args[@]+"${args[@]}"} 2>&1)" || rc=$?
     if [[ "$rc" == "$want" ]] && grep -qE -- "$pat" <<<"$out"; then
         echo "PASS  $name"
         PASSED=$((PASSED + 1))
@@ -86,7 +87,7 @@ expect "子模組沒有初始化 → 結束碼 2" 2 "$d" "git submodule update" 
 # 7. --only（Step 19）：只跑指定的項目，最後印總表
 d="$(fresh_copy only)"
 expect "--only 只跑指定的項目、印總表" 0 "$d" "^總表" --only line-endings,book
-out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc bash "$d/scripts/regress.sh" --only line-endings 2>&1 || true)"
+out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc REGRESS_CMAKE_ARGS=-DBITEXACT_RTL=OFF bash "$d/scripts/regress.sh" --only line-endings 2>&1 || true)"
 if grep -qE '^PASS +line-endings' <<<"$out" && ! grep -qE 'build-gcc|env-check-tests' <<<"$out"; then
     echo "PASS  --only 之外的項目不跑也不列"; PASSED=$((PASSED + 1))
 else
@@ -98,7 +99,7 @@ expect "--only 不認得的項目 → 結束碼 2" 2 "$d" "不認得的項目.*n
 expect "不認得的參數 → 結束碼 2" 2 "$d" "用法" --bogus
 
 # 8b. --only 列了建置之後的項目卻沒列建置：自動補上建置，不能拿舊的執行檔測
-out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc bash "$d/scripts/regress.sh" --only diff-trace-tests 2>&1 || true)"
+out="$(env REGRESS_INNER=1 REGRESS_COMPILERS=gcc REGRESS_CMAKE_ARGS=-DBITEXACT_RTL=OFF bash "$d/scripts/regress.sh" --only diff-trace-tests 2>&1 || true)"
 if grep -qE '^PASS +build-gcc' <<<"$out" && grep -qE '^PASS +diff-trace-tests' <<<"$out"; then
     echo "PASS  --only 建置之後的項目會自動補上建置"; PASSED=$((PASSED + 1))
 else

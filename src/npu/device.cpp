@@ -8,6 +8,7 @@
 #include "bitexact/npu/layers.h"
 #include "bitexact/npu/model.h"
 #include "bitexact/npu/regs.h"
+#include "bitexact/npu/tiling.h"
 
 namespace bitexact::npu {
 
@@ -49,8 +50,11 @@ Tensor<int8_t> run_functional(const Layer& L, const Tensor<int8_t>& in) {
 
 }  // namespace
 
-NpuDevice::NpuDevice(Bus& dma, uint32_t ram_base, uint32_t ram_size, const NpuConfig& cfg, Mode mode)
-    : dma_(dma), ram_base_(ram_base), ram_size_(ram_size), cfg_(cfg), mode_(mode), regs_(kRegCount, 0) {
+NpuDevice::NpuDevice(Bus& dma, uint32_t ram_base, uint32_t ram_size, const NpuConfig& cfg, Mode mode,
+                     LayerEngine* engine)
+    : dma_(dma), ram_base_(ram_base), ram_size_(ram_size), cfg_(cfg), mode_(mode), engine_(engine), regs_(kRegCount, 0) {
+    if (mode == Mode::Rtl && !engine) throw std::invalid_argument("NpuDevice：Mode::Rtl 要給 engine");
+    if (mode == Mode::Rtl) engine->check(cfg);  // CONFIG 回報的硬體要和真的那一塊相同
     reset();
 }
 
@@ -66,6 +70,7 @@ void NpuDevice::reset() {
                              clamp8(cfg_.wbuf / 1024) << NPU_CONFIG_WBUF_KIB_SHIFT |
                              clamp8(cfg_.obuf / 1024) << NPU_CONFIG_OBUF_KIB_SHIFT;
     reg(NPU_ACC_ROWS_OFFSET) = static_cast<uint32_t>(cfg_.acc_rows) & NPU_ACC_ROWS_ROWS_MASK;
+    if (job_ && job_->engine) engine_->reset();
     job_.reset();  // 正在算的層中止
 }
 
@@ -112,7 +117,22 @@ bool NpuDevice::irq() const {
 
 void NpuDevice::tick() {
     if (!job_) return;
-    if (--job_->remaining > 0) return;
+    if (job_->engine) {
+        // RTL 真的走一個時脈；搬運的那個週期，它的 DMA 經同一條匯流排讀寫 RAM。
+        const bool done = engine_->tick([this](uint32_t addr, bool write, uint8_t& v) {
+            uint32_t word = v;
+            const MemResult r = write ? dma_.write(addr, 1, word) : dma_.read(addr, 1, word);
+            v = static_cast<uint8_t>(word);
+            return r == MemResult::Ok;
+        });
+        ++job_->remaining;
+        if (!done) return;
+        job_->cycles = static_cast<uint32_t>(std::min<uint64_t>(job_->remaining, std::numeric_limits<uint32_t>::max()));
+        if (engine_->memory_fault()) job_->err = NPU_ERR_ADDR;  // 啟動時試讀過，不該發生
+        else if (engine_->overflow()) job_->err = NPU_ERR_OVERFLOW;
+    } else if (--job_->remaining > 0) {
+        return;
+    }
     // 第 T 個週期走完：寫出輸出（DMA 在完成的那一刻一次寫完，規格第 10 節），更新暫存器。
     Job& j = *job_;
     if (j.write_out) {
@@ -188,7 +208,10 @@ NpuDevice::Job NpuDevice::prepare() {
     // 5. 上限：功能模型的上限，以及切到最小的塊仍放不進緩衝區（規格第 8 節）。
     if (rc.error == RecordError::TooLarge) return fail(NPU_ERR_TOO_LARGE);
     try {
-        check_fits(L, Tensor<int8_t>(in_shape), cfg_);
+        const Tensor<int8_t> shape_only(in_shape);
+        check_fits(L, shape_only, cfg_);
+        // RTL 不切塊：架構模型會切開來算的層，它拒收（兩種模式唯一允許的行為差別，規格第 8 節）。
+        if (mode_ == Mode::Rtl && plan_tiles(layer_geometry(L, shape_only), cfg_).tiles.size() != 1) return fail(NPU_ERR_TOO_LARGE);
     } catch (const NpuError& e) {
         return fail(e.code);
     }
@@ -206,6 +229,11 @@ NpuDevice::Job NpuDevice::prepare() {
     j.write_out = true;
     j.out_addr = oa;
     j.out_shape = os;
+    if (mode_ == Mode::Rtl) {
+        engine_->start(layer_config(L, layer_geometry(L, input)), la, ia, oa);
+        j.engine = true;
+        return j;
+    }
     // 時間只看形狀（規格第 9 節）：用填滿輸入 zero point 的輸入跑一次架構模型，累加器只有 bias，不會溢位。
     uint64_t total = 16;  // 功能模型模式：固定 16 個週期
     if (mode_ == Mode::Cycle) {

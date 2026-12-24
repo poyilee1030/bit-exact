@@ -37,8 +37,9 @@ class System::RamView : public Device {
 
 static_assert(System::kNpuBase == NPU_BASE_ADDR, "NPU 的位址要和暫存器表（spec/npu_regs.toml）一致");
 
-System::System(uint32_t ram_size, std::FILE* console, npu::NpuDevice::Mode npu_mode)
-    : ram_(ram_size), console_(console), npu_(bus_, kRamBase, ram_size, npu::NpuConfig{}, npu_mode), hart_(bus_) {
+System::System(uint32_t ram_size, std::FILE* console, npu::NpuDevice::Mode npu_mode,
+               npu::LayerEngine* npu_engine)
+    : ram_(ram_size), console_(console), npu_(bus_, kRamBase, ram_size, npu::NpuConfig{}, npu_mode, npu_engine), hart_(bus_) {
     bus_.map(kConsoleBase, console_);  // 和 Spike 的 UART 同一個位址（D20）
     bus_.map(kNpuBase, npu_);
 }

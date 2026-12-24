@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 26 — RTL 接上模擬器：同一支韌體驅動真的 NPU · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step25.html">← Step 25：PPU、DMA 與一整層</a><span class="off">Step 27：隨機指令產生器，和 Spike 比對（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 26</span>
+  <h1>RTL 接上模擬器：同一支韌體驅動真的 NPU</h1>
+  <p class="lede">前六章的 RTL 一直是測試程式在驅動。這一章把它接到模擬器的匯流排上：第 18 章寫的那支<strong class="key">韌體</strong>，一個位元組不改，
+經暫存器、DMA 和中斷，驅動 SystemVerilog 寫的 NPU 跑完 100 張影像。Phase 6 到這裡結束。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:26rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-swap">2</a></td><td class="new">include/bitexact/npu/layer_engine.h</td><td>「一個週期一個週期走的引擎」的介面，沒有用到 Verilator</td></tr>
+  <tr><td><a href="#sec-step">3</a></td><td class="new">src/npu/rtl_engine.cpp、rtl_engine.h</td><td>把 Verilator 產生的類別包成這個介面</td></tr>
+  <tr><td><a href="#sec-swap">2</a>、<a href="#sec-dma">4</a></td><td>src/npu/device.cpp、src/system.cpp、src/main.cpp</td><td>多一種模式：<code>--npu-model=rtl</code>；<code>--wave</code></td></tr>
+  <tr><td><a href="#sec-dma">4</a></td><td>test/test_npu_device.cpp</td><td>裝置的測試編兩次：裡面是架構模型、裡面是 RTL</td></tr>
+  <tr><td><a href="#sec-run">1</a>、<a href="#sec-locate">6</a></td><td class="new">tests/test_rtl_e2e.sh、test/rtl/test_rtl_engine.cpp</td><td>300 張、統計、拒絕切塊、波形</td></tr>
+  <tr><td><a href="#sec-locate">6</a></td><td>scripts/regress.sh、scripts/locate_failure.py</td><td>回歸多兩項：rtl-e2e、rtl-fw；RTL 出錯時指出座標</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>把裝置裡「算一層」的部分換掉，暫存器、檢查和中斷都不動，軟體就看不出差別。</div>
+  <div><h4>這一章的互動雙方</h4>韌體（RV32 程式）⇄ RTL 的 NPU，中間隔著 C++ 的匯流排與裝置。</div>
+  <div><h4>這一步不做</h4>暫存器與層紀錄的解析不寫成 RTL；RTL 不切塊；不合成、不上 FPGA。</div>
+</div>
+
+<div class="legend"><span class="guest">RV32 程式（韌體）</span><span class="model">我們寫的 C++（模型與測試）</span><span class="npu">RTL：我們寫的硬體</span><span class="host">主機上的腳本</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：同一支韌體，三種 NPU</h2>
+<!--@@run {"file": "step26/firmware.txt", "cmd": "bash docs/examples/step26/firmware.sh", "marks": {"3623": 1, "npu_cycles 11200": 2, "== --npu-model=cycle": 3, "== --npu-model=rtl": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">韌體的雜湊值，只算一次：三次跑的是同一個檔案。</li>
+  <li data-m="②">功能模型每層固定 16 個週期：16 × 700 = 11200。</li>
+  <li data-m="③">架構模型：每張 2453，100 張 245300。</li>
+  <li data-m="④">RTL：答對張數、週期、中斷次數，連核心走的步數（8316338）都和架構模型相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-swap">2　換掉哪一塊</h2>
+<!--@@fig {"name": "swap", "no": "26.1", "cap": "暫存器、啟動檢查、中斷留在 C++，三種模型共用。"}@@-->
+<!--@@excerpt {"src": "include/bitexact/npu/layer_engine.h", "from": "class LayerEngine {", "to": "};", "hl": ["    virtual void start(", "    virtual bool tick("], "cap": "裝置只認得這個介面，不知道後面是 Verilator", "lang": "cpp"}@@-->
+<div class="box tip">
+  <h4>為什麼要隔一層介面</h4>
+  <p>Verilator 產生的標頭又大又慢，而且不是每台機器都裝了 Verilator。隔著這個純虛擬的介面，模擬器的核心不必認得它：
+  建置時加 <code>-DBITEXACT_RTL=OFF</code>，其他功能照樣能用，只有 <code>--npu-model=rtl</code> 會說明這個執行檔沒有編進 RTL。
+  <code>rtl_engine.h</code> 用的是 pImpl：把 Verilator 的型別藏在 <code>.cpp</code> 的 <code>struct Impl</code> 裡。Qt 自己的類別裡那個 <code>d</code> 指標，是同一招。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-step">3　核心走一步，RTL 走一個時脈</h2>
+<!--@@fig {"name": "lockstep", "no": "26.2", "cap": "第 0 層要 388 個週期，也就是 388 步。"}@@-->
+<!--@@excerpt {"src": "src/npu/rtl_engine.cpp", "from": "    bool tick(const ByteAccess& mem) {", "to": "        return done;", "hl": ["        respond(mem);", "        const bool done = dut->done;", "        edge();"], "cap": "一個週期：先看它要什麼，回應，讀輸出，最後才撥時脈", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-dma">4　看得出差別的地方：DMA 的時刻</h2>
+<!--@@fig {"name": "dma_time", "no": "26.3", "cap": "架構模型偷懶的地方，RTL 沒辦法偷懶。"}@@-->
+<p>這個差別由兩個方向相反的測試守住。架構模型的測試：啟動之後改輸入，答案不變。RTL 的測試：第一筆輸入搬走之前改，用新的；搬完才改，用舊的。
+其他 13 個裝置測試一字不改，同一個檔案編兩次，兩種做法都要過。</p>
+<table>
+  <tr><th>還有哪裡不同</th><th>架構模型</th><th>RTL</th></tr>
+  <tr><td>整層放不進緩衝區</td><td>切塊</td><td>回報 <code>ERR_TOO_LARGE</code>，不算出錯的答案</td></tr>
+  <tr><td>溢位時的輸出區</td><td>不寫</td><td>已經寫了（規格說內容不保證）</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-compare">5　誰是誰的標準答案</h2>
+<!--@@fig {"name": "compare", "no": "26.4", "cap": "第 11 章開始寫的每一個模型，現在都派上用場。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-locate">6　故意改壞：回歸指得出是哪一格嗎</h2>
+<!--@@fig {"name": "locate", "no": "26.5", "cap": "改的是 rtl/pe.sv 的一個字：第 22 章的 PE，把權重延伸時少了「有號」。"}@@-->
+<!--@@run {"file": "step26/locate.txt", "cmd": "bash docs/examples/step26/locate.sh", "marks": {"答對 26 張": 1, "定位：": 2, "累加器就不同": 3, "累加器 = ": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">300 張只對 26 張，和亂猜差不多。週期數卻一點都沒變：時序是對的，錯的是數值。</li>
+  <li data-m="②">第一個不同的影像、層、座標，兩邊的累加值與輸出。</li>
+  <li data-m="③">累加值就不同，所以不用看再量化。</li>
+  <li data-m="④">照規格一項一項加是 −6272，RTL 算的是 14208。差 20480 = 80 × 256，是 256 的倍數，正是圖 26.5 的樣子。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-wave">7　只錄那一層的波形</h2>
+<p>知道是哪一層之後，用 <code>--explain</code> 指定位置，加上 <code>--wave</code>，只錄那一層。300 張全錄會大到打不開。</p>
+<!--@@run {"file": "step26/wave.txt", "cmd": "bash docs/examples/step26/wave.sh", "marks": {"   1    啟動": 1, "  54    計算": 2, " 101  寫輸出": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">波形從這一層的第一個週期開始，前面三層不錄。</li>
+  <li data-m="②">ReLU 只算 16 個週期。</li>
+  <li data-m="③">第 101 個週期 <code>done</code>，就是規格 9.1 表上的 101。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-speed">8　代價：慢多少</h2>
+<!--@@fig {"name": "speed", "no": "26.6", "cap": "所以 C-Model 不會因為有了 RTL 就不需要。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<!--@@cmd {"cmd": "export PATH=$HOME/.local/verilator/bin:$PATH\nscripts/record_runs.py step26\nscripts/regress.sh --only build-gcc,rtl-e2e,rtl-fw"}@@-->
+<p>第 7 節的表需要 <code>fst2vcd</code>（<code>sudo apt install gtkwave</code>）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>RTL 的答案偶爾用到新的輸入，C++ 模型用舊的</dd>
+  <dt>後果</dt><dd>軟體在 DMA 還沒搬完時就改了緩衝區</dd>
+  <dt>正解</dt><dd>等 DONE 再動那塊記憶體；兩種模型的時刻不同，寫進規格</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>中止之後再啟動，第一次的答案錯</dd>
+  <dt>後果</dt><dd>C++ 的裝置回到重置值了，RTL 的狀態機還停在半路</dd>
+  <dt>正解</dt><dd>SOFT_RESET 也要給 RTL 一個 rst_n；測試在五段裡各挑幾個週期中止，再跑一次</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>錄第 3 層的波形，前面空了 1400 多個週期（這一步真的踩到）</dd>
+  <dt>後果</dt><dd>模擬的時間從開機一直往前走，波形照那個時間存</dd>
+  <dt>正解</dt><dd>開始錄的時候把時間歸零</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>週期全對、答案全錯，或反過來</dd>
+  <dt>後果</dt><dd>時序和數值是兩件事，各自會錯</dd>
+  <dt>正解</dt><dd>兩個都比；哪一個錯，先縮小一半範圍</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：已經有 C-Model 了，RTL 寫好之後怎麼用它驗證？</p>
+  <p>結論：<strong>同一組輸入兩邊各跑一次，每一層都比，指出第一個不同的地方</strong>。理由：只比最後的答案，錯了不知道從哪裡查；逐層比輸出、累加值和週期，一次就能分出是乘加錯、再量化錯，還是時序錯。我做過一個小 NPU：C-Model 先和 NumPy 比過，RTL 再和 C-Model 比，300 張影像逐層逐位元相同，每一段的週期也相同；最後同一支韌體不改一個位元組，直接驅動 RTL。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結與下一步</h2>
+<ul>
+  <li>介面切在「算一層」，暫存器、中斷、韌體就都不用改。</li>
+  <li>C-Model 可以在一個瞬間讀完輸入，硬體不行；看得出差別的地方要寫進規格。</li>
+  <li>時序和數值分開比，錯了先分清楚是哪一種。</li>
+  <li><strong class="ok">結果：RTL 跑 300 張 × 7 層，和 NumPy 逐位元相同；同一支韌體驅動 RTL 跑 100 張，245300 個 NPU 週期、700 次中斷、8316338 步，都和架構模型相同</strong>。</li>
+</ul>
+<p><strong>Phase 6 完成</strong>：從一個夾值的小模組，到能被韌體驅動的 NPU。<strong>下一步</strong>：Phase 7 換個角度。到目前為止測的都是「我們想得到的」輸入；Step 27 開始讓電腦自己產生程式與網路，並量一量哪些情況從來沒有測到。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼 RTL 模式下，韌體走的步數會和架構模型完全相同？</summary>
+<p>核心走幾步，取決於它等 NPU 等了多久。RTL 每一層的週期和架構模型一樣，輪詢與 wfi 的迴圈就轉一樣多圈。</p></details>
+<details><summary>2. <code>tick()</code> 裡為什麼要先 <code>eval()</code> 一次，再回應，再 <code>eval()</code> 一次？</summary>
+<p>第一次讓 RTL 算出這個週期要什麼（位址、要不要搬）；我們放上資料；第二次讓這些資料走完組合邏輯。都做完才撥時脈。</p></details>
+<details><summary>3. 突變之後週期數沒有變，代表什麼？</summary>
+<p>控制沒有錯，錯在資料。NPU 的控制只看形狀，不看數值，所以數值錯不會影響時間。</p></details>
+<details><summary>4. 如果韌體在 BUSY 時讀輸出區，兩種模型各讀到什麼？</summary>
+<p>架構模型讀到舊內容，直到最後一刻才全部換掉。RTL 在最後 64 個週期一筆一筆寫，可能讀到一半新、一半舊。所以規格說不可以讀。</p></details>
+<details><summary>5. RTL 比架構模型慢 14 倍，為什麼還要跑 300 張？</summary>
+<p>不同的影像走過不同的數值：正負、飽和、捨入的 .5。300 張在 Release 建置下只要半秒，很划算。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step25.html">← Step 25：PPU、DMA 與一整層</a><span class="off">Step 27：隨機指令產生器，和 Spike 比對（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

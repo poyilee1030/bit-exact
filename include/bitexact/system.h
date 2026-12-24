@@ -42,7 +42,8 @@ class System {
     static constexpr uint32_t kConsoleBase = 0x10000000u;
     static constexpr uint32_t kNpuBase = 0x10010000u;  // docs/npu-spec.md 第 6 節（regs.h 的 NPU_BASE_ADDR）
     explicit System(uint32_t ram_size = 16u << 20, std::FILE* console = nullptr,
-                    npu::NpuDevice::Mode npu_mode = npu::NpuDevice::Mode::Cycle);
+                    npu::NpuDevice::Mode npu_mode = npu::NpuDevice::Mode::Cycle,
+                    npu::LayerEngine* npu_engine = nullptr);  // Mode::Rtl 才要（Step 26）
     ~System();
     System(const System&) = delete;
     System& operator=(const System&) = delete;

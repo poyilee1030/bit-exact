@@ -59,13 +59,16 @@ void finish(std::string& s, const Layer& L, int c, long long acc, const LayerOut
 
 }  // namespace
 
-std::string explain_element(const Layer& L, int index, const Tensor<int8_t>& in, const LayerOutput& got, int y, int x,
-                            int c) {
-    const Shape& os = got.out.shape();
+void check_element(const Shape& os, int y, int x, int c) {
     if (y < 0 || y >= os.h || x < 0 || x >= os.w || c < 0 || c >= os.c)
         throw std::out_of_range("座標 (" + std::to_string(y) + ", " + std::to_string(x) + ", " + std::to_string(c) +
                                 ") 超出這一層的輸出 " + std::to_string(os.h) + "x" + std::to_string(os.w) + "x" +
                                 std::to_string(os.c));
+}
+
+std::string explain_element(const Layer& L, int index, const Tensor<int8_t>& in, const LayerOutput& got, int y, int x,
+                            int c) {
+    check_element(got.out.shape(), y, x, c);
     const Shape& is = in.shape();
     std::string s;
     line(s, "第 %d 層 %s，輸出座標 (%d, %d, %d)", index, layer_name(L.type), y, x, c);
