@@ -18,7 +18,6 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
-#include "system/runstate.h"
 #include "c_api.h"
 
 #define TYPE_BITEXACT_NPU "bitexact-npu"
@@ -36,12 +35,13 @@ struct NpuState {
     uint32_t ram_base, ram_size;
 };
 
-/* 模型自己壞了（C++ 丟了例外）：結果不能再相信，說出原因、停下來。 */
+/* 模型自己壞了（C++ 丟了例外）：結果不能再相信，說出原因、馬上結束。
+ * 只「請求」關機的話，韌體還會多跑一小段，它寫的 tohost 會蓋掉這裡的結束碼。 */
 static void npu_check(NpuState *s, int result)
 {
     if (result == BX_NPU_BROKEN) {
         error_report("bitexact-npu: the model failed: %s", s->api->error(s->model));
-        qemu_system_shutdown_request_with_code(SHUTDOWN_CAUSE_HOST_ERROR, 2);
+        exit(2);
     }
 }
 

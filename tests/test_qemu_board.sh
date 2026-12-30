@@ -15,6 +15,9 @@ for e in {crc32,sort,matmul}-{O0,O2} two_tasks rtos_queue_{ok,stack,assert,trap}
     [[ -f "$FW/$e.elf" ]] || { echo "無法量測：$FW 裡沒有 $e.elf（先建置；FreeRTOS 的要先抓子模組）" >&2; exit 2; }
 done
 
+NPU_ELF="$FW/../test/asm/npu_access_width.elf"; export BITEXACT_NPU_LIB="$FW/../libbitexact_npu.so"
+[[ -f "$NPU_ELF" && -f "$BITEXACT_NPU_LIB" ]] || { echo "無法量測：找不到 $NPU_ELF 或 $BITEXACT_NPU_LIB（先建置 bitexact_asm、bitexact_npu）" >&2; exit 2; }
+
 PASSED=0; FAILED=0
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 pass() { echo "PASS  $1"; PASSED=$((PASSED + 1)); }
@@ -81,9 +84,26 @@ refuses() { # 說明 檔案 訊息要有的字
 }
 riscv64-unknown-elf-objcopy --strip-symbol=tohost "$FW/crc32-O2.elf" "$WORK/nosym.elf"
 # NPU 的存取錯誤（Step 45）：test_npu_c_api.cpp 在模擬器上跑同一支。
-rc=0; "$RUN" --timeout 10 "$FW/../test/asm/npu_access_width.elf" < /dev/null 2> "$WORK/err" || rc=$?
+rc=0; "$RUN" --timeout 10 "$NPU_ELF" < /dev/null 2> "$WORK/err" || rc=$?
 if [[ "$rc" == 0 ]]; then pass "對 NPU 讀寫 1、2 個位元組：核心收到 mcause 5、7，暫存器不變"; else
     fail "NPU 的存取寬度（結束碼 $rc）：$(head -2 "$WORK/err")"; fi
+
+# 模型的問題都是 2，不能看起來像韌體沒過（1）。壞掉的模型：第一次讀寫就回傳 BROKEN，韌體接著會寫 tohost 說失敗。
+refuses_model() { BITEXACT_NPU_LIB="$2" refuses "$1" "$NPU_ELF" "$3"; }
+refuses_model "沒有這個函式庫" "$WORK/no,such.so" "no,such.so"
+cc -shared -fPIC -I "$ROOT/include" -x c - -o "$WORK/broken.so" <<'C'
+#include "bitexact/npu/c_api.h"
+static bx_npu *create(uint32_t a, uint32_t b, bx_npu_dma c, void *d) { return (bx_npu *)&create; }
+static int rd(bx_npu *n, uint32_t o, unsigned s, uint32_t *v) { return BX_NPU_BROKEN; }
+static int wr(bx_npu *n, uint32_t o, unsigned s, uint32_t v) { return BX_NPU_BROKEN; }
+static int irq(const bx_npu *n) { return 0; }
+static uint64_t left(const bx_npu *n) { return 0; }
+static int ok(bx_npu *n) { return BX_NPU_OK; }
+static const char *why(const bx_npu *n) { return "made to fail"; }
+static const bx_npu_api api = {BX_NPU_API_VERSION, create, 0, rd, wr, irq, left, ok, ok, why};
+const bx_npu_api *bx_npu_get_api(void) { return &api; }
+C
+refuses_model "模型自己壞了" "$WORK/broken.so" "the model failed: made to fail"
 
 refuses "沒有 tohost 符號" "$WORK/nosym.elf" "no 'tohost' symbol"
 echo "not an elf" > "$WORK/text.elf"

@@ -84,7 +84,8 @@ target_link_libraries(bitexact PRIVATE bitexact_core)
 # 一定不開 sanitizer 與覆蓋率：QEMU 沒有開，載不進有開的函式庫。
 add_library(bitexact_npu SHARED src/npu/c_api.cpp ${NPU_MODEL_SOURCES})
 target_include_directories(bitexact_npu PUBLIC include)
-target_compile_options(bitexact_npu PRIVATE -fvisibility=hidden -fno-sanitize=all)
+target_compile_options(bitexact_npu PRIVATE -fvisibility=hidden -fno-sanitize=all
+                       -fno-profile-arcs -fno-test-coverage)
 target_link_options(bitexact_npu PRIVATE -fno-sanitize=all -Wl,--no-undefined
                     -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/npu/c_api.map)
 set_target_properties(bitexact_npu PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/npu/c_api.map)

@@ -123,12 +123,16 @@ static CPUState *create_cpu(MachineState *machine, uint64_t entry)
 static void create_npu(BitexactMachine *s, CPUState *cpu, uint64_t ram_size)
 {
     DeviceState *dev = qdev_new("bitexact-npu");
+    Error *err = NULL;
 
     qdev_prop_set_string(dev, "lib", s->npu);
     qdev_prop_set_uint32(dev, "ram-base", RAM_BASE);
     qdev_prop_set_uint32(dev, "ram-size", ram_size);
     object_property_add_child(OBJECT(s), "npu", OBJECT(dev));  /* 有名字（/machine/npu），測試才找得到它的中斷線 */
-    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &err)) {
+        error_report_err(err);
+        exit(EXIT_CANNOT_LOAD);  /* error_fatal 的結束碼是 1，會被當成韌體沒過 */
+    }
     sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, NPU_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, qdev_get_gpio_in(DEVICE(cpu), MEIP));
 }
@@ -150,11 +154,16 @@ static void bitexact_init(MachineState *machine)
 {
     BitexactMachine *s = BITEXACT_MACHINE(machine);
     MemoryRegion *bus = get_system_memory();
-    uint64_t entry = load_program(machine);
-    uint64_t tohost = tohost_address(s, machine->ram_size);
+    uint64_t entry, tohost;
     DeviceState *dev;
     CPUState *cpu;
 
+    if (machine->ram_size > 2 * GiB) {  /* RAM 從 2 GiB 的地方開始，32 位元的位址只剩這麼多 */
+        error_report("at most 2 GiB of RAM");
+        exit(EXIT_CANNOT_LOAD);
+    }
+    entry = load_program(machine);
+    tohost = tohost_address(s, machine->ram_size);
     memory_region_add_subregion(bus, RAM_BASE, machine->ram);
     cpu = create_cpu(machine, entry);
 

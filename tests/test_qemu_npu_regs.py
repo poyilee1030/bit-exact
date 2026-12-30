@@ -72,8 +72,12 @@ class Model:
         assert self.api.reset(self.npu) == 0
 
 
+def escaped(path):
+    return str(path).replace(",", ",,")  # QEMU 用逗號隔開選項
+
+
 def machine(*args):
-    return Qtest("-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={LIB}", *args, prefix=PREFIX)
+    return Qtest("-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={escaped(LIB)}", *args, prefix=PREFIX)
 
 
 class NpuRegisters(unittest.TestCase):
@@ -114,9 +118,9 @@ class NpuRegisters(unittest.TestCase):
         self.assertGreater(raised, 500, "中斷線幾乎沒有拉起來過，這個測試沒有測到它")
 
     def boot_fails(self, lib, why):
-        p = subprocess.run([str(PREFIX / "bin/qemu-system-riscv32"), "-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={lib}",
+        p = subprocess.run([str(PREFIX / "bin/qemu-system-riscv32"), "-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={escaped(lib)}",
                             "-nodefaults", "-display", "none", "-accel", "qtest"], capture_output=True, text=True, timeout=10)
-        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(p.returncode, 2, "載不進來是 2，和韌體沒過的 1 分開")
         self.assertIn(why, p.stderr)
 
     def test_wrong_library_is_refused(self):
