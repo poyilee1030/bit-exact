@@ -58,8 +58,8 @@ if ! pkg-config --exists glib-2.0; then
     echo "缺少 glib-2.0（apt 套件 libglib2.0-dev）；先照 docs/setup.md 的「QEMU」一節裝好" >&2
     exit 2
 fi
-# libfdt 沒有 pkg-config 的檔案，直接編編看。
-if ! echo '#include <libfdt.h>' | cc -x c -fsyntax-only - 2>/dev/null; then
+# libfdt 沒有 pkg-config 的檔案，直接編編看。不用管線：cc 沒讀完就結束時，pipefail 會把 echo 的失敗算進來。
+if ! cc -x c -fsyntax-only - <<<'#include <libfdt.h>' 2>/dev/null; then
     echo "缺少 libfdt.h（apt 套件 libfdt-dev）；先照 docs/setup.md 的「QEMU」一節裝好" >&2
     exit 2
 fi
