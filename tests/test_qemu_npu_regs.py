@@ -71,6 +71,12 @@ class Model:
     def reset(self):
         assert self.api.reset(self.npu) == 0
 
+    def cycles(self):
+        return self.api.cycles_to_event(self.npu)
+
+    def finish(self):
+        assert self.api.run_to_event(self.npu) == 0
+
 
 def escaped(path):
     return str(path).replace(",", ",,")  # QEMU 用逗號隔開選項
@@ -91,16 +97,32 @@ class NpuRegisters(unittest.TestCase):
                 self.assertEqual(q.read(NPU + off), reset, name)
 
     def test_random_traffic_matches_the_model(self):
-        """2 萬次讀寫。NPU 還讀不到 RAM，所以啟動之後一直是 BUSY；再寫一次 START 就會出錯、拉中斷線。"""
+        """2 萬次讀寫、重設、撥時鐘。RAM 裡都是 0（不是合法的層），所以每次啟動都會在 C_START 個週期之後出錯。
+        真的算完一層的，在 tests/test_qemu_npu_random.py。"""
         rng = random.Random(45)
-        model = Model(lambda *_: 1)
+
+        def empty_ram(addr, data, size, is_write):  # RAM 以外的，模型自己會先擋下
+            C.memset(data, 0, size)
+            return 0
+        model = Model(empty_ram)
+        now, finish = 0, None  # 奈秒；finish 是模型這一層做完的時刻
         raised = 0
         with machine() as q:
             q.watch_irq("/machine/npu", "sysbus-irq")
             for step in range(20000):
                 off = rng.choice(list(REGS)) if rng.random() < 0.95 else rng.randrange(0x400) * 4
                 name = REGS.get(off, (f"0x{off:03x}", 0))[0]
-                if rng.random() < 0.002:
+                if off in (0x020, 0x024, 0x028) and rng.random() < 0.5:  # 三個位址暫存器：一半落在 RAM 裡
+                    value = RAM + rng.randrange(RAM_SIZE // 4) * 4
+                    q.write(NPU + off, value)
+                    model.write(off, value)
+                elif rng.random() < 0.1:
+                    ns = rng.choice((1, 9, 10, 40, 1000))
+                    q.command(f"clock_step {ns}")
+                    now += ns
+                    if finish is not None and now >= finish:
+                        model.finish()
+                elif rng.random() < 0.002:
                     q.reset()
                     model.reset()
                 elif rng.random() < 0.5:
@@ -113,6 +135,8 @@ class NpuRegisters(unittest.TestCase):
                 else:
                     self.assertEqual(q.read(NPU + off), model.read(off), f"第 {step} 次，讀 {name}")
                     continue
+                left = model.cycles()
+                finish = None if left == 0 else now + 10 * left if finish is None else finish
                 self.assertEqual(q.irq.get(0, 0), model.irq(), f"第 {step} 次之後的中斷線")
                 raised += model.irq()
         self.assertGreater(raised, 500, "中斷線幾乎沒有拉起來過，這個測試沒有測到它")

@@ -224,6 +224,8 @@ class QemuBoard(unittest.TestCase):
         log = ("PASS  官方測試 67 支\n    | crc32-O0：結束碼 模擬器 0、QEMU 1；no tohost\n    | 3c3\n"
                "FAIL  C 程式的輸出不同\nFAIL  FreeRTOS\ntest_qemu_board：1 過、2 沒過\n")
         self.assertIs(lf.HANDLERS["qemu-board"], lf.locate_scenarios)
+        self.assertIs(lf.HANDLERS["qemu-fw"], lf.locate_scenarios)
+        self.assertIs(lf.HANDLERS["qemu-npu-random"], lf.locate_unittest)
         self.assertEqual(lf.locate_scenarios(log), ["定位：2 個情境沒過，第一個是「C 程式的輸出不同」",
                                                     "  crc32-O0：結束碼 模擬器 0、QEMU 1；no tohost"])
 

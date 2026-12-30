@@ -283,7 +283,7 @@ C 介面 == NpuDevice；QEMU 的外殼 == C 介面
 **規模目標**
 
 ```text
-預估新增 code：約 150 lines
+預估新增 code：約 150 lines；實際約 130 行（外殼 40、題目產生器 90），另有測試與腳本
 ```
 
 **實作範圍**
@@ -328,12 +328,13 @@ tests/test_qemu_npu_random.py（經 qtest）:
 
 ```text
 qemu/hw/bitexact_npu.c  tests/{test_qemu_npu_fw.sh,test_qemu_npu_random.py}
-scripts/{npu_fw_reference.py,regress.sh,locate_failure.py}  test/tools/dump_random_layers.cpp
+scripts/{npu_fw_reference.py,random_layers.py,regress.sh,locate_failure.py}  test/tools/dump_random_layers.cpp
 ```
 
 ### 驗證
 
 - 規劃時的原型：六支韌體的答案都相同，100 張的 NPU 週期是 245300；用 `-icount` 時，指令數和模擬器只差一點：中斷版差 1（7660333 對 7660332）、輪詢版差 301（7864733 對 7864432），差在哪裡要查出來寫進 baseline
+- 差在哪裡查出來了（2026-12-30，`docs/baseline.md`）：1 條是 QEMU 把清掉 `minstret` 的指令自己也算進去；300 條是定時器在第 T 條指令做完之後才響，剛好在那一條讀 `STATUS` 的層要多輪詢一圈
 - 突變：把 C++ 模型的捨入改錯一處，`--numpy` 的比對會紅、和模擬器的比對不會紅（證明兩種都需要）；完成時忘記寫輸出、重設時忘記取消定時器、DMA 的位址少加基底，各由哪個測試抓到
 - 速度：模擬器、TLM 平台、QEMU 並列一張表
 

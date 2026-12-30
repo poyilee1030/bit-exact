@@ -108,3 +108,7 @@ target_compile_definitions(bitexact_tests PRIVATE BITEXACT_ASM_DIR="${ASM_OUT}")
 target_link_libraries(bitexact_tests PRIVATE bitexact_core bitexact_npu GTest::gtest_main)
 # 每個 TEST 在 ctest 裡是一項，失敗時 ctest 直接列出名字。
 gtest_discover_tests(bitexact_tests)
+
+# 把隨機層寫成檔案（Step 46），給 QEMU 與 Linux 驅動的測試當題目。
+add_executable(dump_random_layers tools/dump_random_layers.cpp)
+target_link_libraries(dump_random_layers PRIVATE bitexact_core)
