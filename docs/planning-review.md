@@ -815,3 +815,21 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D233 | 週期長度是裝置的屬性 `ns-per-cycle`，預設 10 奈秒（和 TLM 平台相同） | `-icount` 時設成 1，就是「一條指令、一個週期」，核心的指令數能和模擬器比 | — |
 | D234 | 隨機層的題目由 C++ 產生、答案由 NumPy 算，寫成一種檔案（BXRL） | 答案不能來自要測的那份程式；Phase 12 的驅動測試用同一批 | — |
 | D235 | DMA 一次一個位元組，不改模型去成塊搬 | 54 萬次約 0.03 秒，不值得為它改規格與 `Bus` 的介面 | Phase 12 真的太慢再改 |
+
+## 2026-12-30 查證（Step 47：RISC-V Linux）
+
+| 項目 | 版本（2026-12 時點） | 來源 |
+|---|---|---|
+| Linux 長期版 | v6.18.71 仍是 6.18 最新的（`68322516d3`） | 開工當天重跑 `git ls-remote --tags https://github.com/gregkh/linux` |
+| 編譯器（apt） | `gcc-riscv64-linux-gnu` 13.3.0，附的 C 函式庫是 lp64d | 實跑 |
+| initramfs 的格式 | cpio newc | 核心的 `Documentation/driver-api/early-userspace/buffer-format.rst` |
+
+### 決策記錄（Step 47）
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D236 | 合併設定之後逐行檢查，少一項就不建 | 核心的設定工具會默默拿掉相依沒滿足的選項；加 `CONFIG_KASAN=y` 實測就是這樣。除錯工具沒開卻以為開著，比沒有更糟 | — |
+| D237 | 成功要同時滿足三件事：init 印出 `result 0`、QEMU 正常結束、沒有 panic | 關機與 panic 的結束碼都是 0，單看哪一個都不夠 | — |
+| D238 | init 由 `run_linux.sh` 每次現編（約 0.1 秒），initramfs 用自己的 Python 打包 | 沒有放舊的問題；少一個 `cpio` 套件，內容每次相同 | 客體的程式變多時改用 CMake 建 |
+| D239 | 給程式的參數經核心命令列傳，不能有空白與引號，先擋下來說清楚 | 核心用空白切開參數；默默切錯比不支援更難查 | 要傳複雜的參數時放進檔案 |
+| D240 | 回歸新增 `--group linux`，CI 多一個 job；`qemu-build` 兩組都有 | 三個 job 同時跑，互不拖慢；用同一份 QEMU 的快取 | — |

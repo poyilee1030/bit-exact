@@ -56,7 +56,7 @@ Phase 5 的韌體獨佔整台機器：想讀哪個位址就讀哪個位址。真
 **規模目標**
 
 ```text
-預估新增 code：約 150 lines（init、共用的小函式）
+預估新增 code：約 150 lines（init、共用的小函式）；實際 init 約 70 行，其餘是腳本與測試
 ```
 
 **實作範圍**
@@ -64,7 +64,7 @@ Phase 5 的韌體獨佔整台機器：想讀哪個位址就讀哪個位址。真
 - `scripts/build_linux.sh`：抓釘住的 6.18.71 長期版，用 `linux/configs/virt.config` 這份小設定建核心；冪等
 - `linux/init/init.c`：核心開機後跑的第一支程式：掛上 `/dev`、`/proc`、`/sys`，執行指定的測試，把結果印出來，關機
 - `scripts/run_linux.sh`：打包 initramfs、開 QEMU、逾時就殺掉、把客體的結果換成結束碼
-- 環境檢查、`docs/setup.md`、CI 加上 `gcc-riscv64-linux-gnu`、`g++-riscv64-linux-gnu`；回歸加 `linux-boot`，放在新的一組 `--group linux`（決策 D220）
+- 環境檢查、`docs/setup.md`、CI 加上 `gcc-riscv64-linux-gnu`（`g++` 的那一個 Step 51 才用到）；回歸加 `linux-boot`，放在新的一組 `--group linux`（決策 D220）
 
 <!-- STEP_DETAIL_START -->
 ### 這一步到底要做什麼
@@ -92,8 +92,8 @@ tests/test_linux_boot.sh:
 ### 預期檔案
 
 ```text
-scripts/{build_linux.sh,run_linux.sh}  linux/configs/virt.config  linux/init/init.c
-tests/test_linux_boot.sh
+scripts/{build_linux.sh,run_linux.sh,make_initramfs.py}  linux/configs/virt.config  linux/init/init.c
+tests/{test_linux_boot.sh,test_build_linux.sh}
 ```
 
 ### 驗證

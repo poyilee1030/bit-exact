@@ -126,3 +126,41 @@ jobs:
         with:
           name: regress-logs-qemu
           path: build/regress-logs/
+
+  # Phase 12 的 Linux（Step 47）：同樣是獨立的 job。QEMU 與核心各自有快取；核心映像也只放在快取（D217）。
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # 第一行是建 QEMU 要的（docs/setup.md 的 3c），第二行是核心與客體的程式要的（3d）。
+      - name: Install apt packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential ninja-build git pkg-config python3 python3-venv libglib2.0-dev libfdt-dev \
+            flex bison bc gcc-riscv64-linux-gnu
+
+      # 鍵和 qemu 那個 job 相同：哪一個先建好，之後兩個都用得到。
+      - name: Cache QEMU
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/qemu
+          key: qemu-${{ runner.os }}-${{ hashFiles('scripts/build_qemu.sh', 'qemu/**', 'include/bitexact/npu/c_api.h') }}
+
+      - name: Cache Linux
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/riscv-linux
+          key: linux-${{ runner.os }}-${{ hashFiles('scripts/build_linux.sh', 'linux/configs/**') }}
+
+      - name: Regression (linux)
+        run: scripts/regress.sh --group linux
+
+      - name: Upload regression logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regress-logs-linux
+          path: build/regress-logs/

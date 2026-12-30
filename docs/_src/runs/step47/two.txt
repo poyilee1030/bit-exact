@@ -1,0 +1,10 @@
+$ riscv64-linux-gnu-gcc -static two.c -o two && scripts/run_linux.sh ./two     （暫存器的那十幾行省略）
+init: Linux 6.18.71 riscv64
+x at 0x83000
+child : 0x83000 = 2, now writing 0x80200000
+two[19]: unhandled signal 11 code 0x1 at 0x0000000080200000 in two[622,10000+6f000]
+status: 0000000200004020 badaddr: 0000000080200000 cause: 000000000000000f
+parent: 0x83000 = 1, child killed by signal 11
+init: result 0
+reboot: Power down
+結束碼 0

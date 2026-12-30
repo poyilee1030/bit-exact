@@ -1,0 +1,12 @@
+$ scripts/run_linux.sh --verbose        （一百多行裡挑出來的）
+OpenSBI v1.8.1
+Boot HART MEDELEG           : 0x0000000000f4b509
+Linux version 6.18.71 (bitexact@bitexact) (riscv64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13
+Machine model: riscv-virtio,qemu
+Memory: 124584K/131072K available (1033K kernel code, 602K rwdata, 426K rodata, 178K init, 220K bss,
+riscv-plic: interrupt-controller@c000000: mapped 95 interrupts with 1 handlers for 2 contexts.
+10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 1, base_baud = 230400) is a 16550A
+Run /init as init process
+init: Linux 6.18.71 riscv64
+init: result 0
+reboot: Power down

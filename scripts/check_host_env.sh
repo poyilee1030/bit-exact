@@ -244,6 +244,20 @@ elif [[ "$(cat "$qemu_dir/.qemu-stamp" 2>/dev/null)" != "$(bash "$ROOT/scripts/b
 else
     pass "qemu-bitexact" "$(version_of "$qemu_dir/bin/qemu-system-riscv32" --version)（$qemu_dir）"
 fi
+# RISC-V 的 Linux（Step 47）：只有回歸的 linux 那一組要用，所以缺了是 WARN。
+if have riscv64-linux-gnu-gcc; then
+    pass "riscv64-linux-gnu-gcc" "$(version_of riscv64-linux-gnu-gcc --version)"
+else
+    warn "riscv64-linux-gnu-gcc" "找不到（Phase 12 才要用）；安裝：sudo apt install gcc-riscv64-linux-gnu"
+fi
+linux_dir="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
+if [[ ! -f "$linux_dir/Image" ]]; then
+    warn "riscv-linux" "$linux_dir 沒有（Phase 12 才要用）；跑 scripts/build_linux.sh（docs/setup.md 的「RISC-V Linux」一節）"
+elif [[ "$(cat "$linux_dir/.linux-stamp" 2>/dev/null)" != "$(bash "$ROOT/scripts/build_linux.sh" --stamp)" ]]; then
+    warn "riscv-linux" "$linux_dir 不是現在的設定建的；重跑 scripts/build_linux.sh"
+else
+    pass "riscv-linux" "$(cut -c 1-10 "$linux_dir/.linux-stamp")（$linux_dir）"
+fi
 
 # --- Python、NumPy、scikit-learn -------------------------------------------------------
 check_version "python3" python3 "$MIN_PYTHON" "sudo apt install python3"
