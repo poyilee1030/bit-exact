@@ -1,0 +1,16 @@
+== RAM 與 tohost ==
+writel 0x80000ffc 0x11111111     OK
+readl 0x80000ffc                 OK 0x0000000011111111
+writel 0x80001000 0x0            OK
+writel 0x80001000 0xb            OK
+tohost: test 5 failed
+結束碼 1
+
+== 寫 1 ==
+writel 0x80001000 0x1            OK
+結束碼 0
+
+== 板子上的位址 ==
+0000000080000000-0000000080000fff (prio 0, ram): bitexact.ram
+0000000080001000-0000000080001007 (prio 1, i/o): bitexact-tohost
+0000000080001008-0000000080ffffff (prio 0, ram): bitexact.ram @0000000000001008

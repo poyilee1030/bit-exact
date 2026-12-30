@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 43 — 從原始碼建 QEMU：第一個自己的裝置 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step42.html">← Step 42：AT 模型</a><span class="off">Step 44：QEMU 裡的板子（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 43</span>
+  <h1>從原始碼建 QEMU：第一個自己的裝置</h1>
+  <p class="lede">晶片還沒做出來，寫軟體的人可以先在<strong class="key">虛擬平台</strong>上工作：一支程式，假裝成整台機器。
+這一章從原始碼建出業界最常用的那一個，<strong>QEMU</strong>，並在裡面放進第一個自己寫的裝置：寫一個值，模擬就結束。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-build">3</a></td><td class="new">scripts/build_qemu.sh</td><td>抓釘住的 QEMU，放進自己的檔案，建出兩個執行檔</td></tr>
+  <tr><td><a href="#sec-build">3</a></td><td class="new">qemu/patches/0001-hw-bitexact.patch</td><td>接線：讓 QEMU 的建置看得到自己的目錄</td></tr>
+  <tr><td><a href="#sec-life">4</a></td><td class="new">qemu/hw/bitexact_tohost.c</td><td>第一個裝置：8 個位元組，寫進去就結束</td></tr>
+  <tr><td><a href="#sec-board">5</a></td><td class="new">qemu/hw/bitexact_board.c</td><td>板子的骨架：RAM、一個核心，把裝置疊上去</td></tr>
+  <tr><td><a href="#sec-qtest">6</a></td><td class="new">tests/qemu_qtest.py、test_qemu_devices.py</td><td>不跑指令，從外面讀寫裝置的測試</td></tr>
+  <tr><td><a href="#sec-group">7</a></td><td>scripts/regress.sh、.github/workflows/ci.yml</td><td>回歸分組，CI 多一個同時跑的工作</td></tr>
+  <tr><td><a href="#sec-build">3</a></td><td class="new">LICENSE、qemu/LICENSE</td><td>repo 是 MIT；<code>qemu/</code> 會和 QEMU 編在一起，所以是 GPL</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>QEMU 的裝置，就是一張填了函式指標的表，擺在一段位址上。</div>
+  <div><h4>這一章的互動雙方</h4>測試程式（發出讀寫） ⇄ <code>tohost</code> 裝置（回應讀寫）。</div>
+  <div><h4>這一步不做</h4>還不能載入程式（第 44 步），也還沒有 NPU（第 45 步）。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">QEMU 原本的</span><span class="host">軟體、測試程式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：從外面讀寫一塊板子</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step43/demo.sh</code></pre></div>
+<div class="out" data-run="step43/demo.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== RAM 與 tohost ==</span><span class="ol">writel 0x80000ffc 0x11111111     OK</span><span class="ol">readl 0x80000ffc                 OK 0x0000000011111111<span class="mark">①</span></span><span class="ol">writel 0x80001000 0x0            OK<span class="mark">②</span></span><span class="ol">writel 0x80001000 0xb            OK</span><span class="ol">tohost: test 5 failed<span class="mark">③</span></span><span class="ol">結束碼 1</span><span class="ol"></span><span class="ol">== 寫 1 ==</span><span class="ol">writel 0x80001000 0x1            OK<span class="mark">④</span></span><span class="ol">結束碼 0</span><span class="ol"></span><span class="ol">== 板子上的位址 ==</span><span class="ol">0000000080000000-0000000080000fff (prio 0, ram): bitexact.ram</span><span class="ol">0000000080001000-0000000080001007 (prio 1, i/o): bitexact-tohost<span class="mark">⑤</span></span><span class="ol">0000000080001008-0000000080ffffff (prio 0, ram): bitexact.ram @0000000000001008</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①"><code>writel</code>、<code>readl</code> 是寫、讀 4 個位元組。RAM 寫什麼就讀到什麼。沒有跑任何 RISC-V 指令。</li>
+  <li data-m="②"><code>tohost</code> 是程式和模擬器約好的一個位址（第 5 章）：寫 0 沒有事。</li>
+  <li data-m="③">寫 0xb = (5 &lt;&lt; 1) | 1，意思是「第 5 項失敗」：QEMU 結束，結束碼 1。</li>
+  <li data-m="④">寫 1 是通過：結束碼 0。</li>
+  <li data-m="⑤">問 QEMU「板子上有什麼」：RAM 中間挖了 8 個位元組給 <code>bitexact-tohost</code>。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　為什麼要 QEMU，它又為什麼快</h2>
+<figure class="fig" id="fig-43-1">
+<svg viewBox="0 0 1040 290" role="img" aria-label="沒有虛擬平台時，寫軟體的人要等晶片做好才能開始；有虛擬平台時，模型一寫好就能開始，晶片回來時驅動已經寫好了">
+  <defs><marker id="step43-shift" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">沒有虛擬平台：軟體等晶片</text>
+  <rect x="20.0" y="40" width="150.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.4" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="95" y="65" text-anchor="middle">規格、模型</text>
+  <rect x="176.0" y="40" width="490.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.2" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="421" y="65" text-anchor="middle">設計、驗證、製造</text>
+  <rect x="672.0" y="40" width="330.0" height="40" rx="4" fill="var(--c-host)" fill-opacity="0.4" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="837" y="65" text-anchor="middle">驅動、韌體</text>
+  <text class="s-lbl" x="20" y="136">有虛擬平台：模型寫好，軟體就開工</text>
+  <rect x="20.0" y="150" width="150.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.4" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="95" y="175" text-anchor="middle">規格、模型</text>
+  <rect x="176.0" y="150" width="490.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.2" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="421" y="175" text-anchor="middle">設計、驗證、製造</text>
+  <rect x="176.0" y="196" width="330.0" height="40" rx="4" fill="var(--c-host)" fill-opacity="0.4" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="341" y="221" text-anchor="middle">驅動、韌體（在 QEMU 裡跑）</text>
+  <rect x="672.0" y="196" width="110.0" height="40" rx="4" fill="var(--c-host)" fill-opacity="0.4" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="727" y="221" text-anchor="middle">上真機</text>
+  <path class="s-arrow" d="M424 268 L424 240" marker-end="url(#step43-shift)"/>
+  <text class="s-key" x="434" y="268">寫驅動時發現規格少了東西，這時候改還來得及（Step 50 就會遇到）</text>
+</svg>
+<figcaption>圖 43.1　業界叫它 shift-left：把軟體的工作往左（往前）移。長度是示意，不是量到的。</figcaption>
+</figure>
+<figure class="fig" id="fig-43-2">
+<svg viewBox="0 0 1040 400" role="img" aria-label="自己的模擬器一條一條解釋指令；QEMU 把一整段指令翻成主機的機器碼，第一次翻譯，之後直接重複執行，只有碰到裝置的位址才呼叫裝置的函式">
+  <defs><marker id="step43-translate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">bitexact run：每一條、每一次都要走一遍</text>
+  <rect class="s-box model" x="20" y="40" width="150" height="44" rx="6"/>
+  <text class="s-lbl" x="95" y="67" text-anchor="middle">取指令</text>
+  <path class="s-arrow" d="M172 62 L194 62" marker-end="url(#step43-translate)"/>
+  <rect class="s-box model" x="196" y="40" width="150" height="44" rx="6"/>
+  <text class="s-lbl" x="271" y="67" text-anchor="middle">查解碼快取</text>
+  <path class="s-arrow" d="M348 62 L370 62" marker-end="url(#step43-translate)"/>
+  <rect class="s-box model" x="372" y="40" width="150" height="44" rx="6"/>
+  <text class="s-lbl" x="447" y="67" text-anchor="middle">switch 到那一條</text>
+  <path class="s-arrow" d="M524 62 L546 62" marker-end="url(#step43-translate)"/>
+  <rect class="s-box model" x="548" y="40" width="150" height="44" rx="6"/>
+  <text class="s-lbl" x="623" y="67" text-anchor="middle">做</text>
+  <path class="s-arrow" d="M700 62 L722 62" marker-end="url(#step43-translate)"/>
+  <rect class="s-box model" x="724" y="40" width="150" height="44" rx="6"/>
+  <text class="s-lbl" x="799" y="67" text-anchor="middle">檢查中斷</text>
+  <path d="M800 88 V106 H95 V94" stroke="var(--muted)" fill="none" stroke-width="1.6"/><path d="M95 88 l-5 10 h10 z" fill="var(--muted)"/>
+  <text class="s-sm" x="450" y="124" text-anchor="middle">迴圈跑一百萬次，就繞一百萬圈</text>
+  <text class="s-lbl" x="20" y="168">QEMU：一段翻譯一次，之後直接跑</text>
+  <rect class="s-box guest" x="20" y="184" width="230" height="104" rx="6"/>
+  <text class="s-sm" x="34" y="211">一段 RISC-V（到跳躍為止）</text>
+  <text class="s-mono" x="34" y="230">lw   a0, 0(a1)</text>
+  <text class="s-mono" x="34" y="249">add  a2, a2, a0</text>
+  <text class="s-mono" x="34" y="268">bne  a1, a3, loop</text>
+  <path class="s-arrow" d="M252 236 L356 236" marker-end="url(#step43-translate)"/>
+  <text class="s-key" x="304" y="226" text-anchor="middle">第一次才翻</text>
+  <rect class="s-box guest" x="360" y="184" width="230" height="104" rx="6"/>
+  <text class="s-sm" x="374" y="211">主機的機器碼（x86），留著</text>
+  <text class="s-mono" x="374" y="230">mov  …</text>
+  <text class="s-mono" x="374" y="249">add  …</text>
+  <text class="s-mono" x="374" y="268">jne  …</text>
+  <path d="M592 210 H640 V262 H598" stroke="var(--muted)" fill="none" stroke-width="1.6"/><path d="M592 262 l10 -5 v10 z" fill="var(--muted)"/>
+  <text class="s-ok" x="650" y="232">再來一次：直接執行</text>
+  <text class="s-sm" x="650" y="254">不用再看 RISC-V 那一邊</text>
+  <path class="s-arrow" d="M475 290 L475 330" marker-end="url(#step43-translate)"/>
+  <rect class="s-box model" x="330" y="332" width="290" height="48" rx="6"/>
+  <text class="s-lbl" x="475" y="351.5" text-anchor="middle">位址是裝置？</text>
+  <text class="s-sm" x="475" y="370.5" text-anchor="middle">離開機器碼，呼叫那個裝置的 C 函式</text>
+  <text class="s-key" x="650" y="350">這一章寫的就是這種函式</text>
+  <text class="s-sm" x="650" y="372">所以裝置寫得慢，整台機器就慢</text>
+</svg>
+<figcaption>圖 43.2　QEMU 的一段叫 translation block，這種作法叫動態翻譯（TCG 是 QEMU 裡負責翻譯的部分）。</figcaption>
+</figure>
+<table>
+  <tr><th style="width:16rem">想知道</th><th>用哪一個</th></tr>
+  <tr><td>指令做得對不對</td><td>自己的模擬器，和 Spike 逐條比（第 7 章）</td></tr>
+  <tr><td>幾個週期、哪裡在等</td><td>週期模型、RTL（第 15、26、32 章）。<strong class="bad">QEMU 不算週期</strong></td></tr>
+  <tr><td>作業系統、驅動跑不跑得起來</td><td>QEMU：快到開得了 Linux</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-build">3　把自己的檔案編進 QEMU</h2>
+<h3>先跑一次</h3>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>sudo apt-get install -y build-essential ninja-build git pkg-config python3 python3-venv libglib2.0-dev libfdt-dev
+scripts/build_qemu.sh        # 4 核心約 2 分鐘，裝到 ~/.local/qemu
+scripts/build_qemu.sh        # 再跑一次：qemu 已建好，馬上結束</code></pre></div>
+<figure class="fig" id="fig-43-3">
+<svg viewBox="0 0 1040 320" role="img" aria-label="建置腳本把釘住版本的 QEMU 原始碼、自己寫的 qemu/hw 與只有接線的 patch 合在一起，建出兩個執行檔，旁邊記下是用哪一份原始碼建的">
+  <defs><marker id="step43-build" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="30" width="270" height="62" rx="6"/>
+  <text class="s-lbl" x="155" y="56.5" text-anchor="middle">QEMU v11.2.0 的原始碼</text>
+  <text class="s-sm" x="155" y="75.5" text-anchor="middle">照 commit 的雜湊抓，內容不會變</text>
+  <rect class="s-box model" x="20" y="122" width="270" height="62" rx="6"/>
+  <text class="s-lbl" x="155" y="148.5" text-anchor="middle">qemu/hw/</text>
+  <text class="s-sm" x="155" y="167.5" text-anchor="middle">自己寫的裝置與板子</text>
+  <rect class="s-box model" x="20" y="214" width="270" height="62" rx="6"/>
+  <text class="s-lbl" x="155" y="240.5" text-anchor="middle">qemu/patches/</text>
+  <text class="s-sm" x="155" y="259.5" text-anchor="middle">改它的兩個檔案，各加一行</text>
+  <path class="s-arrow" d="M292 61 L398 132" marker-end="url(#step43-build)"/>
+  <path class="s-arrow" d="M292 153 L398 153" marker-end="url(#step43-build)"/>
+  <path class="s-arrow" d="M292 245 L398 174" marker-end="url(#step43-build)"/>
+  <text class="s-sm" x="346" y="144" text-anchor="middle">放進</text>
+  <rect class="s-box" x="400" y="104" width="240" height="98" rx="6"/>
+  <text class="s-lbl" x="520" y="129.5" text-anchor="middle">合起來的原始碼</text>
+  <text class="s-mono" x="520" y="148.5" text-anchor="middle">hw/bitexact/*.c</text>
+  <text class="s-mono" x="520" y="167.5" text-anchor="middle">hw/meson.build  +1</text>
+  <text class="s-mono" x="520" y="186.5" text-anchor="middle">hw/Kconfig      +1</text>
+  <path class="s-arrow" d="M642 153 L738 153" marker-end="url(#step43-build)"/>
+  <text class="s-sm" x="690" y="144" text-anchor="middle">ninja</text>
+  <rect class="s-box guest" x="740" y="104" width="280" height="98" rx="6"/>
+  <text class="s-lbl" x="880" y="129.5" text-anchor="middle">~/.local/qemu/</text>
+  <text class="s-mono" x="880" y="148.5" text-anchor="middle">bin/qemu-system-riscv32</text>
+  <text class="s-mono" x="880" y="167.5" text-anchor="middle">bin/qemu-system-riscv64</text>
+  <text class="s-mono" x="880" y="186.5" text-anchor="middle">.qemu-stamp</text>
+  <path class="s-arrow" d="M880 204 L880 240" marker-end="url(#step43-build)"/>
+  <text class="s-key" x="1020" y="262" text-anchor="end">.qemu-stamp：版本＋qemu/ 的雜湊</text>
+  <text class="s-sm" x="1020" y="284" text-anchor="end">一樣就馬上結束，改了一個字就重建</text>
+  <text class="s-sm" x="20" y="308">裝置接在固定的位址上，QEMU 沒有從外面掛進來的方法，所以要和它一起編。</text>
+</svg>
+<figcaption>圖 43.3　少了最右下角的紀錄，改了裝置卻忘記重建，測到的會是舊的那一份，而且全部通過。</figcaption>
+</figure>
+<figure class="code" data-src="scripts/build_qemu.sh" data-start="37" data-end="40" data-rev="WORKTREE"><figcaption><span class="src">scripts/build_qemu.sh:37–40</span> — 紀錄的內容：QEMU 的版本＋自己的檔案<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="37"># 雜湊包含檔名與內容；照位元組排序，和語系無關。</span><span class="ln" data-n="38">OURS=&quot;$(cd &quot;$ROOT&quot; &amp;&amp; find qemu scripts/build_qemu.sh -type f ! -name &#x27;*.md&#x27; -print0 | LC_ALL=C sort -z |</span><span class="ln" data-n="39">    xargs -0 sha256sum | sha256sum | cut -c 1-16)&quot;</span><span class="ln hl" data-n="40">WANT=&quot;$COMMIT $OURS&quot;</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-life">4　裝置：用 C 寫出來的類別</h2>
+<p>QEMU 是 C 寫的，卻需要類別、繼承、屬性，所以自己做了一套，叫 <strong class="key">QOM</strong>（QEMU Object Model）。會 C++ 的話，每一樣都認得。</p>
+<figure class="fig" id="fig-43-4">
+<svg viewBox="0 0 1040 262" role="img" aria-label="ToHostState 在記憶體裡的樣子：最前面是父類別 SysBusDevice，後面是自己的欄位，所以同一個指標可以當成父類別用；和 C++ 的單一繼承相同">
+  <text class="s-lbl" x="20" y="26">C++ 的 class ToHost : public SysBusDevice，用 C 寫出來</text>
+  <rect x="20.0" y="60" width="470.0" height="62" rx="4" fill="var(--c-guest)" fill-opacity="0.3" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="255" y="87" text-anchor="middle">parent_obj</text>
+  <text class="s-sm" x="255" y="108" text-anchor="middle">SysBusDevice：接在匯流排上的裝置</text>
+  <rect x="496.0" y="60" width="170.0" height="62" rx="4" fill="var(--c-model)" fill-opacity="0.3" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="581" y="87" text-anchor="middle">mmio</text>
+  <text class="s-sm" x="581" y="108" text-anchor="middle">一塊位址</text>
+  <rect x="672.0" y="60" width="190.0" height="62" rx="4" fill="var(--c-model)" fill-opacity="0.3" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="767" y="87" text-anchor="middle">reg[2]</text>
+  <text class="s-sm" x="767" y="108" text-anchor="middle">低、高 32 位元</text>
+  <rect x="868.0" y="60" width="150.0" height="62" rx="4" fill="var(--c-model)" fill-opacity="0.3" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="943" y="87" text-anchor="middle">done</text>
+  <text class="s-sm" x="943" y="108" text-anchor="middle">結束了沒</text>
+  <path d="M20 126 V160" stroke="var(--key)" stroke-width="2"/><path d="M20 124 l-5 10 h10 z" fill="var(--key)"/>
+  <text class="s-key" x="32" y="154">同一個位址，兩種看法</text>
+  <text class="s-mono" x="20" y="192">SYS_BUS_DEVICE(s)</text>
+  <text class="s-sm" x="260" y="192">當成父類別看：轉成 SysBusDevice*</text>
+  <text class="s-mono" x="20" y="218">BITEXACT_TOHOST(obj)</text>
+  <text class="s-sm" x="260" y="218">當成自己看。兩個都會在執行時查型別，像 qobject_cast；型別不對就停下來</text>
+  <text class="s-key" x="20" y="248">所以 parent_obj 一定要放第一個：放在後面，兩種看法的位址就差了一截。</text>
+</svg>
+<figcaption>圖 43.4　OBJECT_DECLARE_SIMPLE_TYPE 這個巨集產生的，就是 BITEXACT_TOHOST() 這個轉型函式。</figcaption>
+</figure>
+<figure class="fig" id="fig-43-5">
+<svg viewBox="0 0 1040 420" role="img" aria-label="一個裝置從登記型別到出現在位址上：程式啟動時登記名字，第一次用到時填好函式表，建立物件時做一塊位址，realize 後生效，最後板子把它擺到位址上">
+  <defs><marker id="step43-life" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="20" y="26">誰呼叫</text>
+  <text class="s-sm" x="250" y="26">這一章寫的函式</text>
+  <text class="s-sm" x="640" y="26">C++／Qt 裡像什麼</text>
+  <rect class="s-box guest" x="20" y="40" width="200" height="54" rx="6"/>
+  <text class="s-sm" x="120" y="70.5" text-anchor="middle">QEMU 啟動，main 之前</text>
+  <rect class="s-box model" x="250" y="40" width="360" height="54" rx="6"/>
+  <text class="s-mono" x="430" y="61" text-anchor="middle">tohost_register</text>
+  <text class="s-sm" x="430" y="80" text-anchor="middle">登記名字 "bitexact-tohost"</text>
+  <path class="s-arrow" d="M222 67 L248 67" marker-end="url(#step43-life)"/>
+  <text class="s-sm" x="640" y="72">Q_DECLARE_METATYPE、工廠的登記表</text>
+  <path class="s-arrow" d="M120 96 L120 112" marker-end="url(#step43-life)"/>
+  <rect class="s-box guest" x="20" y="114" width="200" height="54" rx="6"/>
+  <text class="s-sm" x="120" y="144.5" text-anchor="middle">第一次用到這個型別</text>
+  <rect class="s-box model" x="250" y="114" width="360" height="54" rx="6"/>
+  <text class="s-mono" x="430" y="135" text-anchor="middle">tohost_class_init</text>
+  <text class="s-sm" x="430" y="154" text-anchor="middle">填函式指標：重設時叫誰</text>
+  <path class="s-arrow" d="M222 141 L248 141" marker-end="url(#step43-life)"/>
+  <text class="s-sm" x="640" y="146">編譯器幫你做的虛擬函式表</text>
+  <path class="s-arrow" d="M120 170 L120 186" marker-end="url(#step43-life)"/>
+  <rect class="s-box model" x="20" y="188" width="200" height="54" rx="6"/>
+  <text class="s-sm" x="120" y="218.5" text-anchor="middle">板子：qdev_new(名字)</text>
+  <rect class="s-box model" x="250" y="188" width="360" height="54" rx="6"/>
+  <text class="s-mono" x="430" y="209" text-anchor="middle">tohost_init</text>
+  <text class="s-sm" x="430" y="228" text-anchor="middle">做一塊 8 個位元組的位址</text>
+  <path class="s-arrow" d="M222 215 L248 215" marker-end="url(#step43-life)"/>
+  <text class="s-sm" x="640" y="220">建構子</text>
+  <path class="s-arrow" d="M120 244 L120 260" marker-end="url(#step43-life)"/>
+  <rect class="s-box model" x="20" y="262" width="200" height="54" rx="6"/>
+  <text class="s-sm" x="120" y="292.5" text-anchor="middle">板子：realize</text>
+  <rect class="s-box" x="250" y="262" width="360" height="54" rx="6"/>
+  <text class="s-mono" x="430" y="283" text-anchor="middle">（沒有）</text>
+  <text class="s-sm" x="430" y="302" text-anchor="middle">檢查屬性、要資源；這裡不需要</text>
+  <path class="s-arrow" d="M222 289 L248 289" marker-end="url(#step43-life)"/>
+  <text class="s-sm" x="640" y="294">會失敗的 init()</text>
+  <path class="s-arrow" d="M120 318 L120 334" marker-end="url(#step43-life)"/>
+  <rect class="s-box model" x="20" y="336" width="200" height="54" rx="6"/>
+  <text class="s-sm" x="120" y="366.5" text-anchor="middle">板子：mmio_map(位址)</text>
+  <rect class="s-box" x="250" y="336" width="360" height="54" rx="6"/>
+  <text class="s-mono" x="430" y="357" text-anchor="middle">（沒有）</text>
+  <text class="s-sm" x="430" y="376" text-anchor="middle">擺到 0x80001000，從此讀寫得到</text>
+  <path class="s-arrow" d="M222 363 L248 363" marker-end="url(#step43-life)"/>
+  <text class="s-sm" x="640" y="368">bus.add(0x80001000, &amp;tohost)</text>
+  <text class="s-key" x="1020" y="400" text-anchor="end">之後才輪到 tohost_read、tohost_write</text>
+</svg>
+<figcaption>圖 43.5　由上往下是時間。原始檔的順序剛好相反：從檔案的最後一行往上讀。</figcaption>
+</figure>
+<figure class="code" data-src="qemu/hw/bitexact_tohost.c" data-start="75" data-end="100" data-rev="WORKTREE"><figcaption><span class="src">qemu/hw/bitexact_tohost.c:75–100</span> — 圖 43.5 的三個函式。type_init 靠編譯器的 constructor 屬性，在 main 之前就執行<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="75">static void tohost_init(Object *obj)</span><span class="ln" data-n="76">{</span><span class="ln" data-n="77">    ToHostState *s = BITEXACT_TOHOST(obj);</span><span class="ln" data-n="78"></span><span class="ln hl" data-n="79">    memory_region_init_io(&amp;s-&gt;mmio, obj, &amp;tohost_ops, s, TYPE_BITEXACT_TOHOST, 8);</span><span class="ln" data-n="80">    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &amp;s-&gt;mmio);</span><span class="ln" data-n="81">}</span><span class="ln" data-n="82"></span><span class="ln" data-n="83">static void tohost_class_init(ObjectClass *klass, const void *data)</span><span class="ln" data-n="84">{</span><span class="ln hl" data-n="85">    RESETTABLE_CLASS(klass)-&gt;phases.hold = tohost_reset;</span><span class="ln" data-n="86">}</span><span class="ln" data-n="87"></span><span class="ln" data-n="88">static const TypeInfo tohost_info = {</span><span class="ln" data-n="89">    .name = TYPE_BITEXACT_TOHOST,</span><span class="ln" data-n="90">    .parent = TYPE_SYS_BUS_DEVICE,</span><span class="ln" data-n="91">    .instance_size = sizeof(ToHostState),</span><span class="ln" data-n="92">    .instance_init = tohost_init,</span><span class="ln" data-n="93">    .class_init = tohost_class_init,</span><span class="ln" data-n="94">};</span><span class="ln" data-n="95"></span><span class="ln" data-n="96">static void tohost_register(void)</span><span class="ln" data-n="97">{</span><span class="ln" data-n="98">    type_register_static(&amp;tohost_info);</span><span class="ln" data-n="99">}</span><span class="ln hl" data-n="100">type_init(tohost_register)</span></code></pre></figure>
+<figure class="code" data-src="qemu/hw/bitexact_tohost.c" data-start="59" data-end="65" data-rev="WORKTREE"><figcaption><span class="src">qemu/hw/bitexact_tohost.c:59–65</span> — 讀寫的兩個函式指標，加上允許的寬度<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="59">static const MemoryRegionOps tohost_ops = {</span><span class="ln" data-n="60">    .read = tohost_read,</span><span class="ln" data-n="61">    .write = tohost_write,</span><span class="ln" data-n="62">    .endianness = DEVICE_LITTLE_ENDIAN,</span><span class="ln" data-n="63">    /* 其他寬度由 QEMU 擋下，不會進到上面兩個函式；核心會收到存取錯誤。 */</span><span class="ln hl" data-n="64">    .valid = { .min_access_size = 4, .max_access_size = 4 },</span><span class="ln" data-n="65">};</span></code></pre></figure>
+<figure class="fig" id="fig-43-6">
+<svg viewBox="0 0 1040 300" role="img" aria-label="一筆寫入要過三關：寬度是不是 4、是不是低的那一半、值是不是 0；都過了才結束模擬，值是 1 就通過，奇數是第幾項失敗，偶數是不支援">
+  <defs><marker id="step43-filters" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="40" width="200" height="60" rx="6"/>
+  <text class="s-lbl" x="120" y="65.5" text-anchor="middle">寬度是 4？</text>
+  <text class="s-sm" x="120" y="84.5" text-anchor="middle">QEMU 照 .valid 擋</text>
+  <path class="s-arrow" d="M222 70 L268 70" marker-end="url(#step43-filters)"/>
+  <text class="s-ok" x="245" y="60" text-anchor="middle">是</text>
+  <path class="s-arrow" d="M120 102 L120 148" marker-end="url(#step43-filters)"/>
+  <text class="s-sm" x="130" y="130">否</text>
+  <rect class="s-box model" x="270" y="40" width="200" height="60" rx="6"/>
+  <text class="s-lbl" x="370" y="65.5" text-anchor="middle">低的那一半？</text>
+  <text class="s-sm" x="370" y="84.5" text-anchor="middle">offset 是 0</text>
+  <path class="s-arrow" d="M472 70 L518 70" marker-end="url(#step43-filters)"/>
+  <text class="s-ok" x="495" y="60" text-anchor="middle">是</text>
+  <path class="s-arrow" d="M370 102 L370 148" marker-end="url(#step43-filters)"/>
+  <text class="s-sm" x="380" y="130">否</text>
+  <rect class="s-box model" x="520" y="40" width="200" height="60" rx="6"/>
+  <text class="s-lbl" x="620" y="65.5" text-anchor="middle">不是 0？</text>
+  <text class="s-sm" x="620" y="84.5" text-anchor="middle">0 表示還沒有結果</text>
+  <path class="s-arrow" d="M722 70 L768 70" marker-end="url(#step43-filters)"/>
+  <text class="s-ok" x="745" y="60" text-anchor="middle">是</text>
+  <path class="s-arrow" d="M620 102 L620 148" marker-end="url(#step43-filters)"/>
+  <text class="s-sm" x="630" y="130">否</text>
+  <rect class="s-box" x="20" y="150" width="200" height="40" rx="6"/>
+  <text class="s-sm" x="120" y="173.5" text-anchor="middle">不理它；核心會收到例外</text>
+  <rect class="s-box" x="270" y="150" width="200" height="40" rx="6"/>
+  <text class="s-sm" x="370" y="173.5" text-anchor="middle">記住，可以讀回來</text>
+  <rect class="s-box" x="520" y="150" width="200" height="40" rx="6"/>
+  <text class="s-sm" x="620" y="173.5" text-anchor="middle">記住，繼續跑</text>
+  <rect class="s-box model" x="770" y="40" width="250" height="60" rx="6"/>
+  <text class="s-lbl" x="895" y="65.5" text-anchor="middle">結束模擬</text>
+  <text class="s-sm" x="895" y="84.5" text-anchor="middle">只算第一次</text>
+  <text class="s-mono" x="770" y="128">1</text>
+  <text class="s-ok" x="770" y="146">通過，結束碼 0</text>
+  <text class="s-mono" x="770" y="172">0xb = (5 &lt;&lt; 1) | 1</text>
+  <text class="s-bad" x="770" y="190">第 5 項失敗，結束碼 1</text>
+  <text class="s-mono" x="770" y="216">0x80002000（偶數）</text>
+  <text class="s-bad" x="770" y="234">不支援，結束碼 1</text>
+  <text class="s-sm" x="20" y="236">第一關不是自己寫的 if，是填在表裡的兩個數字。拿掉它，</text>
+  <text class="s-sm" x="20" y="258">只寫 1 個位元組也會結束模擬，測試馬上指出是哪一筆。</text>
+  <text class="s-key" x="20" y="288">協定和模擬器的 ToHost 相同，所以韌體不用知道自己在哪裡跑。</text>
+</svg>
+<figcaption>圖 43.6　一筆寫入要過三關。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-board">5　板子：把零件擺到位址上</h2>
+<figure class="fig" id="fig-43-7">
+<svg viewBox="0 0 1040 300" role="img" aria-label="RAM 佔 16 MiB，tohost 疊在上面的 8 個位元組，優先權比較高；從上面看下去，位址分成三段：RAM、tohost、RAM">
+  <text class="s-lbl" x="20" y="26">疊起來</text>
+  <text class="s-sm" x="20" y="64">優先權 1</text>
+  <rect x="420.0" y="44" width="90.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="465" y="66" text-anchor="middle">tohost</text>
+  <text class="s-sm" x="522" y="66">8 個位元組（圖上放大了）</text>
+  <text class="s-sm" x="20" y="114">優先權 0</text>
+  <rect x="110.0" y="92" width="910.0" height="34" rx="4" fill="var(--c-guest)" fill-opacity="0.3" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="255" y="114" text-anchor="middle">RAM</text>
+  <path d="M420 78 V204 M510 78 V204" stroke="var(--muted)" stroke-dasharray="4 3"/>
+  <text class="s-key" x="20" y="160">往下看，先碰到誰就是誰</text>
+  <text class="s-lbl" x="20" y="194">看到的</text>
+  <rect x="110.0" y="204" width="306.0" height="34" rx="4" fill="var(--c-guest)" fill-opacity="0.3" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="263" y="226" text-anchor="middle">RAM</text>
+  <text class="s-mono" x="110" y="256">0x80000000</text>
+  <rect x="420.0" y="204" width="90.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="465" y="226" text-anchor="middle">tohost</text>
+  <text class="s-mono" x="420" y="256">0x80001000</text>
+  <rect x="514.0" y="204" width="506.0" height="34" rx="4" fill="var(--c-guest)" fill-opacity="0.3" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="767" y="226" text-anchor="middle">RAM</text>
+  <text class="s-mono" x="514" y="256">0x80001008</text>
+  <text class="s-bad" x="20" y="288">優先權寫反，tohost 就被 RAM 蓋住：寫得進去、讀得回來，但永遠不會結束。</text>
+</svg>
+<figcaption>圖 43.7　這就是第 1 節最後三行的來源。</figcaption>
+</figure>
+<figure class="code" data-src="qemu/hw/bitexact_board.c" data-start="43" data-end="51" data-rev="WORKTREE"><figcaption><span class="src">qemu/hw/bitexact_board.c:43–51</span> — 板子只是一個函式：建零件、擺位置。和 System 的建構子做的事一樣<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="43">    memory_region_add_subregion(get_system_memory(), RAM_BASE, machine-&gt;ram);</span><span class="ln" data-n="44"></span><span class="ln" data-n="45">    /* qtest 不跑指令，但它的讀寫是「從第一個核心看出去」的，沒有核心 QEMU 會當掉。 */</span><span class="ln" data-n="46">    cpu_create(machine-&gt;cpu_type);</span><span class="ln" data-n="47"></span><span class="ln" data-n="48">    dev = qdev_new(&quot;bitexact-tohost&quot;);</span><span class="ln" data-n="49">    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &amp;error_fatal);</span><span class="ln" data-n="50">    /* 疊在 RAM 上面（優先權 1 &gt; RAM 的 0）：這 8 個位元組歸 tohost，其他照樣是 RAM。 */</span><span class="ln hl" data-n="51">    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, s-&gt;tohost, 1);</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-qtest">6　qtest：不跑指令的測試</h2>
+<h3>先跑一次</h3>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step43/tests.sh</code></pre></div>
+<div class="out" data-run="step43/tests.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">ok  test_address_must_fit_in_ram<span class="mark">①</span></span><span class="ol">ok  test_even_is_unsupported</span><span class="ol">ok  test_high_half_does_nothing</span><span class="ol">ok  test_odd_is_the_failed_test_number</span><span class="ol">ok  test_one_is_pass</span><span class="ol">ok  test_reads_back_and_covers_only_eight_bytes</span><span class="ol">ok  test_reset_clears_it</span><span class="ol">ok  test_wrong_width_is_ignored<span class="mark">②</span></span><span class="ol">ok  test_zero_does_nothing</span><span class="ol">Ran 9 tests</span><span class="ol">OK</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">包含 0xfffffffffffffff8：位址加 8 會繞回 0，寫成「加完再比」就檢查不到。</li>
+  <li data-m="②">只寫 1 或 2 個位元組：不能結束。</li>
+</ol>
+<figure class="fig" id="fig-43-8">
+<svg viewBox="0 0 1040 400" role="img" aria-label="一筆 qtest 的寫入：測試程式把一行字寫進管線，QEMU 照第一個核心看到的位址表找到 tohost，呼叫 tohost_write；它只登記要結束，主迴圈稍後才真的結束，測試程式讀到結束碼">
+  <defs><marker id="step43-access" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="24">測試程式</text>
+  <text class="s-lbl" x="300" y="24">QEMU</text>
+  <path d="M272 36 V372" stroke="var(--line)" stroke-dasharray="4 3"/>
+  <rect class="s-box host" x="20" y="44" width="226" height="56" rx="6"/>
+  <text class="s-mono" x="133" y="66" text-anchor="middle">writel 0x80001000 0xb</text>
+  <text class="s-sm" x="133" y="85" text-anchor="middle">一行字，走標準輸入</text>
+  <path class="s-arrow" d="M248 72 L298 72" marker-end="url(#step43-access)"/>
+  <rect class="s-box guest" x="300" y="44" width="200" height="56" rx="6"/>
+  <text class="s-lbl" x="400" y="67.5" text-anchor="middle">qtest</text>
+  <text class="s-sm" x="400" y="86.5" text-anchor="middle">看懂這一行</text>
+  <path class="s-arrow" d="M502 72 L548 72" marker-end="url(#step43-access)"/>
+  <rect class="s-box guest" x="550" y="44" width="220" height="56" rx="6"/>
+  <text class="s-lbl" x="660" y="67.5" text-anchor="middle">第一個核心的位址表</text>
+  <text class="s-sm" x="660" y="86.5" text-anchor="middle">0x80001000 是誰？</text>
+  <path class="s-arrow" d="M772 72 L818 72" marker-end="url(#step43-access)"/>
+  <rect class="s-box model" x="820" y="44" width="200" height="56" rx="6"/>
+  <text class="s-mono" x="920" y="66" text-anchor="middle">tohost_write()</text>
+  <text class="s-sm" x="920" y="85" text-anchor="middle">offset 0，value 0xb</text>
+  <rect class="s-box model" x="820" y="150" width="200" height="56" rx="6"/>
+  <text class="s-lbl" x="920" y="173.5" text-anchor="middle">登記：請結束，1</text>
+  <text class="s-sm" x="920" y="192.5" text-anchor="middle">函式照常返回</text>
+  <path class="s-arrow" d="M920 102 L920 148" marker-end="url(#step43-access)"/>
+  <path class="s-arrow" d="M818 178 L248 178" marker-end="url(#step43-access)"/>
+  <text class="s-ok" x="530" y="170" text-anchor="middle">OK：寫入做完了，QEMU 還活著</text>
+  <rect class="s-box host" x="20" y="150" width="226" height="56" rx="6"/>
+  <text class="s-lbl" x="133" y="183" text-anchor="middle">讀到 OK</text>
+  <path class="s-arrow" d="M920 208 L920 258" marker-end="url(#step43-access)"/>
+  <rect class="s-box guest" x="820" y="260" width="200" height="56" rx="6"/>
+  <text class="s-lbl" x="920" y="283.5" text-anchor="middle">主迴圈</text>
+  <text class="s-sm" x="920" y="302.5" text-anchor="middle">看到登記，關掉機器</text>
+  <path class="s-arrow" d="M818 288 L248 288" marker-end="url(#step43-access)"/>
+  <text class="s-bad" x="530" y="280" text-anchor="middle">tohost: test 5 failed，結束碼 1</text>
+  <rect class="s-box host" x="20" y="260" width="226" height="56" rx="6"/>
+  <text class="s-lbl" x="133" y="283.5" text-anchor="middle">等到它結束</text>
+  <text class="s-sm" x="133" y="302.5" text-anchor="middle">比對結束碼與訊息</text>
+  <rect class="s-box" x="550" y="336" width="220" height="44" rx="6"/>
+  <text class="s-sm" x="660" y="361.5" text-anchor="middle">Step 44：真的核心執行 sw</text>
+  <path class="s-dash" d="M660 334 L660 104" marker-end="url(#step43-access)"/>
+  <text class="s-key" x="20" y="392">核心與測試程式走的是同一張位址表，所以現在測過的，之後核心也用得到。</text>
+</svg>
+<figcaption>圖 43.8　「登記」和「結束」是兩件事，所以測試寫完之後要再多讀幾次，才能確定它真的沒有要結束。</figcaption>
+</figure>
+<figure class="code" data-src="tests/test_qemu_devices.py" data-start="38" data-end="46" data-rev="WORKTREE"><figcaption><span class="src">tests/test_qemu_devices.py:38–46</span> — 怎麼測「沒有發生」：多問幾次，每次都要有回答<span class="lang">python</span></figcaption><pre><code><span class="ln" data-n="38">    def keeps_running(self, addr, value, size):</span><span class="ln" data-n="39">        &quot;&quot;&quot;寫完之後 QEMU 還會回答，才算沒有結束。結束是主迴圈做的，會晚一點，所以多問幾次。&quot;&quot;&quot;</span><span class="ln" data-n="40">        with self.machine() as q:</span><span class="ln" data-n="41">            try:</span><span class="ln" data-n="42">                q.write(addr, value, size)</span><span class="ln hl" data-n="43">                for _ in range(200):</span><span class="ln" data-n="44">                    q.read(RAM)</span><span class="ln" data-n="45">            except QemuGone:</span><span class="ln" data-n="46">                self.fail(f&quot;用 {size} 個位元組寫 {value:#x} 到 {addr:#x}：不該結束，QEMU 卻結束了&quot;)</span></code></pre></figure>
+
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:24rem">改壞的地方</th><th>結果</th></tr>
+  <tr><td>拿掉 <code>.valid</code> 的寬度限制</td><td class="ok">用 1 個位元組寫 0x1 到 0x80001000：不該結束，卻結束了</td></tr>
+  <tr><td>第幾項忘了右移一位</td><td class="ok">應該是第 5 項，印成第 11 項</td></tr>
+  <tr><td>高的那一半也會觸發</td><td class="ok">寫 0x80001004 就結束，三項紅</td></tr>
+  <tr><td>重設時不清掉</td><td class="ok">重設後還讀得到舊的值</td></tr>
+  <tr><td>位址檢查寫成「加完再比」</td><td class="ok">太大的位址沒有被擋下</td></tr>
+  <tr><td>優先權寫成 −1（比 RAM 低）</td><td class="ok">被 RAM 蓋住，永遠不結束，四項紅</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-group">7　回歸分成兩組</h2>
+<figure class="fig" id="fig-43-9">
+<svg viewBox="0 0 1040 250" role="img" aria-label="CI 分成兩個同時跑的工作：原本的一個跑 core 這一組，新的一個只跑 qemu 這一組；兩個都過才算過">
+  <defs><marker id="step43-jobs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box host" x="20" y="90" width="150" height="60" rx="6"/>
+  <text class="s-lbl" x="95" y="125" text-anchor="middle">push、PR</text>
+  <path class="s-arrow" d="M172 110 L238 62" marker-end="url(#step43-jobs)"/>
+  <path class="s-arrow" d="M172 130 L238 180" marker-end="url(#step43-jobs)"/>
+  <rect class="s-box guest" x="240" y="30" width="560" height="62" rx="6"/>
+  <text class="s-lbl" x="520" y="56.5" text-anchor="middle">regress：--group core</text>
+  <text class="s-sm" x="520" y="75.5" text-anchor="middle">Spike、Verilator、交叉編譯器；完整版 58 項。每晚已經要 39 到 55 分鐘</text>
+  <rect class="s-box model" x="240" y="150" width="560" height="62" rx="6"/>
+  <text class="s-lbl" x="520" y="176.5" text-anchor="middle">qemu：--group qemu</text>
+  <text class="s-sm" x="520" y="195.5" text-anchor="middle">只要一般的編譯器；3 項。QEMU 建好的那一份放快取</text>
+  <path class="s-arrow" d="M802 61 L868 110" marker-end="url(#step43-jobs)"/>
+  <path class="s-arrow" d="M802 181 L868 130" marker-end="url(#step43-jobs)"/>
+  <rect class="s-box" x="870" y="90" width="150" height="60" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="945" y="125" text-anchor="middle">都過才合併</text>
+  <text class="s-key" x="20" y="240">跑的是同一支 scripts/regress.sh，所以在自己的電腦上也跑得出一樣的結果。</text>
+</svg>
+<figcaption>圖 43.9　沒寫 --group 時跑的是 core，和這一步之前完全相同。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/build_qemu.sh
+bash docs/examples/step43/demo.sh
+scripts/regress.sh --group qemu
+# 改裝置的時候：留著中間檔，只編改過的檔案，約 8 秒
+scripts/build_qemu.sh --work build/qemu</code></pre></div>
+<p>不需要 Spike、Verilator 與交叉編譯器。想自己玩：改 <code>bitexact_tohost.c</code> 的訊息，重建，再跑一次 <code>demo.sh</code>。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤（都是這一步真的碰到的）</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>qtest 一讀位址，QEMU 就 segmentation fault</dd>
+  <dt>後果</dt><dd>以為是自己的裝置寫錯</dd>
+  <dt>正解</dt><dd>板子上沒有核心。qtest 是「從第一個核心看出去」的，不跑指令也要有一個</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>照網路上的教學寫，標頭找不到、函式少一個參數</dd>
+  <dt>後果</dt><dd>東改西改，湊到編得過</dd>
+  <dt>正解</dt><dd>QEMU 不保證裝置的介面不變。讀釘住的那一版的 <code>include/</code>，照著同一版裡現成的裝置寫</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試偶爾不動了，也沒有錯誤</dd>
+  <dt>後果</dt><dd>整個回歸停在那裡</dd>
+  <dt>正解</dt><dd>「重設好了」的通知可能排在命令的回答前面，被當成雜訊丟掉。兩個一起等，再加上時限</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了建置的選項，留著的中間檔還是舊的選項</dd>
+  <dt>後果</dt><dd>建置成功，但少了新開的功能</dd>
+  <dt>正解</dt><dd>把選項也記在中間檔旁邊，不一樣就從頭設定</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：虛擬平台和週期精確的模型，差在哪裡？為什麼兩個都要？</p>
+  <p>結論：<strong>虛擬平台只保證軟體看得到的行為相同，換來速度；週期模型保證時間，但是慢</strong>。理由：寫驅動的人要的是暫存器、中斷、記憶體的行為正確，而且一秒開得了機；決定緩衝區要多大的人才需要週期。代價：在虛擬平台上量到的時間不能拿來當效能。我自己的例子：同一顆 NPU，我有 RTL、週期模型、功能模型；放進 QEMU 的時候，QEMU 那一側只寫外殼。</p>
+  <p class="q">Q：在 QEMU 裡加一個裝置，要做哪些事？</p>
+  <p>結論：<strong>登記一個型別，給它一塊位址與讀、寫兩個函式，再由板子擺到位址上</strong>。理由：核心執行到讀寫指令時，QEMU 查位址表，是 RAM 就直接存取，是裝置就呼叫函式。測試可以用 qtest 直接發出讀寫，不用先有韌體。邊界：接在固定位址上的裝置要和 QEMU 一起編，所以要管好版本：我釘住 commit，自己的檔案和 QEMU 分開放，改它的地方只有兩行接線。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>QEMU 把指令翻成主機的機器碼，所以快；它不算週期。</li>
+  <li>裝置＝型別＋一塊位址＋讀寫兩個函式；板子＝把零件擺到位址上的函式。</li>
+  <li>qtest 不跑指令就測得到裝置。</li>
+  <li><strong class="ok">結果：從零建得出來；9 項測試全過，故意改壞 6 處都抓到</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：這塊板子還沒有程式可以跑。第 44 步加上 CLINT、UART、載入 ELF，讓現有的韌體不改一行就在上面跑。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼 <code>parent_obj</code> 一定要是第一個欄位？</summary>
+<p>轉型只是把同一個位址換一種型別看。父類別的部分不在最前面，看到的就是別的欄位。</p></details>
+<details><summary>2. <code>tohost_write</code> 登記結束之後，為什麼還會執行到函式的最後？</summary>
+<p>它只留下一個記號。真的關掉機器的是主迴圈，要等這個函式返回之後才輪得到。</p></details>
+<details><summary>3. 只改 <code>qemu/README.md</code>，會重建嗎？</summary>
+<p>不會。雜湊略過 <code>.md</code>：說明文件不會編進執行檔。</p></details>
+<details><summary>4. 一段 RISC-V 只執行一次，QEMU 會比較快嗎？</summary>
+<p>不會，反而多了翻譯的成本。快在重複執行的時候，而程式的時間多半花在迴圈裡。</p></details>
+<details><summary>5. 這份 repo 是 MIT，為什麼 <code>qemu/</code> 是 GPL？</summary>
+<p>它和 QEMU 編成同一支程式，而 QEMU 整體是 GPL 第 2 版。MIT 的程式可以編進去；要把建好的執行檔給別人時，整支照 GPL。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step42.html">← Step 42：AT 模型</a><span class="off">Step 44：QEMU 裡的板子（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

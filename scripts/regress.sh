@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # scripts/regress.sh — 一鍵回歸。本機與 CI（.github/workflows/ci.yml）跑的是同一支。
 #
-# 用法：scripts/regress.sh [--quick] [--only 項目,項目,…]
+# 用法：scripts/regress.sh [--group core|qemu|all] [--quick] [--only 項目,項目,…]
+#   --group  跑哪一組（Step 43）。core（預設）是模擬器、NPU、RTL、TLM；qemu 是 Phase 11，不需要 Spike 與 Verilator，
+#            但第一次要從原始碼建 QEMU（約 2 分鐘）。CI 把兩組放在兩個同時跑的 job（planning-review 的 D218）。
 #   --quick  開 PR 時用的快速版：只用 GCC 建一次，略過三項很慢的：「回歸腳本本身的測試」
 #            （regress-self-test、regress-locate-tests）與 RTL 的覆蓋率（rtl-coverage，要另外建一份）。CI 每晚與手動觸發時跑完整版。
-#   --only   只跑列出的項目（名字就是每一行的項目名；要自己列出它依賴的，例如 build-gcc）。
+#   --only   只跑列出的項目（名字就是每一行的項目名；要自己列出它依賴的，例如 build-gcc）。沒給 --group 時，組由項目決定。
 #
 # 每一項印一行：PASS／FAIL、項目名、細節。失敗時印出 log 的最後幾行，再呼叫 scripts/locate_failure.py
 # 指出最小的出錯位置（「定位：」那一行）。最後一張總表：每一項的結果、秒數、定位。
@@ -25,11 +27,16 @@ CMAKE="${REGRESS_CMAKE:-cmake}"
 LOGS="$ROOT/build/regress-logs"
 INNER="${REGRESS_INNER:-0}"
 
-usage() { echo "用法：scripts/regress.sh [--quick] [--only 項目,項目,…]" >&2; exit 2; }
+usage() { echo "用法：scripts/regress.sh [--group core|qemu|all] [--quick] [--only 項目,項目,…]" >&2; exit 2; }
+GROUP=""
 QUICK=0
 ONLY=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --group)
+            [[ $# -ge 2 ]] || usage
+            case "$2" in core | qemu | all) GROUP="$2" ;; *) usage ;; esac
+            shift 2 ;;
         --quick) QUICK=1; shift ;;
         --only) [[ $# -ge 2 && -n "$2" ]] || usage; ONLY=",$2,"; shift 2 ;;
         *) usage ;;
@@ -48,7 +55,23 @@ for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
 AFTER_BUILD="rtl-unit tlm-unit tlm-run runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos freertos npu-rtos tlm-fw tlm-at rtl-e2e rtl-fw"
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
-ALL_ITEMS+=" $AFTER_BUILD $SLOW"
+CORE_ITEMS=" $(echo $ALL_ITEMS $AFTER_BUILD $SLOW) "
+QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit "
+# --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。
+if [[ -z "$GROUP" ]]; then
+    GROUP=core
+    for name in ${ONLY//,/ }; do
+        if [[ "$QEMU_ITEMS" == *" $name "* ]]; then GROUP=qemu; fi
+    done
+    for name in ${ONLY//,/ }; do
+        if [[ "$GROUP" == qemu && "$CORE_ITEMS" == *" $name "* ]]; then GROUP=all; fi
+    done
+fi
+case "$GROUP" in
+    core) ALL_ITEMS="$CORE_ITEMS" ;;
+    qemu) ALL_ITEMS="$QEMU_ITEMS" ;;
+    all) ALL_ITEMS="$CORE_ITEMS$QEMU_ITEMS" ;;
+esac
 if [[ -n "$ONLY" ]]; then
     for name in ${ONLY//,/ }; do
         if [[ " $(echo $ALL_ITEMS) " != *" $name "* ]]; then
@@ -71,16 +94,24 @@ if [[ -n "$ONLY" ]]; then
             echo "（--only 列了 $name：自動補上 build-$FIRST_CC，用這次建出來的 bitexact）"
             ONLY+="build-$FIRST_CC,"
         fi
+        if [[ "$name" == qemu-unit && "$ONLY" != *",qemu-build,"* ]]; then
+            echo "（--only 列了 $name：自動補上 qemu-build，不拿舊的 QEMU 測）"
+            ONLY+="qemu-build,"
+        fi
     done
 fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
-NEED=("$CMAKE" ninja ctest git make python3 riscv64-unknown-elf-as riscv64-unknown-elf-gcc
-      riscv64-unknown-elf-objdump riscv64-unknown-elf-objcopy riscv64-unknown-elf-nm
-      riscv64-unknown-elf-strip riscv64-unknown-elf-readelf spike timeout verilator)
-for cc in $COMPILERS; do
-    case "$cc" in gcc) NEED+=(g++) ;; clang) NEED+=(clang++) ;; esac
-done
+if [[ "$GROUP" == qemu ]]; then
+    NEED=(git ninja cc pkg-config python3)
+else
+    NEED=("$CMAKE" ninja ctest git make python3 riscv64-unknown-elf-as riscv64-unknown-elf-gcc
+          riscv64-unknown-elf-objdump riscv64-unknown-elf-objcopy riscv64-unknown-elf-nm
+          riscv64-unknown-elf-strip riscv64-unknown-elf-readelf spike timeout verilator)
+    for cc in $COMPILERS; do
+        case "$cc" in gcc) NEED+=(g++) ;; clang) NEED+=(clang++) ;; esac
+    done
+fi
 for t in "${NEED[@]}"; do
     if ! command -v "$t" >/dev/null 2>&1; then
         echo "無法量測：找不到 $t（照 docs/setup.md 安裝，或跑 scripts/check_host_env.sh）" >&2
@@ -88,7 +119,7 @@ for t in "${NEED[@]}"; do
     fi
 done
 # 官方測試在子模組裡；clone 時沒加 --recursive 就是空目錄，那是「量不到」，不是模型壞了。
-if [[ "$INNER" != 1 ]]; then
+if [[ "$INNER" != 1 && "$GROUP" != qemu ]]; then
     for f in isa/Makefile env/p/riscv_test.h; do
         if [[ ! -f "$ROOT/third_party/riscv-tests/$f" ]]; then
             echo "無法量測：子模組沒有初始化（缺 third_party/riscv-tests/$f）；" \
@@ -114,6 +145,7 @@ SUMMARY=()  # 總表的每一列：名稱、結果、秒數、定位，用 SEP �
 # 回歸腳本本身的兩支測試在副本裡與 --quick 時略過（--quick 的略過記進總表）。
 want() {
     local name="$1"
+    [[ "$ALL_ITEMS" == *" $name "* ]] || return 1  # 不在這次選的那一組
     if [[ -n "$ONLY" ]]; then
         [[ "$ONLY" == *",$name,"* ]] || return 1
     elif [[ "$INNER" == 1 && " $(echo $AFTER_BUILD $SLOW) " == *" $name "* ]]; then
@@ -348,6 +380,19 @@ item rtl-coverage bash "$ROOT/scripts/rtl_coverage.sh" --floor "$ROOT/spec/cover
 # 兩項都在副本裡重跑本腳本，很慢：--quick 略過。
 item regress-self-test bash "$ROOT/tests/test_regress.sh"
 item regress-locate-tests bash "$ROOT/tests/test_regress_locate.sh"
+
+# --- Phase 11：QEMU（--group qemu） ------------------------------------------
+QEMU_PREFIX="${BITEXACT_QEMU:-$HOME/.local/qemu}"
+# 建置腳本本身（Step 43）：假的 QEMU repo，幾秒跑完整個流程。
+item qemu-build-tests bash "$ROOT/tests/test_build_qemu.sh"
+# 真的那一份：已經是這個版本就馬上結束，qemu/ 改了就重建。所以後面測的一定是現在的原始碼。
+item qemu-build bash "$ROOT/scripts/build_qemu.sh" --work "$ROOT/build/qemu" "$QEMU_PREFIX"
+if [[ " ${FAILED_ITEMS[*]} " == *" qemu-build "* ]]; then
+    want qemu-unit && fail_without_run qemu-unit "QEMU 建置失敗，沒有東西可測"
+else
+    # 自己寫的裝置（Step 43）：不跑指令，經 qtest 直接讀寫位址。
+    item qemu-unit python3 "$ROOT/tests/test_qemu_devices.py" --qemu "$QEMU_PREFIX"
+fi
 
 
 # 總表：每一項一列（略過的也列出來），失敗的附上定位。

@@ -761,3 +761,30 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D216 | 由硬體檢查 DMA 的範圍（規格 1.4 的兩個暫存器），不在驅動裡解析層紀錄 | 解析要在核心裡再寫一份，而且程式可以在檢查之後改掉內容；硬體檢查的是它自己讀到的那一份。也示範了模型的用途：做晶片之前就發現規格缺東西 | 驅動把層紀錄複製到程式改不到的地方，再自己算上限 |
 | D217 | `qemu/` 用 `GPL-2.0-or-later`、核心模組用 `GPL-2.0-only`、共用標頭加 `Linux-syscall-note`；`regs.h` 與模型要用和 GPL-2.0 相容的授權；建出的 QEMU、核心映像不當成 CI 的產物上傳。其餘部分的授權由使用者在 Step 43 之前決定，建議 MIT 或 BSD-3-Clause | 編在一起的程式要發佈時，整體要能照 GPL 發佈；不發佈執行檔就先避開這個問題。這是工程上的整理，不是法律意見 | 整個 repo 都用 GPL-2.0-or-later |
 | D218 | Phase 11、12 的回歸放在 CI 的另一個 job，跑的仍是同一支 `scripts/regress.sh`，用新的 `--group` 選（Step 43） | 現在的 job 快碰到 60 分鐘；兩個 job 同時跑，互不拖慢。只靠 `--only` 分不開：不加參數時會跑全部，而且不管跑哪一項都先要求 Spike 與 Verilator | 每晚版再拆 |
+
+## 2026-12-30 查證（Step 43：從原始碼建 QEMU）
+
+| 項目 | 版本（2026-12 時點） | 來源 |
+|---|---|---|
+| QEMU | v11.2.0 仍是最新的穩定版（`88504569ca`） | 開工當天重跑 `git ls-remote --tags https://github.com/qemu/qemu` |
+| 建置要的套件（apt） | `libglib2.0-dev` 2.80.0、`libfdt-dev` 1.7.0、`python3-venv` 3.12.3 | `dpkg -l`；QEMU 的 `docs/about/build-platforms.rst` |
+| 建置要的子專案 | 只有 `keycodemapdb`；其他用系統的或沒開 | `--disable-download` 建得起來 |
+
+寫裝置時從 11.2.0 的原始碼確認的事（以 `include/` 與 `system/` 為準，網路上的舊教學常是舊介面）：
+
+- 重設用 `ResettableClass` 的 `phases.hold`；`dc->reset` 那一種已經標成舊的（`include/hw/core/resettable.h`）。
+- 標頭搬過家：`hw/core/sysbus.h`、`hw/core/boards.h`、`system/address-spaces.h`，舊名字找不到。
+- 加屬性的函式多了一個型別參數（`QAPITypeInfo`）；單純的整數用 `object_class_property_add_uint64_ptr`，給欄位的位移就好，不用自己寫讀與寫。
+- qtest 的讀寫從「第一個核心」的位址空間看出去（`system/qtest.c`）：板子上沒有核心時，QEMU 自己當掉。
+- qtest 沒有「重設」這個命令，要走 QMP 的 `system_reset`；`RESET` 事件可能排在命令的回答前面。
+- `libfdt-dev` 沒有 pkg-config 檔，檢查有沒有裝要真的編一個 `#include <libfdt.h>`。
+
+### 決策記錄（Step 43）
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D219 | 板子 `-M bitexact` 的骨架（RAM、一個核心、tohost）提早到 Step 43，位址用命令列給 | 接在固定位址上的裝置沒有板子就沒有位址，測不到；借 QEMU 現成的板子要改它既有的檔案。CLINT、UART、載入 ELF 照舊是 Step 44 | — |
+| D220 | `--group` 只有 `core`、`qemu`、`all`；`linux` 到 Step 47 有項目時才加。`--only` 沒給組時由項目決定 | 空的一組永遠是綠的，會讓人以為驗過了 | — |
+| D221 | 裝好的 QEMU 旁邊記一行「commit＋`qemu/` 與建置腳本的雜湊」；不一樣就重建。CI 的快取鍵也是這兩樣 | 只看 QEMU 的版本，改了自己的裝置卻測到舊的那一份 | — |
+| D222 | 測試自己帶時限：一台 QEMU 最多活 60 秒 | QEMU 不回答時讀取會永遠等下去，回歸就停在那裡，沒有人知道卡在哪一項 | — |
+| D223 | 整個 repo 是 MIT，`qemu/` 是 GPL-2.0-or-later（使用者 2026-12-30 決定 MIT）；著作權人寫 GitHub 帳號。補上影像資料集的出處（UCI，CC BY 4.0） | MIT 可以和 GPL 的程式編在一起；影像不是我們的，要寫出處 | — |

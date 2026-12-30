@@ -1,0 +1,27 @@
+讓 QEMU 的建置看得到 hw/bitexact/（只有接線，沒有程式）。
+這兩個檔案的授權照 QEMU 原本的（GPL-2.0-or-later）。
+
+diff --git a/hw/Kconfig b/hw/Kconfig
+index c92ca2b..c3a7c67 100644
+--- a/hw/Kconfig
++++ b/hw/Kconfig
+@@ -3,6 +3,7 @@ source 9pfs/Kconfig
+ source acpi/Kconfig
+ source adc/Kconfig
+ source audio/Kconfig
++source bitexact/Kconfig
+ source block/Kconfig
+ source char/Kconfig
+ source core/Kconfig
+diff --git a/hw/meson.build b/hw/meson.build
+index 7fa81db..8def4d5 100644
+--- a/hw/meson.build
++++ b/hw/meson.build
+@@ -26,6 +26,7 @@ subdir('9pfs')
+ subdir('acpi')
+ subdir('adc')
+ subdir('audio')
++subdir('bitexact')
+ subdir('block')
+ subdir('char')
+ subdir('core')

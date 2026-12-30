@@ -111,6 +111,18 @@ expect "--quick 排除的項目 → 結束碼 2、說明被排除" 2 "$d" "build
 # 9. --quick：慢的項目在總表裡標成略過
 expect "--quick 把慢的項目標成略過" 0 "$d" "regress-self-test +略過（--quick）" --quick --only line-endings,regress-self-test
 
+# 10. --group（Step 43）：qemu 那一組不需要 Spike、Verilator，也不跑 core 的項目
+out="$(env PATH=/usr/bin:/bin REGRESS_INNER=1 bash "$d/scripts/regress.sh" --group qemu --only qemu-build-tests 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" == 0 ]] && grep -qE '^PASS +qemu-build-tests' <<<"$out" && ! grep -qE 'line-endings|build-gcc' <<<"$out"; then
+    echo "PASS  --group qemu 只跑 QEMU 的項目，不需要 Spike 與 Verilator"; PASSED=$((PASSED + 1))
+else
+    echo "FAIL  --group qemu 只跑 QEMU 的項目，不需要 Spike 與 Verilator（結束碼 $rc）"
+    sed 's/^/    | /' <<<"$out" | tail -n 20; FAILED=$((FAILED + 1))
+fi
+expect "不認得的組 → 結束碼 2" 2 "$d" "用法" --group bogus
+expect "項目不在那一組 → 結束碼 2" 2 "$d" "不認得的項目.*line-endings" --group qemu --only line-endings
+expect "--only 混用兩組的項目 → 兩組都跑" 0 "$d" "^PASS +qemu-build-tests" --only line-endings,qemu-build-tests
+
 echo
 echo "通過 $PASSED、失敗 $FAILED"
 [[ "$FAILED" -eq 0 ]]

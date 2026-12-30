@@ -234,6 +234,16 @@ if have qemu-system-riscv32; then
 else
     warn "qemu-system-riscv32" "找不到（第二參考，非必要）；安裝：sudo apt install qemu-system-misc"
 fi
+# 帶著自己裝置的 QEMU（Step 43）：只有回歸的 qemu 那一組要用，所以缺了是 WARN。
+# 紀錄檔裡除了 QEMU 的 commit，還有 qemu/ 內容的雜湊：改了裝置卻沒重建，這裡看得出來。
+qemu_dir="${BITEXACT_QEMU:-$HOME/.local/qemu}"
+if [[ ! -x "$qemu_dir/bin/qemu-system-riscv32" ]]; then
+    warn "qemu-bitexact" "$qemu_dir 沒有（Phase 11 才要用）；跑 scripts/build_qemu.sh（docs/setup.md 的「QEMU」一節）"
+elif [[ "$(cat "$qemu_dir/.qemu-stamp" 2>/dev/null)" != "$(bash "$ROOT/scripts/build_qemu.sh" --stamp)" ]]; then
+    warn "qemu-bitexact" "$qemu_dir 不是現在的 qemu/ 建的；重跑 scripts/build_qemu.sh"
+else
+    pass "qemu-bitexact" "$(version_of "$qemu_dir/bin/qemu-system-riscv32" --version)（$qemu_dir）"
+fi
 
 # --- Python、NumPy、scikit-learn -------------------------------------------------------
 check_version "python3" python3 "$MIN_PYTHON" "sudo apt install python3"

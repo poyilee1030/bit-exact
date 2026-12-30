@@ -64,7 +64,7 @@
 **規模目標**
 
 ```text
-預估新增 code：約 150 lines（一個裝置、建置的接線）
+預估新增 code：約 150 lines（一個裝置、建置的接線）；實際 189 行（裝置 100、板子的骨架 79、接線 10）
 ```
 
 **實作範圍**
@@ -72,9 +72,10 @@
 - `scripts/build_qemu.sh`：抓釘住的 v11.2.0，放進我們的檔案、套上 patch、只建 `riscv32` 與 `riscv64` 兩個系統模擬器；冪等，做法照 `build_spike.sh`
 - `qemu/`：自己寫的裝置放 `qemu/hw/`；對 QEMU 既有檔案的修改放 `qemu/patches/`，只做接線
 - `qemu/hw/bitexact_tohost.c`：第一個裝置
-- `scripts/regress.sh` 加上 `--group core|qemu|linux|all`：現有的項目都是 `core`，也是不加參數時跑的那一組；要檢查哪些工具由那一組決定
-- 授權：`qemu/` 的檔案標 `GPL-2.0-or-later`；整個 repo 的授權在這一步之前決定（決策 D217）
-- 環境檢查、`docs/setup.md` 加上 QEMU；CI 加一個獨立的 job，只跑新的那幾組（決策 D218）；回歸加 `qemu-unit`
+- `qemu/hw/bitexact_board.c`：板子的骨架，只有 RAM、一個核心、tohost。接在固定位址上的裝置要有板子擺它，qtest 的讀寫也要從一個核心看出去，所以骨架提早到這一步（決策 D219）
+- `scripts/regress.sh` 加上 `--group core|qemu|all`：現有的項目都是 `core`，也是不加參數時跑的那一組；要檢查哪些工具由那一組決定。`linux` 這一組等 Step 47 有項目時才加：空的一組跑起來是綠的，會讓人以為驗過了（決策 D220）
+- 授權：`qemu/` 的檔案標 `GPL-2.0-or-later`；其他部分是 MIT（決策 D223）
+- 環境檢查、`docs/setup.md` 加上 QEMU；CI 加一個獨立的 job，只跑新的那幾組（決策 D218）；回歸加 `qemu-build-tests`、`qemu-build`、`qemu-unit`
 
 <!-- STEP_DETAIL_START -->
 ### 這一步到底要做什麼
@@ -104,8 +105,9 @@ tests/test_build_qemu.sh:
 ### 預期檔案
 
 ```text
-scripts/build_qemu.sh  qemu/hw/bitexact_tohost.c  qemu/patches/0001-*.patch
-tests/{test_build_qemu.sh,test_qemu_devices.py}
+scripts/build_qemu.sh  qemu/hw/{bitexact_tohost.c,bitexact_board.c,meson.build,Kconfig}  qemu/patches/0001-*.patch
+tests/{test_build_qemu.sh,test_qemu_devices.py,qemu_qtest.py}
+LICENSE  qemu/{LICENSE,README.md}
 scripts/{regress.sh,check_host_env.sh}  .github/workflows/ci.yml
 ```
 
@@ -117,7 +119,7 @@ scripts/{regress.sh,check_host_env.sh}  .github/workflows/ci.yml
 
 ### 這一步不做
 
-- 不碰 NPU 與板子（Step 44、45）
+- 不碰 NPU（Step 45）；板子還不能載入程式，也沒有 CLINT、UART（Step 44）
 - 不把程式送回 QEMU 上游
 <!-- STEP_DETAIL_END -->
 
@@ -143,8 +145,8 @@ scripts/{regress.sh,check_host_env.sh}  .github/workflows/ci.yml
 
 **實作範圍**
 
-- `qemu/hw/bitexact_board.c`：RAM、CLINT、UART、tohost、一個 RV32 核心；CLINT、UART、CPU 用 QEMU 現成的，只負責擺位置與接線
-- 從 ELF 的符號表找 `tohost` 的位址，把 Step 43 的裝置疊在 RAM 上面
+- `qemu/hw/bitexact_board.c`（Step 43 有了骨架：RAM、tohost、一個核心）：加上 CLINT、UART、核心的選項、載入 ELF；這些用 QEMU 現成的，只負責擺位置與接線
+- 從 ELF 的符號表找 `tohost` 的位址；Step 43 是用命令列的 `-M bitexact,tohost=位址` 給的
 - `tests/test_qemu_board.sh`：官方測試、C 程式、`two_tasks`、FreeRTOS 的四支
 
 <!-- STEP_DETAIL_START -->

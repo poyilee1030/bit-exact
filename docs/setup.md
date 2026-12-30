@@ -20,7 +20,8 @@ sudo apt-get install -y \
     gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf \
     device-tree-compiler qemu-system-misc \
     autoconf flex bison libfl-dev help2man zlib1g-dev liblz4-dev gtkwave \
-    python3 python3-numpy python3-sklearn
+    python3 python3-numpy python3-sklearn \
+    python3-venv libglib2.0-dev libfdt-dev
 ```
 
 | 套件 | 用在 |
@@ -37,6 +38,7 @@ sudo apt-get install -y \
 | `zlib1g-dev` `liblz4-dev` | Verilator 產生的程式寫 FST 波形時要連結的壓縮函式庫 |
 | `gtkwave` | 看波形（非必要） |
 | `python3`（3.11 以上）`python3-numpy` | 向量產生器、比對工具、NPU 的標準答案；暫存器產生器用 3.11 起內建的 `tomllib` |
+| `python3-venv` `libglib2.0-dev` `libfdt-dev` | 從原始碼建 QEMU（下面的 3c） |
 | `python3-sklearn` | 小 CNN 的手寫數字資料（重新產生 `models/` 時用） |
 
 ## 3. Spike（從原始碼建置）
@@ -64,6 +66,20 @@ verilator --version      # Verilator 5.054 …
 ```
 
 不想裝 Verilator、只要模擬器時：`cmake -S . -B build/dev -G Ninja -DBITEXACT_RTL=OFF`（回歸腳本仍然需要它）。
+
+## 3c. QEMU（從原始碼建置，Step 43）
+
+Phase 11 要把自己寫的裝置編進 QEMU，apt 的版本不能加裝置，所以同樣用腳本建置釘住的 v11.2.0（4 核心約 2 分鐘）。
+它只要這幾個套件，不需要 Spike 與 Verilator：
+
+```bash
+sudo apt-get install -y build-essential ninja-build git pkg-config python3 python3-venv libglib2.0-dev libfdt-dev
+scripts/build_qemu.sh                                       # 裝到 ~/.local/qemu
+~/.local/qemu/bin/qemu-system-riscv32 -M help | grep bitexact   # bitexact  bit-exact SoC …
+```
+
+不用加進 `PATH`：測試直接找 `~/.local/qemu`（裝在別處時設環境變數 `BITEXACT_QEMU`），才不會和 apt 的 `qemu-system-riscv32` 弄混。
+`qemu/` 的程式改了，再跑一次就會重建；加上 `--work 目錄` 會留下原始碼與中間檔，下次只編改過的檔案（約 8 秒）。
 
 ## 4. riscv-tests
 
