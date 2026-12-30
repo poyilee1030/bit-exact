@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 47 — 在 QEMU 裡開一個最小的 Linux · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step46.html">← Step 46：DMA、時間與中斷</a><span class="off">Step 48：第一個核心模組（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 47</span>
+  <h1>在 QEMU 裡開一個最小的 Linux</h1>
+  <p class="lede">到這裡為止，我們的程式都獨佔整台機器。真的產品上跑的是 Linux：中間多了一個<strong class="key">核心</strong>，
+程式碰不到硬體，也碰不到彼此。這一章在 QEMU 裡開一個最小的 Linux：自己建核心，自己寫第一支程式，半秒開機、關機。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-config">5</a></td><td class="new">linux/configs/virt.config</td><td>核心最少要的 17 項設定，每項寫一句為什麼</td></tr>
+  <tr><td><a href="#sec-config">5</a></td><td class="new">scripts/build_linux.sh</td><td>抓釘住的版本、合併設定、建核心</td></tr>
+  <tr><td><a href="#sec-boot">3</a></td><td class="new">linux/init/init.c</td><td>核心跑的第一支程式</td></tr>
+  <tr><td><a href="#sec-boot">3</a></td><td class="new">scripts/make_initramfs.py</td><td>把 init 與要跑的程式打包成一個檔案</td></tr>
+  <tr><td><a href="#sec-stuck">6</a></td><td class="new">scripts/run_linux.sh</td><td>開機、收結果；開不起來時說停在哪裡</td></tr>
+  <tr><td><a href="#sec-stuck">6</a></td><td class="new">tests/test_linux_boot.sh、tests/test_build_linux.sh</td><td>開機的測試；建置腳本本身的測試</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>核心、initramfs、裝置樹，三樣東西放進 RAM，就是一個會動的 Linux。</div>
+  <div><h4>這一章的互動雙方</h4>核心（S-mode） ⇄ 第一支程式 init（U-mode）。</div>
+  <div><h4>這一步不做</h4>還沒有 NPU，也沒有自己的核心模組（第 48 步）；沒有 shell、沒有發行版。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">現成的：QEMU、OpenSBI、Linux 核心</span><span class="host">在上面跑的程式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：開機到關機</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step47/demo.sh</code></pre></div>
+<div class="out" data-run="step47/demo.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">$ scripts/run_linux.sh --verbose        （一百多行裡挑出來的）</span><span class="ol">OpenSBI v1.8.1<span class="mark">①</span></span><span class="ol">Boot HART MEDELEG           : 0x0000000000f4b509<span class="mark">②</span></span><span class="ol">Linux version 6.18.71 (bitexact@bitexact) (riscv64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13<span class="mark">③</span></span><span class="ol">Machine model: riscv-virtio,qemu</span><span class="ol">Memory: 124584K/131072K available (1033K kernel code, 602K rwdata, 426K rodata, 178K init, 220K bss,</span><span class="ol">riscv-plic: interrupt-controller@c000000: mapped 95 interrupts with 1 handlers for 2 contexts.</span><span class="ol">10000000.serial: ttyS0 at MMIO 0x10000000 (irq = 1, base_baud = 230400) is a 16550A<span class="mark">④</span></span><span class="ol">Run /init as init process<span class="mark">⑤</span></span><span class="ol">init: Linux 6.18.71 riscv64</span><span class="ol">init: result 0<span class="mark">⑥</span></span><span class="ol">reboot: Power down</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">第一個說話的不是 Linux，是 QEMU 內附的韌體，相當於 PC 的 BIOS。</li>
+  <li data-m="②">哪些例外交給核心處理。第 3 節會拆開這個數字。</li>
+  <li data-m="③">核心開始執行。版本與建置時間都是固定的，誰來建都一樣。</li>
+  <li data-m="④">核心從裝置樹找到 UART，位址和第 44 章那塊板子相同。</li>
+  <li data-m="⑤">核心準備好了，執行第一支程式。</li>
+  <li data-m="⑥">我們寫的 init 說「結果是 0」，然後關機。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-levels">2　一台機器分成三層</h2>
+<figure class="fig" id="fig-47-1">
+<svg viewBox="0 0 1040 330" role="img" aria-label="韌體獨佔整台機器，全部在 M-mode；Linux 分成三層：OpenSBI 在 M-mode，核心在 S-mode，一般程式在 U-mode，越上面能做的事越少">
+  <text class="s-lbl" x="170" y="26" text-anchor="middle">以前：韌體（第 18 章）</text>
+  <text class="s-lbl" x="690" y="26" text-anchor="middle">現在：Linux</text>
+  <rect class="s-box host" x="40" y="210" width="260" height="70" rx="6"/>
+  <text class="s-lbl" x="170" y="240.5" text-anchor="middle">npu_demo</text>
+  <text class="s-sm" x="170" y="259.5" text-anchor="middle">什麼位址都能讀寫</text>
+  <rect x="40.0" y="50" width="260.0" height="140" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="170" y="125" text-anchor="middle">這兩層不存在</text>
+  <rect class="s-box host" x="400" y="50" width="280" height="70" rx="6"/>
+  <text class="s-lbl" x="540" y="80.5" text-anchor="middle">一般程式</text>
+  <text class="s-sm" x="540" y="99.5" text-anchor="middle">init 與之後的每一支</text>
+  <text class="s-key" x="385" y="91" text-anchor="end">U</text>
+  <text class="s-sm" x="700" y="91">只看得到自己的記憶體</text>
+  <rect class="s-box guest" x="400" y="130" width="280" height="70" rx="6"/>
+  <text class="s-lbl" x="540" y="160.5" text-anchor="middle">Linux 核心</text>
+  <text class="s-sm" x="540" y="179.5" text-anchor="middle">找裝置、分配記憶體、排程</text>
+  <text class="s-key" x="385" y="171" text-anchor="end">S</text>
+  <text class="s-sm" x="700" y="171">管虛擬記憶體，管不到 M 的東西</text>
+  <rect class="s-box guest" x="400" y="210" width="280" height="70" rx="6"/>
+  <text class="s-lbl" x="540" y="240.5" text-anchor="middle">OpenSBI</text>
+  <text class="s-sm" x="540" y="259.5" text-anchor="middle">QEMU 內附的韌體</text>
+  <text class="s-key" x="385" y="251" text-anchor="end">M</text>
+  <text class="s-sm" x="700" y="251">什麼都能做，做的事很少</text>
+  <text class="s-key" x="25" y="251" text-anchor="end">M</text>
+  <text class="s-key" x="40" y="316">三層是 CPU 裡的兩個位元。核心把控制權交給程式時把它調低，程式自己調不回來。</text>
+</svg>
+<figcaption>圖 47.1　M、S、U 是 machine、supervisor、user。自己的模擬器只有 M。</figcaption>
+</figure>
+<figure class="fig" id="fig-47-2">
+<svg viewBox="0 0 1040 310" role="img" aria-label="同一條 ecall 指令，在 U-mode 執行會進到核心，在 S-mode 執行會進到 OpenSBI；去哪裡由 medeleg 暫存器決定">
+  <defs><marker id="step47-ecall" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-key" x="20" y="58">U</text>
+  <rect class="s-box host" x="50" y="30" width="170" height="44" rx="6"/>
+  <text class="s-lbl" x="135" y="57" text-anchor="middle">程式</text>
+  <text class="s-key" x="20" y="148">S</text>
+  <rect class="s-box guest" x="50" y="120" width="170" height="44" rx="6"/>
+  <text class="s-lbl" x="135" y="147" text-anchor="middle">核心</text>
+  <text class="s-key" x="20" y="238">M</text>
+  <rect class="s-box guest" x="50" y="210" width="170" height="44" rx="6"/>
+  <text class="s-lbl" x="135" y="237" text-anchor="middle">OpenSBI</text>
+  <path class="s-arrow" d="M135 76 L135 118" marker-end="url(#step47-ecall)"/>
+  <path class="s-arrow" d="M135 166 L135 208" marker-end="url(#step47-ecall)"/>
+  <text class="s-mono" x="150" y="102">ecall</text>
+  <text class="s-mono" x="150" y="192">ecall</text>
+  <text class="s-sm" x="300" y="48">「幫我把這幾個字印出來」：系統呼叫，write 是 64 號</text>
+  <text class="s-mono" x="300" y="102">cause = 8</text>
+  <text class="s-sm" x="400" y="102">從 U 來的 ecall，交給 S 處理</text>
+  <text class="s-sm" x="300" y="138">「幫我關機」「幫我設計時器」：SBI 呼叫</text>
+  <text class="s-mono" x="300" y="192">cause = 9</text>
+  <text class="s-sm" x="400" y="192">從 S 來的 ecall，留在 M 處理</text>
+  <text class="s-sm" x="300" y="228">第 37 章：FreeRTOS 的 ecall 是 cause = 11，從 M 來、留在 M</text>
+  <text class="s-key" x="20" y="284">OpenSBI 開機時印的 MEDELEG 就是這張分工表：0xf4b509 的第 8 位是 1（交給 S），第 9 位是 0（自己留著）。</text>
+</svg>
+<figcaption>圖 47.2　往上層要東西只有一條路：ecall。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-boot">3　從通電到關機</h2>
+<figure class="fig" id="fig-47-3">
+<svg viewBox="0 0 1040 330" role="img" aria-label="從通電到關機：QEMU 把三樣東西放進 RAM，OpenSBI 準備好之後跳到核心，核心找裝置、解開 initramfs、執行 init，init 跑完指定的程式後關機">
+  <defs><marker id="step47-boot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="40" width="160" height="80" rx="6"/>
+  <text class="s-lbl" x="100" y="66" text-anchor="middle">QEMU</text>
+  <text class="s-sm" x="100" y="85" text-anchor="middle">放好三樣東西，</text>
+  <text class="s-sm" x="100" y="104" text-anchor="middle">從頭開始執行</text>
+  <path class="s-arrow" d="M182 80 L228 80" marker-end="url(#step47-boot)"/>
+  <rect class="s-box guest" x="230" y="40" width="160" height="80" rx="6"/>
+  <text class="s-lbl" x="310" y="66" text-anchor="middle">OpenSBI</text>
+  <text class="s-sm" x="310" y="85" text-anchor="middle">設好 M-mode，</text>
+  <text class="s-sm" x="310" y="104" text-anchor="middle">跳到核心</text>
+  <text class="s-key" x="310" y="28" text-anchor="middle">M-mode</text>
+  <path class="s-arrow" d="M392 80 L438 80" marker-end="url(#step47-boot)"/>
+  <text class="s-mono" x="310" y="146" text-anchor="middle">OpenSBI v1.8.1</text>
+  <rect class="s-box guest" x="440" y="40" width="160" height="80" rx="6"/>
+  <text class="s-lbl" x="520" y="66" text-anchor="middle">核心</text>
+  <text class="s-sm" x="520" y="85" text-anchor="middle">讀裝置樹、找裝置</text>
+  <text class="s-sm" x="520" y="104" text-anchor="middle">解開 initramfs</text>
+  <text class="s-key" x="520" y="28" text-anchor="middle">S-mode</text>
+  <path class="s-arrow" d="M602 80 L648 80" marker-end="url(#step47-boot)"/>
+  <text class="s-mono" x="520" y="146" text-anchor="middle">Linux version…</text>
+  <rect class="s-box model" x="650" y="40" width="160" height="80" rx="6"/>
+  <text class="s-lbl" x="730" y="66" text-anchor="middle">init</text>
+  <text class="s-sm" x="730" y="85" text-anchor="middle">掛 /dev、/proc、/sys</text>
+  <text class="s-sm" x="730" y="104" text-anchor="middle">跑一支程式</text>
+  <text class="s-key" x="730" y="28" text-anchor="middle">U-mode</text>
+  <path class="s-arrow" d="M812 80 L858 80" marker-end="url(#step47-boot)"/>
+  <text class="s-mono" x="730" y="146" text-anchor="middle">init: result 0</text>
+  <rect class="s-box guest" x="860" y="40" width="160" height="80" rx="6"/>
+  <text class="s-lbl" x="940" y="75.5" text-anchor="middle">關機</text>
+  <text class="s-sm" x="940" y="94.5" text-anchor="middle">QEMU 結束</text>
+  <text class="s-mono" x="940" y="146" text-anchor="middle">Power down</text>
+  <text class="s-sm" x="20" y="146">它印的字：</text>
+  <text class="s-lbl" x="20" y="196">QEMU 放進 RAM 的三樣東西</text>
+  <rect class="s-box" x="20" y="212" width="310" height="56" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="175" y="235.5" text-anchor="middle">核心映像</text>
+  <text class="s-sm" x="175" y="254.5" text-anchor="middle">2.3 MB。自己建的</text>
+  <rect class="s-box" x="365" y="212" width="310" height="56" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="520" y="235.5" text-anchor="middle">initramfs</text>
+  <text class="s-sm" x="520" y="254.5" text-anchor="middle">一個壓平的目錄：init 與要跑的程式</text>
+  <rect class="s-box" x="710" y="212" width="310" height="56" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="865" y="235.5" text-anchor="middle">裝置樹</text>
+  <text class="s-sm" x="865" y="254.5" text-anchor="middle">這塊板子有什麼。QEMU 產生的</text>
+  <text class="s-key" x="20" y="306">沒有硬碟、沒有發行版。整個過程約半秒，所以每一項測試都可以重新開機。</text>
+</svg>
+<figcaption>圖 47.3　initramfs 是開機時解開到記憶體裡的檔案系統；裝置樹是一份資料，列出板子上每個裝置的位址與中斷號碼。</figcaption>
+</figure>
+<figure class="code" data-src="linux/init/init.c" data-start="59" data-end="71" data-rev="WORKTREE"><figcaption><span class="src">linux/init/init.c:59–71</span> — 發行版的這個位置是 systemd<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="59">int main(int argc, char **argv) {</span><span class="ln" data-n="60">    struct utsname u;</span><span class="ln" data-n="61">    uname(&amp;u);</span><span class="ln" data-n="62">    printf(&quot;init: Linux %s %s\n&quot;, u.release, u.machine);</span><span class="ln hl" data-n="63">    int result = mount_all();</span><span class="ln hl" data-n="64">    if (result == 0 &amp;&amp; argc &gt; 1) result = run(argv + 1);</span><span class="ln" data-n="65">    /* 前面的換行：那支程式的最後一行可能沒有換行。 */</span><span class="ln" data-n="66">    printf(&quot;\ninit: result %d\n&quot;, result &amp; 0xFF);</span><span class="ln" data-n="67">    fflush(stdout);</span><span class="ln hl" data-n="68">    reboot(RB_POWER_OFF);</span><span class="ln" data-n="69">    printf(&quot;init: cannot power off: %s\n&quot;, strerror(errno));</span><span class="ln" data-n="70">    fflush(stdout);</span><span class="ln" data-n="71">    for (;;) pause();</span></code></pre></figure>
+<p>它的編號（PID）是 1，不能結束：核心發現第一支程式不見了，就會 panic。所以每一條路最後都要走到關機。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-vm">4　同一個位址，兩個不同的 x</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step47/two.sh</code></pre></div>
+<div class="out" data-run="step47/two.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">$ riscv64-linux-gnu-gcc -static two.c -o two &amp;&amp; scripts/run_linux.sh ./two     （暫存器的那十幾行省略）</span><span class="ol">init: Linux 6.18.71 riscv64</span><span class="ol">x at 0x83000<span class="mark">①</span></span><span class="ol">child : 0x83000 = 2, now writing 0x80200000<span class="mark">②</span></span><span class="ol">two[19]: unhandled signal 11 code 0x1 at 0x0000000080200000 in two[622,10000+6f000]<span class="mark">③</span></span><span class="ol">status: 0000000200004020 badaddr: 0000000080200000 cause: 000000000000000f<span class="mark">④</span></span><span class="ol">parent: 0x83000 = 1, child killed by signal 11<span class="mark">⑤</span></span><span class="ol">init: result 0</span><span class="ol">reboot: Power down</span><span class="ol">結束碼 0</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">程式印出全域變數 x 的位址。</li>
+  <li data-m="②">fork 之後，小孩把 x 改成 2，再去寫 RAM 裡的一個位址。</li>
+  <li data-m="③">核心殺掉它。訊號 11 就是 segmentation fault。</li>
+  <li data-m="④">cause = 0xf：寫入時的 page fault。</li>
+  <li data-m="⑤">爸爸看到的位址一樣，x 還是 1，而且活得好好的。</li>
+</ol>
+<figure class="fig" id="fig-47-4">
+<svg viewBox="0 0 1040 330" role="img" aria-label="兩支程式的 x 都在虛擬位址 0x83000，各自的分頁表指到不同的實體頁；沒有寫在分頁表裡的位址，一碰就是 page fault">
+  <defs><marker id="step47-vm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box host" x="20" y="40" width="200" height="90" rx="6"/>
+  <text class="s-lbl" x="120" y="71" text-anchor="middle">爸爸</text>
+  <text class="s-mono" x="120" y="90" text-anchor="middle">0x83000</text>
+  <text class="s-sm" x="120" y="109" text-anchor="middle">x = 1</text>
+  <rect class="s-box guest" x="330" y="40" width="230" height="90" rx="6"/>
+  <text class="s-lbl" x="445" y="71" text-anchor="middle">它的分頁表</text>
+  <text class="s-mono" x="445" y="90" text-anchor="middle">0x83 → 某一頁</text>
+  <text class="s-sm" x="445" y="109" text-anchor="middle">核心寫的，程式看不到</text>
+  <path class="s-arrow" d="M222 85 L328 85" marker-end="url(#step47-vm)"/>
+  <path class="s-arrow" d="M562 85 L738 80" marker-end="url(#step47-vm)"/>
+  <rect class="s-box host" x="20" y="180" width="200" height="90" rx="6"/>
+  <text class="s-lbl" x="120" y="211" text-anchor="middle">小孩</text>
+  <text class="s-mono" x="120" y="230" text-anchor="middle">0x83000</text>
+  <text class="s-sm" x="120" y="249" text-anchor="middle">x = 2</text>
+  <rect class="s-box guest" x="330" y="180" width="230" height="90" rx="6"/>
+  <text class="s-lbl" x="445" y="211" text-anchor="middle">它的分頁表</text>
+  <text class="s-mono" x="445" y="230" text-anchor="middle">0x83 → 某一頁</text>
+  <text class="s-sm" x="445" y="249" text-anchor="middle">核心寫的，程式看不到</text>
+  <path class="s-arrow" d="M222 225 L328 225" marker-end="url(#step47-vm)"/>
+  <path class="s-arrow" d="M562 225 L738 180" marker-end="url(#step47-vm)"/>
+  <text class="s-lbl" x="860" y="28" text-anchor="middle">實體的 RAM</text>
+  <rect x="740.0" y="40" width="240.0" height="20" rx="4" fill="var(--muted)" fill-opacity="0.08" stroke="var(--muted)"/>
+  <rect x="740.0" y="60" width="240.0" height="40" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-sm" x="860" y="85" text-anchor="middle">x = 1</text>
+  <rect x="740.0" y="100" width="240.0" height="20" rx="4" fill="var(--muted)" fill-opacity="0.08" stroke="var(--muted)"/>
+  <rect x="740.0" y="160" width="240.0" height="40" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-sm" x="860" y="185" text-anchor="middle">x = 2</text>
+  <rect x="740.0" y="200" width="240.0" height="20" rx="4" fill="var(--muted)" fill-opacity="0.08" stroke="var(--muted)"/>
+  <rect x="740.0" y="230" width="240.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
+  <text class="s-sm" x="860" y="255" text-anchor="middle">核心</text>
+  <text class="s-key" x="20" y="300">小孩寫 0x80200000：分頁表裡沒有這一頁，CPU 發出 page fault（cause = 15），核心殺掉它。爸爸不受影響。</text>
+  <text class="s-sm" x="20" y="324">以前韌體寫錯位址，壞的是整台機器。</text>
+</svg>
+<figcaption>圖 47.4　分頁表把虛擬位址換成實體位址，一頁 4096 個位元組。</figcaption>
+</figure>
+<p>這就是之後寫驅動的理由：程式不知道、也不該知道 NPU 的位址，要請核心代勞。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-config">5　核心要開哪些功能</h2>
+<figure class="fig" id="fig-47-5">
+<svg viewBox="0 0 1040 250" role="img" aria-label="核心設定的流程：tinyconfig 全部關掉，加上我們的 17 項，設定工具補齊相依的選項；相依不滿足的會被默默拿掉，所以要逐行檢查">
+  <defs><marker id="step47-config" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="60" width="190" height="70" rx="6"/>
+  <text class="s-lbl" x="115" y="90.5" text-anchor="middle">tinyconfig</text>
+  <text class="s-sm" x="115" y="109.5" text-anchor="middle">能關的全部關掉</text>
+  <text class="s-lbl" x="228" y="100">＋</text>
+  <rect class="s-box model" x="260" y="60" width="190" height="70" rx="6"/>
+  <text class="s-lbl" x="355" y="90.5" text-anchor="middle">virt.config</text>
+  <text class="s-sm" x="355" y="109.5" text-anchor="middle">17 項，每項一句理由</text>
+  <path class="s-arrow" d="M452 95 L508 95" marker-end="url(#step47-config)"/>
+  <rect class="s-box guest" x="510" y="60" width="200" height="70" rx="6"/>
+  <text class="s-lbl" x="610" y="90.5" text-anchor="middle">核心的設定工具</text>
+  <text class="s-sm" x="610" y="109.5" text-anchor="middle">補齊相依的選項</text>
+  <path class="s-arrow" d="M712 95 L768 95" marker-end="url(#step47-config)"/>
+  <rect class="s-box" x="770" y="60" width="250" height="70" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="895" y="90.5" text-anchor="middle">逐行檢查：都還在嗎？</text>
+  <text class="s-sm" x="895" y="109.5" text-anchor="middle">不在 → 說出是哪一項，不建</text>
+  <text class="s-bad" x="20" y="176">例子：加一行 CONFIG_KASAN=y（抓記憶體錯誤的工具），設定工具把它拿掉，一個字都沒說。</text>
+  <text class="s-sm" x="20" y="200">因為 tinyconfig 選了一個太省的記憶體配置器，和它不能一起開。</text>
+  <text class="s-key" x="20" y="236">沒有檢查的話，會以為工具開著、測試也都沒有警告，其實什麼都沒在看。</text>
+</svg>
+<figcaption>圖 47.5　不用 defconfig（什麼都開）：要建很久，也看不出哪一項是為了什麼。</figcaption>
+</figure>
+<figure class="code" data-src="scripts/build_linux.sh" data-start="75" data-end="82" data-rev="WORKTREE"><figcaption><span class="src">scripts/build_linux.sh:75–82</span> — 合併，然後一行一行確認<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="75">kmake tinyconfig || failed</span><span class="ln" data-n="76">cat &quot;$CONFIG&quot; &gt;&gt; &quot;$OUT/.config&quot;</span><span class="ln hl" data-n="77">kmake olddefconfig || failed</span><span class="ln hl" data-n="78">dropped=&quot;$(grep &#x27;^CONFIG_&#x27; &quot;$CONFIG&quot; | while read -r line; do grep -qxF -- &quot;$line&quot; &quot;$OUT/.config&quot; || echo &quot;  $line&quot;; done)&quot;</span><span class="ln" data-n="79">if [[ -n &quot;$dropped&quot; ]]; then</span><span class="ln" data-n="80">    echo &quot;這些設定被核心的設定工具拿掉了，多半是相依的選項沒有開：&quot; &gt;&amp;2</span><span class="ln" data-n="81">    echo &quot;$dropped&quot; &gt;&amp;2</span><span class="ln" data-n="82">    exit 1</span></code></pre></figure>
+<p>一次拿掉一項，重建、開機，就知道它是做什麼的：</p>
+<figure class="fig" id="fig-47-6">
+<svg viewBox="0 0 1040 340" role="img" aria-label="把核心的設定一次拿掉一項，看它停在哪裡。結束碼每次都是 0，所以不能靠它判斷">
+  <text class="s-lbl" x="260" y="24" text-anchor="middle">OpenSBI</text>
+  <text class="s-lbl" x="420" y="24" text-anchor="middle">核心開機</text>
+  <text class="s-lbl" x="580" y="24" text-anchor="middle">找到 init</text>
+  <text class="s-lbl" x="740" y="24" text-anchor="middle">init 執行</text>
+  <text class="s-lbl" x="900" y="24" text-anchor="middle">關機</text>
+  <text class="s-sm" x="20" y="60">什麼都沒拿掉</text>
+  <rect x="200.0" y="40" width="760.0" height="28" rx="4" fill="var(--ok)" fill-opacity="0.35" stroke="var(--ok)"/>
+  <text class="s-mono" x="20" y="102">BLK_DEV_INITRD</text>
+  <rect x="200.0" y="82" width="280.0" height="28" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-bad" x="492" y="101">panic：No working init found</text>
+  <text class="s-mono" x="20" y="144">BINFMT_ELF</text>
+  <rect x="200.0" y="124" width="280.0" height="28" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-bad" x="492" y="143">panic：同上。檔案在，但不認得 ELF</text>
+  <text class="s-mono" x="20" y="186">FPU</text>
+  <rect x="200.0" y="166" width="440.0" height="28" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-bad" x="652" y="185">panic：init 被訊號 4 殺掉</text>
+  <text class="s-mono" x="20" y="228">DEVTMPFS</text>
+  <rect x="200.0" y="208" width="600.0" height="28" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-bad" x="812" y="227">init 掛不上 /dev</text>
+  <text class="s-mono" x="20" y="270">SERIAL_8250_CONSOLE</text>
+  <rect x="200.0" y="250" width="760.0" height="28" rx="4" fill="var(--muted)" fill-opacity="0.12" stroke="var(--muted)" stroke-dasharray="4 3"/>
+  <rect x="200.0" y="250" width="120.0" height="28" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-bad" x="620" y="269" text-anchor="middle">其實全部都做完了，只是一個字都看不到</text>
+  <text class="s-key" x="20" y="312">六種情況 QEMU 的結束碼都是 0：panic 之後重開、關機，對它來說都是正常結束。</text>
+  <text class="s-sm" x="20" y="334">所以 run_linux.sh 看的是 init 印的那一行，沒看到就說停在哪一段。</text>
+</svg>
+<figcaption>圖 47.6　橫條的長度是走到哪裡。拿掉 FPU 會死，是因為現成的 C 函式庫用了浮點指令。</figcaption>
+</figure>
+<p>另外有幾項拿掉也開得了機：<code>PRINTK</code>、<code>BUG</code>、<code>KALLSYMS</code>。留著是為了出錯時看得懂，之後寫驅動天天會用到。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-stuck">6　開不起來時，說得出停在哪裡</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step47/stuck.sh</code></pre></div>
+<div class="out" data-run="step47/stuck.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">$ scripts/run_linux.sh --append rdinit=/typo</span><span class="ol">run_linux：QEMU 自己結束了，核心 panic：No working init found.  Try passing init= option t<span class="mark">①</span></span><span class="ol">    | Run /etc/init as init process</span><span class="ol">    | Run /bin/init as init process</span><span class="ol">    | Run /bin/sh as init process</span><span class="ol">    | Kernel panic - not syncing: No working init found.  Try passing init= option to kernel. See Li</span><span class="ol">結束碼 1<span class="mark">②</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">故意把第一支程式的名字打錯。第一行就說出停在哪裡、為什麼。</li>
+  <li data-m="②">QEMU 自己的結束碼是 0，腳本改成 1。</li>
+</ol>
+<p>判斷的方法：照順序找每一層會說的話，找到最後一句，就知道走到哪裡。</p>
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:26rem">改壞的地方</th><th>測試看到的</th></tr>
+  <tr><td>init 不理會程式的結束碼</td><td class="ok">程式回傳 7，結果卻是 0</td></tr>
+  <tr><td>init 跑完就 return，沒有關機</td><td class="ok">核心 panic。第一版的腳本沒抓到：先看到 result 0 就算過了</td></tr>
+  <tr><td>init 少掛 /proc</td><td class="ok">程式找不到 /proc/self/maps</td></tr>
+  <tr><td>result 前面少一個換行</td><td class="ok">程式的最後一行沒有換行時，兩行黏在一起</td></tr>
+  <tr><td>拿掉 QEMU 的 -no-reboot</td><td class="ok">panic 之後一直重開，直到逾時</td></tr>
+  <tr><td>initramfs 的檔名長度少 1</td><td class="ok">核心解不開，找不到 init</td></tr>
+  <tr><td>不檢查被拿掉的設定</td><td class="ok">少了序列埠那一項，照樣建完</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>sudo apt-get install -y flex bison bc gcc-riscv64-linux-gnu
+scripts/regress.sh --group linux        # 會先建好 QEMU 與核心
+scripts/run_linux.sh --verbose</code></pre></div>
+<p>試試看：寫一支印出 <code>/proc/interrupts</code> 的程式放進去跑，看 UART 用的是幾號中斷。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>只看到 OpenSBI，核心一個字都沒有</dd>
+  <dt>後果</dt><dd>以為核心當了，其實可能跑完了</dd>
+  <dt>正解</dt><dd>先查序列埠：<code>console=ttyS0</code>、<code>SERIAL_8250_CONSOLE</code>、<code>SERIAL_OF_PLATFORM</code> 三個都要有</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>No working init found</code></dd>
+  <dt>後果</dt><dd>一直檢查檔名，檔名明明是對的</dd>
+  <dt>正解</dt><dd>核心執行不了它時，也是這一句。檢查是不是 riscv64、有沒有加 <code>-static</code>（沒有 C 函式庫可以載入）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>設定檔裡明明寫了，功能卻沒有作用</dd>
+  <dt>後果</dt><dd>除錯工具其實沒開，還以為沒有錯</dd>
+  <dt>正解</dt><dd>看最後的 <code>.config</code>，不要看自己寫的那一份</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試用 QEMU 的結束碼判斷，永遠是綠的</dd>
+  <dt>後果</dt><dd>核心 panic 也算通過</dd>
+  <dt>正解</dt><dd>要看到「成功」的那一句才算過，不是「沒看到失敗」就算過</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：從通電到第一支程式執行，RISC-V 的 Linux 經過哪些步驟？</p>
+  <p>結論：<strong>M-mode 的韌體（OpenSBI）→ S-mode 的核心 → U-mode 的 init</strong>。韌體設好哪些例外要交給核心，跳過去；核心打開虛擬記憶體，照裝置樹找裝置，解開 initramfs，執行 init。我用 17 項設定建過最小的核心，也一項一項拿掉過：少了序列埠，它其實全部跑完，只是什麼都看不到。邊界：真的板子前面還有一段晶片裡的 ROM 和 bootloader，QEMU 省略了。</p>
+  <p class="q">Q：為什麼一般程式不能直接寫硬體的位址？</p>
+  <p>結論：<strong>程式看到的是虛擬位址，要經過核心寫的分頁表；分頁表裡沒有的，CPU 直接擋下</strong>。理由：這樣一支程式寫錯，不會弄壞別人。代價是每次要用硬體都得請核心做，多一次進出。邊界：這只擋得住 CPU 的存取，擋不住裝置自己的 DMA，那要靠 IOMMU 之類的硬體。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>M、S、U 三層，越上面能做的越少；往下要東西用 <code>ecall</code>。</li>
+  <li>每支程式有自己的位址空間，寫錯只害到自己。</li>
+  <li>核心映像、initramfs、裝置樹，就是一個最小的 Linux。</li>
+  <li>關機和 panic 的結束碼相同：要看到成功的那一句才算過。</li>
+  <li><strong class="ok">結果：從零建出核心，約半秒開機、跑程式、關機</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：核心照裝置樹找得到 UART，是因為它認得。第 48 步把 NPU 放進裝置樹，再寫一個模組讓核心也認得它。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. init 為什麼把結果印出來，不用結束碼？</summary>
+<p>它是 PID 1，不能結束。能做的只有關機，而關機沒有結束碼可以帶。</p></details>
+<details><summary>2. FreeRTOS 的 <code>ecall</code> 是 cause 11，Linux 程式的是 8。為什麼不同？</summary>
+<p>cause 記的是從哪一層來的：M 是 11、S 是 9、U 是 8。第 37 章的程式全部在 M。</p></details>
+<details><summary>3. 兩支程式的 x 都在 0x83000，怎麼知道不是同一塊記憶體？</summary>
+<p>小孩改成 2 之後，爸爸讀到的還是 1。</p></details>
+<details><summary>4. 為什麼要用 <code>-static</code> 編？</summary>
+<p>平常的執行檔要在執行時載入 C 函式庫。我們的 initramfs 裡只有 init 與那一支程式。</p></details>
+<details><summary>5. 程式自己印一行 <code>init: result 0</code> 然後回傳 5，會被騙嗎？</summary>
+<p>不會。腳本看的是最後一行，init 一定在程式結束之後才印。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step46.html">← Step 46：DMA、時間與中斷</a><span class="off">Step 48：第一個核心模組（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

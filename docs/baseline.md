@@ -2146,3 +2146,46 @@ mret 回去的那一條馬上又出例外時，舊版看不出來：它不知道
 | 層紀錄裡的輸出 scale，NPU 不看，填 0 就好 | 格式規定要是正數，模型回報 ERR_SHAPE |
 | 「連寫兩次 START」一定是忙的時候又寫，會馬上出錯（Step 45 的組語） | 有了時間之後不一定：電腦忙的時候，兩條指令之間可能超過 40 奈秒，第一次已經做完了。本機 60 次裡紅 2 次，CI 上也紅了。改成啟動一次、等中斷線拉起來；滿載時 150 次全過 |
 | 韌體都過了，外殼就差不多對了 | 上面九種錯裡有四種，韌體全部放過 |
+
+## 2026-12-30 — Step 47：在 QEMU 裡開一個最小的 Linux
+
+- 核心 6.18.71，tinyconfig 加 17 項；4 核心從下載到裝好 1 分 32 秒（原始碼從本機的副本抓），映像 2,303,488 位元組。同樣的原始碼建兩次，映像相同（人、機器、時間都固定）。
+- `scripts/run_linux.sh` 從編 init、打包、開機到關機 0.51–0.53 秒。
+- `tests/test_linux_boot.sh` 24 項約 20 秒，其中大半在等故意卡住的那幾項逾時；`tests/test_build_linux.sh` 16 項不到 1 秒。
+
+一次拿掉一項設定，重建、開機（QEMU 的結束碼每一次都是 0）：
+
+| 拿掉的 | 看到的 |
+|---|---|
+| `SERIAL_8250_CONSOLE` | 只有 OpenSBI 的字；其實跑完了，因為 QEMU 自己正常關機 |
+| `SERIAL_OF_PLATFORM` | 同上 |
+| `BLK_DEV_INITRD` | panic：No working init found |
+| `BINFMT_ELF` | panic：No working init found（檔案在，但不認得） |
+| `FPU` | init 收到訊號 4（不合法的指令），panic：Attempted to kill init |
+| `DEVTMPFS` | init：cannot mount devtmpfs on /dev: No such device |
+| `PRINTK` | 核心不說話，init 照樣跑完 |
+| `KALLSYMS`、`BUG` | 照樣跑完；只有出錯時的訊息變少 |
+
+突變：
+
+| 改壞的地方 | 測試指出的 |
+|---|---|
+| init 不理會程式的結束碼 | 程式回傳 7、被訊號殺掉都變成通過 |
+| init 沒有關機就 return | 核心 panic |
+| init 少掛 /proc | 程式找不到 /proc/self/maps |
+| result 前面少一個換行 | 和程式的最後一行黏在一起 |
+| 訊號沒有加 128 | 說成結束碼 11 |
+| 拿掉 `-no-reboot` | panic 之後一直重開 |
+| 拿掉逾時 | 卡住的那一項被測試外層的 60 秒殺掉 |
+| initramfs 的檔名長度少 1 | 核心解不開 |
+| 不檢查被拿掉的設定 | 少了一項照樣建完 |
+
+### 預期與實際不同的地方
+
+| 原本以為 | 實際 |
+|---|---|
+| 看到 `init: result 0` 就是成功 | init 沒有關機就結束時，核心接著 panic，QEMU 的結束碼還是 0。改成有 panic 就不算過 |
+| initramfs 裡要自己放 `/dev/console` | 核心自帶一份最小的 initramfs，裡面就有。把裝置號碼改錯，測試照樣全過，才發現那一段是多的，拿掉了 |
+| 關機要開 `POWER_RESET_SYSCON` 等四項（規劃時的原型） | 不用：核心經 SBI 請 OpenSBI 關機 |
+| 核心的版本會是 6.18.71 | 是 `6.18.71+`：只抓一個 commit 時沒有 tag，建置腳本要把 `LOCALVERSION` 設成空的 |
+| init 掛載失敗回傳 -1 就好 | 變成 255，被說成「訊號 127」。改成 127，而且 193 以上不當成訊號 |

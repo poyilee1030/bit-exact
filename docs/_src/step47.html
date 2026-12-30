@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 47 — 在 QEMU 裡開一個最小的 Linux · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step46.html">← Step 46：DMA、時間與中斷</a><span class="off">Step 48：第一個核心模組（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 47</span>
+  <h1>在 QEMU 裡開一個最小的 Linux</h1>
+  <p class="lede">到這裡為止，我們的程式都獨佔整台機器。真的產品上跑的是 Linux：中間多了一個<strong class="key">核心</strong>，
+程式碰不到硬體，也碰不到彼此。這一章在 QEMU 裡開一個最小的 Linux：自己建核心，自己寫第一支程式，半秒開機、關機。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-config">5</a></td><td class="new">linux/configs/virt.config</td><td>核心最少要的 17 項設定，每項寫一句為什麼</td></tr>
+  <tr><td><a href="#sec-config">5</a></td><td class="new">scripts/build_linux.sh</td><td>抓釘住的版本、合併設定、建核心</td></tr>
+  <tr><td><a href="#sec-boot">3</a></td><td class="new">linux/init/init.c</td><td>核心跑的第一支程式</td></tr>
+  <tr><td><a href="#sec-boot">3</a></td><td class="new">scripts/make_initramfs.py</td><td>把 init 與要跑的程式打包成一個檔案</td></tr>
+  <tr><td><a href="#sec-stuck">6</a></td><td class="new">scripts/run_linux.sh</td><td>開機、收結果；開不起來時說停在哪裡</td></tr>
+  <tr><td><a href="#sec-stuck">6</a></td><td class="new">tests/test_linux_boot.sh、tests/test_build_linux.sh</td><td>開機的測試；建置腳本本身的測試</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>核心、initramfs、裝置樹，三樣東西放進 RAM，就是一個會動的 Linux。</div>
+  <div><h4>這一章的互動雙方</h4>核心（S-mode） ⇄ 第一支程式 init（U-mode）。</div>
+  <div><h4>這一步不做</h4>還沒有 NPU，也沒有自己的核心模組（第 48 步）；沒有 shell、沒有發行版。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">現成的：QEMU、OpenSBI、Linux 核心</span><span class="host">在上面跑的程式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：開機到關機</h2>
+<!--@@run {"file": "step47/demo.txt", "cmd": "bash docs/examples/step47/demo.sh", "marks": {"OpenSBI v": 1, "MEDELEG": 2, "Linux version": 3, "ttyS0 at": 4, "Run /init": 5, "init: result 0": 6}, "last": true}@@-->
+<ol class="marks">
+  <li data-m="①">第一個說話的不是 Linux，是 QEMU 內附的韌體，相當於 PC 的 BIOS。</li>
+  <li data-m="②">哪些例外交給核心處理。第 3 節會拆開這個數字。</li>
+  <li data-m="③">核心開始執行。版本與建置時間都是固定的，誰來建都一樣。</li>
+  <li data-m="④">核心從裝置樹找到 UART，位址和第 44 章那塊板子相同。</li>
+  <li data-m="⑤">核心準備好了，執行第一支程式。</li>
+  <li data-m="⑥">我們寫的 init 說「結果是 0」，然後關機。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-levels">2　一台機器分成三層</h2>
+<!--@@fig {"name": "levels", "no": "47.1", "cap": "M、S、U 是 machine、supervisor、user。自己的模擬器只有 M。"}@@-->
+<!--@@fig {"name": "ecall", "no": "47.2", "cap": "往上層要東西只有一條路：ecall。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-boot">3　從通電到關機</h2>
+<!--@@fig {"name": "boot", "no": "47.3", "cap": "initramfs 是開機時解開到記憶體裡的檔案系統；裝置樹是一份資料，列出板子上每個裝置的位址與中斷號碼。"}@@-->
+<!--@@excerpt {"src": "linux/init/init.c", "from": "int main(int argc", "to": "    for (;;) pause();", "hl": ["mount_all()", "run(argv + 1)", "reboot(RB_POWER_OFF)"], "cap": "發行版的這個位置是 systemd", "lang": "c"}@@-->
+<p>它的編號（PID）是 1，不能結束：核心發現第一支程式不見了，就會 panic。所以每一條路最後都要走到關機。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-vm">4　同一個位址，兩個不同的 x</h2>
+<!--@@run {"file": "step47/two.txt", "cmd": "bash docs/examples/step47/two.sh", "marks": {"x at": 1, "child :": 2, "unhandled signal 11": 3, "badaddr": 4, "parent:": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">程式印出全域變數 x 的位址。</li>
+  <li data-m="②">fork 之後，小孩把 x 改成 2，再去寫 RAM 裡的一個位址。</li>
+  <li data-m="③">核心殺掉它。訊號 11 就是 segmentation fault。</li>
+  <li data-m="④">cause = 0xf：寫入時的 page fault。</li>
+  <li data-m="⑤">爸爸看到的位址一樣，x 還是 1，而且活得好好的。</li>
+</ol>
+<!--@@fig {"name": "vm", "no": "47.4", "cap": "分頁表把虛擬位址換成實體位址，一頁 4096 個位元組。"}@@-->
+<p>這就是之後寫驅動的理由：程式不知道、也不該知道 NPU 的位址，要請核心代勞。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-config">5　核心要開哪些功能</h2>
+<!--@@fig {"name": "config", "no": "47.5", "cap": "不用 defconfig（什麼都開）：要建很久，也看不出哪一項是為了什麼。"}@@-->
+<!--@@excerpt {"src": "scripts/build_linux.sh", "from": "kmake tinyconfig", "to": "    exit 1", "hl": ["kmake olddefconfig", "grep -qxF"], "cap": "合併，然後一行一行確認", "lang": "bash"}@@-->
+<p>一次拿掉一項，重建、開機，就知道它是做什麼的：</p>
+<!--@@fig {"name": "ablation", "no": "47.6", "cap": "橫條的長度是走到哪裡。拿掉 FPU 會死，是因為現成的 C 函式庫用了浮點指令。"}@@-->
+<p>另外有幾項拿掉也開得了機：<code>PRINTK</code>、<code>BUG</code>、<code>KALLSYMS</code>。留著是為了出錯時看得懂，之後寫驅動天天會用到。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-stuck">6　開不起來時，說得出停在哪裡</h2>
+<!--@@run {"file": "step47/stuck.txt", "cmd": "bash docs/examples/step47/stuck.sh", "marks": {"run_linux：": 1, "結束碼 1": 2}, "last": true}@@-->
+<ol class="marks">
+  <li data-m="①">故意把第一支程式的名字打錯。第一行就說出停在哪裡、為什麼。</li>
+  <li data-m="②">QEMU 自己的結束碼是 0，腳本改成 1。</li>
+</ol>
+<p>判斷的方法：照順序找每一層會說的話，找到最後一句，就知道走到哪裡。</p>
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:26rem">改壞的地方</th><th>測試看到的</th></tr>
+  <tr><td>init 不理會程式的結束碼</td><td class="ok">程式回傳 7，結果卻是 0</td></tr>
+  <tr><td>init 跑完就 return，沒有關機</td><td class="ok">核心 panic。第一版的腳本沒抓到：先看到 result 0 就算過了</td></tr>
+  <tr><td>init 少掛 /proc</td><td class="ok">程式找不到 /proc/self/maps</td></tr>
+  <tr><td>result 前面少一個換行</td><td class="ok">程式的最後一行沒有換行時，兩行黏在一起</td></tr>
+  <tr><td>拿掉 QEMU 的 -no-reboot</td><td class="ok">panic 之後一直重開，直到逾時</td></tr>
+  <tr><td>initramfs 的檔名長度少 1</td><td class="ok">核心解不開，找不到 init</td></tr>
+  <tr><td>不檢查被拿掉的設定</td><td class="ok">少了序列埠那一項，照樣建完</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "sudo apt-get install -y flex bison bc gcc-riscv64-linux-gnu\nscripts/regress.sh --group linux        # 會先建好 QEMU 與核心\nscripts/run_linux.sh --verbose"}@@-->
+<p>試試看：寫一支印出 <code>/proc/interrupts</code> 的程式放進去跑，看 UART 用的是幾號中斷。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>只看到 OpenSBI，核心一個字都沒有</dd>
+  <dt>後果</dt><dd>以為核心當了，其實可能跑完了</dd>
+  <dt>正解</dt><dd>先查序列埠：<code>console=ttyS0</code>、<code>SERIAL_8250_CONSOLE</code>、<code>SERIAL_OF_PLATFORM</code> 三個都要有</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>No working init found</code></dd>
+  <dt>後果</dt><dd>一直檢查檔名，檔名明明是對的</dd>
+  <dt>正解</dt><dd>核心執行不了它時，也是這一句。檢查是不是 riscv64、有沒有加 <code>-static</code>（沒有 C 函式庫可以載入）</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>設定檔裡明明寫了，功能卻沒有作用</dd>
+  <dt>後果</dt><dd>除錯工具其實沒開，還以為沒有錯</dd>
+  <dt>正解</dt><dd>看最後的 <code>.config</code>，不要看自己寫的那一份</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試用 QEMU 的結束碼判斷，永遠是綠的</dd>
+  <dt>後果</dt><dd>核心 panic 也算通過</dd>
+  <dt>正解</dt><dd>要看到「成功」的那一句才算過，不是「沒看到失敗」就算過</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：從通電到第一支程式執行，RISC-V 的 Linux 經過哪些步驟？</p>
+  <p>結論：<strong>M-mode 的韌體（OpenSBI）→ S-mode 的核心 → U-mode 的 init</strong>。韌體設好哪些例外要交給核心，跳過去；核心打開虛擬記憶體，照裝置樹找裝置，解開 initramfs，執行 init。我用 17 項設定建過最小的核心，也一項一項拿掉過：少了序列埠，它其實全部跑完，只是什麼都看不到。邊界：真的板子前面還有一段晶片裡的 ROM 和 bootloader，QEMU 省略了。</p>
+  <p class="q">Q：為什麼一般程式不能直接寫硬體的位址？</p>
+  <p>結論：<strong>程式看到的是虛擬位址，要經過核心寫的分頁表；分頁表裡沒有的，CPU 直接擋下</strong>。理由：這樣一支程式寫錯，不會弄壞別人。代價是每次要用硬體都得請核心做，多一次進出。邊界：這只擋得住 CPU 的存取，擋不住裝置自己的 DMA，那要靠 IOMMU 之類的硬體。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>M、S、U 三層，越上面能做的越少；往下要東西用 <code>ecall</code>。</li>
+  <li>每支程式有自己的位址空間，寫錯只害到自己。</li>
+  <li>核心映像、initramfs、裝置樹，就是一個最小的 Linux。</li>
+  <li>關機和 panic 的結束碼相同：要看到成功的那一句才算過。</li>
+  <li><strong class="ok">結果：從零建出核心，約半秒開機、跑程式、關機</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：核心照裝置樹找得到 UART，是因為它認得。第 48 步把 NPU 放進裝置樹，再寫一個模組讓核心也認得它。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. init 為什麼把結果印出來，不用結束碼？</summary>
+<p>它是 PID 1，不能結束。能做的只有關機，而關機沒有結束碼可以帶。</p></details>
+<details><summary>2. FreeRTOS 的 <code>ecall</code> 是 cause 11，Linux 程式的是 8。為什麼不同？</summary>
+<p>cause 記的是從哪一層來的：M 是 11、S 是 9、U 是 8。第 37 章的程式全部在 M。</p></details>
+<details><summary>3. 兩支程式的 x 都在 0x83000，怎麼知道不是同一塊記憶體？</summary>
+<p>小孩改成 2 之後，爸爸讀到的還是 1。</p></details>
+<details><summary>4. 為什麼要用 <code>-static</code> 編？</summary>
+<p>平常的執行檔要在執行時載入 C 函式庫。我們的 initramfs 裡只有 init 與那一支程式。</p></details>
+<details><summary>5. 程式自己印一行 <code>init: result 0</code> 然後回傳 5，會被騙嗎？</summary>
+<p>不會。腳本看的是最後一行，init 一定在程式結束之後才印。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step46.html">← Step 46：DMA、時間與中斷</a><span class="off">Step 48：第一個核心模組（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

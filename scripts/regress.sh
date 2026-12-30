@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # scripts/regress.sh — 一鍵回歸。本機與 CI（.github/workflows/ci.yml）跑的是同一支。
 #
-# 用法：scripts/regress.sh [--group core|qemu|all] [--quick] [--only 項目,項目,…]
+# 用法：scripts/regress.sh [--group core|qemu|linux|all] [--quick] [--only 項目,項目,…]
 #   --group  跑哪一組（Step 43）。core（預設）是模擬器、NPU、RTL、TLM；qemu 是 Phase 11，不需要 Spike 與 Verilator，
-#            但第一次要從原始碼建 QEMU（約 2 分鐘）。CI 把兩組放在兩個同時跑的 job（planning-review 的 D218）。
+#            但第一次要從原始碼建 QEMU（約 2 分鐘）；linux 是 Phase 12，另外要建一個核心（約 1 分半）。
+#            CI 把三組放在三個同時跑的 job（planning-review 的 D218）。
 #   --quick  開 PR 時用的快速版：只用 GCC 建一次，略過三項很慢的：「回歸腳本本身的測試」
 #            （regress-self-test、regress-locate-tests）與 RTL 的覆蓋率（rtl-coverage，要另外建一份）。CI 每晚與手動觸發時跑完整版。
 #   --only   只跑列出的項目（名字就是每一行的項目名；要自己列出它依賴的，例如 build-gcc）。沒給 --group 時，組由項目決定。
@@ -27,7 +28,7 @@ CMAKE="${REGRESS_CMAKE:-cmake}"
 LOGS="$ROOT/build/regress-logs"
 INNER="${REGRESS_INNER:-0}"
 
-usage() { echo "用法：scripts/regress.sh [--group core|qemu|all] [--quick] [--only 項目,項目,…]" >&2; exit 2; }
+usage() { echo "用法：scripts/regress.sh [--group core|qemu|linux|all] [--quick] [--only 項目,項目,…]" >&2; exit 2; }
 GROUP=""
 QUICK=0
 ONLY=""
@@ -35,7 +36,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --group)
             [[ $# -ge 2 ]] || usage
-            case "$2" in core | qemu | all) GROUP="$2" ;; *) usage ;; esac
+            case "$2" in core | qemu | linux | all) GROUP="$2" ;; *) usage ;; esac
             shift 2 ;;
         --quick) QUICK=1; shift ;;
         --only) [[ $# -ge 2 && -n "$2" ]] || usage; ONLY=",$2,"; shift 2 ;;
@@ -57,20 +58,21 @@ fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 CORE_ITEMS=" $(echo $ALL_ITEMS $AFTER_BUILD $SLOW) "
 QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board qemu-npu-regs qemu-npu-random qemu-fw "
-# --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。
+LINUX_ITEMS=" qemu-build linux-build-tests linux-build linux-boot "  # 要用同一個 QEMU，所以 qemu-build 兩組都有
+# --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。沒有一組全部都有，就是 all。
 if [[ -z "$GROUP" ]]; then
-    GROUP=core
-    for name in ${ONLY//,/ }; do
-        if [[ "$QEMU_ITEMS" == *" $name "* ]]; then GROUP=qemu; fi
-    done
-    for name in ${ONLY//,/ }; do
-        if [[ "$GROUP" == qemu && "$CORE_ITEMS" == *" $name "* ]]; then GROUP=all; fi
-    done
+    all_in() { for name in ${ONLY//,/ }; do [[ "$1" == *" $name "* ]] || return 1; done; }
+    any_in() { for name in ${ONLY//,/ }; do [[ "$1" != *" $name "* ]] || return 0; done; return 1; }
+    if ! any_in "$QEMU_ITEMS$LINUX_ITEMS"; then GROUP=core  # 沒給 --only 也是這裡
+    elif all_in "$QEMU_ITEMS"; then GROUP=qemu
+    elif all_in "$LINUX_ITEMS"; then GROUP=linux
+    else GROUP=all; fi
 fi
 case "$GROUP" in
     core) ALL_ITEMS="$CORE_ITEMS" ;;
     qemu) ALL_ITEMS="$QEMU_ITEMS" ;;
-    all) ALL_ITEMS="$CORE_ITEMS$QEMU_ITEMS" ;;
+    linux) ALL_ITEMS="$LINUX_ITEMS" ;;
+    all) ALL_ITEMS="$CORE_ITEMS$QEMU_ITEMS${LINUX_ITEMS/ qemu-build / }" ;;
 esac
 if [[ -n "$ONLY" ]]; then
     for name in ${ONLY//,/ }; do
@@ -96,7 +98,7 @@ if [[ -n "$ONLY" ]]; then
         fi
         # 後面的項目用這兩個建出來的東西，不拿舊的來測。
         need=""
-        case "$name" in qemu-unit) need="qemu-build" ;; qemu-board | qemu-npu-* | qemu-fw) need="qemu-build qemu-host-build" ;; esac
+        case "$name" in qemu-unit) need="qemu-build" ;; linux-boot) need="qemu-build linux-build" ;; qemu-board | qemu-npu-* | qemu-fw) need="qemu-build qemu-host-build" ;; esac
         for dep in $need; do
             [[ "$ONLY" != *",$dep,"* ]] || continue
             echo "（--only 列了 $name：自動補上 $dep）"
@@ -106,7 +108,9 @@ if [[ -n "$ONLY" ]]; then
 fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
-if [[ "$GROUP" == qemu ]]; then
+if [[ "$GROUP" == linux ]]; then
+    NEED=(git python3 timeout)  # 建 QEMU 與核心要的，由那兩支腳本的 --check 檢查
+elif [[ "$GROUP" == qemu ]]; then
     NEED=(git ninja cc pkg-config python3 timeout)
     # 模擬器與韌體要的工具，跑到它們才檢查：只改裝置、只跑 qemu-unit 的時候用不到。
     if [[ -z "$ONLY" || "$ONLY" == *",qemu-host-build,"* ]]; then
@@ -127,7 +131,7 @@ for t in "${NEED[@]}"; do
     fi
 done
 # 官方測試在子模組裡；clone 時沒加 --recursive 就是空目錄，那是「量不到」，不是模型壞了。
-if [[ "$INNER" != 1 && ( "$GROUP" != qemu || -z "$ONLY" || "$ONLY" == *",qemu-host-build,"* ) ]]; then
+if [[ "$INNER" != 1 && "$GROUP" != linux && ( "$GROUP" != qemu || -z "$ONLY" || "$ONLY" == *",qemu-host-build,"* ) ]]; then
     for f in isa/Makefile env/p/riscv_test.h; do
         if [[ ! -f "$ROOT/third_party/riscv-tests/$f" ]]; then
             echo "無法量測：子模組沒有初始化（缺 third_party/riscv-tests/$f）；" \
@@ -170,13 +174,17 @@ want() {
     return 0
 }
 
-# 要真的建 QEMU 時，先確認套件都在：缺套件是「量不到」，不是裝置壞了。
 # NumPy 算標準答案（Step 46）。沒有它是量不到，不是 NPU 錯了。
 if want qemu-npu-random || want qemu-fw; then
     python3 -c 'import numpy' 2> /dev/null || { echo "無法量測：python3 沒有 NumPy（apt 的 python3-numpy）" >&2; exit 2; }
 fi
+# 要真的建 QEMU、核心時，先確認套件都在：缺套件是「量不到」，不是裝置壞了。
 if want qemu-build && ! "$ROOT/scripts/build_qemu.sh" --check "${BITEXACT_QEMU:-$HOME/.local/qemu}" >/dev/null; then
     echo "無法量測：建不了 QEMU（原因在上一行）" >&2
+    exit 2
+fi
+if want linux-build && ! "$ROOT/scripts/build_linux.sh" --check "${BITEXACT_LINUX:-$HOME/.local/riscv-linux}" >/dev/null; then
+    echo "無法量測：建不了 Linux 核心（原因在上一行）" >&2
     exit 2
 fi
 
@@ -440,6 +448,16 @@ qemu_npu_random() {
 qemu_item qemu-npu-random "qemu-build qemu-host-build" qemu_npu_random
 # 六支用到 NPU 的韌體（Step 46）：和 NumPy、模擬器相同。
 qemu_item qemu-fw "qemu-build qemu-host-build" bash "$ROOT/tests/test_qemu_npu_fw.sh" "$QBUILD/bitexact" "$QBUILD/fw" "$QBUILD/libbitexact_npu.so"
+
+# --- Phase 12：Linux（--group linux） -----------------------------------------
+LINUX_PREFIX="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
+# 建置腳本本身（Step 47）：假的核心 repo，一秒跑完整個流程。
+item linux-build-tests bash "$ROOT/tests/test_build_linux.sh"
+# 真的那一份：設定或版本沒變就馬上結束。
+item linux-build bash "$ROOT/scripts/build_linux.sh" "$LINUX_PREFIX"
+# 在 virt 板子上開機、跑 init、關機；開不起來時說得出停在哪裡（Step 47）。
+linux_boot() { BITEXACT_LINUX="$LINUX_PREFIX" bash "$ROOT/tests/test_linux_boot.sh"; }
+qemu_item linux-boot "qemu-build linux-build" linux_boot
 
 # 總表：每一項一列（略過的也列出來），失敗的附上定位。
 echo
