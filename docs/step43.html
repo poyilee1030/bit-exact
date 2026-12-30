@@ -330,7 +330,7 @@ scripts/build_qemu.sh        # 再跑一次：qemu 已建好，馬上結束</cod
 </svg>
 <figcaption>圖 43.3　少了最右下角的紀錄，改了裝置卻忘記重建，測到的會是舊的那一份，而且全部通過。</figcaption>
 </figure>
-<figure class="code" data-src="scripts/build_qemu.sh" data-start="37" data-end="40" data-rev="WORKTREE"><figcaption><span class="src">scripts/build_qemu.sh:37–40</span> — 紀錄的內容：QEMU 的版本＋自己的檔案<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="37"># 雜湊包含檔名與內容；照位元組排序，和語系無關。</span><span class="ln" data-n="38">OURS=&quot;$(cd &quot;$ROOT&quot; &amp;&amp; find qemu scripts/build_qemu.sh -type f ! -name &#x27;*.md&#x27; -print0 | LC_ALL=C sort -z |</span><span class="ln" data-n="39">    xargs -0 sha256sum | sha256sum | cut -c 1-16)&quot;</span><span class="ln hl" data-n="40">WANT=&quot;$COMMIT $OURS&quot;</span></code></pre></figure>
+<figure class="code" data-src="scripts/build_qemu.sh" data-start="40" data-end="43" data-rev="WORKTREE"><figcaption><span class="src">scripts/build_qemu.sh:40–43</span> — 紀錄的內容：QEMU 的版本＋自己的檔案<span class="lang">bash</span></figcaption><pre><code><span class="ln" data-n="40"># 雜湊包含檔名與內容；照位元組排序，和語系無關。</span><span class="ln" data-n="41">OURS=&quot;$(cd &quot;$ROOT&quot; &amp;&amp; find qemu scripts/build_qemu.sh -type f ! -name &#x27;*.md&#x27; -print0 | LC_ALL=C sort -z |</span><span class="ln" data-n="42">    xargs -0 sha256sum | sha256sum | cut -c 1-16)&quot;</span><span class="ln hl" data-n="43">WANT=&quot;$COMMIT $OURS&quot;</span></code></pre></figure>
 
 <!-- ============================================================ -->
 <h2 id="sec-life">4　裝置：用 C 寫出來的類別</h2>
