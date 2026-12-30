@@ -15,3 +15,14 @@
 （`scripts/export_model.py --check`）每次都重新產生、逐位元組比較。
 
 測試集 300 張：浮點模型答對 288 張，int8 模型答對 287 張（C++ 與 NumPy 相同）。
+
+## 影像的出處與授權
+
+`test_inputs.bin` 裡的 300 張影像、訓練用的 1497 張，都來自 UCI Machine Learning Repository 的
+Optical Recognition of Handwritten Digits（經由 scikit-learn 的 `load_digits`），授權是
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。這裡做的修改：只取其中 300 張、像素值量化成 int8。
+
+> Alpaydin, E. & Kaynak, C. (1998). Optical Recognition of Handwritten Digits [Dataset].
+> UCI Machine Learning Repository. https://doi.org/10.24432/C50P49
+
+其他檔案（權重、量化模型）是這個 repo 自己訓練與匯出的，和其他程式一樣是 MIT。

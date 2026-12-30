@@ -93,6 +93,7 @@ test/        GoogleTest 單元測試（test/rtl/ 是 RTL 的，test/tlm/ 是 Sys
 fw/          RV32 韌體與啟動碼（Phase 2、5）
 scripts/     環境、回歸、差分比對、向量產生、NumPy 參考實作、訓練與量化
 tests/       scripts/ 自己的測試
+qemu/        編進 QEMU 的裝置與板子（Phase 11；GPL-2.0-or-later）
 models/      入庫的小 CNN（浮點權重、int8 模型、測試影像，Step 13）
 third_party/ riscv-tests（Step 6）、FreeRTOS-Kernel（Step 37）：都是 submodule
 docs/        setup、planning-review、baseline、教學章
@@ -102,3 +103,13 @@ docs/        setup、planning-review、baseline、教學章
 
 每一步的驗收數字與踩坑記在 [docs/baseline.md](docs/baseline.md)（append-only），
 版本查證與決策記在 [docs/planning-review.md](docs/planning-review.md)。
+
+## 授權
+
+自己寫的部分是 [MIT](LICENSE)，下面三處例外：
+
+| 哪裡 | 授權 |
+|---|---|
+| [qemu/](qemu/README.md) | GPL-2.0-or-later（全文在 [qemu/LICENSE](qemu/LICENSE)）：會和 QEMU 編成同一支程式 |
+| `third_party/` 的兩個 submodule | 各照原本的：riscv-tests 是 BSD-3-Clause，FreeRTOS-Kernel 是 MIT。不修改，也沒有把原始碼複製進來 |
+| `models/test_inputs.bin` 的影像 | 取自 UCI 的手寫數字資料集，CC BY 4.0，出處見 [models/README.md](models/README.md) |
