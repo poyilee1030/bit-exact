@@ -3,3 +3,5 @@ config BITEXACT
     bool
     default y
     depends on RISCV32 || RISCV64
+    select RISCV_ACLINT
+    select SERIAL_MM

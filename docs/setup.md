@@ -81,6 +81,13 @@ scripts/build_qemu.sh                                       # 裝到 ~/.local/qe
 不用加進 `PATH`：測試直接找 `~/.local/qemu`（裝在別處時設環境變數 `BITEXACT_QEMU`），才不會和 apt 的 `qemu-system-riscv32` 弄混。
 `qemu/` 的程式改了，再跑一次就會重建；加上 `--work 目錄` 會留下原始碼與中間檔，下次只編改過的檔案（約 8 秒）。
 
+在上面跑一支韌體，和跑完這一組的全部測試（另外要第 2 節的 `cmake`、`libgtest-dev`、RISC-V 編譯器，與第 4、5 節的子模組）：
+
+```bash
+scripts/regress.sh --group qemu                                # 順便建出模擬器與韌體，在 build/regress-qemu/
+scripts/run_qemu.sh build/regress-qemu/fw/crc32-O2.elf         # 用法和 bitexact run <elf> 對應
+```
+
 ## 4. riscv-tests
 
 `third_party/riscv-tests` 是 git submodule，釘在 `d11abcf438`（裡面還有一層子模組 `env`）。

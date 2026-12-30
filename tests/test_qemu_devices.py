@@ -81,7 +81,7 @@ class ToHost(unittest.TestCase):
                          (0xfffffffffffffff8, "outside RAM"), (TOHOST + 4, "aligned")):
             p = subprocess.run([str(PREFIX / "bin/qemu-system-riscv32"), "-M", f"bitexact,tohost={bad:#x}", "-display",
                                 "none", "-accel", "qtest"], capture_output=True, text=True, timeout=10)
-            self.assertEqual(p.returncode, 1, bad)
+            self.assertEqual(p.returncode, 2, bad)
             self.assertIn(why, p.stderr)
 
 

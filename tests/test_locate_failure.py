@@ -219,6 +219,19 @@ class WithAFakeSimulator(unittest.TestCase):
         self.assertEqual(hit[:3], (0, 0, None))
 
 
+class QemuBoard(unittest.TestCase):
+    def test_first_failure_and_its_detail(self):
+        log = ("PASS  官方測試 67 支\n    | crc32-O0：結束碼 模擬器 0、QEMU 1；no tohost\n    | 3c3\n"
+               "FAIL  C 程式的輸出不同\nFAIL  FreeRTOS\ntest_qemu_board：1 過、2 沒過\n")
+        self.assertIs(lf.HANDLERS["qemu-board"], lf.locate_scenarios)
+        self.assertEqual(lf.locate_scenarios(log), ["定位：2 個情境沒過，第一個是「C 程式的輸出不同」",
+                                                    "  crc32-O0：結束碼 模擬器 0、QEMU 1；no tohost"])
+
+    def test_details_after_the_failure(self):
+        log = "PASS  a\nFAIL  b\n    | diff 1\n    | diff 2\nPASS  c\n"
+        self.assertEqual(lf.locate_scenarios(log), ["定位：1 個情境沒過，第一個是「b」", "  diff 1"])
+
+
 class PythonUnittest(unittest.TestCase):
     """例外的名字前面會有模組名（qemu_qtest.QemuGone）；一段不能吃到下一段去。"""
     LOG = """======================================================================

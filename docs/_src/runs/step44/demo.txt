@@ -1,0 +1,26 @@
+== crc32-O2.elf：bitexact run ==
+crc32("123456789") = 0xcbf43926
+crc32(fox) = 0x414fa339
+crc32(random 4 KiB) = 0xc39b3ffa
+結束碼 0
+== crc32-O2.elf：QEMU ==
+crc32("123456789") = 0xcbf43926
+crc32(fox) = 0x414fa339
+crc32(random 4 KiB) = 0xc39b3ffa
+結束碼 0
+
+== two_tasks.elf：bitexact run ==
+registers ok
+stats switches 12691
+stats letters AAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAAABBBBBBBBBBBBAAAAAABBBBBB
+stats unsafe 2784
+safe 4000
+結束碼 0
+== two_tasks.elf：QEMU ==
+registers ok
+stats switches 397
+stats letters AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+stats unsafe 4000
+safe 4000
+結束碼 0
+

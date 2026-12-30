@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 44 — QEMU 裡的板子：同一個 ELF，兩台機器 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step43.html">← Step 43：從原始碼建 QEMU</a><span class="off">Step 45：NPU 的外殼（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 44</span>
+  <h1>QEMU 裡的板子：同一個 ELF，兩台機器</h1>
+  <p class="lede">韌體不知道自己在哪裡跑，它只認得<strong class="key">位址</strong>。
+這一章在 QEMU 裡搭一塊板子，每個零件的位址都和模擬器相同；原本的 ELF 一個位元不改，就在上面跑起來了。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-map">2</a>、<a href="#sec-board">3</a></td><td>qemu/hw/bitexact_board.c</td><td>板子：載入 ELF、核心、CLINT、UART、tohost</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">scripts/run_qemu.sh</td><td>在 QEMU 上跑一支韌體，用法和 <code>bitexact run</code> 對應</td></tr>
+  <tr><td><a href="#sec-page">4</a></td><td>fw/link.ld</td><td><code>.data</code> 從下一頁開始</td></tr>
+  <tr><td><a href="#sec-test">6</a></td><td class="new">tests/test_qemu_board.sh</td><td>官方測試與韌體，和模擬器比</td></tr>
+  <tr><td>—</td><td>scripts/regress.sh、locate_failure.py</td><td>回歸多兩項：<code>qemu-host-build</code>、<code>qemu-board</code></td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>板子只是一個函式：建零件、擺到位址上、把線接起來。</div>
+  <div><h4>這一章的互動雙方</h4>同一個 ELF ⇄ 兩台不同的機器。</div>
+  <div><h4>這一步不做</h4>還沒有 NPU（第 45 步）；不逐指令比，那是 Spike 的工作。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">QEMU 現成的</span><span class="host">韌體</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：同一個 ELF，兩台機器</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step44/demo.sh</code></pre></div>
+<div class="out" data-run="step44/demo.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== crc32-O2.elf：bitexact run ==</span><span class="ol">crc32(&quot;123456789&quot;) = 0xcbf43926</span><span class="ol">crc32(fox) = 0x414fa339</span><span class="ol">crc32(random 4 KiB) = 0xc39b3ffa</span><span class="ol">結束碼 0</span><span class="ol">== crc32-O2.elf：QEMU ==<span class="mark">①</span></span><span class="ol">crc32(&quot;123456789&quot;) = 0xcbf43926</span><span class="ol">crc32(fox) = 0x414fa339</span><span class="ol">crc32(random 4 KiB) = 0xc39b3ffa</span><span class="ol">結束碼 0</span><span class="ol"></span><span class="ol">== two_tasks.elf：bitexact run ==</span><span class="ol">registers ok</span><span class="ol">stats switches 12691</span><span class="ol">stats letters AAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAABBBBBBBBBBBAAAAAAAAAAAABBBBBBBBBBBBAAAAAABBBBBB</span><span class="ol">stats unsafe 2784<span class="mark">②</span></span><span class="ol">safe 4000</span><span class="ol">結束碼 0</span><span class="ol">== two_tasks.elf：QEMU ==</span><span class="ol">registers ok</span><span class="ol">stats switches 397</span><span class="ol">stats letters AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB</span><span class="ol">stats unsafe 4000</span><span class="ol">safe 4000</span><span class="ol">結束碼 0</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">CRC 的三個答案一字不差。</li>
+  <li data-m="②"><code>stats</code> 開頭的行和時間有關，兩邊不同。其中 <code>unsafe</code> 差得最有意思，見<a href="#sec-race">第 5 節</a>。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-map">2　零件都放在一樣的位址</h2>
+<figure class="fig" id="fig-44-1">
+<svg viewBox="0 0 1040 392" role="img" aria-label="模擬器的 System 與 QEMU 的板子，每一個零件都在相同的位址；QEMU 那一側除了 tohost 都是現成的零件">
+  <text class="s-sm" x="20" y="26">位址</text>
+  <text class="s-lbl" x="200" y="26">模擬器的 System</text>
+  <text class="s-lbl" x="620" y="26">QEMU 的 -M bitexact</text>
+  <text class="s-mono" x="20" y="70">0x0200_0000</text>
+  <rect class="s-box model" x="200" y="40" width="380" height="48" rx="6"/>
+  <text class="s-lbl" x="390" y="69" text-anchor="middle">CLINT：msip、mtimecmp、mtime</text>
+  <rect class="s-box guest" x="620" y="40" width="400" height="48" rx="6"/>
+  <text class="s-lbl" x="820" y="69" text-anchor="middle">兩個 ACLINT 裝置（同樣的位址）</text>
+  <path class="s-arrow" d="M582 64 L618 64"/>
+  <text class="s-mono" x="20" y="132">0x1000_0000</text>
+  <rect class="s-box model" x="200" y="102" width="380" height="48" rx="6"/>
+  <text class="s-lbl" x="390" y="131" text-anchor="middle">Console</text>
+  <rect class="s-box guest" x="620" y="102" width="400" height="48" rx="6"/>
+  <text class="s-lbl" x="820" y="131" text-anchor="middle">16550 UART</text>
+  <path class="s-arrow" d="M582 126 L618 126"/>
+  <text class="s-mono" x="20" y="194">0x1001_0000</text>
+  <rect class="s-box model" x="200" y="164" width="380" height="48" rx="6"/>
+  <text class="s-lbl" x="390" y="193" text-anchor="middle">NpuDevice</text>
+  <rect x="620.0" y="164" width="400.0" height="48" rx="4" fill="var(--c-guest)" fill-opacity="0.05" stroke="var(--c-guest)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="820" y="194" text-anchor="middle">Step 45</text>
+  <path class="s-arrow" d="M582 188 L618 188"/>
+  <text class="s-mono" x="20" y="256">0x8000_0000</text>
+  <rect class="s-box model" x="200" y="226" width="380" height="48" rx="6"/>
+  <text class="s-lbl" x="390" y="255" text-anchor="middle">Ram，16 MiB</text>
+  <rect class="s-box guest" x="620" y="226" width="400" height="48" rx="6"/>
+  <text class="s-lbl" x="820" y="255" text-anchor="middle">RAM，16 MiB</text>
+  <path class="s-arrow" d="M582 250 L618 250"/>
+  <text class="s-sm" x="20" y="318">tohost 符號的位址</text>
+  <rect class="s-box model" x="200" y="288" width="380" height="48" rx="6"/>
+  <text class="s-lbl" x="390" y="317" text-anchor="middle">ToHost，8 個位元組</text>
+  <rect class="s-box model" x="620" y="288" width="400" height="48" rx="6"/>
+  <text class="s-lbl" x="820" y="317" text-anchor="middle">bitexact-tohost（Step 43）</text>
+  <path class="s-arrow" d="M582 312 L618 312"/>
+  <text class="s-key" x="20" y="378">韌體只認得位址。位址、暫存器的意思都一樣，它就分不出自己在哪裡跑。</text>
+</svg>
+<figcaption>圖 44.1　ACLINT 是 CLINT 拆成兩半之後的名字：一半管軟體中斷，一半管計時器。</figcaption>
+</figure>
+<p>QEMU 有兩塊現成的板子看起來能用，其實都差一點：</p>
+<table>
+  <tr><th style="width:9rem">板子</th><th>差在哪裡</th></tr>
+  <tr><td><code>spike</code></td><td>沒有 UART；它要 <code>tohost</code> 的高低兩個 32 位元都寫了才動作，我們的韌體只寫低的，會停在那裡</td></tr>
+  <tr><td><code>virt</code></td><td>有 UART，但沒有 <code>tohost</code>；外部中斷要先經過一個中斷控制器（PLIC），現有的驅動沒有</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-board">3　板子這個函式</h2>
+<figure class="fig" id="fig-44-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="板子上的線：CLINT 的兩條中斷線接到核心的 MSIP 與 MTIP，UART 不接中斷，NPU 的線在 Step 45 接到 MEIP；所有零件掛在同一條匯流排上">
+  <defs><marker id="step44-wires" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="400" y="20" width="240" height="96" rx="6"/>
+  <text class="s-lbl" x="520" y="54" text-anchor="middle">核心 RV32IM</text>
+  <text class="s-sm" x="520" y="73" text-anchor="middle">MSIP　　MTIP　　MEIP</text>
+  <text class="s-sm" x="520" y="92" text-anchor="middle">rv32i＋m、zicsr、pmp…</text>
+  <rect x="60" y="180" width="920" height="16" rx="8" fill="var(--c-guest)" fill-opacity="0.35" stroke="var(--c-guest)"/>
+  <path class="s-arrow" d="M520 118 L520 178" marker-end="url(#step44-wires)"/>
+  <text class="s-sm" x="530" y="154">讀、寫</text>
+  <rect class="s-box guest" x="60" y="224" width="190" height="56" rx="6"/>
+  <text class="s-lbl" x="155" y="247.5" text-anchor="middle">CLINT</text>
+  <text class="s-sm" x="155" y="266.5" text-anchor="middle">計時器、軟體中斷</text>
+  <path class="s-arrow" d="M155 198 L155 222"/>
+  <rect class="s-box guest" x="290" y="224" width="160" height="56" rx="6"/>
+  <text class="s-lbl" x="370" y="247.5" text-anchor="middle">UART</text>
+  <text class="s-sm" x="370" y="266.5" text-anchor="middle">只收字</text>
+  <path class="s-arrow" d="M370 198 L370 222"/>
+  <rect class="s-box guest" x="690" y="224" width="130" height="56" rx="6"/>
+  <text class="s-lbl" x="755" y="247.5" text-anchor="middle">RAM</text>
+  <text class="s-sm" x="755" y="266.5" text-anchor="middle">16 MiB</text>
+  <path class="s-arrow" d="M755 198 L755 222"/>
+  <rect class="s-box model" x="850" y="224" width="130" height="56" rx="6"/>
+  <text class="s-lbl" x="915" y="247.5" text-anchor="middle">tohost</text>
+  <text class="s-sm" x="915" y="266.5" text-anchor="middle">8 個位元組</text>
+  <path class="s-arrow" d="M915 198 L915 222"/>
+  <rect x="490.0" y="224" width="160.0" height="56" rx="4" fill="var(--c-guest)" fill-opacity="0.05" stroke="var(--c-guest)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="570" y="248" text-anchor="middle">NPU</text>
+  <text class="s-sm" x="570" y="268" text-anchor="middle">Step 45</text>
+  <path class="s-arrow" d="M110 222 L110 52 L398 52" marker-end="url(#step44-wires)"/>
+  <path class="s-arrow" d="M150 222 L150 84 L398 84" marker-end="url(#step44-wires)"/>
+  <text class="s-sm" x="160" y="46">軟體中斷的線</text>
+  <text class="s-sm" x="160" y="78">計時器的線</text>
+  <path d="M660 252 H670 V68 H646" stroke="var(--muted)" fill="none" stroke-width="1.6" stroke-dasharray="4 3"/><path d="M642 68 l10 -5 v10 z" fill="var(--muted)"/>
+  <text class="s-sm" x="680" y="92">NPU 的線：接到 MEIP（Step 45）</text>
+  <text class="s-key" x="20" y="316">qemu_irq 就是一條線：一頭拉高，另一頭的函式被呼叫。像 Qt 的 signal 接 slot。</text>
+</svg>
+<figcaption>圖 44.2　板子上的線。模擬器的 System 用函式呼叫做同樣的事。</figcaption>
+</figure>
+<figure class="code" data-src="qemu/hw/bitexact_board.c" data-start="128" data-end="136" data-rev="WORKTREE"><figcaption><span class="src">qemu/hw/bitexact_board.c:128–136</span> — 零件一個一個擺上去<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="128">    memory_region_add_subregion(bus, RAM_BASE, machine-&gt;ram);</span><span class="ln hl" data-n="129">    create_cpu(machine, entry);</span><span class="ln" data-n="130"></span><span class="ln" data-n="131">    /* CLINT：前半是軟體中斷（msip），後半是計時器。兩個都會自己找到第 0 個核心，把線接到 MSIP、MTIP。 */</span><span class="ln" data-n="132">    riscv_aclint_swi_create(bus, CLINT_BASE, 0, 1, false);</span><span class="ln hl" data-n="133">    riscv_aclint_mtimer_create(bus, CLINT_BASE + RISCV_ACLINT_SWI_SIZE, RISCV_ACLINT_DEFAULT_MTIMER_SIZE, 0, 1,</span><span class="ln" data-n="134">                               RISCV_ACLINT_DEFAULT_MTIMECMP, RISCV_ACLINT_DEFAULT_MTIME, MTIME_HZ, true);</span><span class="ln" data-n="135">    /* UART：16550，韌體只往第一個暫存器寫字。不接中斷；鮑率只影響送得多快，填常見的值。 */</span><span class="ln hl" data-n="136">    serial_mm_init(bus, CONSOLE_BASE, 0, NULL, 115200, serial_hd(0), DEVICE_LITTLE_ENDIAN);</span></code></pre></figure>
+<figure class="fig" id="fig-44-3">
+<svg viewBox="0 0 1040 330" role="img" aria-label="從 ELF 到結束：載入器把段放進 RAM，順便從符號表找到 tohost 的位址；核心的重設位址設成入口；韌體寫 tohost 就結束">
+  <defs><marker id="step44-boot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box host" x="20" y="60" width="170" height="96" rx="6"/>
+  <text class="s-lbl" x="105" y="84.5" text-anchor="middle">韌體的 ELF</text>
+  <text class="s-sm" x="105" y="103.5" text-anchor="middle">段：程式與資料</text>
+  <text class="s-sm" x="105" y="122.5" text-anchor="middle">符號：tohost 在哪</text>
+  <text class="s-sm" x="105" y="141.5" text-anchor="middle">入口：_start</text>
+  <rect class="s-box guest" x="280" y="24" width="230" height="48" rx="6"/>
+  <text class="s-lbl" x="395" y="43.5" text-anchor="middle">RAM</text>
+  <text class="s-sm" x="395" y="62.5" text-anchor="middle">段照位址放進去</text>
+  <rect class="s-box model" x="280" y="84" width="230" height="48" rx="6"/>
+  <text class="s-lbl" x="395" y="103.5" text-anchor="middle">tohost 裝置</text>
+  <text class="s-sm" x="395" y="122.5" text-anchor="middle">疊在符號的位址上</text>
+  <rect class="s-box guest" x="280" y="144" width="230" height="48" rx="6"/>
+  <text class="s-lbl" x="395" y="163.5" text-anchor="middle">核心的 resetvec</text>
+  <text class="s-sm" x="395" y="182.5" text-anchor="middle">重設之後從這裡開始</text>
+  <path class="s-arrow" d="M192 90 L278 48" marker-end="url(#step44-boot)"/>
+  <path class="s-arrow" d="M192 108 L278 108" marker-end="url(#step44-boot)"/>
+  <path class="s-arrow" d="M192 126 L278 168" marker-end="url(#step44-boot)"/>
+  <path class="s-arrow" d="M512 168 L588 168" marker-end="url(#step44-boot)"/>
+  <rect class="s-box host" x="590" y="134" width="190" height="68" rx="6"/>
+  <text class="s-lbl" x="685" y="163.5" text-anchor="middle">韌體執行</text>
+  <text class="s-sm" x="685" y="182.5" text-anchor="middle">crt0、main</text>
+  <path class="s-arrow" d="M782 168 L838 168" marker-end="url(#step44-boot)"/>
+  <rect class="s-box model" x="840" y="134" width="180" height="68" rx="6"/>
+  <text class="s-lbl" x="930" y="163.5" text-anchor="middle">寫 tohost</text>
+  <text class="s-sm" x="930" y="182.5" text-anchor="middle">QEMU 結束</text>
+  <path d="M930 206 V246 H400 V200" stroke="var(--muted)" fill="none" stroke-width="1.6" stroke-dasharray="4 3"/><path d="M400 194 l-5 10 h10 z" fill="var(--muted)"/>
+  <text class="s-sm" x="664" y="240" text-anchor="middle">system_reset：RAM 重新載入、核心回到入口</text>
+  <text class="s-sm" x="20" y="290">QEMU 的其他板子會先跑一小段 ROM，把核心編號、裝置樹的位址放進 a0、a1，再跳過去。</text>
+  <text class="s-key" x="20" y="314">這裡不要那段 ROM：模擬器沒有，少一個不同的地方。</text>
+</svg>
+<figcaption>圖 44.3　從 ELF 到結束。虛線是重設：測試確認改過的資料會還原。</figcaption>
+</figure>
+<figure class="code" data-src="qemu/hw/bitexact_board.c" data-start="102" data-end="117" data-rev="WORKTREE"><figcaption><span class="src">qemu/hw/bitexact_board.c:102–117</span> — 核心的選項要和模擬器一致，不然測到的是另一台機器<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="102">static CPUState *create_cpu(MachineState *machine, uint64_t entry)</span><span class="ln" data-n="103">{</span><span class="ln hl" data-n="104">    static const char *const features[] = { &quot;m&quot;, &quot;zicsr&quot;, &quot;zifencei&quot;, &quot;zicntr&quot;, &quot;pmp&quot; };</span><span class="ln" data-n="105">    Object *cpu = object_new(machine-&gt;cpu_type);</span><span class="ln" data-n="106"></span><span class="ln" data-n="107">    if (tcg_enabled()) {  /* 這些選項屬於翻譯指令的部分；qtest 不跑指令，也就沒有它們 */</span><span class="ln" data-n="108">        for (int i = 0; i &lt; ARRAY_SIZE(features); i++) {</span><span class="ln" data-n="109">            object_property_set_bool(cpu, features[i], true, &amp;error_fatal);</span><span class="ln" data-n="110">        }</span><span class="ln" data-n="111">        object_property_set_bool(cpu, &quot;sv32&quot;, false, &amp;error_fatal);  /* 沒有虛擬記憶體；不明說，每次開機都有一行警告 */</span><span class="ln" data-n="112">    }</span><span class="ln" data-n="113">    /* 重設之後直接從入口開始。QEMU 其他板子先跑一小段 ROM；模擬器沒有，暫存器都是 0。 */</span><span class="ln hl" data-n="114">    qdev_prop_set_uint64(DEVICE(cpu), &quot;resetvec&quot;, entry);</span><span class="ln" data-n="115">    qdev_realize(DEVICE(cpu), NULL, &amp;error_fatal);</span><span class="ln hl" data-n="116">    qemu_register_resettable(cpu);  /* 核心不在任何匯流排上，要自己登記，system_reset 才輪得到它 */</span><span class="ln" data-n="117">    return CPU(cpu);</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-page">4　一個位元組，拖慢一整頁</h2>
+<figure class="fig" id="fig-44-4">
+<svg viewBox="0 0 1040 420" role="img" aria-label="一頁 4 KiB 裡只要有一個位元組是裝置，整頁的讀寫都走慢的路。原本 tohost 和資料在同一頁，bench 要 2.45 秒；把資料移到下一頁，0.036 秒">
+  <text class="s-lbl" x="20" y="26">每一次讀寫，QEMU 先問：這一頁全部都是 RAM 嗎？</text>
+  <rect class="s-box" x="20" y="42" width="480" height="54" rx="6" style="stroke:var(--ok)"/>
+  <text class="s-lbl" x="260" y="64.5" text-anchor="middle">是：直接讀寫主機的記憶體</text>
+  <text class="s-sm" x="260" y="83.5" text-anchor="middle">幾條 x86 指令</text>
+  <rect class="s-box" x="540" y="42" width="480" height="54" rx="6" style="stroke:var(--bad)"/>
+  <text class="s-lbl" x="780" y="64.5" text-anchor="middle">不是：離開翻譯好的程式</text>
+  <text class="s-sm" x="780" y="83.5" text-anchor="middle">查位址表、判斷是 RAM 還是裝置、呼叫函式，再回來</text>
+  <text class="s-lbl" x="20" y="140">原本</text>
+  <text class="s-bad" x="1020" y="140" text-anchor="end">bench-O2：2.45 秒</text>
+  <rect x="20" y="154" width="326" height="62" rx="4" fill="none" stroke="var(--line)"/>
+  <text class="s-sm" x="28" y="232">0x80000000 那一頁</text>
+  <rect x="356" y="154" width="326" height="62" rx="4" fill="none" stroke="var(--line)"/>
+  <text class="s-sm" x="364" y="232">0x80001000 那一頁</text>
+  <rect x="692" y="154" width="328" height="62" rx="4" fill="none" stroke="var(--line)"/>
+  <text class="s-sm" x="700" y="232">0x80002000 那一頁</text>
+  <rect x="28.0" y="162" width="310.0" height="46" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="183" y="190" text-anchor="middle">程式</text>
+  <rect x="364.0" y="162" width="70.0" height="46" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="399" y="190" text-anchor="middle">tohost</text>
+  <rect x="440.0" y="162" width="234.0" height="46" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <text class="s-lbl" x="557" y="190" text-anchor="middle">.data、.bss：全部變慢</text>
+  <text class="s-lbl" x="20" y="280">把 .data 移到下一頁</text>
+  <text class="s-ok" x="1020" y="280" text-anchor="end">bench-O2：0.036 秒</text>
+  <rect x="20" y="294" width="326" height="62" rx="4" fill="none" stroke="var(--line)"/>
+  <text class="s-sm" x="28" y="372">0x80000000 那一頁</text>
+  <rect x="356" y="294" width="326" height="62" rx="4" fill="none" stroke="var(--line)"/>
+  <text class="s-sm" x="364" y="372">0x80001000 那一頁</text>
+  <rect x="692" y="294" width="328" height="62" rx="4" fill="none" stroke="var(--line)"/>
+  <text class="s-sm" x="700" y="372">0x80002000 那一頁</text>
+  <rect x="28.0" y="302" width="310.0" height="46" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="183" y="330" text-anchor="middle">程式</text>
+  <rect x="364.0" y="302" width="70.0" height="46" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="399" y="330" text-anchor="middle">tohost</text>
+  <rect x="700.0" y="302" width="312.0" height="46" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="856" y="330" text-anchor="middle">.data、.bss</text>
+  <text class="s-key" x="20" y="408">改的只有連結腳本的一個對齊。答案一個位元都沒變，快了 68 倍；bitexact run 是 0.90 秒。</text>
+</svg>
+<figcaption>圖 44.4　時間是這台雲端機（4 核心）上各跑一次，bench-O2 約 4800 萬條指令。</figcaption>
+</figure>
+<figure class="code" data-src="fw/link.ld" data-start="22" data-end="24" data-rev="WORKTREE"><figcaption><span class="src">fw/link.ld:22–24</span> — 只改這一個對齊<span class="lang">ld</span></figcaption><pre><code><span class="ln" data-n="22">  /* .data 從下一頁開始，讓 tohost 自己佔一頁：QEMU 裡只要一頁有一個位元組是裝置，整頁的讀寫都走慢的路（Step 44）。</span><span class="ln" data-n="23">     和模擬器、Spike 上的結果無關。 */</span><span class="ln hl" data-n="24">  .data ALIGN(0x1000) : {</span></code></pre></figure>
+<p>順序很重要：先用<strong>原本的</strong> ELF 通過全部測試、提交，再改連結腳本。這樣才證明「韌體不改就能跑」，而不是「改到能跑」。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-race">5　QEMU 看不到的兩件事</h2>
+<figure class="fig" id="fig-44-5">
+<svg viewBox="0 0 1040 300" role="img" aria-label="模擬器的 mtime 是一步加 1，每次執行都一樣；QEMU 的 mtime 跟著主機的時鐘走，同樣的 100 格，跑掉的指令多很多，而且每次不同">
+  <text class="s-lbl" x="20" y="26">工作的時間片：mtime 走 100 格</text>
+  <text class="s-lbl" x="20" y="74">模擬器</text>
+  <text class="s-sm" x="20" y="94">一步加 1</text>
+  <rect x="130.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="152" y="81" text-anchor="middle">A</text>
+  <rect x="179.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="201" y="81" text-anchor="middle">B</text>
+  <rect x="228.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="250" y="81" text-anchor="middle">A</text>
+  <rect x="277.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="299" y="81" text-anchor="middle">B</text>
+  <rect x="326.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="348" y="81" text-anchor="middle">A</text>
+  <rect x="375.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="397" y="81" text-anchor="middle">B</text>
+  <rect x="424.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="446" y="81" text-anchor="middle">A</text>
+  <rect x="473.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="495" y="81" text-anchor="middle">B</text>
+  <rect x="522.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="544" y="81" text-anchor="middle">A</text>
+  <rect x="571.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="593" y="81" text-anchor="middle">B</text>
+  <rect x="620.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="642" y="81" text-anchor="middle">A</text>
+  <rect x="669.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="691" y="81" text-anchor="middle">B</text>
+  <rect x="718.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="740" y="81" text-anchor="middle">A</text>
+  <rect x="767.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="789" y="81" text-anchor="middle">B</text>
+  <rect x="816.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="838" y="81" text-anchor="middle">A</text>
+  <rect x="865.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="887" y="81" text-anchor="middle">B</text>
+  <rect x="914.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="936" y="81" text-anchor="middle">A</text>
+  <rect x="963.0" y="54" width="45.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="985" y="81" text-anchor="middle">B</text>
+  <text class="s-ok" x="130" y="120">每段大約 100 條指令，每次執行都一樣</text>
+  <text class="s-lbl" x="20" y="170">QEMU</text>
+  <text class="s-sm" x="20" y="190">每秒一千萬格</text>
+  <rect x="130.0" y="150" width="326.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="293" y="177" text-anchor="middle">A</text>
+  <rect x="460.0" y="150" width="206.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="563" y="177" text-anchor="middle">B</text>
+  <rect x="670.0" y="150" width="276.0" height="44" rx="4" fill="var(--c-guest)" fill-opacity="0.45" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="808" y="177" text-anchor="middle">A</text>
+  <rect x="950.0" y="150" width="54.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="977" y="177" text-anchor="middle">B</text>
+  <text class="s-bad" x="130" y="216">10 微秒裡跑了幾千到幾萬條，每次都不同</text>
+  <text class="s-key" x="20" y="256">所以比輸出的時候，和時間有關的 stats 行不比；答案、順序、結束碼要完全相同。</text>
+  <text class="s-sm" x="20" y="280">要每次都一樣，可以用 -icount 規定一條指令算幾奈秒（Step 46）。</text>
+</svg>
+<figcaption>圖 44.5　mtime 是 CLINT 裡一直往上數的計時器（第 35 章）。圖上每段的長度是示意。</figcaption>
+</figure>
+<figure class="fig" id="fig-44-6">
+<svg viewBox="0 0 1040 330" role="img" aria-label="共用的計數器加 1 要三條指令。模擬器每一條之後都可能換人，所以會漏加；QEMU 只在一段翻譯好的程式之間換人，三條在同一段裡，永遠不會漏">
+  <text class="s-lbl" x="20" y="26">shared++ 是三條指令：lw、addi、sw。迴圈編譯出來是這五條</text>
+  <text class="s-lbl" x="20" y="70">模擬器</text>
+  <text class="s-sm" x="20" y="90">每一條之後都檢查中斷</text>
+  <rect class="s-box model" x="230" y="44" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="276" y="71.5" text-anchor="middle">lw</text>
+  <rect class="s-box model" x="348" y="44" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="394" y="71.5" text-anchor="middle">addi i</text>
+  <rect class="s-box model" x="466" y="44" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="512" y="71.5" text-anchor="middle">addi</text>
+  <rect class="s-box model" x="584" y="44" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="630" y="71.5" text-anchor="middle">sw</text>
+  <rect class="s-box model" x="702" y="44" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="748" y="71.5" text-anchor="middle">bnez</text>
+  <path d="M217 38 V100" stroke="var(--key)" stroke-width="2" stroke-dasharray="3 3"/>
+  <path d="M335 38 V100" stroke="var(--key)" stroke-width="2" stroke-dasharray="3 3"/>
+  <path d="M453 38 V100" stroke="var(--key)" stroke-width="2" stroke-dasharray="3 3"/>
+  <path d="M571 38 V100" stroke="var(--key)" stroke-width="2" stroke-dasharray="3 3"/>
+  <path d="M689 38 V100" stroke="var(--key)" stroke-width="2" stroke-dasharray="3 3"/>
+  <path d="M807 38 V100" stroke="var(--key)" stroke-width="2" stroke-dasharray="3 3"/>
+  <text class="s-lbl" x="20" y="196">QEMU</text>
+  <text class="s-sm" x="20" y="216">一段的開頭才檢查中斷</text>
+  <rect class="s-box guest" x="230" y="170" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="276" y="197.5" text-anchor="middle">lw</text>
+  <rect class="s-box guest" x="348" y="170" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="394" y="197.5" text-anchor="middle">addi i</text>
+  <rect class="s-box guest" x="466" y="170" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="512" y="197.5" text-anchor="middle">addi</text>
+  <rect class="s-box guest" x="584" y="170" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="630" y="197.5" text-anchor="middle">sw</text>
+  <rect class="s-box guest" x="702" y="170" width="92" height="48" rx="6"/>
+  <text class="s-mono" x="748" y="197.5" text-anchor="middle">bnez</text>
+  <path d="M217 164 V226" stroke="var(--key)" stroke-width="2" stroke-dasharray="3 3"/>
+  <path d="M807 164 V226" stroke="var(--key)" stroke-width="2" stroke-dasharray="3 3"/>
+  <text class="s-key" x="230" y="122">黃色虛線：這裡可能換成另一個工作</text>
+  <text class="s-bad" x="850" y="66">4000 次只剩 2784</text>
+  <text class="s-sm" x="850" y="88">漏加的看得見</text>
+  <text class="s-ok" x="850" y="192">4000 次剛好 4000</text>
+  <text class="s-sm" x="850" y="214">4000 萬次也一個不漏</text>
+  <text class="s-bad" x="20" y="270">這支程式是錯的，但是 QEMU 上的測試會全部通過。</text>
+  <text class="s-key" x="20" y="296">QEMU 告訴你功能對不對；「換人的時機剛好很糟」這種錯，要靠逐條執行的模擬器、或真的晶片。</text>
+</svg>
+<figcaption>圖 44.6　2784 與 4000 就是第 1 節印出來的數字。4000 萬次是另外把迴圈加長一萬倍跑的，換了幾百次工作，還是一個不漏。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">6　測試：每一個不同都要有理由</h2>
+<h3>先跑一次</h3>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step44/tests.sh</code></pre></div>
+<div class="out" data-run="step44/tests.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">      rv32mi-p-instret_overflow 不同：QEMU 的 minstret 不是一條一條數的（剛寫進去就讀，得到的不是寫的值）<span class="mark">①</span></span><span class="ol">PASS  官方測試 67 支：66 支和模擬器相同，1 支不同而且有理由<span class="mark">②</span></span><span class="ol">PASS  3 支 C 程式各兩種最佳化：QEMU == 模擬器 == x86</span><span class="ol">PASS  兩個工作輪流：計時器的中斷換了很多次工作，暫存器都沒變</span><span class="ol">PASS  FreeRTOS 四支（一支正常、三支故意出錯）：輸出與結束碼都相同</span><span class="ol">PASS  沒有 tohost 符號：no &#x27;tohost&#x27; symbol in the program (give one with -bios, or set -M bitexact,tohost=ADDR)</span><span class="ol">PASS  不是 ELF：text.elf is not a 32-bit RISC-V ELF</span><span class="ol">PASS  64 位元的 ELF：rv64.elf is not a 32-bit RISC-V ELF</span><span class="ol">PASS  沒有這個檔案：cannot read missing.elf: No such file or directory</span><span class="ol">PASS  程式不在 RAM 裡：far.elf: 0x8000051c-0x8200051c is outside RAM</span><span class="ol">PASS  不會結束的程式：時間到就停下來</span><span class="ol">PASS  在終端機裡跑，一樣印得出來、會結束</span><span class="ol">PASS  重設兩次：每次都從頭開始，改過的資料也還原<span class="mark">③</span></span><span class="ol">test_qemu_board：12 過、0 沒過</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">唯一不同的一支。QEMU 用時鐘推算執行了幾條，不是一條一條數。</li>
+  <li data-m="②">例外寫在一張表裡。哪天變成相同了，測試也會紅，提醒把那一行刪掉。</li>
+  <li data-m="③">程式印一個字、把自己的資料改掉；重設之後又印出原本的字，才算真的重來。</li>
+</ol>
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:24rem">改壞的地方</th><th>結果</th></tr>
+  <tr><td>CLINT 的位址差 8 個位元組</td><td class="ok">two_tasks 失敗，FreeRTOS 等不到計時器，逾時</td></tr>
+  <tr><td>CLINT 的位址差 4 個位元組</td><td class="ok">QEMU 自己就拒絕：沒有對齊</td></tr>
+  <tr><td>核心忘了開乘除法（<code>m</code>）</td><td class="ok">rv32um 的 8 支與用到乘法的韌體</td></tr>
+  <tr><td>核心忘了開 <code>pmp</code></td><td class="ok">rv32mi-p-pmpaddr</td></tr>
+  <tr><td>核心沒有登記重設</td><td class="ok">重設之後不再印字</td></tr>
+  <tr><td>UART 的位址差 0x100</td><td class="ok">什麼都沒印，逾時</td></tr>
+  <tr><td>不檢查程式在不在 RAM 裡</td><td class="ok">應該說出原因，卻一直空轉到逾時</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/regress.sh --group qemu        # 建 QEMU、模擬器、韌體，跑全部測試
+scripts/run_qemu.sh build/regress-qemu/fw/crc32-O2.elf
+bash docs/examples/step44/demo.sh</code></pre></div>
+<p>想用 GDB 看：<code>scripts/run_qemu.sh --timeout 0 某支.elf -s -S</code> 會停在第一條指令，等 GDB 接上 1234 埠。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>韌體在 QEMU 上跑得比自己寫的模擬器還慢</dd>
+  <dt>後果</dt><dd>以為是 QEMU 或裝置寫壞了</dd>
+  <dt>正解</dt><dd>先看有沒有裝置和常用的資料在同一頁 4 KiB 裡</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>QEMU 上的測試全過，上了真的板子偶爾出錯</dd>
+  <dt>後果</dt><dd>到處加延遲碰運氣</dd>
+  <dt>正解</dt><dd>QEMU 只在一段程式之間換人，少了保護的共用資料在它上面看不出來。用逐條執行的模擬器找</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>Property 'rv32i-riscv-cpu.m' not found</code></dd>
+  <dt>後果</dt><dd>板子本來好好的，換成 qtest 就開不起來</dd>
+  <dt>正解</dt><dd>指令集的選項屬於翻譯指令的部分，qtest 不跑指令就沒有。先問 <code>tcg_enabled()</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>自動測試全過，自己在終端機打同一行卻沒有輸出，最後說逾時</dd>
+  <dt>後果</dt><dd>以為韌體當掉</dd>
+  <dt>正解</dt><dd>QEMU 要設定終端機，被 <code>timeout</code> 放到背景就會停住。加 <code>--foreground</code>；測試也要用假的終端機跑一次</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼證明虛擬平台和原本的模型一樣？</p>
+  <p>結論：<strong>同一個執行檔在兩邊跑，比答案；每一個不同的地方都要說得出原因，而且寫進測試</strong>。我的例子：67 支官方測試有 66 支相同，剩下一支是因為 QEMU 不逐條數指令。這個例外寫在測試的一張表裡，哪天變成相同，測試也會紅。邊界：時間不能比。QEMU 的計時器跟著主機的時鐘，所以我把和時間有關的輸出另外標出來。</p>
+  <p class="q">Q：QEMU 上測試全過，可以放心嗎？</p>
+  <p>結論：<strong>功能可以，時機不行</strong>。理由：QEMU 一次執行一整段翻譯好的指令，中斷只在段與段之間處理。我有一支故意不加保護的程式，兩個工作各加 2000 次：逐條執行的模擬器剩 2784，QEMU 上永遠是 4000，把次數加長一萬倍也一樣。所以競態要靠逐條執行的模型或真的晶片來找。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>韌體只認得位址；位址與行為相同，它就分不出在哪台機器。</li>
+  <li>QEMU 以一頁 4 KiB 為單位決定快慢，裝置不要和常用的資料同一頁。</li>
+  <li>QEMU 不保證時間，也很難看到競態。</li>
+  <li><strong class="ok">結果：沒用到 NPU 的韌體，一行不改，全部跑得動；故意改壞 7 處都抓到</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：板子上的 0x1001_0000 還是空的。第 45 步把 C++ 寫的 NPU 模型包一層 C 介面，裝進這個位置。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼 <code>tohost</code> 的位址要從 ELF 找，不寫死？</summary>
+<p>它由連結腳本決定，每支程式可以不同：riscv-tests 和自己的韌體就各有一份連結腳本。</p></details>
+<details><summary>2. 沒有 <code>tohost</code> 符號的程式，為什麼要拒絕，不讓它跑跑看？</summary>
+<p>它沒有辦法說自己做完了，只會一直跑到逾時。一開始就說出原因，省下猜的時間。</p></details>
+<details><summary>3. 把 <code>.data</code> 移到下一頁，程式變大了多少？</summary>
+<p>記憶體裡最多多空出 4 KiB。執行的指令幾乎不變。</p></details>
+<details><summary>4. <code>two_tasks</code> 在 QEMU 上只換了幾百次工作，模擬器上換了一萬多次，哪一個比較能測換工作的程式？</summary>
+<p>模擬器：第 36 章讓每一條指令都被打斷過一次。QEMU 每次都斷在一段的開頭。</p></details>
+<details><summary>5. 如果韌體也想知道自己在不在 QEMU 裡，做得到嗎？</summary>
+<p>量時間就看得出來，例如 <code>minstret</code> 寫了馬上讀。但是韌體不該依賴它：那樣就變成兩套程式了。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step43.html">← Step 43：從原始碼建 QEMU</a><span class="off">Step 45：NPU 的外殼（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>
