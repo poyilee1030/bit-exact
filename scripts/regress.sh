@@ -162,6 +162,12 @@ want() {
     return 0
 }
 
+# 要真的建 QEMU 時，先確認套件都在：缺套件是「量不到」，不是裝置壞了。
+if want qemu-build && ! "$ROOT/scripts/build_qemu.sh" --check "${BITEXACT_QEMU:-$HOME/.local/qemu}" >/dev/null; then
+    echo "無法量測：建不了 QEMU（原因在上一行）" >&2
+    exit 2
+fi
+
 # locate <名稱> <log>：失敗之後找出最小的出錯位置（scripts/locate_failure.py），印出來並記進 LOC。
 LOC=""
 locate() {

@@ -43,6 +43,14 @@ G=(git -C "$FAKE" -c user.name=t -c user.email=t@example.invalid)
 git init -q "$FAKE"; "${G[@]}" add -A; "${G[@]}" commit -qm fake
 git -C "$FAKE" config uploadpack.allowAnySHA1InWant true
 
+# 建置腳本會檢查 glib 與 libfdt 有沒有裝。假的 QEMU 用不到它們，所以這裡也用假的檢查工具：
+# 只裝了模擬器那些套件的機器（CI 的另一個 job）一樣跑得起來。NO_GLIB=1、NO_FDT=1 時假裝沒裝。
+mkdir "$WORK/tools"
+printf '#!/bin/sh\n[ -z "$NO_GLIB" ]\n' > "$WORK/tools/pkg-config"
+printf '#!/bin/sh\n[ -z "$NO_FDT" ]\n' > "$WORK/tools/cc"
+chmod +x "$WORK"/tools/*
+export PATH="$WORK/tools:$PATH"
+
 # copy <名稱>：這個 repo 裡建置腳本要的部分，複製一份來改。
 copy() {
     mkdir -p "$WORK/$1/scripts"
@@ -99,6 +107,13 @@ check "…沒有留下裝到一半的東西" "$([[ -e "$WORK/p2/.qemu-stamp" ]] 
 mkdir "$WORK/bin"
 for t in bash env realpath dirname find sort xargs sha256sum cut cat git cc pkg-config python3 sed; do ln -s "$(type -P $t)" "$WORK/bin/$t"; done
 run "缺工具 → 結束碼 2，說出缺哪一個" 2 "缺少 ninja" env PATH="$WORK/bin" "$B" "$WORK/p3"
+run "沒裝 glib → 結束碼 2" 2 "libglib2.0-dev" env NO_GLIB=1 "$B" "$WORK/p3"
+run "沒裝 libfdt → 結束碼 2" 2 "libfdt-dev" env NO_FDT=1 "$B" "$WORK/p3"
+run "--check：缺套件 → 結束碼 2" 2 "libfdt-dev" env NO_FDT=1 "$B" --check "$WORK/p3"
+run "--check：都在 → 結束碼 0，但是不建" 0 "!已安裝" "$B" --check "$WORK/p3"
+check "…真的沒有建" "$([[ -e "$WORK/p3" ]] && echo 0 || echo 1)" "p3 出現了"
+run "建一份放著" 0 "已安裝到" "$B" --work "$WORK/w" "$WORK/p4"
+run "--check：已建好就不需要那些套件" 0 "qemu 已建好" env NO_GLIB=1 "$B" --check "$WORK/p4"
 run "不認得的參數 → 結束碼 2" 2 "用法" "$B" --bogus
 
 echo

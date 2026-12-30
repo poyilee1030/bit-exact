@@ -2,6 +2,7 @@
 # scripts/build_qemu.sh — 從原始碼建置 QEMU，釘在固定的版本，裡面多了 qemu/ 的裝置與板子（Step 43）。
 #
 # 用法：scripts/build_qemu.sh [--work DIR] [PREFIX]      （預設 PREFIX=$HOME/.local/qemu）
+#       scripts/build_qemu.sh --check [PREFIX]           只檢查能不能建（已建好，或工具與套件都在）；結束碼 0 或 2
 #       scripts/build_qemu.sh --stamp                    只印「現在該有的版本」（commit 與 qemu/ 內容的雜湊）
 #   --work DIR  原始碼與中間檔留在 DIR，下次只重編改過的檔案（改 qemu/ 的時候用）；沒給就用暫存目錄，做完刪掉
 #
@@ -20,12 +21,14 @@ REPO="${BUILD_QEMU_REPO:-https://github.com/qemu/qemu.git}"
 COMMIT="${BUILD_QEMU_COMMIT:-$QEMU_COMMIT}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-usage() { echo "用法：scripts/build_qemu.sh [--work DIR] [PREFIX]　或　scripts/build_qemu.sh --stamp" >&2; exit 2; }
+usage() { echo "用法：scripts/build_qemu.sh [--work DIR | --check] [PREFIX]　或　scripts/build_qemu.sh --stamp" >&2; exit 2; }
 WORK=""
 STAMP_ONLY=0
+CHECK_ONLY=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --stamp) STAMP_ONLY=1; shift ;;
+        --check) CHECK_ONLY=1; shift ;;
         --work) [[ $# -ge 2 ]] || usage; WORK="$(realpath -m "$2")"; shift 2 ;;
         -*) usage ;;
         *) break ;;
@@ -60,6 +63,8 @@ if ! echo '#include <libfdt.h>' | cc -x c -fsyntax-only - 2>/dev/null; then
     echo "缺少 libfdt.h（apt 套件 libfdt-dev）；先照 docs/setup.md 的「QEMU」一節裝好" >&2
     exit 2
 fi
+
+if [[ "$CHECK_ONLY" == 1 ]]; then exit 0; fi
 
 if [[ -z "$WORK" ]]; then
     WORK="$(mktemp -d)"

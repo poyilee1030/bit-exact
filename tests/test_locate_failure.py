@@ -219,5 +219,33 @@ class WithAFakeSimulator(unittest.TestCase):
         self.assertEqual(hit[:3], (0, 0, None))
 
 
+class PythonUnittest(unittest.TestCase):
+    """例外的名字前面會有模組名（qemu_qtest.QemuGone）；一段不能吃到下一段去。"""
+    LOG = """======================================================================
+ERROR: test_reset (__main__.ToHost.test_reset)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tests/qemu_qtest.py", line 66, in command
+    raise QemuGone(line)
+qemu_qtest.QemuGone: system_reset
+
+======================================================================
+FAIL: test_one (__main__.ToHost.test_one)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 1 != 0
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.2s
+
+FAILED (failures=1, errors=1)
+"""
+
+    def test_exception_with_a_module_name(self):
+        lines = lf.locate_unittest(self.LOG)
+        self.assertEqual(lines[0], "定位：2 個測試沒過，第一個是 test_reset：qemu_qtest.QemuGone: system_reset")
+        self.assertEqual(lines[1], "  全部：test_reset、test_one")
+
+
 if __name__ == "__main__":
     unittest.main()

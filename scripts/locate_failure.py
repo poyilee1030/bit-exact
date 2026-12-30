@@ -81,8 +81,12 @@ def locate_unit(log, **_):
 
 
 def locate_unittest(log, **_):
-    """Python unittest 的輸出：每個沒過的測試一段，最後一行「XxxError: 原因」。"""
-    parts = re.findall(r"^(?:FAIL|ERROR): (\w+) .*?\n(?:.*\n)*?(\w*(?:Error|Expired|Gone)\b.*)", log, re.M)
+    """Python unittest 的輸出：每個沒過的測試一段，開頭是「FAIL: 名稱 (」；段裡最後一個例外是原因。"""
+    parts = []
+    for section in re.split(r"^(?=(?:FAIL|ERROR): \w+ \()", log, flags=re.M)[1:]:
+        name = re.match(r"\w+: (\w+)", section).group(1)
+        reasons = re.findall(r"^[\w.]*(?:Error|Expired|Gone)\b.*", section, re.M)
+        parts.append((name, reasons[-1] if reasons else "看 log"))
     if not parts:
         return None
     lines = [f"定位：{len(parts)} 個測試沒過，第一個是 {parts[0][0]}：{parts[0][1]}"]
