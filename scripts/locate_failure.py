@@ -16,7 +16,8 @@ scripts/regress.sh 在一項失敗之後呼叫它；也可以自己跑。印出�
   cycle-vs-functional、e2e-cycle
                           架構模型 vs 功能模型（預設與縮小的緩衝區）：第一個不同的地方，附上逐步計算
   rtl-e2e                 RTL vs 功能模型：第一個不同的影像、層、座標；累加器相同 → 錯在再量化，不同 → 錯在乘加或搬運
-  qemu-build              編譯 QEMU 的第一個 error
+  qemu-build、qemu-host-build  編譯的第一個 error
+  qemu-board              第一個沒過的情境與它的細節
   qemu-unit               QEMU 裝置的測試：第一個沒過的測試與原因
   npu-fw、rtl-fw          韌體收到的 NPU 錯誤碼與第幾張、第幾層；或第一個和功能模型不同的層；或中斷版逾時
 
@@ -93,6 +94,23 @@ def locate_unittest(log, **_):
     if len(parts) > 1:
         lines.append("  全部：" + "、".join(n for n, _ in parts[:8]) + ("…" if len(parts) > 8 else ""))
     return lines
+
+
+def locate_scenarios(log, **_):
+    """tests/test_qemu_*.sh 的輸出：「PASS／FAIL  情境」，沒過的情境前面或後面緊跟著「    | 細節」。"""
+    lines = log.splitlines()
+    failed = [i for i, s in enumerate(lines) if s.startswith("FAIL  ")]
+    if not failed:
+        return None
+    out = [f"定位：{len(failed)} 個情境沒過，第一個是「{lines[failed[0]][6:]}」"]
+    first = failed[0]
+    start = first
+    while start > 0 and lines[start - 1].startswith("    | "):
+        start -= 1
+    detail = lines[start:first] or [s for s in lines[first + 1:first + 2] if s.startswith("    | ")]
+    if detail:
+        out.append("  " + detail[0][6:])
+    return out
 
 
 # ---------- RTL（Step 20） ----------
@@ -349,6 +367,8 @@ def locate_rtl_fw(bitexact, root, fw_dir, **_):
 
 HANDLERS = {
     "qemu-build": locate_build,
+    "qemu-host-build": locate_build,
+    "qemu-board": locate_scenarios,
     "qemu-unit": locate_unittest,
     "rtl-lint": locate_rtl_lint,
     "rtl-unit": locate_rtl_unit,
@@ -366,7 +386,7 @@ HANDLERS = {
 
 
 # 只看 log 就能定位的：沒有 bitexact 可跑也沒關係。
-LOG_ONLY = (locate_build, locate_unit, locate_unittest, locate_spike_diff, locate_rtl_unit, locate_rtl_lint)
+LOG_ONLY = (locate_build, locate_unit, locate_unittest, locate_scenarios, locate_spike_diff, locate_rtl_unit, locate_rtl_lint)
 
 
 def main():

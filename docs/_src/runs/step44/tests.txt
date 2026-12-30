@@ -1,0 +1,12 @@
+      rv32mi-p-instret_overflow 不同：QEMU 的 minstret 不是一條一條數的（剛寫進去就讀，得到的不是寫的值）
+PASS  官方測試 67 支：66 支和模擬器相同，1 支不同而且有理由
+PASS  3 支 C 程式各兩種最佳化：QEMU == 模擬器 == x86
+PASS  兩個工作輪流：計時器的中斷換了很多次工作，暫存器都沒變
+PASS  FreeRTOS 四支（一支正常、三支故意出錯）：輸出與結束碼都相同
+PASS  沒有 tohost 符號：no 'tohost' symbol in the program (give one with -bios, or set -M bitexact,tohost=ADDR)
+PASS  不是 ELF：text.elf is not a 32-bit RISC-V ELF
+PASS  沒有這個檔案：cannot read missing.elf: No such file or directory
+PASS  程式不在 RAM 裡：far.elf: 0x8000051c-0x8200051c is outside RAM
+PASS  不會結束的程式：時間到就停下來
+PASS  重設兩次：每次都從頭開始，改過的資料也還原
+test_qemu_board：10 過、0 沒過

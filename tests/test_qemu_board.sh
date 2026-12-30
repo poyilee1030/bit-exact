@@ -48,7 +48,7 @@ fi
 same_as_model() {
     local a=0 b=0
     "$BX" run "$FW/$1.elf" --max-insns 20000000 > "$WORK/bx.out" 2> "$WORK/bx.err" || a=$?
-    "$RUN" "$FW/$1.elf" < /dev/null > "$WORK/qemu.out" 2> "$WORK/qemu.err" || b=$?
+    "$RUN" --timeout 20 "$FW/$1.elf" < /dev/null > "$WORK/qemu.out" 2> "$WORK/qemu.err" || b=$?
     [[ -s "$WORK/qemu.out" && "$a" == "$b" ]] && diff <(grep -v '^stats' "$WORK/bx.out") <(grep -v '^stats' "$WORK/qemu.out") > "$WORK/diff" && return 0
     echo "    | $1：結束碼 模擬器 $a、QEMU $b；$(head -3 "$WORK/qemu.err")"
     head -6 "$WORK/diff" 2>/dev/null | sed 's/^/    | /'

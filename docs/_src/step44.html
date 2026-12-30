@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 44 — QEMU 裡的板子：同一個 ELF，兩台機器 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step43.html">← Step 43：從原始碼建 QEMU</a><span class="off">Step 45：NPU 的外殼（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 44</span>
+  <h1>QEMU 裡的板子：同一個 ELF，兩台機器</h1>
+  <p class="lede">韌體不知道自己在哪裡跑，它只認得<strong class="key">位址</strong>。
+這一章在 QEMU 裡搭一塊板子，每個零件的位址都和模擬器相同；原本的 ELF 一個位元不改，就在上面跑起來了。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-map">2</a>、<a href="#sec-board">3</a></td><td>qemu/hw/bitexact_board.c</td><td>板子：載入 ELF、核心、CLINT、UART、tohost</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">scripts/run_qemu.sh</td><td>在 QEMU 上跑一支韌體，用法和 <code>bitexact run</code> 對應</td></tr>
+  <tr><td><a href="#sec-page">4</a></td><td>fw/link.ld</td><td><code>.data</code> 從下一頁開始</td></tr>
+  <tr><td><a href="#sec-test">6</a></td><td class="new">tests/test_qemu_board.sh</td><td>官方測試與韌體，和模擬器比</td></tr>
+  <tr><td>—</td><td>scripts/regress.sh、locate_failure.py</td><td>回歸多兩項：<code>qemu-host-build</code>、<code>qemu-board</code></td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>板子只是一個函式：建零件、擺到位址上、把線接起來。</div>
+  <div><h4>這一章的互動雙方</h4>同一個 ELF ⇄ 兩台不同的機器。</div>
+  <div><h4>這一步不做</h4>還沒有 NPU（第 45 步）；不逐指令比，那是 Spike 的工作。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">QEMU 現成的</span><span class="host">韌體</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：同一個 ELF，兩台機器</h2>
+<!--@@run {"file": "step44/demo.txt", "cmd": "bash docs/examples/step44/demo.sh", "marks": {"crc32-O2.elf：QEMU": 1, "stats unsafe": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">CRC 的三個答案一字不差。</li>
+  <li data-m="②"><code>stats</code> 開頭的行和時間有關，兩邊不同。其中 <code>unsafe</code> 差得最有意思，見<a href="#sec-race">第 5 節</a>。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-map">2　零件都放在一樣的位址</h2>
+<!--@@fig {"name": "memmap", "no": "44.1", "cap": "ACLINT 是 CLINT 拆成兩半之後的名字：一半管軟體中斷，一半管計時器。"}@@-->
+<p>QEMU 有兩塊現成的板子看起來能用，其實都差一點：</p>
+<table>
+  <tr><th style="width:9rem">板子</th><th>差在哪裡</th></tr>
+  <tr><td><code>spike</code></td><td>沒有 UART；它要 <code>tohost</code> 的高低兩個 32 位元都寫了才動作，我們的韌體只寫低的，會停在那裡</td></tr>
+  <tr><td><code>virt</code></td><td>有 UART，但沒有 <code>tohost</code>；外部中斷要先經過一個中斷控制器（PLIC），現有的驅動沒有</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-board">3　板子這個函式</h2>
+<!--@@fig {"name": "wires", "no": "44.2", "cap": "板子上的線。模擬器的 System 用函式呼叫做同樣的事。"}@@-->
+<!--@@excerpt {"src": "qemu/hw/bitexact_board.c", "from": "    memory_region_add_subregion(bus, RAM_BASE", "to": "    serial_mm_init(bus", "hl": ["create_cpu(machine, entry)", "riscv_aclint_mtimer_create(", "serial_mm_init("], "cap": "零件一個一個擺上去", "lang": "c"}@@-->
+<!--@@fig {"name": "boot", "no": "44.3", "cap": "從 ELF 到結束。虛線是重設：測試確認改過的資料會還原。"}@@-->
+<!--@@excerpt {"src": "qemu/hw/bitexact_board.c", "from": "static CPUState *create_cpu(", "to": "    return CPU(cpu);", "hl": ["features[] =", "\"resetvec\", entry", "qemu_register_resettable("], "cap": "核心的選項要和模擬器一致，不然測到的是另一台機器", "lang": "c"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-page">4　一個位元組，拖慢一整頁</h2>
+<!--@@fig {"name": "page", "no": "44.4", "cap": "時間是這台雲端機（4 核心）上各跑一次，bench-O2 約 4800 萬條指令。"}@@-->
+<!--@@excerpt {"src": "fw/link.ld", "from": "  /* .data 從下一頁開始", "to": "  .data ALIGN(0x1000)", "hl": [".data ALIGN(0x1000)"], "cap": "只改這一個對齊", "lang": "ld"}@@-->
+<p>順序很重要：先用<strong>原本的</strong> ELF 通過全部測試、提交，再改連結腳本。這樣才證明「韌體不改就能跑」，而不是「改到能跑」。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-race">5　QEMU 看不到的兩件事</h2>
+<!--@@fig {"name": "clock", "no": "44.5", "cap": "mtime 是 CLINT 裡一直往上數的計時器（第 35 章）。圖上每段的長度是示意。"}@@-->
+<!--@@fig {"name": "race", "no": "44.6", "cap": "2784 與 4000 就是第 1 節印出來的數字。4000 萬次是另外把迴圈加長一萬倍跑的，換了幾百次工作，還是一個不漏。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-test">6　測試：每一個不同都要有理由</h2>
+<h3>先跑一次</h3>
+<!--@@run {"file": "step44/tests.txt", "cmd": "bash docs/examples/step44/tests.sh", "marks": {"instret_overflow": 1, "官方測試 67": 2, "重設兩次": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">唯一不同的一支。QEMU 用時鐘推算執行了幾條，不是一條一條數。</li>
+  <li data-m="②">例外寫在一張表裡。哪天變成相同了，測試也會紅，提醒把那一行刪掉。</li>
+  <li data-m="③">程式印一個字、把自己的資料改掉；重設之後又印出原本的字，才算真的重來。</li>
+</ol>
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:24rem">改壞的地方</th><th>結果</th></tr>
+  <tr><td>CLINT 的位址差 8 個位元組</td><td class="ok">two_tasks 失敗，FreeRTOS 等不到計時器，逾時</td></tr>
+  <tr><td>CLINT 的位址差 4 個位元組</td><td class="ok">QEMU 自己就拒絕：沒有對齊</td></tr>
+  <tr><td>核心忘了開乘除法（<code>m</code>）</td><td class="ok">rv32um 的 8 支與用到乘法的韌體</td></tr>
+  <tr><td>核心忘了開 <code>pmp</code></td><td class="ok">rv32mi-p-pmpaddr</td></tr>
+  <tr><td>核心沒有登記重設</td><td class="ok">重設之後不再印字</td></tr>
+  <tr><td>UART 的位址差 0x100</td><td class="ok">什麼都沒印，逾時</td></tr>
+  <tr><td>不檢查程式在不在 RAM 裡</td><td class="ok">應該說出原因，卻一直空轉到逾時</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --group qemu        # 建 QEMU、模擬器、韌體，跑全部測試\nscripts/run_qemu.sh build/regress-qemu/fw/crc32-O2.elf\nbash docs/examples/step44/demo.sh"}@@-->
+<p>想用 GDB 看：<code>scripts/run_qemu.sh 某支.elf -s -S</code> 會停在第一條指令，等 GDB 接上 1234 埠。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>韌體在 QEMU 上跑得比自己寫的模擬器還慢</dd>
+  <dt>後果</dt><dd>以為是 QEMU 或裝置寫壞了</dd>
+  <dt>正解</dt><dd>先看有沒有裝置和常用的資料在同一頁 4 KiB 裡</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>QEMU 上的測試全過，上了真的板子偶爾出錯</dd>
+  <dt>後果</dt><dd>到處加延遲碰運氣</dd>
+  <dt>正解</dt><dd>QEMU 只在一段程式之間換人，少了保護的共用資料在它上面看不出來。用逐條執行的模擬器找</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>Property 'rv32i-riscv-cpu.m' not found</code></dd>
+  <dt>後果</dt><dd>板子本來好好的，換成 qtest 就開不起來</dd>
+  <dt>正解</dt><dd>指令集的選項屬於翻譯指令的部分，qtest 不跑指令就沒有。先問 <code>tcg_enabled()</code></dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>按了重設，核心沒有回到入口</dd>
+  <dt>後果</dt><dd>第一次跑都對，重設之後亂掉</dd>
+  <dt>正解</dt><dd>核心不掛在匯流排上，要自己用 <code>qemu_register_resettable</code> 登記</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼證明虛擬平台和原本的模型一樣？</p>
+  <p>結論：<strong>同一個執行檔在兩邊跑，比答案；每一個不同的地方都要說得出原因，而且寫進測試</strong>。我的例子：67 支官方測試有 66 支相同，剩下一支是因為 QEMU 不逐條數指令。這個例外寫在測試的一張表裡，哪天變成相同，測試也會紅。邊界：時間不能比。QEMU 的計時器跟著主機的時鐘，所以我把和時間有關的輸出另外標出來。</p>
+  <p class="q">Q：QEMU 上測試全過，可以放心嗎？</p>
+  <p>結論：<strong>功能可以，時機不行</strong>。理由：QEMU 一次執行一整段翻譯好的指令，中斷只在段與段之間處理。我有一支故意不加保護的程式，兩個工作各加 2000 次：逐條執行的模擬器剩 2784，QEMU 上永遠是 4000，把次數加長一萬倍也一樣。所以競態要靠逐條執行的模型或真的晶片來找。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>韌體只認得位址；位址與行為相同，它就分不出在哪台機器。</li>
+  <li>QEMU 以一頁 4 KiB 為單位決定快慢，裝置不要和常用的資料同一頁。</li>
+  <li>QEMU 不保證時間，也很難看到競態。</li>
+  <li><strong class="ok">結果：沒用到 NPU 的韌體，一行不改，全部跑得動；故意改壞 7 處都抓到</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：板子上的 0x1001_0000 還是空的。第 45 步把 C++ 寫的 NPU 模型包一層 C 介面，裝進這個位置。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼 <code>tohost</code> 的位址要從 ELF 找，不寫死？</summary>
+<p>它由連結腳本決定，每支程式可以不同：riscv-tests 和自己的韌體就各有一份連結腳本。</p></details>
+<details><summary>2. 沒有 <code>tohost</code> 符號的程式，為什麼要拒絕，不讓它跑跑看？</summary>
+<p>它沒有辦法說自己做完了，只會一直跑到逾時。一開始就說出原因，省下猜的時間。</p></details>
+<details><summary>3. 把 <code>.data</code> 移到下一頁，程式變大了多少？</summary>
+<p>記憶體裡最多多空出 4 KiB。執行的指令幾乎不變。</p></details>
+<details><summary>4. <code>two_tasks</code> 在 QEMU 上只換了幾百次工作，模擬器上換了一萬多次，哪一個比較能測換工作的程式？</summary>
+<p>模擬器：第 36 章讓每一條指令都被打斷過一次。QEMU 每次都斷在一段的開頭。</p></details>
+<details><summary>5. 如果韌體也想知道自己在不在 QEMU 裡，做得到嗎？</summary>
+<p>量時間就看得出來，例如 <code>minstret</code> 寫了馬上讀。但是韌體不該依賴它：那樣就變成兩套程式了。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step43.html">← Step 43：從原始碼建 QEMU</a><span class="off">Step 45：NPU 的外殼（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

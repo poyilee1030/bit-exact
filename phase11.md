@@ -140,13 +140,14 @@ scripts/{regress.sh,check_host_env.sh}  .github/workflows/ci.yml
 **規模目標**
 
 ```text
-預估新增 code：約 200 lines
+預估新增 code：約 200 lines；實際板子 171 行（比 Step 43 多 92），run_qemu.sh 28 行
 ```
 
 **實作範圍**
 
 - `qemu/hw/bitexact_board.c`（Step 43 有了骨架：RAM、tohost、一個核心）：加上 CLINT、UART、核心的選項、載入 ELF；這些用 QEMU 現成的，只負責擺位置與接線
 - 從 ELF 的符號表找 `tohost` 的位址；Step 43 是用命令列的 `-M bitexact,tohost=位址` 給的
+- `scripts/run_qemu.sh`：在 QEMU 上跑一支韌體，用法和結束碼與 `bitexact run` 對應
 - `tests/test_qemu_board.sh`：官方測試、C 程式、`two_tasks`、FreeRTOS 的四支
 
 <!-- STEP_DETAIL_START -->
@@ -179,14 +180,14 @@ tests/test_qemu_board.sh:
 ### 預期檔案
 
 ```text
-qemu/hw/bitexact_board.c  qemu/patches/0002-*.patch  tests/test_qemu_board.sh  fw/link.ld
+qemu/hw/bitexact_board.c  scripts/run_qemu.sh  tests/test_qemu_board.sh  fw/link.ld
 ```
 
 ### 驗證
 
-- 規劃時的原型：67 支裡 65 支通過。`ma_data` 是規格允許的差別；`instret_overflow` 不過，因為 QEMU 的 `minstret` 不是逐條數的
+- 規劃時的原型：67 支裡 65 支通過。實作時確認：`ma_data` 兩邊都回報例外，所以是相同；真的不同的只有 `instret_overflow`，因為 QEMU 的 `minstret` 不是逐條數的
 - 先用原本的 ELF 通過上面全部測試，再調整 `fw/link.ld`（獨立一個 commit，只挪 `.data` 的位置），改完跑一次原本的回歸；速度前後並列記進 baseline
-- 突變：CLINT 的位址放錯 4 個位元組，FreeRTOS 的測試會紅
+- 突變：CLINT 的位址放錯 8 個位元組，FreeRTOS 的測試會紅（差 4 個位元組時 QEMU 自己就拒絕）
 
 ### 這一步不做
 

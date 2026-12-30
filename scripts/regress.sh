@@ -56,7 +56,7 @@ AFTER_BUILD="rtl-unit tlm-unit tlm-run runner-tests riscv-tests diff-trace-tests
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos freertos npu-rtos tlm-fw tlm-at rtl-e2e rtl-fw"
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 CORE_ITEMS=" $(echo $ALL_ITEMS $AFTER_BUILD $SLOW) "
-QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit "
+QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board "
 # --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。
 if [[ -z "$GROUP" ]]; then
     GROUP=core
@@ -94,16 +94,20 @@ if [[ -n "$ONLY" ]]; then
             echo "（--only 列了 $name：自動補上 build-$FIRST_CC，用這次建出來的 bitexact）"
             ONLY+="build-$FIRST_CC,"
         fi
-        if [[ "$name" == qemu-unit && "$ONLY" != *",qemu-build,"* ]]; then
-            echo "（--only 列了 $name：自動補上 qemu-build，不拿舊的 QEMU 測）"
-            ONLY+="qemu-build,"
-        fi
+        # 後面的項目用這兩個建出來的東西，不拿舊的來測。
+        need=""
+        case "$name" in qemu-unit) need="qemu-build" ;; qemu-board) need="qemu-build qemu-host-build" ;; esac
+        for dep in $need; do
+            [[ "$ONLY" != *",$dep,"* ]] || continue
+            echo "（--only 列了 $name：自動補上 $dep）"
+            ONLY+="$dep,"
+        done
     done
 fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
 if [[ "$GROUP" == qemu ]]; then
-    NEED=(git ninja cc pkg-config python3)
+    NEED=(git ninja cc pkg-config python3 "$CMAKE" g++ make riscv64-unknown-elf-gcc riscv64-unknown-elf-objcopy timeout)
 else
     NEED=("$CMAKE" ninja ctest git make python3 riscv64-unknown-elf-as riscv64-unknown-elf-gcc
           riscv64-unknown-elf-objdump riscv64-unknown-elf-objcopy riscv64-unknown-elf-nm
@@ -119,7 +123,7 @@ for t in "${NEED[@]}"; do
     fi
 done
 # 官方測試在子模組裡；clone 時沒加 --recursive 就是空目錄，那是「量不到」，不是模型壞了。
-if [[ "$INNER" != 1 && "$GROUP" != qemu ]]; then
+if [[ "$INNER" != 1 ]]; then
     for f in isa/Makefile env/p/riscv_test.h; do
         if [[ ! -f "$ROOT/third_party/riscv-tests/$f" ]]; then
             echo "無法量測：子模組沒有初始化（缺 third_party/riscv-tests/$f）；" \
@@ -393,13 +397,29 @@ QEMU_PREFIX="${BITEXACT_QEMU:-$HOME/.local/qemu}"
 item qemu-build-tests bash "$ROOT/tests/test_build_qemu.sh"
 # 真的那一份：已經是這個版本就馬上結束，qemu/ 改了就重建。所以後面測的一定是現在的原始碼。
 item qemu-build bash "$ROOT/scripts/build_qemu.sh" --work "$ROOT/build/qemu" "$QEMU_PREFIX"
-if [[ " ${FAILED_ITEMS[*]} " == *" qemu-build "* ]]; then
-    want qemu-unit && fail_without_run qemu-unit "QEMU 建置失敗，沒有東西可測"
-else
-    # 自己寫的裝置（Step 43）：不跑指令，經 qtest 直接讀寫位址。
-    item qemu-unit python3 "$ROOT/tests/test_qemu_devices.py" --qemu "$QEMU_PREFIX"
-fi
-
+# 模擬器與韌體（Step 44）：QEMU 的答案要和它們比。開最佳化、不要 RTL 與 SystemC，這一組才不需要 Verilator 等工具。
+QBUILD="$ROOT/build/regress-qemu"
+qemu_host_build() {
+    "$CMAKE" -S "$ROOT" -B "$QBUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBITEXACT_RTL=OFF -DBITEXACT_TLM=OFF &&
+        "$CMAKE" --build "$QBUILD" --target bitexact fw_elfs host_crc32 host_sort host_matmul
+}
+item qemu-host-build qemu_host_build
+# qemu_item <名稱> <它要用到的建置項目> <指令…>：那些建置失敗時不跑，明確記成 FAIL。
+qemu_item() {
+    local name="$1" dep
+    for dep in $2; do
+        if [[ " ${FAILED_ITEMS[*]} " == *" $dep "* ]]; then
+            want "$name" && fail_without_run "$name" "$dep 失敗，沒有東西可測"
+            return 0
+        fi
+    done
+    shift 2
+    item "$name" env BITEXACT_QEMU="$QEMU_PREFIX" "$@"
+}
+# 自己寫的裝置（Step 43）：不跑指令，經 qtest 直接讀寫位址。
+qemu_item qemu-unit "qemu-build" python3 "$ROOT/tests/test_qemu_devices.py"
+# 板子（Step 44）：官方測試、C 程式、two_tasks、FreeRTOS，同一個 ELF 的結果和模擬器相同。
+qemu_item qemu-board "qemu-build qemu-host-build" bash "$ROOT/tests/test_qemu_board.sh" "$QBUILD/bitexact" "$QBUILD/fw"
 
 # 總表：每一項一列（略過的也列出來），失敗的附上定位。
 echo

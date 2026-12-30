@@ -89,7 +89,7 @@ jobs:
             build/regress-logs/
             build/random-fail/
 
-  # Phase 11 的 QEMU（Step 43）：獨立的 job，和上面同時跑（planning-review 的 D218），不需要 Spike、Verilator 與子模組。
+  # Phase 11 的 QEMU（Step 43）：獨立的 job，和上面同時跑（planning-review 的 D218），不需要 Spike、Verilator 與 SystemC。
   # 建好的執行檔只放在這個 repo 自己的快取，不當成附件給人下載（D217）。
   qemu:
     runs-on: ubuntu-24.04
@@ -97,12 +97,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 和 docs/setup.md 的 QEMU 那一節同一份清單。
+      - name: Submodules
+        run: |
+          git submodule update --init --recursive --depth 1 third_party/riscv-tests
+          git submodule update --init --depth 1 third_party/FreeRTOS-Kernel
+
+      # 第一行是建 QEMU 要的（docs/setup.md 的 3c），第二行是模擬器與韌體要的。
       - name: Install apt packages
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential ninja-build git pkg-config python3 python3-venv libglib2.0-dev libfdt-dev
+            build-essential ninja-build git pkg-config python3 python3-venv libglib2.0-dev libfdt-dev \
+            cmake libgtest-dev gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf python3-numpy
 
       # 從零建約 2～5 分鐘；自己寫的裝置也編在裡面，所以 qemu/ 的內容也是快取鍵的一部分。
       - name: Cache QEMU

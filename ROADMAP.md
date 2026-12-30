@@ -16,7 +16,7 @@ Step 1–19 已經完成上面三項。Phase 6–10（Step 20–42，已完成�
 7. **計時器中斷與 FreeRTOS**：韌體從一條執行緒變成多工。
 8. **SystemC／TLM**：把平台改寫成業界交換模型用的標準介面。
 
-Phase 11–12（Step 43–53，Step 43 已完成）把模型交給寫軟體的人用：晶片還沒做好，驅動程式先寫好。
+Phase 11–12（Step 43–53，Step 43–44 已完成）把模型交給寫軟體的人用：晶片還沒做好，驅動程式先寫好。
 
 9. **QEMU 裡的 NPU**：同一個 NPU 模型裝進 QEMU，現有的韌體不改一行，答案逐位元相同。
 10. **RISC-V Linux 與驅動程式**：在 QEMU 裡開 Linux，寫核心驅動，讓一般程式也能叫 NPU 推論。
@@ -119,7 +119,7 @@ Phase 5 ─▶ Phase 11 QEMU 裡的 NPU ─▶ Phase 12 Linux 與驅動
 - [x] Step 41 — NPU、CLINT 與中斷：LT 平台跑完整個韌體
 - [x] Step 42 — AT 模型：兩個 master 搶匯流排
 - [x] Step 43 — 從原始碼建 QEMU，寫一個最小的裝置
-- [ ] Step 44 — 在 QEMU 裡搭一塊和模擬器一樣的板子
+- [x] Step 44 — 在 QEMU 裡搭一塊和模擬器一樣的板子
 - [ ] Step 45 — NPU 的外殼：C 介面與暫存器
 - [ ] Step 46 — DMA、時間與中斷：同一支韌體跑完 100 張
 - [ ] Step 47 — 在 QEMU 裡開一個最小的 Linux
