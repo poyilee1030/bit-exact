@@ -40,7 +40,7 @@ _start:
     li    s0, 13
     bnez  a2, fail
 
-    # 中斷線接到核心的 MEIP：忙的時候再寫一次 START 就是錯誤（規格 7.1），線馬上拉起來。
+    # 中斷線接到核心的 MEIP：LAYER_ADDR 是 0，不在 RAM 裡，啟動之後 C_START 個週期報錯、拉線（規格 7.2）。
     li    s0, 14
     li    t0, 2                     # CTRL = IRQ_EN：什麼都還沒發生，線是低的
     sw    t0, 0x10(a0)
@@ -52,13 +52,15 @@ _start:
     li    s0, 15
     li    t0, 3                     # IRQ_EN | START
     sw    t0, 0x10(a0)
-    sw    t0, 0x10(a0)
-    nop
-    csrr  t1, mip
+    li    t2, 10000000              # QEMU 的時鐘跟著電腦走，要等多久說不準：等到為止，但不永遠等
+1:  csrr  t1, mip
     srli  t1, t1, 11
     andi  t1, t1, 1
-    beqz  t1, fail
-    li    t0, 1
+    bnez  t1, 2f
+    addi  t2, t2, -1
+    bnez  t2, 1b
+    j     fail
+2:  li    t0, 1
     j     done
 fail:
     slli  t0, s0, 1

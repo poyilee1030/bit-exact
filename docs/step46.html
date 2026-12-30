@@ -553,6 +553,9 @@ scripts/run_qemu.sh build/regress-qemu/fw/npu_demo_poll.elf -icount shift=0,slee
   <div><dl><dt>症狀</dt><dd>在 QEMU 裡讀 <code>minstret</code>，數字大得離譜，每次都不同</dd>
   <dt>後果</dt><dd>拿它當效能的依據</dd>
   <dt>正解</dt><dd>沒有 <code>-icount</code> 時，那是電腦的時鐘換算來的，不是指令數</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試連寫兩次 START，期待第二次「忙」；本機幾乎都過，CI 偶爾紅</dd>
+  <dt>後果</dt><dd>板子的時鐘跟著電腦走，兩條指令之間 NPU 可能已經做完了</dd>
+  <dt>正解</dt><dd>跑指令的測試不能假設多快，要等到條件成立。要測時刻就用 qtest，自己撥時鐘</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>測試只檢查「做完之後對不對」</dd>
   <dt>後果</dt><dd>太早寫輸出也會過，真的韌體卻可能讀到一半新、一半舊</dd>
   <dt>正解</dt><dd>做完前的那一刻也要檢查：還是 BUSY、輸出區沒有動過</dd></dl></div>
