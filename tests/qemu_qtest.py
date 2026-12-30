@@ -36,6 +36,8 @@ class Qtest:
         self.deadline.daemon = True
         self.deadline.start()
 
+        self.irq: dict[int, int] = {}  # watch_irq 之後，每一條線現在的高低
+
     def __enter__(self) -> "Qtest":
         return self
 
@@ -68,6 +70,7 @@ class Qtest:
                 got = reply.get("event", "return")
                 if got in waiting:
                     waiting.remove(got)
+        self.command("endianness")  # 重設時中斷線的變化寫在這條管線上，讀進來才算數
 
     def command(self, line: str) -> list[str]:
         try:
@@ -82,8 +85,14 @@ class Qtest:
             word, *rest = reply.split()
             if word == "OK":
                 return rest
-            if word != "IRQ":  # 中斷線的變化會自己插進來，不是這個命令的回答
+            if word != "IRQ":
                 raise RuntimeError(f"qtest：{line!r} → {reply.strip()!r}")
+            # 中斷線變了：「IRQ raise 0」「IRQ lower 0」。排在造成它的那個命令的回答前面。
+            self.irq[int(rest[1])] = int(rest[0] == "raise")
+
+    def watch_irq(self, path: str, name: str) -> None:
+        """從現在起記住這個裝置的輸出線；線的變化記在 self.irq。攔下來之後就不會再送到核心。"""
+        self.command(f"irq_intercept_out {path} {name}")
 
     def write(self, addr: int, value: int, size: int = 4) -> None:
         self.command(f"write{'bwlq'[(1, 2, 4, 8).index(size)]} {addr:#x} {value:#x}")

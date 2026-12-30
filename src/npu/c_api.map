@@ -1,0 +1,2 @@
+/* libbitexact_npu.so 只露出這一個名字：其他 C++ 的符號不會和載入它的程式撞名。 */
+{ global: bx_npu_get_api; local: *; };

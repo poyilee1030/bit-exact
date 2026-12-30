@@ -1,0 +1,18 @@
+== 函式庫露出的名字 ==
+T bx_npu_get_api
+
+== 沒有給函式庫 ==
+ID      OK 0x0000000000000000
+CONFIG  OK 0x0000000000000000
+寫 IN_ADDR OK
+讀 IN_ADDR OK 0x0000000000000000
+
+== 給了函式庫 ==
+ID      OK 0x000000004e505530
+CONFIG  OK 0x0000000008080808
+寫 IN_ADDR OK
+讀 IN_ADDR OK 0x0000000080004000
+
+== 用指令讀寫錯的寬度（npu_access_width.S）==
+PASS     npu_access_width.elf（114 步）
+QEMU 的結束碼 0

@@ -18,7 +18,7 @@ scripts/regress.sh 在一項失敗之後呼叫它；也可以自己跑。印出�
   rtl-e2e                 RTL vs 功能模型：第一個不同的影像、層、座標；累加器相同 → 錯在再量化，不同 → 錯在乘加或搬運
   qemu-build、qemu-host-build  編譯的第一個 error
   qemu-board              第一個沒過的情境與它的細節
-  qemu-unit               QEMU 裝置的測試：第一個沒過的測試與原因
+  qemu-unit、qemu-npu-regs  QEMU 裝置的測試：第一個沒過的測試與原因
   npu-fw、rtl-fw          韌體收到的 NPU 錯誤碼與第幾張、第幾層；或第一個和功能模型不同的層；或中斷版逾時
 
 用法：scripts/locate_failure.py <項目> --root <repo> --bitexact <路徑> [--fw-dir <目錄>] [--log <檔案>]
@@ -370,6 +370,7 @@ HANDLERS = {
     "qemu-host-build": locate_build,
     "qemu-board": locate_scenarios,
     "qemu-unit": locate_unittest,
+    "qemu-npu-regs": locate_unittest,
     "rtl-lint": locate_rtl_lint,
     "rtl-unit": locate_rtl_unit,
     "riscv-tests": locate_riscv,

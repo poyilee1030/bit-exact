@@ -211,7 +211,7 @@ qemu/hw/bitexact_board.c  scripts/run_qemu.sh  tests/test_qemu_board.sh  fw/link
 **規模目標**
 
 ```text
-預估新增 code：約 250 lines
+預估新增 code：約 250 lines；實際 357 行（外殼 175、C 介面 146、板子 36）
 ```
 
 **實作範圍**
@@ -242,12 +242,13 @@ QEMU（C）                          libbitexact_npu.so（C++）
 test/test_npu_c_api.cpp:
   - 20 萬次隨機的讀寫與推進：C 介面和直接用 NpuDevice，每一次的值、錯誤、中斷線都相同
   - C++ 那一側丟例外：介面回傳錯誤，不會穿過去
-  - 介面的版本號不合：外殼說出兩邊的版本、不開機
 tests/test_qemu_npu_regs.py（經 qtest）:
   - 同一串隨機讀寫送進 QEMU，和 C 介面的答案逐次比；失敗時印出第幾次、哪個暫存器
   - 重設之後每個暫存器都是規格的值
+  - 介面的版本號不合：外殼說出兩邊的版本、不開機
 test/asm/npu_access_width.S（在板子上跑）:
   - 讀 1、2 個位元組：mcause = 5；寫：mcause = 7
+  - 中斷線接到核心的 mip.MEIP
 ```
 
 ### 預期檔案

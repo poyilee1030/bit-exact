@@ -17,6 +17,7 @@ add_executable(bitexact_tests
     test_layers.cpp
     test_mac_array.cpp
     test_tiling.cpp
+    test_npu_c_api.cpp
     test_npu_device.cpp
     test_interrupt.cpp
     test_hart.cpp
@@ -85,9 +86,10 @@ list(APPEND ASM_BINS ${ASM_OUT}/elf_sample.elf)
 #   selfmod：自己改寫自己的程式，解碼快取要看到新的指令（Step 10），回歸裡也和 Spike 比
 #   npu_relu：經 MMIO 啟動 NPU 跑一層，量出第幾條指令看得到 DONE（Step 17）
 #   npu_irq：同一層改用中斷，量出核心在哪一條指令之前進 trap（Step 18）
+#   npu_access_width：對 NPU 讀寫 1、2 個位元組，核心要收到 access fault（Step 45），模擬器與 QEMU 都跑
 #   mip：開機時的 mip、寫 mip、設好 mtimecmp 之後的 mip，回歸裡和 Spike 比（Step 35）
 #   wfi_race：計時器中斷落在「查旗標」與 wfi 之間的每一個位置，都要醒得來（Step 35）；wfi_race_bad 是會睡死的寫法
-foreach(name muldiv_sweep console_hello console_regs selfmod mip npu_relu npu_irq wfi_race wfi_race_bad)
+foreach(name muldiv_sweep console_hello console_regs selfmod mip npu_relu npu_irq npu_access_width wfi_race wfi_race_bad)
     add_custom_command(
         OUTPUT ${ASM_OUT}/${name}.elf
         COMMAND ${CMAKE_COMMAND} -E make_directory ${ASM_OUT}
@@ -103,6 +105,6 @@ add_custom_target(bitexact_asm DEPENDS ${ASM_BINS})
 add_dependencies(bitexact_tests bitexact_asm)
 target_compile_definitions(bitexact_tests PRIVATE BITEXACT_ASM_DIR="${ASM_OUT}")
 
-target_link_libraries(bitexact_tests PRIVATE bitexact_core GTest::gtest_main)
+target_link_libraries(bitexact_tests PRIVATE bitexact_core bitexact_npu GTest::gtest_main)
 # 每個 TEST 在 ctest 裡是一項，失敗時 ctest 直接列出名字。
 gtest_discover_tests(bitexact_tests)

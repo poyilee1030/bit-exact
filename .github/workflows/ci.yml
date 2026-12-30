@@ -115,7 +115,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/qemu
-          key: qemu-${{ runner.os }}-${{ hashFiles('scripts/build_qemu.sh', 'qemu/**') }}
+          key: qemu-${{ runner.os }}-${{ hashFiles('scripts/build_qemu.sh', 'qemu/**', 'include/bitexact/npu/c_api.h') }}
 
       - name: Regression (qemu)
         run: scripts/regress.sh --group qemu

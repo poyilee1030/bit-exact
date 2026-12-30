@@ -38,7 +38,7 @@ done
 PREFIX="$(realpath -m "${1:-$HOME/.local/qemu}")"
 
 # 雜湊包含檔名與內容；照位元組排序，和語系無關。
-OURS="$(cd "$ROOT" && find qemu scripts/build_qemu.sh -type f ! -name '*.md' -print0 | LC_ALL=C sort -z |
+OURS="$(cd "$ROOT" && find qemu include/bitexact/npu/c_api.h scripts/build_qemu.sh -type f ! -name '*.md' -print0 | LC_ALL=C sort -z |
     xargs -0 sha256sum | sha256sum | cut -c 1-16)"
 WANT="$COMMIT $OURS"
 if [[ "$STAMP_ONLY" == 1 ]]; then echo "$WANT"; exit 0; fi
@@ -90,12 +90,13 @@ if [[ -f "$SRC/subprojects/keycodemapdb.wrap" ]]; then
         "$(sed -n 's/^revision *= *//p' "$SRC/subprojects/keycodemapdb.wrap")"
 fi
 
-# 自己的檔案：只覆蓋內容變了的（時間不變，ninja 就不會重編）；刪掉的也要跟著刪。
+# 自己的檔案，加上 NPU 模型的 C 介面。只覆蓋內容變了的（時間不變，ninja 就不會重編）；刪掉的也要跟著刪。
+OURS_FILES=("$ROOT"/qemu/hw/* "$ROOT/include/bitexact/npu/c_api.h")
 mkdir -p "$SRC/hw/bitexact"
 for f in "$SRC"/hw/bitexact/*; do
-    if [[ -e "$f" && ! -e "$ROOT/qemu/hw/$(basename "$f")" ]]; then rm "$f"; fi
+    if [[ -e "$f" && " ${OURS_FILES[*]##*/} " != *" $(basename "$f") "* ]]; then rm "$f"; fi
 done
-for f in "$ROOT"/qemu/hw/*; do
+for f in "${OURS_FILES[@]}"; do
     cmp -s "$f" "$SRC/hw/bitexact/$(basename "$f")" || cp "$f" "$SRC/hw/bitexact/"
 done
 for p in "$ROOT"/qemu/patches/*.patch; do

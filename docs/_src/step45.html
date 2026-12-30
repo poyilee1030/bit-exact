@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 45 — NPU 的外殼：C++ 的模型裝進 C 的 QEMU · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step44.html">← Step 44：QEMU 裡的板子</a><span class="off">Step 46：同一支韌體跑完 100 張（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 45</span>
+  <h1>NPU 的外殼：C++ 的模型裝進 C 的 QEMU</h1>
+  <p class="lede">QEMU 是 C 寫的，我們的 NPU 是 C++ 寫的。這一章在兩者之間做一條<strong class="key">C 介面</strong>，
+讓同一份模型裝進 QEMU 的板子，不用重寫第二份。做到暫存器、存取錯誤、重設與中斷線；讀寫記憶體是下一章。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-c">3</a></td><td class="new">include/bitexact/npu/c_api.h</td><td>C 介面：一張函式指標的表</td></tr>
+  <tr><td><a href="#sec-c">3</a></td><td class="new">src/npu/c_api.cpp、c_api.map</td><td>C++ 那一側：轉接、接住例外、藏起其他名字</td></tr>
+  <tr><td><a href="#sec-shell">4</a></td><td class="new">qemu/hw/bitexact_npu.c</td><td>外殼：QEMU 裡的裝置，載入模型、轉送讀寫、拉中斷線</td></tr>
+  <tr><td><a href="#sec-shell">4</a></td><td>qemu/hw/bitexact_board.c</td><td>把 NPU 擺到 <code>0x1001_0000</code>，線接到核心</td></tr>
+  <tr><td><a href="#sec-test">5</a></td><td class="new">test/test_npu_c_api.cpp、tests/test_qemu_npu_regs.py</td><td>兩段比較</td></tr>
+  <tr><td><a href="#sec-test">5</a></td><td class="new">test/asm/npu_access_width.S</td><td>用真的指令測存取錯誤與中斷線</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>C++ 的東西過不了 C 的邊界，只有函式指標、整數和不透明的指標過得去。</div>
+  <div><h4>這一章的互動雙方</h4>QEMU 裡的外殼（C） ⇄ NPU 的模型（C++）。</div>
+  <div><h4>這一步不做</h4>NPU 還碰不到 RAM，也不會算完：寫 START 之後一直是 BUSY（第 46 步）。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">QEMU 原本的</span><span class="host">韌體</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：NPU 出現在板子上</h2>
+<!--@@run {"file": "step45/demo.txt", "cmd": "bash docs/examples/step45/demo.sh", "marks": {"T bx_npu_get_api": 1, "CONFIG  OK 0x0000000000": 2, "4e505530": 3, "0x0000000080004000": 4, "QEMU 的結束碼": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">整個函式庫只露出一個名字。</li>
+  <li data-m="②">沒給函式庫，那段位址是空的：經 qtest 讀到 0。</li>
+  <li data-m="③">給了之後，ID 讀到 0x4E505530，就是 ASCII 的「NPU0」（規格第 6 節）。</li>
+  <li data-m="④">寫什麼讀回什麼。</li>
+  <li data-m="⑤">同一支程式在模擬器與 QEMU 上都通過：錯的寬度，核心都收到例外。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　外殼與模型分開</h2>
+<!--@@fig {"name": "split", "no": "45.1", "cap": "同一個 IP 放進三個平台，每個平台只多寫一層外殼。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-c">3　C 介面：什麼過得去，什麼過不去</h2>
+<!--@@fig {"name": "boundary", "no": "45.2", "cap": "左邊第一格就是編譯器改寫過的 NpuDevice::read。"}@@-->
+<!--@@excerpt {"src": "src/npu/c_api.cpp", "from": "// 執行 f；丟出來的例外", "to": "    return BX_NPU_BROKEN;", "hl": ["} catch (const std::exception& e)", "return BX_NPU_BROKEN;"], "cap": "每一個可能丟例外的函式都包在這裡面", "lang": "cpp"}@@-->
+<!--@@fig {"name": "table", "no": "45.3", "cap": "dlopen、dlsym 是 Linux 執行時載入函式庫的兩個函式；Qt 的 QLibrary 包的就是它們。"}@@-->
+<!--@@excerpt {"src": "include/bitexact/npu/c_api.h", "from": "typedef struct bx_npu_api {", "to": "    int (*irq)(", "hl": ["uint32_t version;"], "cap": "表的前半段", "lang": "c"}@@-->
+<!--@@fig {"name": "rebuild", "no": "45.4", "cap": "為什麼不直接連結在一起：模型會一直改，QEMU 重建要兩分鐘。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-shell">4　外殼：轉送讀寫，照抄中斷線</h2>
+<!--@@fig {"name": "access", "no": "45.5", "cap": "上排是寫入，下排是中斷線。"}@@-->
+<!--@@excerpt {"src": "qemu/hw/bitexact_npu.c", "from": "static MemTxResult npu_write(", "to": "    return result == BX_NPU_OK", "hl": ["s->api->write(", "npu_update_irq(s);", "MEMTX_ERROR"], "cap": "整個外殼的核心就這幾行", "lang": "c"}@@-->
+<!--@@excerpt {"src": "qemu/hw/bitexact_npu.c", "from": "    /* 版本不同，表裡的函式", "to": "        return false;", "hl": ["->version != BX_NPU_API_VERSION"], "cap": "拿到表之後先比版本", "lang": "c"}@@-->
+<p>會失敗的事（打開檔案、比版本）放在 <code>realize</code>，因為它有地方回報錯誤；第 43 章的 <code>instance_init</code> 像建構子，那裡不能失敗。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-test">5　測試：一段一段接起來</h2>
+<h3>先跑一次</h3>
+<!--@@run {"file": "step45/tests.txt", "cmd": "bash docs/examples/step45/tests.sh", "marks": {"RandomTrafficMatchesTheDevice": 1, "ExceptionsStop": 2, "random_traffic": 3, "wrong_library": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">每一次操作之後，回傳值、讀到的值、中斷線、還剩幾個週期都要相同；最後整塊 RAM 也逐位元組比。</li>
+  <li data-m="②">讓 DMA 函式故意丟例外：介面回傳 BROKEN，說得出原因。</li>
+  <li data-m="③">失敗時說得出是第幾次、哪個暫存器。</li>
+  <li data-m="④">檔案不存在、不是 NPU 的函式庫、版本不同，三種都不開機，而且各說各的原因。</li>
+</ol>
+<!--@@fig {"name": "chain", "no": "45.6", "cap": "ctypes 是 Python 內建、直接叫 C 函式庫的工具。"}@@-->
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:26rem">改壞的地方</th><th>誰抓到</th></tr>
+  <tr><td>寫入之後忘了更新中斷線</td><td class="ok">隨機讀寫：第 178 次之後的中斷線</td></tr>
+  <tr><td>重設之後忘了更新中斷線</td><td class="ok">隨機讀寫：第 1344 次之後的中斷線</td></tr>
+  <tr><td>寬度的限制放寬成 1 到 4 個位元組</td><td class="ok">只有組語那一支（第 4 項）；qtest 的測試照樣全過</td></tr>
+  <tr><td>模型回報的存取錯誤不傳給核心</td><td class="ok">同上</td></tr>
+  <tr><td>中斷線接到核心的另一支腳</td><td class="ok">只有組語那一支（第 15 項）</td></tr>
+  <tr><td>不檢查版本</td><td class="ok">假的舊版函式庫沒有被擋下</td></tr>
+  <tr><td>介面不接例外</td><td class="ok">整個測試程式被中止</td></tr>
+  <tr><td>DMA 的失敗沒有傳回模型</td><td class="ok">應該是 ERR_ADDR</td></tr>
+</table>
+<p>中間三列就是圖 45.6 的盲點：只有 qtest 的話，這三個錯會一路帶到驅動程式那一步才發現。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">6　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --only qemu-npu-regs     # 會先把 QEMU、函式庫建好\nbash docs/examples/step45/demo.sh"}@@-->
+<p>試試看：把 <code>c_api.h</code> 的版本改成 2，只重編函式庫，再跑一次 <code>demo.sh</code>。QEMU 會說出兩邊各是幾版。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">7　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>模型丟了例外，QEMU 直接 <code>terminate called after throwing…</code></dd>
+  <dt>後果</dt><dd>看不出是哪一次讀寫造成的</dd>
+  <dt>正解</dt><dd>邊界上的每一個函式都接住例外，換成回傳值</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>函式庫開了 sanitizer，QEMU 載不進來</dd>
+  <dt>後果</dt><dd>錯誤訊息是一長串找不到的符號</dd>
+  <dt>正解</dt><dd>給 QEMU 用的那一份固定不開；模型本身在單元測試裡已經用 sanitizer 跑過</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>qtest 的測試全過，真的韌體卻沒有收到 access fault</dd>
+  <dt>後果</dt><dd>到寫驅動時才發現</dd>
+  <dt>正解</dt><dd>qtest 看不到存取錯誤。用真的指令測</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>attempt to add duplicate property 'npu'</code></dd>
+  <dt>後果</dt><dd>QEMU 一開機就中止</dd>
+  <dt>正解</dt><dd>同一個物件的屬性與子物件共用一組名字。命令列的選項改叫 <code>npu-lib</code></dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：C++ 的模型要給 C 的程式用，介面怎麼設計？</p>
+  <p>結論：<strong>只露出一個 <code>extern "C"</code> 的函式，回傳一張帶版本號的函式指標表；物件用不透明的指標；例外在邊界上全部接住</strong>。理由：名稱修飾、類別的大小、例外都不能越過 C 的邊界。只露出一個名字，就不會和載入它的程式撞名，也只要查一次。代價：多一層轉接，而且介面一改兩邊都要重編，所以要有版本號。我把例外真的丟過去測過：沒接的話整個程式被中止。</p>
+  <p class="q">Q：為什麼不在 QEMU 裡用 C 重寫一次 NPU？</p>
+  <p>結論：<strong>同一個東西寫兩份，之後就要改兩份、還要證明兩份一樣</strong>。外殼只有兩百行左右，處理的是平台的事：位址、存取寬度、中斷線。運算只有一份。邊界：這樣一來，QEMU 和模擬器相同並不能證明答案對，因為是同一份程式；答案要和另外寫的 NumPy 比（第 46 章）。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">8　小結與下一步</h2>
+<ul>
+  <li>C 的邊界上只有整數、函式指標、不透明的指標。</li>
+  <li>函式指標的表＋版本號＋dlopen：模型改了，QEMU 不用重建。</li>
+  <li>中斷線是位準：每次動過暫存器，就把現在的值抄到線上。</li>
+  <li><strong class="ok">結果：NpuDevice ＝ C 介面 ＝ QEMU 裡的外殼</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：NPU 還碰不到 RAM，時間也沒有走。第 46 步接上這兩樣，讓同一支韌體在 QEMU 裡跑完 100 張圖。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 表的第一個欄位為什麼一定是版本？</summary>
+<p>版本不同時，後面的欄位可能已經換了位置。只有第一格的位置永遠不變，先看它才安全。</p></details>
+<details><summary>2. 外殼寫入之後，為什麼不先比較中斷線有沒有變，再決定要不要拉？</summary>
+<p>不需要。線是位準，設成同樣的值沒有作用；多一個判斷就多一個可能寫錯的地方。</p></details>
+<details><summary>3. 只改了 <code>conv.cpp</code>，CI 會重建 QEMU 嗎？</summary>
+<p>不會。快取的鍵是 <code>qemu/</code>、建置腳本與 <code>c_api.h</code>。</p></details>
+<details><summary>4. DMA 函式裡面，可以再叫 <code>api-&gt;read</code> 讀同一個 NPU 嗎？</summary>
+<p>不行。那時模型正執行到一半，狀態還沒更新完。標頭裡寫明了這個限制。</p></details>
+<details><summary>5. 模型說 BROKEN 的時候，外殼為什麼選擇停機，不是回報存取錯誤？</summary>
+<p>存取錯誤是韌體的錯，韌體可以處理。BROKEN 是模型自己的錯，之後的結果都不能信，要讓人馬上看到。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step44.html">← Step 44：QEMU 裡的板子</a><span class="off">Step 46：同一支韌體跑完 100 張（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>
