@@ -101,7 +101,7 @@
 <!-- ============================================================ -->
 <h2 id="sec-repro">7　自己重現這一章</h2>
 <!--@@cmd {"cmd": "scripts/regress.sh --group qemu        # 建 QEMU、模擬器、韌體，跑全部測試\nscripts/run_qemu.sh build/regress-qemu/fw/crc32-O2.elf\nbash docs/examples/step44/demo.sh"}@@-->
-<p>想用 GDB 看：<code>scripts/run_qemu.sh 某支.elf -s -S</code> 會停在第一條指令，等 GDB 接上 1234 埠。</p>
+<p>想用 GDB 看：<code>scripts/run_qemu.sh --timeout 0 某支.elf -s -S</code> 會停在第一條指令，等 GDB 接上 1234 埠。</p>
 
 <!-- ============================================================ -->
 <h2 id="sec-pitfalls">8　常見錯誤</h2>
@@ -115,9 +115,9 @@
   <div><dl><dt>症狀</dt><dd><code>Property 'rv32i-riscv-cpu.m' not found</code></dd>
   <dt>後果</dt><dd>板子本來好好的，換成 qtest 就開不起來</dd>
   <dt>正解</dt><dd>指令集的選項屬於翻譯指令的部分，qtest 不跑指令就沒有。先問 <code>tcg_enabled()</code></dd></dl></div>
-  <div><dl><dt>症狀</dt><dd>按了重設，核心沒有回到入口</dd>
-  <dt>後果</dt><dd>第一次跑都對，重設之後亂掉</dd>
-  <dt>正解</dt><dd>核心不掛在匯流排上，要自己用 <code>qemu_register_resettable</code> 登記</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>自動測試全過，自己在終端機打同一行卻沒有輸出，最後說逾時</dd>
+  <dt>後果</dt><dd>以為韌體當掉</dd>
+  <dt>正解</dt><dd>QEMU 要設定終端機，被 <code>timeout</code> 放到背景就會停住。加 <code>--foreground</code>；測試也要用假的終端機跑一次</dd></dl></div>
 </div>
 
 <div class="box ask">

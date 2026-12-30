@@ -30,6 +30,7 @@
 #define CONSOLE_BASE 0x10000000u  /* System::kConsoleBase */
 #define CLINT_BASE   0x02000000u  /* System::kClintBase */
 #define TOHOST_SIZE  8
+#define EXIT_CANNOT_LOAD 2    /* 載不進來：和 bitexact run 的結束碼相同；1 留給「韌體說它失敗了」 */
 #define MTIME_HZ     10000000     /* mtime 每秒加幾次。模擬器是一步加 1；QEMU 跟著主機的時鐘走 */
 
 #define TYPE_BITEXACT_MACHINE MACHINE_TYPE_NAME("bitexact")
@@ -54,22 +55,25 @@ static void find_tohost(const char *name, int info, uint64_t value, uint64_t siz
 static uint64_t load_program(MachineState *machine)
 {
     uint64_t entry, low, high;
+    bool is64;
 
     if (!machine->firmware) {
         return RAM_BASE;  /* 沒有程式：給 qtest 用 */
     }
     if (access(machine->firmware, R_OK) != 0) {
         error_report("cannot read %s: %s", machine->firmware, strerror(errno));
-        exit(1);
+        exit(EXIT_CANNOT_LOAD);
     }
-    if (load_elf_ram_sym(machine->firmware, NULL, NULL, NULL, &entry, &low, &high, NULL, ELFDATA2LSB, EM_RISCV, 1, 0,
-                         NULL, true, find_tohost) <= 0) {
+    /* 64 位元的要自己擋：RV32 與 RV64 的 EM_RISCV 是同一個，load_elf 會照檔案的寬度載入，核心卻是 32 位元的。 */
+    if (!load_elf_hdr(machine->firmware, NULL, &is64, NULL) || is64 ||
+        load_elf_ram_sym(machine->firmware, NULL, NULL, NULL, &entry, &low, &high, NULL, ELFDATA2LSB, EM_RISCV,
+                         1, 0, NULL, true, find_tohost) <= 0) {
         error_report("%s is not a 32-bit RISC-V ELF", machine->firmware);
-        exit(1);
+        exit(EXIT_CANNOT_LOAD);
     }
     if (low < RAM_BASE || high > RAM_BASE + machine->ram_size) {
         error_report("%s: 0x%" PRIx64 "-0x%" PRIx64 " is outside RAM", machine->firmware, low, high);
-        exit(1);
+        exit(EXIT_CANNOT_LOAD);
     }
     return entry;
 }
@@ -80,16 +84,16 @@ static uint64_t tohost_address(BitexactMachine *s, uint64_t ram_size)
 
     if (at == 0) {
         error_report("no 'tohost' symbol in the program (give one with -bios, or set -M bitexact,tohost=ADDR)");
-        exit(1);
+        exit(EXIT_CANNOT_LOAD);
     }
     /* 先減再比：at 太大時 at + 8 會繞回 0，比 RAM 的上界還小。 */
     if (at < RAM_BASE || at - RAM_BASE > ram_size - TOHOST_SIZE) {
         error_report("tohost 0x%" PRIx64 " is outside RAM", at);
-        exit(1);
+        exit(EXIT_CANNOT_LOAD);
     }
     if (at % TOHOST_SIZE != 0) {
         error_report("tohost 0x%" PRIx64 " is not 8-byte aligned", at);
-        exit(1);
+        exit(EXIT_CANNOT_LOAD);
     }
     return at;
 }

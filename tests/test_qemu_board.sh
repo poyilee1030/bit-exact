@@ -47,6 +47,7 @@ fi
 # same_as_model <ELF 的名字>：兩邊的輸出在 $WORK/{bx,qemu}.out。
 same_as_model() {
     local a=0 b=0
+    rm -f "$WORK/diff"  # 上一支的差別不能算到這一支頭上
     "$BX" run "$FW/$1.elf" --max-insns 20000000 > "$WORK/bx.out" 2> "$WORK/bx.err" || a=$?
     "$RUN" --timeout 20 "$FW/$1.elf" < /dev/null > "$WORK/qemu.out" 2> "$WORK/qemu.err" || b=$?
     [[ -s "$WORK/qemu.out" && "$a" == "$b" ]] && diff <(grep -v '^stats' "$WORK/bx.out") <(grep -v '^stats' "$WORK/qemu.out") > "$WORK/diff" && return 0
@@ -71,17 +72,20 @@ fi
 ok=1; for v in ok stack assert trap; do same_as_model "rtos_queue_$v" || ok=0; done
 if [[ "$ok" == 1 ]]; then pass "FreeRTOS 四支（一支正常、三支故意出錯）：輸出與結束碼都相同"; else fail "FreeRTOS"; fi
 
-# --- 給錯東西：說出原因、結束碼 1 ----------------------------------------------
+# --- 給錯東西：說出原因、結束碼 2（和 bitexact run 相同）----------------------------------------------
 refuses() { # 說明 檔案 訊息要有的字
     local rc=0
     "$RUN" --timeout 5 "$2" < /dev/null > /dev/null 2> "$WORK/err" || rc=$?
-    if [[ "$rc" == 1 ]] && grep -q "$3" "$WORK/err"; then pass "$1：$(sed 's/^qemu-system-riscv32: //; s,/[^ ]*/,,' "$WORK/err" | head -1)"; else
+    if [[ "$rc" == 2 ]] && grep -q "$3" "$WORK/err"; then pass "$1：$(sed 's/^qemu-system-riscv32: //; s,/[^ ]*/,,' "$WORK/err" | head -1)"; else
         fail "$1（結束碼 $rc）：$(head -2 "$WORK/err")"; fi
 }
 riscv64-unknown-elf-objcopy --strip-symbol=tohost "$FW/crc32-O2.elf" "$WORK/nosym.elf"
 refuses "沒有 tohost 符號" "$WORK/nosym.elf" "no 'tohost' symbol"
 echo "not an elf" > "$WORK/text.elf"
 refuses "不是 ELF" "$WORK/text.elf" "not a 32-bit RISC-V ELF"
+printf '.globl _start, tohost\n_start: li t0, 1\n la t1, tohost\n sw t0, 0(t1)\n1: j 1b\n.section .tohost,"aw"\ntohost: .dword 0\n' > "$WORK/rv64.S"
+riscv64-unknown-elf-gcc -march=rv64im -mabi=lp64 -mcmodel=medany -nostdlib -T "$ROOT/fw/link.ld" -Wl,--no-warn-rwx-segments -o "$WORK/rv64.elf" "$WORK/rv64.S"
+refuses "64 位元的 ELF" "$WORK/rv64.elf" "not a 32-bit RISC-V ELF"
 refuses "沒有這個檔案" "$WORK/missing.elf" "missing.elf"
 riscv64-unknown-elf-objcopy --change-section-address '.text+0x2000000' "$FW/crc32-O2.elf" "$WORK/far.elf" 2>/dev/null
 refuses "程式不在 RAM 裡" "$WORK/far.elf" "outside RAM"
@@ -89,6 +93,11 @@ printf '.globl _start\n_start: j _start\n.section .tohost,"aw"\n.globl tohost\nt
 riscv64-unknown-elf-gcc -march=rv32im -mabi=ilp32 -nostdlib -T "$ROOT/fw/link.ld" -Wl,--no-warn-rwx-segments -Wl,-e_start -o "$WORK/loop.elf" "$WORK/loop.S"
 rc=0; "$RUN" --timeout 1 "$WORK/loop.elf" < /dev/null 2> "$WORK/err" || rc=$?
 if [[ "$rc" == 1 ]] && grep -q '^TIMEOUT' "$WORK/err"; then pass "不會結束的程式：時間到就停下來"; else fail "逾時（結束碼 $rc）：$(head -2 "$WORK/err")"; fi
+
+# 使用者是在終端機打這一行的，不像上面都把 stdin 接到 /dev/null：QEMU 會去設定終端機，在背景就會被系統停住。
+rc=0; script -qec "$RUN --timeout 10 $FW/crc32-O2.elf" /dev/null < /dev/null > "$WORK/tty.out" 2>&1 || rc=$?
+if [[ "$rc" == 0 ]] && grep -q 0xcbf43926 "$WORK/tty.out"; then pass "在終端機裡跑，一樣印得出來、會結束"; else
+    fail "在終端機裡跑（結束碼 $rc）：$(head -2 "$WORK/tty.out")"; fi
 
 # --- 重設：核心回到入口，RAM 裡的程式也重新載入 --------------------------------
 # 程式印一個字，把 .data 裡的字改掉，然後空轉。每重設一次就要再印一次「A」。

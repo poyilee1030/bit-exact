@@ -107,7 +107,11 @@ fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
 if [[ "$GROUP" == qemu ]]; then
-    NEED=(git ninja cc pkg-config python3 "$CMAKE" g++ make riscv64-unknown-elf-gcc riscv64-unknown-elf-objcopy timeout)
+    NEED=(git ninja cc pkg-config python3 timeout)
+    # 模擬器與韌體要的工具，跑到它們才檢查：只改裝置、只跑 qemu-unit 的時候用不到。
+    if [[ -z "$ONLY" || "$ONLY" == *",qemu-host-build,"* ]]; then
+        NEED+=("$CMAKE" g++ make script riscv64-unknown-elf-gcc riscv64-unknown-elf-objcopy)
+    fi
 else
     NEED=("$CMAKE" ninja ctest git make python3 riscv64-unknown-elf-as riscv64-unknown-elf-gcc
           riscv64-unknown-elf-objdump riscv64-unknown-elf-objcopy riscv64-unknown-elf-nm
@@ -123,7 +127,7 @@ for t in "${NEED[@]}"; do
     fi
 done
 # 官方測試在子模組裡；clone 時沒加 --recursive 就是空目錄，那是「量不到」，不是模型壞了。
-if [[ "$INNER" != 1 ]]; then
+if [[ "$INNER" != 1 && ( "$GROUP" != qemu || -z "$ONLY" || "$ONLY" == *",qemu-host-build,"* ) ]]; then
     for f in isa/Makefile env/p/riscv_test.h; do
         if [[ ! -f "$ROOT/third_party/riscv-tests/$f" ]]; then
             echo "無法量測：子模組沒有初始化（缺 third_party/riscv-tests/$f）；" \

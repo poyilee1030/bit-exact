@@ -5,8 +5,10 @@ PASS  兩個工作輪流：計時器的中斷換了很多次工作，暫存器�
 PASS  FreeRTOS 四支（一支正常、三支故意出錯）：輸出與結束碼都相同
 PASS  沒有 tohost 符號：no 'tohost' symbol in the program (give one with -bios, or set -M bitexact,tohost=ADDR)
 PASS  不是 ELF：text.elf is not a 32-bit RISC-V ELF
+PASS  64 位元的 ELF：rv64.elf is not a 32-bit RISC-V ELF
 PASS  沒有這個檔案：cannot read missing.elf: No such file or directory
 PASS  程式不在 RAM 裡：far.elf: 0x8000051c-0x8200051c is outside RAM
 PASS  不會結束的程式：時間到就停下來
+PASS  在終端機裡跑，一樣印得出來、會結束
 PASS  重設兩次：每次都從頭開始，改過的資料也還原
-test_qemu_board：10 過、0 沒過
+test_qemu_board：12 過、0 沒過

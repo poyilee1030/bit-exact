@@ -140,7 +140,7 @@ scripts/{regress.sh,check_host_env.sh}  .github/workflows/ci.yml
 **規模目標**
 
 ```text
-預估新增 code：約 200 lines；實際板子 171 行（比 Step 43 多 92），run_qemu.sh 28 行
+預估新增 code：約 200 lines；實際板子 171 行（比 Step 43 多 92），run_qemu.sh 26 行
 ```
 
 **實作範圍**
