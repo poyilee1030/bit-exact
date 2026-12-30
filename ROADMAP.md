@@ -8,13 +8,18 @@
 2. **NPU 的 C-Model**：先做逐位元正確的 int8 卷積與量化（功能模型），再做一個 MAC 陣列的週期近似模型（架構模型），兩者結果逐位元相同。
 3. **系統整合**：RISC-V 核心經記憶體映射暫存器控制 NPU，一支用 C 寫、交叉編譯成 RV32 的韌體在模擬器上驅動 NPU 跑完一個小 CNN。
 
-Step 1–19 已經完成上面三項。Phase 6–10（Step 20–42）從這裡往 C-Model 與晶片驗證的工作延伸：
+Step 1–19 已經完成上面三項。Phase 6–10（Step 20–42，已完成）從這裡往 C-Model 與晶片驗證的工作延伸：
 
 4. **RTL**：用 SystemVerilog 寫一顆真的 NPU，拿現有的 C-Model 逐位元、逐週期驗證它。
 5. **隨機測試與覆蓋率**：自動產生沒想到的情況，並量出還有什麼沒測到。
 6. **CPU 五級管線的週期模型**：hazard、forwarding、分支預測各花多少週期。
 7. **計時器中斷與 FreeRTOS**：韌體從一條執行緒變成多工。
 8. **SystemC／TLM**：把平台改寫成業界交換模型用的標準介面。
+
+Phase 11–12（Step 43–53，已規劃）把模型交給寫軟體的人用：晶片還沒做好，驅動程式先寫好。
+
+9. **QEMU 裡的 NPU**：同一個 NPU 模型裝進 QEMU，現有的韌體不改一行，答案逐位元相同。
+10. **RISC-V Linux 與驅動程式**：在 QEMU 裡開 Linux，寫核心驅動，讓一般程式也能叫 NPU 推論。
 
 目標不是做出最快或最完整的模擬器，而是練出 C-Model 工作的方法。最終希望具備：
 
@@ -26,6 +31,7 @@ Step 1–19 已經完成上面三項。Phase 6–10（Step 20–42）從這裡�
 - 在模擬器上寫韌體：MMIO、輪詢、中斷
 - 讀寫 SystemVerilog，用參考模型、斷言、隨機測試與覆蓋率驗證 RTL（Phase 6、7）
 - 同一個設計在不同抽象層次（功能、LT、AT、週期、RTL）各回答什麼問題（Phase 4、6、8、10）
+- 把模型放進虛擬平台，替還不存在的硬體寫 Linux 驅動，並從軟體的需要回頭改硬體規格（Phase 11、12）
 
 這個 repo 的工作方式沿用 `bare-pixels`：一個 Step 一個 PR、測試先紅、驗收寫成腳本、數字與踩坑記在 `docs/baseline.md`。
 
@@ -48,10 +54,12 @@ Step 1–19 已經完成上面三項。Phase 6–10（Step 20–42）從這裡�
 | 08 | CPU 五級管線的週期模型 | 31, 32, 33, 34 | [phase08.md](phase08.md) |
 | 09 | 計時器中斷與 FreeRTOS | 35, 36, 37, 38 | [phase09.md](phase09.md) |
 | 10 | SystemC／TLM | 39, 40, 41, 42 | [phase10.md](phase10.md) |
+| 11 | NPU 變成 QEMU 裡的一個裝置 | 43, 44, 45, 46 | [phase11.md](phase11.md) |
+| 12 | RISC-V Linux 與 NPU 驅動 | 47, 48, 49, 50, 51, 52, 53 | [phase12.md](phase12.md) |
 
 Step 編號跨 Phase 連續。
 
-Phase 6–10 的先後是建議順序，實際的相依只有這些（箭頭是「要先做完」）：
+Phase 6 之後的先後是建議順序，實際的相依只有這些（箭頭是「要先做完」）：
 
 ```text
 Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase 7 的 Step 29、30（隨機層、RTL 覆蓋率；已完成）
@@ -59,6 +67,9 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
                     ├─▶ Phase 8 管線模型
                     └─▶ Phase 9 計時器、FreeRTOS ─▶ Phase 10 的 Step 41（TLM 平台跑 FreeRTOS）
                         Phase 10 的 Step 39、40 只需要 Phase 5
+
+Phase 5 ─▶ Phase 11 QEMU 裡的 NPU ─▶ Phase 12 Linux 與驅動
+           （另外用到 Step 29 的隨機層、Step 41 的事件介面；FreeRTOS 的韌體要 Phase 9）
 ```
 
 ### 進度
@@ -107,6 +118,17 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
 - [x] Step 40 — TLM 匯流排：核心、RAM、console、tohost
 - [x] Step 41 — NPU、CLINT 與中斷：LT 平台跑完整個韌體
 - [x] Step 42 — AT 模型：兩個 master 搶匯流排
+- [ ] Step 43 — 從原始碼建 QEMU，寫一個最小的裝置
+- [ ] Step 44 — 在 QEMU 裡搭一塊和模擬器一樣的板子
+- [ ] Step 45 — NPU 的外殼：C 介面與暫存器
+- [ ] Step 46 — DMA、時間與中斷：同一支韌體跑完 100 張
+- [ ] Step 47 — 在 QEMU 裡開一個最小的 Linux
+- [ ] Step 48 — 第一個核心模組：讓驅動找到 NPU
+- [ ] Step 49 — 驅動的記憶體與中斷：在核心裡跑完一層
+- [ ] Step 50 — 硬體少了一道門：NPU 的 DMA 視窗（規格 1.4）
+- [ ] Step 51 — 給一般程式用的介面：`/dev/bitexact-npu`
+- [ ] Step 52 — 一般程式跑完小 CNN
+- [ ] Step 53 — 很多程式同時用，以及出事的時候
 
 另有兩份規劃文件（Step 1 建立）：
 - `docs/planning-review.md` — 版本查證來源、決策記錄與後備方案
@@ -126,7 +148,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
    標準答案：riscv-tests、Spike 的逐指令紀錄（核心）；NumPy 的量化與卷積（NPU）；x86 上跑同一份 C（韌體）
 ```
 
-Phase 6–10 不改這張圖的分工，而是替其中幾塊加上另一種寫法，原本的留著當標準答案：
+Phase 6 之後不改這張圖的分工，而是替其中幾塊加上另一種寫法，原本的留著當標準答案：
 
 | 這一塊 | 原本（標準答案） | 新增 |
 |---|---|---|
@@ -134,6 +156,8 @@ Phase 6–10 不改這張圖的分工，而是替其中幾塊加上另一種寫�
 | RV32IM 核心 | 一步一條指令 | 旁邊加一個只看指令流的管線週期模型（Phase 8） |
 | 中斷來源、韌體 | 只有 NPU 的外部中斷；單一執行緒 | CLINT 計時器；FreeRTOS（Phase 9） |
 | 匯流排與主迴圈 | 自己定的 `Bus`、`Device` 介面 | SystemC／TLM-2.0 的插座與排程器（Phase 10） |
+| 整台機器 | `bitexact run` | QEMU 的板子，NPU 用同一份模型（Phase 11） |
+| 用 NPU 的軟體 | 獨佔機器的韌體 | Linux 的驅動程式、函式庫、一般程式（Phase 12） |
 
 ## 共通 Step 規則
 
@@ -144,8 +168,8 @@ Phase 6–10 不改這張圖的分工，而是替其中幾塊加上另一種寫�
 ```
 
 **計算方式**
-- 計入：自己寫的 C++／C／組語（含 RV32 的韌體與啟動碼）、SystemVerilog 的設計（`rtl/`）、CMake 檔，**不含空白行與註解行**。
-- 不計入：測試程式（含 RTL 的斷言與 covergroup）、驗收與分析的 Python 腳本、第三方程式碼（GoogleTest、riscv-tests、Spike、FreeRTOS-Kernel）、自動產生的檔案（含 Verilator 產生的 C++）。
+- 計入：自己寫的 C++／C／組語（含 RV32 的韌體與啟動碼、QEMU 的裝置、核心模組、Linux 上的程式）、SystemVerilog 的設計（`rtl/`）、CMake 檔、對 QEMU 的 patch 新增的行，**不含空白行與註解行**。
+- 不計入：測試程式（含 RTL 的斷言與 covergroup）、驗收與分析的 Python 腳本、第三方程式碼（GoogleTest、riscv-tests、Spike、FreeRTOS-Kernel、QEMU、Linux）、自動產生的檔案（含 Verilator 產生的 C++）。
 - 範圍是「這個 Step 新增或修改的行數」，不是檔案總行數。
 - 純資料（測試向量、CNN 權重）獨立成檔，另外標示大小，不與程式碼合併計算。
 
@@ -165,7 +189,7 @@ Phase 6–10 不改這張圖的分工，而是替其中幾塊加上另一種寫�
 
 ## 測試規則
 
-先寫測試再實作。這個專案的測試分四層，Phase 6 起再加三層：
+先寫測試再實作。這個專案的測試分四層，Phase 6 起再加五層：
 
 | 層 | 做法 | 標準答案 |
 |---|---|---|
@@ -176,6 +200,8 @@ Phase 6–10 不改這張圖的分工，而是替其中幾塊加上另一種寫�
 | RTL 對照（Phase 6） | Verilator 把 RTL 編成 C++，和模型餵同樣的輸入，逐週期比訊號 | 架構模型的每週期事件；功能模型的輸出 |
 | 隨機（Phase 7） | 受約束的隨機指令與隨機層；種子可重現 | Spike；功能模型 |
 | 斷言（Phase 7） | 規格的一句話寫成一條 SVA，違規的那個週期就報 | `docs/npu-spec.md` |
+| QEMU（Phase 11） | 同一個 ELF 在 QEMU 上跑；經 qtest 直接讀寫裝置 | 本模擬器的輸出；`NpuDevice`；NumPy |
+| Linux（Phase 12） | 在 QEMU 的客體裡跑一般程式與驅動，再用除錯核心（KASAN、lockdep、DMA 除錯）跑一次 | NumPy；功能模型；除錯核心沒有警告 |
 
 **模型對模型的比對要兩邊獨立寫。** NumPy 的標準答案不能從 C++ 的實作翻譯過去，要從規格自己寫；否則兩邊會抄到同一個錯。
 **比對失敗時要指出第一個分歧點**（第幾條指令、哪個暫存器；第幾層、哪個座標；第幾個週期、哪個 PE），不是只印「不一致」。
@@ -229,6 +255,14 @@ Phase 6–10 新增的工具（2026-12-22 查證，版本與實測在 `docs/plan
 | RTOS（Phase 9） | FreeRTOS-Kernel，submodule 釘版本 | 移植層要的設定；授權 |
 | SystemC（Phase 10） | apt 的 `libsystemc-dev` | C++ 標準版本要和函式庫一致；sanitizer |
 
+Phase 11–12 新增的工具（2026-12-30 查證並用原型實跑，版本在 `docs/planning-review.md`；每個 Step 開工當天重查）：
+
+| 項目 | 預計 | 開工當天要查的事 |
+|---|---|---|
+| QEMU（Phase 11） | 從原始碼建置釘住的版本，加上 `qemu/` 的裝置 | 有沒有新的穩定版；裝置介面、`virt` 的位址與中斷號碼有沒有變 |
+| Linux 核心（Phase 12） | 長期版（LTS），從原始碼用小設定建置 | 該長期版的最新修正版與結束維護的日期 |
+| RISC-V Linux 的編譯器 | apt 的 `gcc-riscv64-linux-gnu`、`g++-riscv64-linux-gnu` | 能不能編目標的核心；靜態連結 |
+
 ## 規格來源
 
 | 規格 | 用在 | 備註 |
@@ -243,8 +277,17 @@ Phase 6–10 新增的工具（2026-12-22 查證，版本與實測在 `docs/plan
 | RISC-V 特權規格的計時器與 `wfi` | Phase 9 | CLINT 的位址照 Spike |
 | IEEE 1666（SystemC、TLM-2.0） | Phase 10 | — |
 | `docs/bus-spec.md`（本 repo 自己寫） | Phase 10 的仲裁與時間 | 已寫成（Step 42） |
+| QEMU 的原始碼與 `docs/devel/` | Phase 11 的裝置、板子、qtest | 讀釘住的那一版 |
+| Linux 核心的 `Documentation/` | Phase 12 的驅動 | 讀釘住的那一版 |
+| `docs/npu-uapi.md`（本 repo 自己寫） | Phase 12 的驅動與程式之間的介面 | 尚未寫（Step 51） |
 
-**不複製第三方實作的程式碼**（Spike、QEMU、TFLite 的 kernel）：可以讀、可以拿來對答案，模型要自己寫。
+**不複製第三方實作的程式碼**（Spike、QEMU、Linux、TFLite 的 kernel）：可以讀、可以拿來對答案，模型要自己寫。
+
+Phase 11、12 的程式會和 QEMU、Linux 編在一起，規則因此說清楚：
+
+- 裝置、板子、驅動程式都自己寫，放在 `qemu/`、`linux/`；呼叫它們公開的函式可以，把它們的範例改一改拿來用不行。
+- 一定要改到它們既有的檔案時（例如 `virt` 板子），改動寫成 `qemu/patches/` 裡的 patch，只做接線；patch 裡會帶到幾行原本的程式，照原本的授權。
+- 兩者都是 GPL：`qemu/` 標 `GPL-2.0-or-later`，核心模組標 `GPL-2.0-only`，程式與核心共用的標頭加上 `Linux-syscall-note`。建出來的 QEMU 與核心只在本機與 CI 用，不發佈（決策 D217）。
 
 ## 風險與限制
 
@@ -254,7 +297,10 @@ Phase 6–10 新增的工具（2026-12-22 查證，版本與實測在 `docs/plan
 - **RTL 只證明「功能對」**：Phase 6 不合成、不看時脈頻率與面積；一個週期做完再量化、IBUF 有 N 個讀埠，都是玩具架構才成立的假設，規格要寫明。
 - **CPU 的管線模型不代表真的核心**：週期數只和自己的時序規格比，沒有快取，記憶體固定 1 個週期。
 - **計時器中斷不能和 Spike 逐指令比**：兩邊時間前進的方式不同，只比程式的輸出（Phase 9）。
-- **回歸的時間**：Phase 6、7、10 會讓完整回歸變久。`--quick` 維持 5 分鐘以內，超過就把新項目移到每晚版。
+- **回歸的時間**：Phase 6、7、10 會讓完整回歸變久。`--quick` 維持 5 分鐘以內，超過就把新項目移到每晚版。每晚版在 CI 上已經要 39–55 分鐘，上限是 60 分鐘，所以 Phase 11、12 的項目放在另一個同時跑的 job（決策 D218）。
+- **QEMU 不算週期**：Phase 11、12 只驗答案、順序與介面。NPU 的 `CYCLES` 由模型算，仍然正確；其他時間都不能當成效能。
+- **QEMU 沒有模擬快取**：驅動忘了同步快取也會得到對的答案。只能靠核心的 DMA 除錯檢查有沒有照規矩呼叫，真的一致性問題要在真晶片上才看得到。
+- **QEMU 與核心的內部介面會變**：兩者都不保證模組與裝置的原始碼相容。版本釘死，升級當成一個獨立的 Step。
 - **這台 Windows 電腦**：主要開發在 Ubuntu（WSL2）；`bare-pixels` 的工具（PlatformIO 等）在 Windows 那一側，兩個 repo 互不相依。
 
 ## 選修主題
@@ -267,6 +313,8 @@ Phase 6–10 新增的工具（2026-12-22 查證，版本與實測在 `docs/plan
 | UVM：用 Verilator 跑一個小的 UVM 測試平台，或試跑 riscv-dv | Phase 7 | 新版 Verilator 宣稱支援 UVM、仍有限制（來源在 `docs/planning-review.md`） |
 | NPU 的暫存器與層紀錄解析也寫成 RTL | Phase 6 | 暫存器方塊可以從 `spec/npu_regs.toml` 產生 |
 | 把 RTL 的 NPU 接進 TLM 平台（`verilator --sc`） | Phase 6、10 | 需要一個把 TLM 封包換成訊號的轉接器（transactor） |
+| 在 QEMU 裡改用 RTL 的 NPU | Phase 6、11 | 外殼不用改，換掉函式庫裡的引擎；速度要先量 |
+| 把驅動改寫成 `drivers/accel` 子系統的一員 | Phase 12 | 主線核心裡 NPU 驅動的正式位置；要先懂 DRM 的緩衝區管理 |
 | 把管線的週期接回 `mcycle` 與 NPU 的時間 | Phase 8 | 會改動 `docs/npu-spec.md` 第 10 節與既有的基線 |
 
 ## 建議執行方式
