@@ -29,6 +29,20 @@ class FromLogs(unittest.TestCase):
         self.assertEqual(lines[0], "定位：2 個單元測試沒過，第一個是 Hart.Add")
         self.assertIn("test_hart.cpp:42", lines[1])
 
+    def test_qemu_unit_names_the_test_and_what_was_wrong(self):
+        log = ("...F.\n======\nERROR: test_a (__main__.X.test_a)\nTraceback (most recent call last):\n  File \"t.py\", line 3\n"
+               "RuntimeError: no reply\n\n======\n"
+               "FAIL: test_wrong_width_is_ignored (__main__.ToHost.test_wrong_width_is_ignored)\nTraceback\n"
+               "AssertionError: 用 1 個位元組寫 0x1 到 0x80001000：不該結束\n\n---\nRan 9 tests\nFAILED (failures=1, errors=1)\n")
+        self.assertIs(lf.HANDLERS["qemu-unit"], lf.locate_unittest)
+        self.assertIn(lf.locate_unittest, lf.LOG_ONLY)
+        self.assertEqual(lf.locate_unittest(log), ["定位：2 個測試沒過，第一個是 test_a：RuntimeError: no reply",
+                                                   "  全部：test_a、test_wrong_width_is_ignored"])
+        self.assertIsNone(lf.locate_unittest("nothing here"))
+
+    def test_qemu_build_points_at_the_compiler_error(self):
+        self.assertIs(lf.HANDLERS["qemu-build"], lf.locate_build)
+
     def test_spike_diff_gives_the_instruction_number_and_pc(self):
         log = ("SAME     a.elf：120 條\nDIFF     rv32ui-p-sltu\n    不同：第 57 條（上一條 pc=0x80000188）\n"
                "      pc=0x8000018c（0x00b6b733）\n      x14：本模型 0x00000000，Spike 0x00000001\n")
@@ -203,6 +217,34 @@ class WithAFakeSimulator(unittest.TestCase):
         b = [[(np.zeros((1, 8, 8, 8), np.int8), None)]]
         hit = lf.first_between(a, b)
         self.assertEqual(hit[:3], (0, 0, None))
+
+
+class PythonUnittest(unittest.TestCase):
+    """例外的名字前面會有模組名（qemu_qtest.QemuGone）；一段不能吃到下一段去。"""
+    LOG = """======================================================================
+ERROR: test_reset (__main__.ToHost.test_reset)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tests/qemu_qtest.py", line 66, in command
+    raise QemuGone(line)
+qemu_qtest.QemuGone: system_reset
+
+======================================================================
+FAIL: test_one (__main__.ToHost.test_one)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 1 != 0
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.2s
+
+FAILED (failures=1, errors=1)
+"""
+
+    def test_exception_with_a_module_name(self):
+        lines = lf.locate_unittest(self.LOG)
+        self.assertEqual(lines[0], "定位：2 個測試沒過，第一個是 test_reset：qemu_qtest.QemuGone: system_reset")
+        self.assertEqual(lines[1], "  全部：test_reset、test_one")
 
 
 if __name__ == "__main__":

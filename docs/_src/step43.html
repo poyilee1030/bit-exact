@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 43 — 從原始碼建 QEMU：第一個自己的裝置 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step42.html">← Step 42：AT 模型</a><span class="off">Step 44：QEMU 裡的板子（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 43</span>
+  <h1>從原始碼建 QEMU：第一個自己的裝置</h1>
+  <p class="lede">晶片還沒做出來，寫軟體的人可以先在<strong class="key">虛擬平台</strong>上工作：一支程式，假裝成整台機器。
+這一章從原始碼建出業界最常用的那一個，<strong>QEMU</strong>，並在裡面放進第一個自己寫的裝置：寫一個值，模擬就結束。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-build">3</a></td><td class="new">scripts/build_qemu.sh</td><td>抓釘住的 QEMU，放進自己的檔案，建出兩個執行檔</td></tr>
+  <tr><td><a href="#sec-build">3</a></td><td class="new">qemu/patches/0001-hw-bitexact.patch</td><td>接線：讓 QEMU 的建置看得到自己的目錄</td></tr>
+  <tr><td><a href="#sec-life">4</a></td><td class="new">qemu/hw/bitexact_tohost.c</td><td>第一個裝置：8 個位元組，寫進去就結束</td></tr>
+  <tr><td><a href="#sec-board">5</a></td><td class="new">qemu/hw/bitexact_board.c</td><td>板子的骨架：RAM、一個核心，把裝置疊上去</td></tr>
+  <tr><td><a href="#sec-qtest">6</a></td><td class="new">tests/qemu_qtest.py、test_qemu_devices.py</td><td>不跑指令，從外面讀寫裝置的測試</td></tr>
+  <tr><td><a href="#sec-group">7</a></td><td>scripts/regress.sh、.github/workflows/ci.yml</td><td>回歸分組，CI 多一個同時跑的工作</td></tr>
+  <tr><td><a href="#sec-build">3</a></td><td class="new">LICENSE、qemu/LICENSE</td><td>repo 是 MIT；<code>qemu/</code> 會和 QEMU 編在一起，所以是 GPL</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>QEMU 的裝置，就是一張填了函式指標的表，擺在一段位址上。</div>
+  <div><h4>這一章的互動雙方</h4>測試程式（發出讀寫） ⇄ <code>tohost</code> 裝置（回應讀寫）。</div>
+  <div><h4>這一步不做</h4>還不能載入程式（第 44 步），也還沒有 NPU（第 45 步）。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">QEMU 原本的</span><span class="host">軟體、測試程式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：從外面讀寫一塊板子</h2>
+<!--@@run {"file": "step43/demo.txt", "cmd": "bash docs/examples/step43/demo.sh", "marks": {"readl 0x80000ffc": 1, "0x80001000 0x0": 2, "test 5 failed": 3, "0x80001000 0x1": 4, "prio 1": 5}}@@-->
+<ol class="marks">
+  <li data-m="①"><code>writel</code>、<code>readl</code> 是寫、讀 4 個位元組。RAM 寫什麼就讀到什麼。沒有跑任何 RISC-V 指令。</li>
+  <li data-m="②"><code>tohost</code> 是程式和模擬器約好的一個位址（第 5 章）：寫 0 沒有事。</li>
+  <li data-m="③">寫 0xb = (5 &lt;&lt; 1) | 1，意思是「第 5 項失敗」：QEMU 結束，結束碼 1。</li>
+  <li data-m="④">寫 1 是通過：結束碼 0。</li>
+  <li data-m="⑤">問 QEMU「板子上有什麼」：RAM 中間挖了 8 個位元組給 <code>bitexact-tohost</code>。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">2　為什麼要 QEMU，它又為什麼快</h2>
+<!--@@fig {"name": "shift", "no": "43.1", "cap": "業界叫它 shift-left：把軟體的工作往左（往前）移。長度是示意，不是量到的。"}@@-->
+<!--@@fig {"name": "translate", "no": "43.2", "cap": "QEMU 的一段叫 translation block，這種作法叫動態翻譯（TCG 是 QEMU 裡負責翻譯的部分）。"}@@-->
+<table>
+  <tr><th style="width:16rem">想知道</th><th>用哪一個</th></tr>
+  <tr><td>指令做得對不對</td><td>自己的模擬器，和 Spike 逐條比（第 7 章）</td></tr>
+  <tr><td>幾個週期、哪裡在等</td><td>週期模型、RTL（第 15、26、32 章）。<strong class="bad">QEMU 不算週期</strong></td></tr>
+  <tr><td>作業系統、驅動跑不跑得起來</td><td>QEMU：快到開得了 Linux</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-build">3　把自己的檔案編進 QEMU</h2>
+<h3>先跑一次</h3>
+<!--@@cmd {"cmd": "sudo apt-get install -y build-essential ninja-build git pkg-config python3 python3-venv libglib2.0-dev libfdt-dev\nscripts/build_qemu.sh        # 4 核心約 2 分鐘，裝到 ~/.local/qemu\nscripts/build_qemu.sh        # 再跑一次：qemu 已建好，馬上結束"}@@-->
+<!--@@fig {"name": "build", "no": "43.3", "cap": "少了最右下角的紀錄，改了裝置卻忘記重建，測到的會是舊的那一份，而且全部通過。"}@@-->
+<!--@@excerpt {"src": "scripts/build_qemu.sh", "from": "# 雜湊包含檔名與內容", "to": "WANT=\"$COMMIT", "hl": ["WANT=\"$COMMIT"], "cap": "紀錄的內容：QEMU 的版本＋自己的檔案", "lang": "bash"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-life">4　裝置：用 C 寫出來的類別</h2>
+<p>QEMU 是 C 寫的，卻需要類別、繼承、屬性，所以自己做了一套，叫 <strong class="key">QOM</strong>（QEMU Object Model）。會 C++ 的話，每一樣都認得。</p>
+<!--@@fig {"name": "inherit", "no": "43.4", "cap": "OBJECT_DECLARE_SIMPLE_TYPE 這個巨集產生的，就是 BITEXACT_TOHOST() 這個轉型函式。"}@@-->
+<!--@@fig {"name": "life", "no": "43.5", "cap": "由上往下是時間。原始檔的順序剛好相反：從檔案的最後一行往上讀。"}@@-->
+<!--@@excerpt {"src": "qemu/hw/bitexact_tohost.c", "from": "static void tohost_init(Object *obj)", "to": "type_init(tohost_register)", "hl": ["memory_region_init_io(", "phases.hold = ", "type_init(tohost_register)"], "cap": "圖 43.5 的三個函式。type_init 靠編譯器的 constructor 屬性，在 main 之前就執行", "lang": "c"}@@-->
+<!--@@excerpt {"src": "qemu/hw/bitexact_tohost.c", "from": "static const MemoryRegionOps tohost_ops", "to": "};", "hl": [".valid"], "cap": "讀寫的兩個函式指標，加上允許的寬度", "lang": "c"}@@-->
+<!--@@fig {"name": "filters", "no": "43.6", "cap": "一筆寫入要過三關。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-board">5　板子：把零件擺到位址上</h2>
+<!--@@fig {"name": "overlap", "no": "43.7", "cap": "這就是第 1 節最後三行的來源。"}@@-->
+<!--@@excerpt {"src": "qemu/hw/bitexact_board.c", "from": "    memory_region_add_subregion(get_system_memory()", "to": "    sysbus_mmio_map_overlap(", "hl": ["sysbus_mmio_map_overlap("], "cap": "板子只是一個函式：建零件、擺位置。和 System 的建構子做的事一樣", "lang": "c"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-qtest">6　qtest：不跑指令的測試</h2>
+<h3>先跑一次</h3>
+<!--@@run {"file": "step43/tests.txt", "cmd": "bash docs/examples/step43/tests.sh", "marks": {"address_must_fit": 1, "wrong_width": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">包含 0xfffffffffffffff8：位址加 8 會繞回 0，寫成「加完再比」就檢查不到。</li>
+  <li data-m="②">只寫 1 或 2 個位元組：不能結束。</li>
+</ol>
+<!--@@fig {"name": "access", "no": "43.8", "cap": "「登記」和「結束」是兩件事，所以測試寫完之後要再多讀幾次，才能確定它真的沒有要結束。"}@@-->
+<!--@@excerpt {"src": "tests/test_qemu_devices.py", "from": "    def keeps_running(", "to": "                self.fail(", "hl": ["for _ in range(200)"], "cap": "怎麼測「沒有發生」：多問幾次，每次都要有回答", "lang": "python"}@@-->
+
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:24rem">改壞的地方</th><th>結果</th></tr>
+  <tr><td>拿掉 <code>.valid</code> 的寬度限制</td><td class="ok">用 1 個位元組寫 0x1 到 0x80001000：不該結束，卻結束了</td></tr>
+  <tr><td>第幾項忘了右移一位</td><td class="ok">應該是第 5 項，印成第 11 項</td></tr>
+  <tr><td>高的那一半也會觸發</td><td class="ok">寫 0x80001004 就結束，三項紅</td></tr>
+  <tr><td>重設時不清掉</td><td class="ok">重設後還讀得到舊的值</td></tr>
+  <tr><td>位址檢查寫成「加完再比」</td><td class="ok">太大的位址沒有被擋下</td></tr>
+  <tr><td>優先權寫成 −1（比 RAM 低）</td><td class="ok">被 RAM 蓋住，永遠不結束，四項紅</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-group">7　回歸分成兩組</h2>
+<!--@@fig {"name": "jobs", "no": "43.9", "cap": "沒寫 --group 時跑的是 core，和這一步之前完全相同。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/build_qemu.sh\nbash docs/examples/step43/demo.sh\nscripts/regress.sh --group qemu\n# 改裝置的時候：留著中間檔，只編改過的檔案，約 8 秒\nscripts/build_qemu.sh --work build/qemu"}@@-->
+<p>不需要 Spike、Verilator 與交叉編譯器。想自己玩：改 <code>bitexact_tohost.c</code> 的訊息，重建，再跑一次 <code>demo.sh</code>。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤（都是這一步真的碰到的）</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>qtest 一讀位址，QEMU 就 segmentation fault</dd>
+  <dt>後果</dt><dd>以為是自己的裝置寫錯</dd>
+  <dt>正解</dt><dd>板子上沒有核心。qtest 是「從第一個核心看出去」的，不跑指令也要有一個</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>照網路上的教學寫，標頭找不到、函式少一個參數</dd>
+  <dt>後果</dt><dd>東改西改，湊到編得過</dd>
+  <dt>正解</dt><dd>QEMU 不保證裝置的介面不變。讀釘住的那一版的 <code>include/</code>，照著同一版裡現成的裝置寫</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試偶爾不動了，也沒有錯誤</dd>
+  <dt>後果</dt><dd>整個回歸停在那裡</dd>
+  <dt>正解</dt><dd>「重設好了」的通知可能排在命令的回答前面，被當成雜訊丟掉。兩個一起等，再加上時限</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了建置的選項，留著的中間檔還是舊的選項</dd>
+  <dt>後果</dt><dd>建置成功，但少了新開的功能</dd>
+  <dt>正解</dt><dd>把選項也記在中間檔旁邊，不一樣就從頭設定</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：虛擬平台和週期精確的模型，差在哪裡？為什麼兩個都要？</p>
+  <p>結論：<strong>虛擬平台只保證軟體看得到的行為相同，換來速度；週期模型保證時間，但是慢</strong>。理由：寫驅動的人要的是暫存器、中斷、記憶體的行為正確，而且一秒開得了機；決定緩衝區要多大的人才需要週期。代價：在虛擬平台上量到的時間不能拿來當效能。我自己的例子：同一顆 NPU，我有 RTL、週期模型、功能模型；放進 QEMU 的時候，QEMU 那一側只寫外殼。</p>
+  <p class="q">Q：在 QEMU 裡加一個裝置，要做哪些事？</p>
+  <p>結論：<strong>登記一個型別，給它一塊位址與讀、寫兩個函式，再由板子擺到位址上</strong>。理由：核心執行到讀寫指令時，QEMU 查位址表，是 RAM 就直接存取，是裝置就呼叫函式。測試可以用 qtest 直接發出讀寫，不用先有韌體。邊界：接在固定位址上的裝置要和 QEMU 一起編，所以要管好版本：我釘住 commit，自己的檔案和 QEMU 分開放，改它的地方只有兩行接線。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>QEMU 把指令翻成主機的機器碼，所以快；它不算週期。</li>
+  <li>裝置＝型別＋一塊位址＋讀寫兩個函式；板子＝把零件擺到位址上的函式。</li>
+  <li>qtest 不跑指令就測得到裝置。</li>
+  <li><strong class="ok">結果：從零建得出來；9 項測試全過，故意改壞 6 處都抓到</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：這塊板子還沒有程式可以跑。第 44 步加上 CLINT、UART、載入 ELF，讓現有的韌體不改一行就在上面跑。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼 <code>parent_obj</code> 一定要是第一個欄位？</summary>
+<p>轉型只是把同一個位址換一種型別看。父類別的部分不在最前面，看到的就是別的欄位。</p></details>
+<details><summary>2. <code>tohost_write</code> 登記結束之後，為什麼還會執行到函式的最後？</summary>
+<p>它只留下一個記號。真的關掉機器的是主迴圈，要等這個函式返回之後才輪得到。</p></details>
+<details><summary>3. 只改 <code>qemu/README.md</code>，會重建嗎？</summary>
+<p>不會。雜湊略過 <code>.md</code>：說明文件不會編進執行檔。</p></details>
+<details><summary>4. 一段 RISC-V 只執行一次，QEMU 會比較快嗎？</summary>
+<p>不會，反而多了翻譯的成本。快在重複執行的時候，而程式的時間多半花在迴圈裡。</p></details>
+<details><summary>5. 這份 repo 是 MIT，為什麼 <code>qemu/</code> 是 GPL？</summary>
+<p>它和 QEMU 編成同一支程式，而 QEMU 整體是 GPL 第 2 版。MIT 的程式可以編進去；要把建好的執行檔給別人時，整支照 GPL。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step42.html">← Step 42：AT 模型</a><span class="off">Step 44：QEMU 裡的板子（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

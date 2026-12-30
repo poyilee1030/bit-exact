@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="$ROOT/scripts/check_host_env.sh"
 
 # 假 PATH 裡要放的基本工具（腳本本身會用到的 coreutils 等）。
-BASIC_TOOLS=(bash sh env cat grep sed awk sort head tail tr cut mktemp rm mkdir dirname basename uname printf wc readlink ln mv)
+BASIC_TOOLS=(bash sh env cat grep sed awk head tail tr cut mktemp rm mkdir dirname basename uname printf wc readlink ln mv realpath find sort xargs sha256sum)
 
 PASSED=0
 FAILED=0
@@ -130,6 +130,18 @@ bin="$(new_fake_bin)"
 rm "$bin/spike"
 run_case "Spike 不在 → FAIL、指向 setup.md" 1 "$bin" \
     "FAIL +spike" "docs/setup\.md"
+
+# 4b. 帶著自己裝置的 QEMU（Step 43）：沒建只是 WARN（core 那一組用不到）；建了要是現在的原始碼
+QEMU_HOME="$WORK/.local/qemu"
+bin="$(new_fake_bin)"
+run_case "沒有自己建的 QEMU → WARN、結束碼 0" 0 "$bin" "WARN +qemu-bitexact.*scripts/build_qemu.sh"
+mkdir -p "$QEMU_HOME/bin"
+make_tool "$QEMU_HOME/bin" qemu-system-riscv32 'echo "QEMU emulator version 11.2.0"'
+"$ROOT/scripts/build_qemu.sh" --stamp > "$QEMU_HOME/.qemu-stamp"
+run_case "QEMU 是現在的原始碼建的 → PASS" 0 "$bin" "PASS +qemu-bitexact +11\.2\.0"
+echo "old stamp" > "$QEMU_HOME/.qemu-stamp"
+run_case "qemu/ 改過、QEMU 沒重建 → WARN" 0 "$bin" "WARN +qemu-bitexact.*重跑 scripts/build_qemu.sh"
+rm -r "$QEMU_HOME"
 
 # 5. 版本太舊 → FAIL，印出實際版本
 bin="$(new_fake_bin)"

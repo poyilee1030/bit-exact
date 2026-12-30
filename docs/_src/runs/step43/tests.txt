@@ -1,0 +1,11 @@
+ok  test_address_must_fit_in_ram
+ok  test_even_is_unsupported
+ok  test_high_half_does_nothing
+ok  test_odd_is_the_failed_test_number
+ok  test_one_is_pass
+ok  test_reads_back_and_covers_only_eight_bytes
+ok  test_reset_clears_it
+ok  test_wrong_width_is_ignored
+ok  test_zero_does_nothing
+Ran 9 tests
+OK
