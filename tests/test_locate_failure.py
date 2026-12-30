@@ -42,6 +42,9 @@ class FromLogs(unittest.TestCase):
 
     def test_qemu_build_points_at_the_compiler_error(self):
         self.assertIs(lf.HANDLERS["qemu-build"], lf.locate_build)
+        linux = lf.HANDLERS["linux-build"]
+        self.assertEqual(linux("這些設定被核心的設定工具拿掉了，多半是…：\n  CONFIG_A=y\n  CONFIG_B=y\n"), ["定位：核心的設定被拿掉了：CONFIG_A=y、CONFIG_B=y"])
+        self.assertIn("main.c:7:1", linux("init/main.c:7:1: error: x\n")[0])
 
     def test_spike_diff_gives_the_instruction_number_and_pc(self):
         log = ("SAME     a.elf：120 條\nDIFF     rv32ui-p-sltu\n    不同：第 57 條（上一條 pc=0x80000188）\n"

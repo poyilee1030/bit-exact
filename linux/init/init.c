@@ -2,7 +2,7 @@
  *
  * 發行版的這個位置是 systemd。這裡只做三件事：掛上三個虛擬檔案系統、跑一支指定的程式、關機。
  *
- *   核心 ──▶ /init [程式 參數…]      （參數來自核心命令列裡「--」後面的部分）
+ *   核心 ──▶ /init --run 程式 參數…      （來自核心命令列裡「--」後面的部分）
  *             ├─ 掛 /dev、/proc、/sys
  *             ├─ fork＋exec 那支程式，等它結束
  *             └─ 印「init: result N」，關機
@@ -17,6 +17,7 @@
 #include <sys/reboot.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 enum { CANNOT_RUN = 127 }; /* 和 shell 相同：沒有跑成。原因在前一行 */
@@ -37,6 +38,10 @@ static int mount_all(void) {
 static int run(char **argv) {
     fflush(stdout); /* 不清掉的話，fork 之後兩邊各印一次 */
     pid_t child = fork();
+    if (child < 0) { /* 不檢查的話，底下的 wait 也回傳 -1，看起來就像小孩正常結束了 */
+        printf("init: fork: %s\n", strerror(errno));
+        return CANNOT_RUN;
+    }
     if (child == 0) {
         execv(argv[0], argv);
         printf("init: cannot run %s: %s\n", argv[0], strerror(errno));
@@ -56,15 +61,24 @@ static int run(char **argv) {
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }
 
+/* 核心不認得的字也會放進 argv，排在「--」那些的前面：所以找到 --run 才算數，不是拿 argv[1]。 */
+static char **program(char **argv) {
+    while (*argv && strcmp(*argv, "--run") != 0) ++argv;
+    return *argv ? argv + 1 : argv;
+}
+
 int main(int argc, char **argv) {
+    (void)argc;
     struct utsname u;
     uname(&u);
     printf("init: Linux %s %s\n", u.release, u.machine);
     int result = mount_all();
-    if (result == 0 && argc > 1) result = run(argv + 1);
+    char **what = program(argv);
+    if (result == 0 && *what) result = run(what);
     /* 前面的換行：那支程式的最後一行可能沒有換行。 */
     printf("\ninit: result %d\n", result & 0xFF);
     fflush(stdout);
+    tcdrain(STDOUT_FILENO); /* fflush 只送到核心的緩衝區：等 UART 送完再關機 */
     reboot(RB_POWER_OFF);
     printf("init: cannot power off: %s\n", strerror(errno));
     fflush(stdout);

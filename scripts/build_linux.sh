@@ -62,8 +62,8 @@ OUT="$WORK/build"
 mkdir -p "$OUT"
 echo "下載 Linux $LINUX_TAG @ $COMMIT"
 if [[ ! -d "$SRC/.git" ]]; then git init -q "$SRC"; fi
-if ! git -C "$SRC" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then git -C "$SRC" fetch -q --depth 1 "$REPO" "$COMMIT"; fi
-git -C "$SRC" checkout -q -f --detach "$COMMIT"
+if ! git -C "$SRC" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then git -C "$SRC" fetch -q --depth 1 "$REPO" "$COMMIT" || { echo "下載失敗：$REPO" >&2; exit 1; }; fi
+git -C "$SRC" checkout -q -f --detach "$COMMIT" || exit 1
 
 # 核心會把建置的人、機器、時間寫進映像（uname -v）。固定下來，同樣的原始碼就建出同樣的東西。
 export KBUILD_BUILD_USER=bitexact KBUILD_BUILD_HOST=bitexact KBUILD_BUILD_VERSION=1 KBUILD_BUILD_TIMESTAMP="2026-12-30"

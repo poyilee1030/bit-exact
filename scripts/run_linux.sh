@@ -40,14 +40,16 @@ if [[ $# -gt 0 ]]; then
     [[ "$(od -An -tx1 -N20 "$1" | tr -d ' \n')" == 7f454c4602*f300 ]] || die "$1 不是 riscv64 的執行檔"
     name="/bin/$(basename "$1")"
     FILES+=("$name=$1"); shift
-    # 核心命令列「--」之後的交給 init 當參數，用空白切開。
+    # 核心命令列「--」之後的交給 init 當參數，用空白切開；最多 32 個（CONFIG_INIT_ENV_ARG_LIMIT），init 自己與 --run、程式也算。
+    [[ $# -le 29 ]] || die "參數太多：最多 29 個"
+    INIT_ARGS=" --run"
     for a in "$name" "$@"; do
         [[ -n "$a" && "$a" != *[[:space:]\"]* ]] || die "參數「$a」是空的，或有空白、引號：核心命令列用空白切開參數，傳不進去"
         INIT_ARGS+=" $a"
     done
 fi
 CMDLINE="console=ttyS0$APPEND${INIT_ARGS:+ --$INIT_ARGS}"
-[[ ${#CMDLINE} -lt 1024 ]] || die "參數太長：核心命令列最多 1023 個字"
+[[ "$(printf %s "$CMDLINE" | wc -c)" -lt 1024 ]] || die "參數太長：核心命令列最多 1023 個位元組"
 
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/init" "$ROOT/linux/init/init.c" || die "init.c 編不過"
 python3 "$ROOT/scripts/make_initramfs.py" "$WORK/initramfs" "${FILES[@]}" || exit 2

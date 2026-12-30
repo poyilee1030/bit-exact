@@ -62,7 +62,7 @@
 <!-- ============================================================ -->
 <h2 id="sec-boot">3　從通電到關機</h2>
 <!--@@fig {"name": "boot", "no": "47.3", "cap": "initramfs 是開機時解開到記憶體裡的檔案系統；裝置樹是一份資料，列出板子上每個裝置的位址與中斷號碼。"}@@-->
-<!--@@excerpt {"src": "linux/init/init.c", "from": "int main(int argc", "to": "    for (;;) pause();", "hl": ["mount_all()", "run(argv + 1)", "reboot(RB_POWER_OFF)"], "cap": "發行版的這個位置是 systemd", "lang": "c"}@@-->
+<!--@@excerpt {"src": "linux/init/init.c", "from": "int main(int argc", "to": "    for (;;) pause();", "hl": ["mount_all()", "program(argv)", "run(what)", "reboot(RB_POWER_OFF)"], "cap": "發行版的這個位置是 systemd", "lang": "c"}@@-->
 <p>它的編號（PID）是 1，不能結束：核心發現第一支程式不見了，就會 panic。所以每一條路最後都要走到關機。</p>
 
 <!-- ============================================================ -->

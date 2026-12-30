@@ -14,14 +14,15 @@ KERNEL="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
 command -v riscv64-linux-gnu-gcc > /dev/null || { echo "無法量測：沒有 riscv64-linux-gnu-gcc（apt 的 gcc-riscv64-linux-gnu）" >&2; exit 2; }
 
 PASSED=0; FAILED=0
-WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+WORK="$(mktemp -d)"; export TMPDIR="$WORK"  # run_linux.sh 的暫存檔也放這裡：最後找得出哪些 QEMU 是這次開的
+trap 'rm -rf "$WORK"' EXIT
 pass() { echo "PASS  $1"; PASSED=$((PASSED + 1)); }
 fail() { echo "FAIL  $1"; { cat "$WORK/err"; tail -n 8 "$WORK/out"; } | sed 's/^/    | /'; FAILED=$((FAILED + 1)); }
 # expect <說明> <結束碼> <stdout 或 stderr 要有的字> <run_linux.sh 的參數…>
 expect() {
     local name="$1" want="$2" pat="$3" rc=0; shift 3
     # 上面再包一層：run_linux.sh 自己的逾時壞掉時，測試還是會結束。
-    timeout 60 "$RUN" "$@" < /dev/null > "$WORK/out" 2> "$WORK/err" || rc=$?
+    timeout 90 "$RUN" "$@" < /dev/null > "$WORK/out" 2> "$WORK/err" || rc=$?
     if [[ "$rc" == "$want" ]] && cat "$WORK/out" "$WORK/err" | grep -qE -- "$pat"; then pass "$name"; else fail "$name（結束碼 $rc，應該是 $want；要有「$pat」）"; fi
 }
 prog() { riscv64-linux-gnu-gcc -static -O1 -o "$WORK/$1" -x c -; }  # 從 stdin 編一支客體的程式
@@ -46,6 +47,7 @@ int main(int argc, char **argv) {
 }
 C
 expect "跑一支一般程式：參數原樣傳到，/dev、/proc、/sys 都掛好了" 0 '^argc=3 \[a=b\] \[--x\] pid=[0-9]+ null=1 proc=1 sys=1$' "$WORK/args" a=b --x
+expect "29 個參數、一個核心不認得的字：照樣跑對的那一支" 1 '^argc=30 .*\[28\] \[29\] ' --append nosuchflag "$WORK/args" $(seq 29)
 expect "程式回傳 7 → 結束碼 1，說出是幾" 1 '結束碼 7' "$WORK/args" 1 2 3
 prog minus1 <<<'int main(void) { return -1; }'
 expect "程式回傳 -1 → 說是 255，不當成訊號" 1 '結束碼 255' "$WORK/minus1"
@@ -73,12 +75,14 @@ if grep -q 'bad option' "$WORK/err"; then pass "…那句話真的在"; else fai
 fake "程式自己印了 result 0、init 說的是 5 → 聽 init 的" '結束碼 5' 'printf "init: Linux\ninit: result 0\n\ninit: result 5\n"'
 fake "說了 result 0 才 panic → 沒過" 'panic：Attempted' 'printf "init: Linux\n\ninit: result 0\nKernel panic - not syncing: Attempted to kill init!\n"'
 fake "說了 result 0 才逾時（關不了機）→ 沒過" '逾時' 'printf "init: Linux\n\ninit: result 0\n"; exec sleep 9'
-if ! pgrep -af "qemu-system-riscv64.*bitexact-linux" > "$WORK/left"; then pass "沒有殘留的 QEMU"; else cp "$WORK/left" "$WORK/out"; fail "沒有殘留的 QEMU"; fi
+if ! pgrep -af "qemu-system-riscv64.*$WORK/" > "$WORK/left"; then pass "沒有殘留的 QEMU"; else cp "$WORK/left" "$WORK/out"; fail "沒有殘留的 QEMU"; fi
 
 # --- 用錯了：不開機就說 --------------------------------------------------------
 expect "沒有這支程式 → 2" 2 '讀不到' "$WORK/nothing"
 expect "x86 的程式 → 2" 2 '不是 riscv64' /bin/true
 expect "參數裡有空白 → 2（核心用空白切開）" 2 '空白' "$WORK/args" "a b"
+expect "30 個參數 → 2" 2 '參數太多' "$WORK/args" $(seq 30)
+expect "參數太長 → 2（算位元組，不是算字）" 2 '太長' "$WORK/args" "$(printf '字%.0s' $(seq 350))"
 BITEXACT_LINUX="$WORK/none" expect "沒有核心 → 2" 2 'build_linux.sh'
 
 echo "test_linux_boot：$PASSED 過、$FAILED 沒過"

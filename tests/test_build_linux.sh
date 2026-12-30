@@ -68,6 +68,7 @@ echo "CONFIG_NEW=y" >> "$d/linux/configs/virt.config"
 run "設定改了 → 重建，而且不用再連網路" 0 "已安裝到" env BUILD_LINUX_REPO=file:///nonexistent "$B" --work "$WORK/w" "$WORK/p"
 check "…新的那一項在裡面" "$(grep -qx 'CONFIG_NEW=y' "$WORK/p/config" && echo 1 || echo 0)" "$(cat "$WORK/p/config")"
 run "設定被默默拿掉 → 結束碼 1，說出是哪一項" 1 '^  CONFIG_SERIAL_8250_CONSOLE=y$' env DROP=CONFIG_SERIAL_8250_CONSOLE "$B" --work "$WORK/w" "$WORK/p2"
+run "抓不到原始碼 → 結束碼 1" 1 "下載失敗" env BUILD_LINUX_REPO=file:///nonexistent "$B" "$WORK/p2"
 run "編譯失敗 → 結束碼 1，印出錯誤那一行" 1 'init/main.c:7:1: error: broken' env BREAK=1 "$B" --work "$WORK/w" "$WORK/p2"
 check "…沒有留下裝到一半的東西" "$([[ -e "$WORK/p2/.linux-stamp" ]] && echo 0 || echo 1)" "有 .linux-stamp"
 

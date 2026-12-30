@@ -60,9 +60,9 @@ CORE_ITEMS=" $(echo $ALL_ITEMS $AFTER_BUILD $SLOW) "
 QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board qemu-npu-regs qemu-npu-random qemu-fw "
 LINUX_ITEMS=" qemu-build linux-build-tests linux-build linux-boot "  # 要用同一個 QEMU，所以 qemu-build 兩組都有
 # --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。沒有一組全部都有，就是 all。
+all_in() { for name in ${ONLY//,/ }; do [[ "$1" == *" $name "* ]] || return 1; done; }
+any_in() { for name in ${ONLY//,/ }; do [[ "$1" != *" $name "* ]] || return 0; done; return 1; }
 if [[ -z "$GROUP" ]]; then
-    all_in() { for name in ${ONLY//,/ }; do [[ "$1" == *" $name "* ]] || return 1; done; }
-    any_in() { for name in ${ONLY//,/ }; do [[ "$1" != *" $name "* ]] || return 0; done; return 1; }
     if ! any_in "$QEMU_ITEMS$LINUX_ITEMS"; then GROUP=core  # 沒給 --only 也是這裡
     elif all_in "$QEMU_ITEMS"; then GROUP=qemu
     elif all_in "$LINUX_ITEMS"; then GROUP=linux
@@ -108,9 +108,12 @@ if [[ -n "$ONLY" ]]; then
 fi
 
 # --- 量不到就是 2：先確認工具都在 -----------------------------------------
-if [[ "$GROUP" == linux ]]; then
+# 只要求真的會跑到的：--only 橫跨 qemu 與 linux 兩組時（GROUP 是 all），不必有 Spike 與 Verilator。
+NEED_FOR="$GROUP"
+if [[ "$GROUP" == all && -n "$ONLY" ]] && ! any_in "$CORE_ITEMS"; then NEED_FOR=qemu; fi
+if [[ "$NEED_FOR" == linux ]]; then
     NEED=(git python3 timeout)  # 建 QEMU 與核心要的，由那兩支腳本的 --check 檢查
-elif [[ "$GROUP" == qemu ]]; then
+elif [[ "$NEED_FOR" == qemu ]]; then
     NEED=(git ninja cc pkg-config python3 timeout)
     # 模擬器與韌體要的工具，跑到它們才檢查：只改裝置、只跑 qemu-unit 的時候用不到。
     if [[ -z "$ONLY" || "$ONLY" == *",qemu-host-build,"* ]]; then
@@ -131,7 +134,7 @@ for t in "${NEED[@]}"; do
     fi
 done
 # 官方測試在子模組裡；clone 時沒加 --recursive 就是空目錄，那是「量不到」，不是模型壞了。
-if [[ "$INNER" != 1 && "$GROUP" != linux && ( "$GROUP" != qemu || -z "$ONLY" || "$ONLY" == *",qemu-host-build,"* ) ]]; then
+if [[ "$INNER" != 1 && "$NEED_FOR" != linux && ( "$NEED_FOR" != qemu || -z "$ONLY" || "$ONLY" == *",qemu-host-build,"* ) ]]; then
     for f in isa/Makefile env/p/riscv_test.h; do
         if [[ ! -f "$ROOT/third_party/riscv-tests/$f" ]]; then
             echo "無法量測：子模組沒有初始化（缺 third_party/riscv-tests/$f）；" \

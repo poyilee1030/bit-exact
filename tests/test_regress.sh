@@ -120,6 +120,7 @@ else
     sed 's/^/    | /' <<<"$out" | tail -n 20; FAILED=$((FAILED + 1))
 fi
 expect "--only 只有 Linux 的項目 → 自己知道是那一組，不需要 Spike" 0 "$d" "linux-build-tests +PASS" PATH=/usr/bin:/bin --only linux-build-tests
+expect "--only 橫跨 qemu 與 linux 兩組 → 也不需要 Spike" 0 "$d" "linux-build-tests +PASS" PATH=/usr/bin:/bin --only qemu-build-tests,linux-build-tests
 expect "不認得的組 → 結束碼 2" 2 "$d" "用法" --group bogus
 expect "項目不在那一組 → 結束碼 2" 2 "$d" "不認得的項目.*line-endings" --group qemu --only line-endings
 expect "--only 混用兩組的項目 → 兩組都跑" 0 "$d" "^PASS +qemu-build-tests" --only line-endings,qemu-build-tests
