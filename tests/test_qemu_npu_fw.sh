@@ -34,7 +34,7 @@ run() {
 }
 stat_of() { sed -n "s/^stats $2 //p" "$WORK/$1"; }
 answers() { grep -E '^(layer|pred|correct) ' "$1" || true; }
-# different <左邊的名字> <左> <右>：不同就把第一處與整份差別寫進 why，回傳 1。
+# different <左邊的名字> <左> <右>：真的不同（回傳 0）時，把第一處與整份差別寫進 why；相同回傳 1。
 different() {
     diff "$2" "$3" > "$WORK/diff" && return 1
     { echo "第一處不同：$1「$(sed -n 's/^< //p' "$WORK/diff" | head -1)」、QEMU「$(sed -n 's/^> //p' "$WORK/diff" | head -1)」"; cat "$WORK/diff"; } > "$WORK/why"
@@ -80,11 +80,16 @@ fi
 # -icount：QEMU 平常不數指令，時間跟著真的時鐘走。這樣設定是「一條指令 1 奈秒、NPU 一個週期 1 奈秒」，
 # 就是規格第 10 節的對齊方式：每次跑都一樣，核心的指令數也能和模擬器比。
 ICOUNT=(-icount shift=0,sleep=off -global bitexact-npu.ns-per-cycle=1)
-extra() { # <ELF 的名字> → QEMU 比模擬器多幾條指令；兩次跑的輸出不同就印 changed
-    local i
-    for i in 1 2; do "$ROOT/scripts/run_qemu.sh" --timeout 60 "$FW/$1.elf" "${ICOUNT[@]}" < /dev/null > "$WORK/$1.ic$i" 2> /dev/null || true; done
-    cmp -s "$WORK/$1.ic1" "$WORK/$1.ic2" || { echo changed; return; }
-    echo $(($(stat_of "$1.ic1" core_instret) - $(stat_of "$1.bx" core_instret)))
+extra() { # <ELF 的名字> → QEMU 比模擬器多幾條指令；算不出來就把原因寫進 why、印「?」
+    local i a b
+    for i in 1 2; do
+        "$ROOT/scripts/run_qemu.sh" --timeout 60 "$FW/$1.elf" "${ICOUNT[@]}" < /dev/null > "$WORK/$1.ic$i" 2> "$WORK/err" ||
+            { { echo "$1 -icount：結束碼 $?"; head -3 "$WORK/err"; } >> "$WORK/why"; echo '?'; return; }
+    done
+    cmp -s "$WORK/$1.ic1" "$WORK/$1.ic2" || { echo "$1 -icount：兩次跑的輸出不同" >> "$WORK/why"; echo '?'; return; }
+    a="$(stat_of "$1.ic1" core_instret)"; b="$(stat_of "$1.bx" core_instret)"
+    [[ "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ ]] || { echo "$1：沒有印 core_instret（QEMU '$a'、模擬器 '$b'）" >> "$WORK/why"; echo '?'; return; }
+    echo $((a - b))
 }
 irq="$(extra npu_demo_irq)"; poll="$(extra npu_demo_poll)"
 # 多的 1 條：QEMU 把「把 minstret 清成 0」的那條指令自己也算進去。

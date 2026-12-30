@@ -171,6 +171,10 @@ want() {
 }
 
 # 要真的建 QEMU 時，先確認套件都在：缺套件是「量不到」，不是裝置壞了。
+# NumPy 算標準答案（Step 46）。沒有它是量不到，不是 NPU 錯了。
+if want qemu-npu-random || want qemu-fw; then
+    python3 -c 'import numpy' 2> /dev/null || { echo "無法量測：python3 沒有 NumPy（apt 的 python3-numpy）" >&2; exit 2; }
+fi
 if want qemu-build && ! "$ROOT/scripts/build_qemu.sh" --check "${BITEXACT_QEMU:-$HOME/.local/qemu}" >/dev/null; then
     echo "無法量測：建不了 QEMU（原因在上一行）" >&2
     exit 2

@@ -78,7 +78,7 @@ CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--
 | qemu-host-build、qemu-board | 建模擬器與韌體（不要 RTL、SystemC）；同一個 ELF 在 QEMU 的板子上和在模擬器上的輸出、結束碼相同，不同的都有理由 |
 | qemu-npu-regs | 2 萬次隨機的暫存器讀寫，QEMU 裡的 NPU 和 C 介面的值、中斷線逐次相同；不對的函式庫會被擋下 |
 | qemu-npu-random | 1000 個隨機層在 QEMU 裡算：輸出和 NumPy 逐位元相同；做完前 1 奈秒還是 BUSY、輸出區沒動過；重設、位址不對的情境 |
-| qemu-fw | 六支用到 NPU 的韌體不改就能跑：檢查碼與預測和 NumPy 相同，NPU 週期、中斷次數、結束碼和模擬器相同 |
+| qemu-fw | 六支用到 NPU 的韌體不改就能跑。推論的四支：檢查碼與預測和 NumPy 相同；六支（含兩支故意出錯的）的輸出、NPU 週期、中斷次數、結束碼都和模擬器相同 |
 
 只想手動建置：
 

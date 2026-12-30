@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "scripts")]
 import random_layers  # noqa: E402
-from qemu_qtest import DEFAULT_PREFIX, Qtest  # noqa: E402
+from qemu_qtest import DEFAULT_PREFIX, Qtest, escaped  # noqa: E402
 
 PREFIX, LIB, LAYERS = DEFAULT_PREFIX, None, []
 RAM, RAM_SIZE, NPU, TOHOST = 0x80000000, 16 << 20, 0x10010000, 0x80001000
@@ -26,6 +26,7 @@ R = {n: int(v, 16) for n, v in re.findall(r"^#define NPU_(\w+)_OFFSET (0x[0-9a-f
 START, IRQ_EN, SOFT_RESET = 1, 2, 1 << 31
 BUSY, DONE, ERROR = 1, 2, 4
 ERR_ADDR, ERR_OVERFLOW, ERR_BUSY = 5, 6, 1
+C_START = 4  # 規格第 2 節
 EMPTY = 0xA5  # 輸出區先填滿這個值，看得出有沒有被寫過
 
 
@@ -33,7 +34,7 @@ class Npu:
     """一台只有 NPU 在動的機器：CPU 停著，時鐘由測試撥。"""
 
     def __init__(self, *args):
-        self.q = Qtest("-M", f"bitexact,tohost={TOHOST:#x},npu-lib={LIB}", *args, prefix=PREFIX)
+        self.q = Qtest("-M", f"bitexact,tohost={TOHOST:#x},npu-lib={escaped(LIB)}", *args, prefix=PREFIX)
         self.q.watch_irq("/machine/npu", "sysbus-irq")
 
     def __enter__(self):
@@ -167,8 +168,12 @@ class RandomLayers(unittest.TestCase):
                 for name, value in (("LAYER_ADDR", RAM + 0x10000), ("IN_ADDR", RAM + 0x20000), ("OUT_ADDR", RAM + 0x30000), ("IN_H", x.in_h),
                                     ("IN_W", x.in_w), ("IN_C", x.in_c), ("IN_ZP", x.in_zp & 0xFF), (reg, addr), ("CTRL", START)):
                     npu[name] = value
-                npu.step(10 * x.cycles)
-                self.assertEqual((npu["STATUS"], npu["ERR_CODE"]), (DONE, 0) if addr == RAM + 0x20000 else (ERROR, ERR_ADDR))
+                good = addr == RAM + 0x20000
+                cycles = x.cycles if good else C_START
+                npu.step(10 * cycles - 1)
+                self.assertEqual(npu["STATUS"], BUSY)
+                npu.step(1)
+                self.assertEqual((npu["STATUS"], npu["ERR_CODE"], npu["CYCLES"]), (DONE, 0, cycles) if good else (ERROR, ERR_ADDR, cycles))
 
 
 if __name__ == "__main__":

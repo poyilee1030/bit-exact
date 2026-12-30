@@ -225,7 +225,9 @@ class QemuBoard(unittest.TestCase):
                "FAIL  C 程式的輸出不同\nFAIL  FreeRTOS\ntest_qemu_board：1 過、2 沒過\n")
         self.assertIs(lf.HANDLERS["qemu-board"], lf.locate_scenarios)
         self.assertIs(lf.HANDLERS["qemu-fw"], lf.locate_scenarios)
-        self.assertIs(lf.HANDLERS["qemu-npu-random"], lf.locate_unittest)
+        bad = "random_layers：種子 17（conv2d，8×8×1 → 8×8×8，388 週期）：NumPy 溢位，C++ 沒有"
+        self.assertEqual(lf.HANDLERS["qemu-npu-random"](bad + "\n"), ["定位：" + bad])
+        self.assertIn("test_x", lf.HANDLERS["qemu-npu-random"]("1000 層\nFAIL: test_x (a.B.test_x)\nAssertionError: 1 != 2\n")[0])
         self.assertEqual(lf.locate_scenarios(log), ["定位：2 個情境沒過，第一個是「C 程式的輸出不同」",
                                                     "  crc32-O0：結束碼 模擬器 0、QEMU 1；no tohost"])
 

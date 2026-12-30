@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qemu_qtest import DEFAULT_PREFIX, Qtest  # noqa: E402
+from qemu_qtest import DEFAULT_PREFIX, Qtest, escaped  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 PREFIX = DEFAULT_PREFIX
@@ -78,10 +78,6 @@ class Model:
         assert self.api.run_to_event(self.npu) == 0
 
 
-def escaped(path):
-    return str(path).replace(",", ",,")  # QEMU 用逗號隔開選項
-
-
 def machine(*args):
     return Qtest("-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={escaped(LIB)}", *args, prefix=PREFIX)
 
@@ -140,6 +136,12 @@ class NpuRegisters(unittest.TestCase):
                 self.assertEqual(q.irq.get(0, 0), model.irq(), f"第 {step} 次之後的中斷線")
                 raised += model.irq()
         self.assertGreater(raised, 500, "中斷線幾乎沒有拉起來過，這個測試沒有測到它")
+
+    def test_snapshot_is_refused(self):
+        """模型的狀態存不下來：存檔要被拒絕，不能存出一份少了 NPU 的。"""
+        with machine() as q:
+            reply = q.qmp("migrate", uri=f"file:{q.tmp.name}/snapshot")
+            self.assertIn("bitexact-npu", reply.get("error", {}).get("desc", f"沒有拒絕：{reply}"))
 
     def boot_fails(self, lib, why):
         p = subprocess.run([str(PREFIX / "bin/qemu-system-riscv32"), "-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={escaped(lib)}",

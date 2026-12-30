@@ -22,6 +22,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
+#include "migration/vmstate.h"
 #include "system/address-spaces.h"
 #include "system/dma.h"
 #include "c_api.h"
@@ -183,12 +184,20 @@ static const Property npu_properties[] = {
     DEFINE_PROP_UINT32("ns-per-cycle", NpuState, ns_per_cycle, 10),
 };
 
+/* 模型的狀態在 C++ 那一側，沒有存檔的格式。明說不能存，savevm 與遷移才會拒絕；
+ * 不說的話 QEMU 照樣存，還原之後 NPU 是閒置的，韌體等不到中斷。 */
+static const VMStateDescription npu_vmstate = {
+    .name = TYPE_BITEXACT_NPU,
+    .unmigratable = 1,
+};
+
 static void npu_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     dc->realize = npu_realize;
     dc->desc = "bit-exact NPU (register shell around libbitexact_npu.so)";
+    dc->vmsd = &npu_vmstate;
     device_class_set_props(dc, npu_properties);
     RESETTABLE_CLASS(klass)->phases.hold = npu_reset;
 }
