@@ -36,7 +36,7 @@ struct NpuState {
 };
 
 /* 模型自己壞了（C++ 丟了例外）：結果不能再相信，說出原因、馬上結束。
- * 只「請求」關機的話，韌體還會多跑一小段，它寫的 tohost 會蓋掉這裡的結束碼。 */
+ * 只「請求」關機的話，韌體還會多跑一小段，它寫的 tohost 有時候會蓋掉這裡的結束碼。 */
 static void npu_check(NpuState *s, int result)
 {
     if (result == BX_NPU_BROKEN) {

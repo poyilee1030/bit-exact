@@ -103,7 +103,9 @@ static const char *why(const bx_npu *n) { return "made to fail"; }
 static const bx_npu_api api = {BX_NPU_API_VERSION, create, 0, rd, wr, irq, left, ok, ok, why};
 const bx_npu_api *bx_npu_get_api(void) { return &api; }
 C
-refuses_model "模型自己壞了" "$WORK/broken.so" "the model failed: made to fail"
+# 只「請求」關機的寫法，12 次裡有 1 次是韌體的結束碼先到：多跑幾次才看得到。
+again=0; for _ in {1..40}; do BITEXACT_NPU_LIB="$WORK/broken.so" "$RUN" --timeout 5 "$NPU_ELF" < /dev/null > /dev/null 2>&1 || [[ $? != 2 ]] || again=$((again + 1)); done
+if [[ "$again" == 40 ]]; then refuses_model "模型自己壞了" "$WORK/broken.so" "the model failed: made to fail"; else fail "模型自己壞了：40 次裡有 $((40 - again)) 次的結束碼不是 2"; fi
 
 refuses "沒有 tohost 符號" "$WORK/nosym.elf" "no 'tohost' symbol"
 echo "not an elf" > "$WORK/text.elf"
