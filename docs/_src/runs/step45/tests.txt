@@ -1,0 +1,10 @@
+[       OK ] NpuCApi.VersionMatchesTheHeader
+[       OK ] NpuCApi.RandomTrafficMatchesTheDevice
+[       OK ] NpuCApi.DmaFailureIsAnAddressError
+[       OK ] NpuCApi.ExceptionsStopAtTheBoundary
+[       OK ] NpuCApi.AccessWidthProgramPassesOnTheSimulator
+ok  test_random_traffic_matches_the_model（2 萬次）
+ok  test_reset_values
+ok  test_wrong_library_is_refused
+Ran 3 tests
+OK

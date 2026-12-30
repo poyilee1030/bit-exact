@@ -56,7 +56,7 @@ AFTER_BUILD="rtl-unit tlm-unit tlm-run runner-tests riscv-tests diff-trace-tests
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos freertos npu-rtos tlm-fw tlm-at rtl-e2e rtl-fw"
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 CORE_ITEMS=" $(echo $ALL_ITEMS $AFTER_BUILD $SLOW) "
-QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board "
+QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board qemu-npu-regs "
 # --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。
 if [[ -z "$GROUP" ]]; then
     GROUP=core
@@ -96,7 +96,7 @@ if [[ -n "$ONLY" ]]; then
         fi
         # 後面的項目用這兩個建出來的東西，不拿舊的來測。
         need=""
-        case "$name" in qemu-unit) need="qemu-build" ;; qemu-board) need="qemu-build qemu-host-build" ;; esac
+        case "$name" in qemu-unit) need="qemu-build" ;; qemu-board | qemu-npu-*) need="qemu-build qemu-host-build" ;; esac
         for dep in $need; do
             [[ "$ONLY" != *",$dep,"* ]] || continue
             echo "（--only 列了 $name：自動補上 $dep）"
@@ -405,7 +405,7 @@ item qemu-build bash "$ROOT/scripts/build_qemu.sh" --work "$ROOT/build/qemu" "$Q
 QBUILD="$ROOT/build/regress-qemu"
 qemu_host_build() {
     "$CMAKE" -S "$ROOT" -B "$QBUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBITEXACT_RTL=OFF -DBITEXACT_TLM=OFF &&
-        "$CMAKE" --build "$QBUILD" --target bitexact fw_elfs host_crc32 host_sort host_matmul
+        "$CMAKE" --build "$QBUILD" --target bitexact bitexact_npu bitexact_asm fw_elfs host_crc32 host_sort host_matmul
 }
 item qemu-host-build qemu_host_build
 # qemu_item <名稱> <它要用到的建置項目> <指令…>：那些建置失敗時不跑，明確記成 FAIL。
@@ -424,6 +424,8 @@ qemu_item() {
 qemu_item qemu-unit "qemu-build" python3 "$ROOT/tests/test_qemu_devices.py"
 # 板子（Step 44）：官方測試、C 程式、two_tasks、FreeRTOS，同一個 ELF 的結果和模擬器相同。
 qemu_item qemu-board "qemu-build qemu-host-build" bash "$ROOT/tests/test_qemu_board.sh" "$QBUILD/bitexact" "$QBUILD/fw"
+# NPU 的外殼（Step 45）：同一串隨機讀寫送進 QEMU 與 C 介面，值、中斷線逐次相同。
+qemu_item qemu-npu-regs "qemu-build qemu-host-build" python3 "$ROOT/tests/test_qemu_npu_regs.py" --lib "$QBUILD/libbitexact_npu.so"
 
 # 總表：每一項一列（略過的也列出來），失敗的附上定位。
 echo

@@ -41,6 +41,17 @@ endif()
 
 # 模擬器的核心邏輯放在靜態函式庫，執行檔與單元測試都連它：同一份程式碼只編一次，
 # 單元測試測到的就是執行檔用的那一份。
+# NPU 模型自己的部分。另外列出來，因為給 QEMU 用的函式庫（下面的 bitexact_npu）也編同一份。
+set(NPU_MODEL_SOURCES
+    src/npu/conv.cpp
+    src/npu/device.cpp
+    src/npu/dma.cpp
+    src/npu/layer_config.cpp
+    src/npu/layers.cpp
+    src/npu/mac_array.cpp
+    src/npu/model.cpp
+    src/npu/quant.cpp
+    src/npu/tiling.cpp)
 add_library(bitexact_core STATIC
     src/branch_predictor.cpp
     src/bus.cpp
@@ -51,16 +62,7 @@ add_library(bitexact_core STATIC
     src/decode.cpp
     src/elf.cpp
     src/hart.cpp
-    src/npu/conv.cpp
-    src/npu/device.cpp
-    src/npu/layer_config.cpp
-    src/npu/layers.cpp
-    src/npu/mac_array.cpp
-    src/npu/dma.cpp
     src/npu/explain.cpp
-    src/npu/tiling.cpp
-    src/npu/model.cpp
-    src/npu/quant.cpp
     src/pipeline.cpp
     src/ram.cpp
     src/stats.cpp
@@ -68,7 +70,8 @@ add_library(bitexact_core STATIC
     src/trace.cpp
     src/tohost.cpp
     src/trap.cpp
-    src/version.cpp)
+    src/version.cpp
+    ${NPU_MODEL_SOURCES})
 # PUBLIC：連到 bitexact_core 的目標（執行檔、測試）也自動拿到 include/ 這個標頭路徑。
 target_include_directories(bitexact_core PUBLIC include)
 # PRIVATE：這個巨集只有編 bitexact_core 自己時看得到。
@@ -76,6 +79,15 @@ target_compile_definitions(bitexact_core PRIVATE BITEXACT_VERSION="${PROJECT_VER
 
 add_executable(bitexact src/main.cpp)
 target_link_libraries(bitexact PRIVATE bitexact_core)
+
+# NPU 模型的共享函式庫（Step 45）：QEMU 執行時載入它（include/bitexact/npu/c_api.h）。
+# 一定不開 sanitizer 與覆蓋率：QEMU 沒有開，載不進有開的函式庫。
+add_library(bitexact_npu SHARED src/npu/c_api.cpp ${NPU_MODEL_SOURCES})
+target_include_directories(bitexact_npu PUBLIC include)
+target_compile_options(bitexact_npu PRIVATE -fvisibility=hidden -fno-sanitize=all)
+target_link_options(bitexact_npu PRIVATE -fno-sanitize=all -Wl,--no-undefined
+                    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/npu/c_api.map)
+set_target_properties(bitexact_npu PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/npu/c_api.map)
 
 # RTL（Step 20 起）：要 Verilator。關掉時模擬器照樣建得起來，只是沒有 --npu-model=rtl（Step 26）。
 option(BITEXACT_RTL "建置 rtl/ 與它的測試（要 Verilator）" ON)

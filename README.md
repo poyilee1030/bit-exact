@@ -6,14 +6,14 @@
 2. **NPU 的 C-Model**：逐位元正確的 int8 卷積與量化（功能模型），以及 MAC 陣列的週期近似模型（架構模型）。
 3. **系統整合**：RISC-V 韌體經記憶體映射暫存器驅動 NPU，跑完一個小 CNN。
 
-完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–44 完成；Phase 11–12 剩下的 Step 45–53 已規劃。
+完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–45 完成；Phase 11–12 剩下的 Step 46–53 已規劃。
 
 ## 目前進度（照實寫）
 
 | 部分 | 狀態 |
 |---|---|
 | 開發環境檢查（`scripts/check_host_env.sh`） | 完成，本機全過（Step 1） |
-| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸全過（目前 58 項，另有 QEMU 的 5 項；一鍵回歸與自動定位見下面「建置與測試」） |
+| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸全過（目前 58 項，另有 QEMU 的 6 項；一鍵回歸與自動定位見下面「建置與測試」） |
 | RV32I 模擬器 | 完成（Step 3–6）：解碼器、執行核心與記憶體、CSR／M-mode trap／tohost、ELF 載入。官方 riscv-tests 的 rv32ui-p 與 rv32mi-p 共 59 個：58 個通過，`rv32ui-p-ma_data` 照規格略過（它要求硬體直接做非對齊存取，本模型和 Spike 預設一樣回報例外，見 baseline）。和 Spike 逐指令比對（Step 7）：59 個官方測試從入口到寫 tohost，每一條指令的 PC、暫存器、CSR、記憶體都和 Spike 相同 |
 | Spike 差分、RV32M、C 程式 | 完成（Phase 2）：Spike 逐指令比對（Step 7）、RV32M 乘除法（Step 8）完成：rv32um-p 8 個全過，官方測試共 67 個與 Spike 逐指令相同。C 程式（Step 9）完成：CRC-32、排序、矩陣乘法各編 -O0、-O2 兩份，模擬器的輸出 == 同一份 C 在 x86 上的輸出 == Spike 的輸出，6 個 ELF 也和 Spike 逐指令相同。效能（Step 10）完成：解碼快取讓模擬器從約 42 MIPS 到約 70 MIPS（Release 建置、本機），快取開與關的逐指令紀錄完全相同 |
 | NPU 功能模型、架構模型 | 功能模型完成（Phase 3）；架構模型完成（Phase 4）：NPU 規格寫好（[docs/npu-spec.md](docs/npu-spec.md)，Step 14）：8×8 的 weight-stationary MAC 陣列、每個週期的時序與週期公式（附手算例子）、暫存器表與協定；暫存器表由 `spec/npu_regs.toml` 產生 C 與 C++ 共用的標頭。週期模型完成（Step 15）：逐週期模擬 N×N 個 PE（每個週期先用上一個週期的暫存器算新值、再一起換上），每一層的數值和功能模型逐位元相同、週期數等於規格的公式；小 CNN 一張影像 2453 週期（計算 1562）、外部記憶體 4190 位元組，和規格 9.1 的表一致。切塊完成（Step 16，規格 1.1）：緩衝區放不下的層切成「一組輸出通道 × 一段輸出列」，卷積多搬 halo；緩衝區縮到各 256、128 位元組，小 CNN 100 張 × 7 層照樣和 NumPy 逐位元相同；每一層的總週期拆成計算、搬運、等待，三種緩衝區大小都和 `scripts/report_npu.py` 另外寫的公式相同（一張 2453、3119、5290 週期）。Phase 3：量化規格定案（[docs/quant-spec.md](docs/quant-spec.md)，TFLite v2.16.1 的雙次捨入）；再量化與張量完成（Step 11），C++ 與獨立寫的 NumPy 參考實作在 10 萬組向量上逐位元相同。卷積與 depthwise 卷積完成（Step 12）：各 1000 組隨機形狀與 NumPy 逐位元相同，padding 照規格填輸入的 zero point。池化、ReLU、全連接與端到端的小 CNN 完成（Step 13）：手寫數字的 7 層 CNN 量化成 int8（[models/](models/README.md)），測試集 300 張 × 7 層，C++ 每一層的輸出與累加器都和自己讀檔的 NumPy 逐位元相同；浮點模型答對 288 張、int8 答對 287 張 |
@@ -23,7 +23,7 @@
 | CPU 五級管線（週期模型） | 完成（Phase 8，[phase08.md](phase08.md)）：時序規格 1.1（[docs/cpu-timing-spec.md](docs/cpu-timing-spec.md)），19 個手畫的例子每一格都和公式相同（Step 31、34）。`bitexact run <elf> --cpu-model=pipeline [--no-forwarding] [--branch-predictor=none\|bht\|btb] [--pipeline-view A:B]` 印週期數、CPI、停頓的原因、猜錯幾次與管線圖（Step 32–34）；6 支 C 程式與 100 支隨機程式，C++ 逐週期的模型和 `scripts/golden/pipeline.py` 的公式每一個數字都相同。三支 -O2 程式的 CPI：沒有 forwarding 1.74–2.20、有 1.33–1.52、加上 BHT 與 BTB 1.15–1.25（`scripts/report_cpi.py`）。只有 C++ 的時序模型，沒有 CPU 的 RTL |
 | 計時器中斷、FreeRTOS | 完成（Phase 9，[phase09.md](phase09.md)）：CLINT 完成（Step 35）——`mtime`、`mtimecmp`、`msip`（位址和 Spike 相同）、三種中斷與優先序、`time`／`timeh`；`wfi` 真的停住，停住的步不退休、裝置照走。NPU 的驅動改成不會睡死的等法。最小的工作切換完成（Step 36，`fw/minirtos/`）：固定時間片、兩個工作輪流；FreeRTOS V11.3.3 移植完成（Step 37，`fw/rtos/`），核心不修改；NPU 的推論是其中一個工作（Step 38），等的時候讓出 CPU，結果與三種 NPU 模型都相同 |
 | SystemC／TLM | 完成（Phase 10，[phase10.md](phase10.md)）：SystemC 接進建置（Step 39，`tlm/`，執行檔 `bitexact-tlm`）：延遲線和 RTL 逐週期相同；照事件走的計時器。TLM 平台（Step 40，`bitexact-tlm run`）：核心、匯流排、RAM、console、tohost 用 TLM-2.0 接起來，73 支程式的逐指令紀錄和 `bitexact run` 相同，速度約七分之一。NPU、CLINT、中斷也接上了（Step 41），10 支韌體的逐指令紀錄相同；`--quantum Q` 讓核心先跑 Q 步再對時，Q = 100 時快 4 倍、答案不變。`--bus=at`（Step 42，[docs/bus-spec.md](docs/bus-spec.md)）模擬核心與 NPU 的 DMA 搶匯流排，手算的時間軸逐筆相同 |
-| QEMU 裡的 NPU、RISC-V Linux 驅動 | 剛開始（[phase11.md](phase11.md)、[phase12.md](phase12.md)）：從原始碼建 QEMU 11.2.0，裡面有第一個自己寫的裝置 `tohost`（Step 43）。板子 `-M bitexact` 的位址和模擬器相同，沒用到 NPU 的韌體不改就能跑（Step 44，`scripts/run_qemu.sh <elf>`）：官方測試 67 支有 66 支結果相同，C 程式、`two_tasks`、FreeRTOS 的輸出與結束碼都相同。NPU 還沒放進去 |
+| QEMU 裡的 NPU、RISC-V Linux 驅動 | 剛開始（[phase11.md](phase11.md)、[phase12.md](phase12.md)）：從原始碼建 QEMU 11.2.0，裡面有第一個自己寫的裝置 `tohost`（Step 43）。板子 `-M bitexact` 的位址和模擬器相同，沒用到 NPU 的韌體不改就能跑（Step 44，`scripts/run_qemu.sh <elf>`）：官方測試 67 支有 66 支結果相同，C 程式、`two_tasks`、FreeRTOS 的輸出與結束碼都相同。NPU 的外殼（Step 45）：同一份 C++ 模型編成 `libbitexact_npu.so`，經一層 C 介面（[c_api.h](include/bitexact/npu/c_api.h)）裝進板子，暫存器、存取錯誤、重設、中斷線和模型逐次相同；還不能讀寫 RAM |
 
 `bitexact run <elf> [--max-insns N]` 載入 ELF、跑到程式寫 `tohost` 為止：結束碼 0 = 通過，1 = 失敗或逾時（印出第幾項，以及第一次與最後一次 trap），2 = 載不進來或用法錯誤。`scripts/run_riscv_tests.sh --bitexact build/dev/bitexact` 建出並跑完整套官方測試。加上 `--trace FILE` 會每條退休的指令寫一行紀錄（格式和 Spike 的 `--log-commits` 相同）；`scripts/diff_spike.sh --bitexact build/dev/bitexact <elf>...` 讓兩邊各跑一次、逐指令比對，指出第一個不同的地方。`scripts/run_random.sh --bitexact build/dev/bitexact --count C --seed S` 產生 C 支隨機程式、每一支都這樣比；有不同時印出種子與重現的指令，程式和兩邊的紀錄留在 `build/random-fail/`。`scripts/run_isa_coverage.sh --bitexact build/dev/bitexact` 列出規格的哪些情況發生過、還缺哪些；`scripts/code_coverage.sh` 量程式碼覆蓋率（要 `gcovr`）。
 
@@ -44,12 +44,12 @@ scripts/check_host_env.sh        # 環境檢查：每一項 PASS / FAIL / WARN
 scripts/regress.sh               # 一鍵回歸（完整版，本機約 15 分鐘）：58 項
 scripts/regress.sh --quick       # 快速版（開 PR 時）：只用 GCC 建一次，略過回歸腳本本身的兩支慢測試，約 3 分鐘
 scripts/regress.sh --only build-gcc,e2e-cnn   # 只跑列出的項目（要自己列出依賴的 build-gcc）
-scripts/regress.sh --group qemu  # Phase 11 的 5 項（第一次會從原始碼建 QEMU，約 2 分鐘）；--group all 兩組都跑
+scripts/regress.sh --group qemu  # Phase 11 的 6 項（第一次會從原始碼建 QEMU，約 2 分鐘）；--group all 兩組都跑
 ```
 
 `regress.sh` 的結束碼：0 = 全過、1 = 有項目沒過、2 = 無法量測（工具不在）或用法錯誤。
 每一項印一行；有項目沒過時，印出 log 的最後幾行，再由 `scripts/locate_failure.py` 自動指出最小的出錯位置（「定位：」那一行：哪一條指令和 Spike 分歧、哪一張影像哪一層哪個座標、錯在乘加還是再量化、韌體收到哪個錯誤碼）。最後一張總表列出每一項的結果、秒數與定位。每一項的完整輸出在 `build/regress-logs/`。
-CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--quick`，每晚與手動觸發跑完整版。目前完整版 58 項；QEMU 的 5 項在另一個 job 同時跑。
+CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--quick`，每晚與手動觸發跑完整版。目前完整版 58 項；QEMU 的 6 項在另一個 job 同時跑。
 
 ### 每一項在驗什麼
 
@@ -76,6 +76,7 @@ CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--
 | regress-self-test、regress-locate-tests | 回歸腳本本身：結束碼的契約；五種突變（指令、再量化、MAC 時序、韌體的暫存器位址、RTL 的 `<=` 寫成 `=`）都被抓到而且定位正確（`--quick` 略過） |
 | qemu-build-tests、qemu-build、qemu-unit（`--group qemu`） | QEMU 的建置腳本本身（用假的 QEMU repo 跑完整個流程）；真的建一份（已經是現在的原始碼就馬上結束）；自己寫的裝置，經 qtest 直接讀寫位址 |
 | qemu-host-build、qemu-board | 建模擬器與韌體（不要 RTL、SystemC）；同一個 ELF 在 QEMU 的板子上和在模擬器上的輸出、結束碼相同，不同的都有理由 |
+| qemu-npu-regs | 2 萬次隨機的暫存器讀寫，QEMU 裡的 NPU 和 C 介面的值、中斷線逐次相同；不對的函式庫會被擋下 |
 
 只想手動建置：
 

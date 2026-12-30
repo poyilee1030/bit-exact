@@ -300,8 +300,10 @@ cd bit-exact</code></pre></div>
   <p>晶片還沒做好，軟體先在虛擬平台上寫。把自己的檔案編進 QEMU，寫一個 8 個位元組的裝置，不跑一條指令就測它。</p></a>
   <a class="card" href="step44.html"><span class="badge">STEP 44</span><h3>QEMU 裡的板子：同一個 ELF，兩台機器</h3>
   <p>每個零件都放在和模擬器相同的位址，韌體不改就能跑。還有兩件 QEMU 看不到的事：時間，和換人的時機。</p></a>
+  <a class="card" href="step45.html"><span class="badge">STEP 45</span><h3>NPU 的外殼：C++ 的模型裝進 C 的 QEMU</h3>
+  <p>一條 C 介面，讓同一份 C++ 模型裝進 QEMU。函式指標的表、版本號、接住例外，還有 qtest 看不到的那一塊。</p></a>
 </div>
-<p>Step 1–44 完成；接下來的 Step 45–53（NPU 放進 QEMU、Linux 驅動）已經排進 <a href="../ROADMAP.md">ROADMAP</a>。</p>
+<p>Step 1–45 完成；接下來的 Step 46–53（NPU 在 QEMU 裡跑完整個網路、Linux 驅動）已經排進 <a href="../ROADMAP.md">ROADMAP</a>。</p>
 
 </div>
 <script>

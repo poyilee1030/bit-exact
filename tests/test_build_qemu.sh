@@ -55,6 +55,8 @@ export PATH="$WORK/tools:$PATH"
 copy() {
     mkdir -p "$WORK/$1/scripts"
     cp -r "$ROOT/qemu" "$WORK/$1/"
+    mkdir -p "$WORK/$1/include/bitexact/npu"
+    cp "$ROOT/include/bitexact/npu/c_api.h" "$WORK/$1/include/bitexact/npu/"
     cp "$ROOT/scripts/build_qemu.sh" "$WORK/$1/scripts/"
     echo "$WORK/$1"
 }
@@ -79,7 +81,7 @@ run "從頭建到裝好" 0 "已安裝到" "$B" --work "$WORK/w" "$WORK/p"
 ok=1; for f in bin/qemu-system-riscv{32,64} share/qemu/opensbi-riscv{32,64}-generic-fw_dynamic.bin .qemu-stamp; do
     [[ -e "$WORK/p/$f" ]] || ok=0; done
 check "兩個執行檔、兩份 OpenSBI、版本紀錄都裝了" "$ok" "$(find "$WORK/p")"
-ok=0; if diff -r "$d/qemu/hw" "$WORK/w/src/hw/bitexact" >/dev/null && grep -q "subdir('bitexact')" "$WORK/w/src/hw/meson.build"; then ok=1; fi
+ok=0; if diff -r -x c_api.h "$d/qemu/hw" "$WORK/w/src/hw/bitexact" >/dev/null && cmp "$d/include/bitexact/npu/c_api.h" "$WORK/w/src/hw/bitexact/c_api.h" && grep -q "subdir('bitexact')" "$WORK/w/src/hw/meson.build"; then ok=1; fi
 check "自己的檔案放進去了，patch 套上了" "$ok" "$(ls -R "$WORK/w/src/hw")"
 
 run "同一版再跑一次 → 直接結束" 0 "qemu 已建好" env BUILD_QEMU_REPO=file:///nonexistent "$B" "$WORK/p"
@@ -88,6 +90,8 @@ run "--stamp 和裝好的紀錄相同" 0 "^$(cat "$WORK/p/.qemu-stamp")$" "$B" -
 echo "/* 改了 */" >> "$d/qemu/hw/bitexact_tohost.c"
 touch "$d/qemu/hw/new.c"
 run "qemu/ 改了 → 重建，而且不用再連網路" 0 "已安裝到" env BUILD_QEMU_REPO=file:///nonexistent "$B" --work "$WORK/w" "$WORK/p"
+echo "/* 介面改了 */" >> "$d/include/bitexact/npu/c_api.h"
+run "NPU 模型的 C 介面改了 → 重建" 0 "已安裝到" "$B" --work "$WORK/w" "$WORK/p"
 rm "$d/qemu/hw/new.c"
 run "刪掉的檔案也要刪掉" 0 "已安裝到" "$B" --work "$WORK/w" "$WORK/p"
 check "…工作目錄裡沒有留著" "$([[ -e "$WORK/w/src/hw/bitexact/new.c" ]] && echo 0 || echo 1)" "new.c 還在"

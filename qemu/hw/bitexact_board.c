@@ -6,8 +6,8 @@
  *   qemu-system-riscv32 -M bitexact -bios 韌體.elf -nodefaults -display none -serial stdio
  *   （scripts/run_qemu.sh 幫忙打這一串）
  *
- * 板子只做三件事：建零件、擺到位址上、把線接起來。除了 tohost，零件都是 QEMU 現成的。
- * NPU 在 Step 45。
+ * 板子只做三件事：建零件、擺到位址上、把線接起來。除了 tohost 與 NPU，零件都是 QEMU 現成的。
+ * 加上 npu-lib=libbitexact_npu.so 的路徑才有 NPU（Step 45）；沒有的話，碰它的位址就是 access fault。
  */
 #include "qemu/osdep.h"
 #include "qemu/error-report.h"
@@ -29,6 +29,8 @@
 #define RAM_BASE     0x80000000u  /* 和 System::kRamBase 相同 */
 #define CONSOLE_BASE 0x10000000u  /* System::kConsoleBase */
 #define CLINT_BASE   0x02000000u  /* System::kClintBase */
+#define NPU_BASE     0x10010000u  /* System::kNpuBase */
+#define MEIP         11           /* 核心的中斷輸入：機器模式的外部中斷 */
 #define TOHOST_SIZE  8
 #define EXIT_CANNOT_LOAD 2    /* 載不進來：和 bitexact run 的結束碼相同；1 留給「韌體說它失敗了」 */
 #define MTIME_HZ     10000000     /* mtime 每秒加幾次。模擬器是一步加 1；QEMU 跟著主機的時鐘走 */
@@ -39,6 +41,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(BitexactMachine, BITEXACT_MACHINE)
 struct BitexactMachine {
     MachineState parent_obj;
     uint64_t tohost;  /* 命令列給的 tohost 位址；0 表示用 ELF 的符號 */
+    char *npu;        /* NPU 模型的函式庫；NULL 表示板子上沒有 NPU */
 };
 
 /* load_elf 對符號表的每一個符號呼叫一次；它不能帶自己的參數，所以找到的位址只好放在全域變數。 */
@@ -117,6 +120,32 @@ static CPUState *create_cpu(MachineState *machine, uint64_t entry)
     return CPU(cpu);
 }
 
+static void create_npu(BitexactMachine *s, CPUState *cpu, uint64_t ram_size)
+{
+    DeviceState *dev = qdev_new("bitexact-npu");
+
+    qdev_prop_set_string(dev, "lib", s->npu);
+    qdev_prop_set_uint32(dev, "ram-base", RAM_BASE);
+    qdev_prop_set_uint32(dev, "ram-size", ram_size);
+    object_property_add_child(OBJECT(s), "npu", OBJECT(dev));  /* 有名字（/machine/npu），測試才找得到它的中斷線 */
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, NPU_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, qdev_get_gpio_in(DEVICE(cpu), MEIP));
+}
+
+static char *bitexact_get_npu(Object *obj, Error **errp)
+{
+    return g_strdup(BITEXACT_MACHINE(obj)->npu);
+}
+
+static void bitexact_set_npu(Object *obj, const char *value, Error **errp)
+{
+    BitexactMachine *s = BITEXACT_MACHINE(obj);
+
+    g_free(s->npu);
+    s->npu = g_strdup(value);
+}
+
 static void bitexact_init(MachineState *machine)
 {
     BitexactMachine *s = BITEXACT_MACHINE(machine);
@@ -124,9 +153,10 @@ static void bitexact_init(MachineState *machine)
     uint64_t entry = load_program(machine);
     uint64_t tohost = tohost_address(s, machine->ram_size);
     DeviceState *dev;
+    CPUState *cpu;
 
     memory_region_add_subregion(bus, RAM_BASE, machine->ram);
-    create_cpu(machine, entry);
+    cpu = create_cpu(machine, entry);
 
     /* CLINT：前半是軟體中斷（msip），後半是計時器。兩個都會自己找到第 0 個核心，把線接到 MSIP、MTIP。 */
     riscv_aclint_swi_create(bus, CLINT_BASE, 0, 1, false);
@@ -134,6 +164,10 @@ static void bitexact_init(MachineState *machine)
                                RISCV_ACLINT_DEFAULT_MTIMECMP, RISCV_ACLINT_DEFAULT_MTIME, MTIME_HZ, true);
     /* UART：16550，韌體只往第一個暫存器寫字。不接中斷；鮑率只影響送得多快，填常見的值。 */
     serial_mm_init(bus, CONSOLE_BASE, 0, NULL, 115200, serial_hd(0), DEVICE_LITTLE_ENDIAN);
+
+    if (s->npu) {
+        create_npu(s, cpu, machine->ram_size);
+    }
 
     dev = qdev_new("bitexact-tohost");
     sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
@@ -153,6 +187,8 @@ static void bitexact_class_init(ObjectClass *klass, const void *data)
     mc->valid_cpu_types = cpu_types;
     mc->default_ram_size = 16 * MiB;
     mc->default_ram_id = "bitexact.ram";
+    object_class_property_add_str(klass, "npu-lib", bitexact_get_npu, bitexact_set_npu);
+    object_class_property_set_description(klass, "npu-lib", "Path of libbitexact_npu.so (default: no NPU)");
     object_class_property_add_uint64_ptr(klass, "tohost", offsetof(BitexactMachine, tohost), OBJ_PROP_FLAG_READWRITE);
     object_class_property_set_description(klass, "tohost", "Address of the 8-byte tohost register (default: the ELF's symbol)");
 }

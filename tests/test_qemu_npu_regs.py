@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""tests/test_qemu_npu_regs.py — Step 45：NPU 在 QEMU 裡的暫存器、重設與中斷線，和 C 介面逐次相同。
+
+同一串隨機的讀寫做兩遍：一遍經 qtest 送進 QEMU，一遍用 ctypes 直接叫同一個 libbitexact_npu.so。
+C 介面本身對不對，由 test/test_npu_c_api.cpp 和 NpuDevice 比過。
+用法：tests/test_qemu_npu_regs.py --lib libbitexact_npu.so [--qemu PREFIX]
+結束碼：0 = 全過、1 = 有測試沒過、2 = 找不到 QEMU 或函式庫。
+"""
+import argparse
+import ctypes as C
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qemu_qtest import DEFAULT_PREFIX, Qtest  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+PREFIX = DEFAULT_PREFIX
+LIB = None
+RAM, RAM_SIZE = 0x80000000, 16 << 20
+NPU = 0x10010000
+
+# 暫存器的名字、位移、重置值：從產生的標頭讀，和 C 用的是同一張表。
+REGS = {int(off, 16): (name, int(reset, 16)) for name, off, reset in re.findall(
+    r"^\s*X\((\w+), (0x[0-9a-fA-F]+)u?, (0x[0-9a-fA-F]+)u?,", (ROOT / "include/bitexact/npu/regs.h").read_text(encoding="utf-8"), re.M)}
+CTRL, STATUS = 0x010, 0x014
+START, IRQ_EN, SOFT_RESET = 1, 2, 1 << 31
+
+DMA = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint32, C.c_void_p, C.c_uint32, C.c_int)
+
+
+class Api(C.Structure):  # include/bitexact/npu/c_api.h 的 bx_npu_api
+    _fields_ = [("version", C.c_uint32),
+                ("create", C.CFUNCTYPE(C.c_void_p, C.c_uint32, C.c_uint32, DMA, C.c_void_p)),
+                ("destroy", C.CFUNCTYPE(None, C.c_void_p)),
+                ("read", C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint32, C.c_uint, C.POINTER(C.c_uint32))),
+                ("write", C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint32, C.c_uint, C.c_uint32)),
+                ("irq", C.CFUNCTYPE(C.c_int, C.c_void_p)),
+                ("cycles_to_event", C.CFUNCTYPE(C.c_uint64, C.c_void_p)),
+                ("run_to_event", C.CFUNCTYPE(C.c_int, C.c_void_p)),
+                ("reset", C.CFUNCTYPE(C.c_int, C.c_void_p)),
+                ("error", C.CFUNCTYPE(C.c_char_p, C.c_void_p))]
+
+
+class Model:
+    """直接用函式庫的那一份，當標準答案。dma(位址, 資料指標, 位元組數, 是不是寫) → 0 或 1。"""
+
+    def __init__(self, dma):
+        lib = C.CDLL(str(LIB))
+        lib.bx_npu_get_api.restype = C.POINTER(Api)
+        self.api = lib.bx_npu_get_api().contents
+        self.dma = DMA(lambda _, addr, data, size, w: dma(addr, data, size, w))  # 要留著，不然會被回收
+        self.npu = self.api.create(RAM, RAM_SIZE, self.dma, None)
+
+    def read(self, off):
+        v = C.c_uint32()
+        assert self.api.read(self.npu, off, 4, C.byref(v)) == 0
+        return v.value
+
+    def write(self, off, value):
+        assert self.api.write(self.npu, off, 4, value) == 0
+
+    def irq(self):
+        return self.api.irq(self.npu)
+
+    def reset(self):
+        assert self.api.reset(self.npu) == 0
+
+
+def machine(*args):
+    return Qtest("-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={LIB}", *args, prefix=PREFIX)
+
+
+class NpuRegisters(unittest.TestCase):
+    def test_reset_values(self):
+        self.assertGreater(len(REGS), 15)
+        with machine() as q:
+            q.write(NPU + 0x024, 0x12345678)
+            q.write(NPU + CTRL, IRQ_EN)
+            q.reset()
+            for off, (name, reset) in REGS.items():
+                self.assertEqual(q.read(NPU + off), reset, name)
+
+    def test_random_traffic_matches_the_model(self):
+        """2 萬次讀寫。NPU 還讀不到 RAM，所以啟動之後一直是 BUSY；再寫一次 START 就會出錯、拉中斷線。"""
+        rng = random.Random(45)
+        model = Model(lambda *_: 1)
+        raised = 0
+        with machine() as q:
+            q.watch_irq("/machine/npu", "sysbus-irq")
+            for step in range(20000):
+                off = rng.choice(list(REGS)) if rng.random() < 0.95 else rng.randrange(0x400) * 4
+                name = REGS.get(off, (f"0x{off:03x}", 0))[0]
+                if rng.random() < 0.002:
+                    q.reset()
+                    model.reset()
+                elif rng.random() < 0.5:
+                    value = rng.getrandbits(32)
+                    if off == CTRL:  # 全部都是隨機的話，一半的寫入是重設，走不到後面的狀態
+                        value = rng.choice((START, IRQ_EN, START | IRQ_EN, 0, IRQ_EN, SOFT_RESET | START))
+                    q.write(NPU + off, value)
+                    model.write(off, value)
+                    what = f"寫 {name} = {value:#x}"
+                else:
+                    self.assertEqual(q.read(NPU + off), model.read(off), f"第 {step} 次，讀 {name}")
+                    continue
+                self.assertEqual(q.irq.get(0, 0), model.irq(), f"第 {step} 次之後的中斷線")
+                raised += model.irq()
+        self.assertGreater(raised, 500, "中斷線幾乎沒有拉起來過，這個測試沒有測到它")
+
+    def boot_fails(self, lib, why):
+        p = subprocess.run([str(PREFIX / "bin/qemu-system-riscv32"), "-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={lib}",
+                            "-nodefaults", "-display", "none", "-accel", "qtest"], capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn(why, p.stderr)
+
+    def test_wrong_library_is_refused(self):
+        self.boot_fails("/nonexistent.so", "cannot open shared object")
+        with tempfile.TemporaryDirectory() as d:
+            def so(name, code):
+                subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", f"{d}/{name}"], input=code, text=True, check=True)
+                return f"{d}/{name}"
+            self.boot_fails(so("empty.so", "int x;"), "not an NPU model")
+            # 只有第一個欄位：外殼看到版本不同就要停，不能碰後面的
+            self.boot_fails(so("old.so", "static const unsigned v = 999; const void *bx_npu_get_api(void) { return &v; }"),
+                            "speaks API version 999, this QEMU speaks 1")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--qemu", type=Path, default=DEFAULT_PREFIX)
+    ap.add_argument("--lib", type=Path, required=True)
+    a, rest = ap.parse_known_args()
+    PREFIX, LIB = a.qemu, a.lib.resolve()
+    for need in (PREFIX / "bin/qemu-system-riscv32", LIB):
+        if not need.exists():
+            print(f"無法量測：找不到 {need}；先跑 scripts/regress.sh --group qemu", file=sys.stderr)
+            sys.exit(2)
+    unittest.main(argv=[sys.argv[0], *rest])

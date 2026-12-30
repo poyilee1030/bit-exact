@@ -80,6 +80,11 @@ refuses() { # 說明 檔案 訊息要有的字
         fail "$1（結束碼 $rc）：$(head -2 "$WORK/err")"; fi
 }
 riscv64-unknown-elf-objcopy --strip-symbol=tohost "$FW/crc32-O2.elf" "$WORK/nosym.elf"
+# NPU 的存取錯誤（Step 45）：test_npu_c_api.cpp 在模擬器上跑同一支。
+rc=0; "$RUN" --timeout 10 "$FW/../test/asm/npu_access_width.elf" < /dev/null 2> "$WORK/err" || rc=$?
+if [[ "$rc" == 0 ]]; then pass "對 NPU 讀寫 1、2 個位元組：核心收到 mcause 5、7，暫存器不變"; else
+    fail "NPU 的存取寬度（結束碼 $rc）：$(head -2 "$WORK/err")"; fi
+
 refuses "沒有 tohost 符號" "$WORK/nosym.elf" "no 'tohost' symbol"
 echo "not an elf" > "$WORK/text.elf"
 refuses "不是 ELF" "$WORK/text.elf" "not a 32-bit RISC-V ELF"
