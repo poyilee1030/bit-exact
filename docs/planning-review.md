@@ -697,3 +697,66 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D203 | 一筆突發最多 16 個週期，一次搬運固定的 16 週期不佔匯流排 | 突發太長核心等太久；固定的那段是設定位址，不是搬資料 | — |
 | D204 | `--bus=at` 不收 `--quantum`，NPU 只能用架構模型 | 每一筆都要排隊，核心不能先跑；RTL 的 DMA 自己照時脈走；功能模型沒有搬運的時間，量出來會像是沒有人搶 | — |
 | D205 | 送出的要求不能收回：重設時那一筆照樣做完 | 真的協定（例如 AXI 的 VALID）也不准收回；自審抓到的錯就是這時候封包被下一筆蓋掉 | — |
+
+## 2026-12-30 查證（規劃 Phase 11–12：QEMU 與 Linux 驅動）
+
+這次只做規劃，不寫產品程式。查證機器同前（Ubuntu 24.04，x86_64，4 核心）。「實跑」表示用原型真的跑過；原型不入庫，之後的 Step 照規則先寫會紅的測試。
+
+| 項目 | 版本（2026-12 時點） | 來源 |
+|---|---|---|
+| QEMU（上游） | v11.2.0（2026-12-16，`88504569ca`），整體授權 GPL-2.0 | `git ls-remote --tags https://github.com/qemu/qemu`（官方鏡像）、`VERSION`、`LICENSE`；實跑 |
+| QEMU（apt） | 8.2.2 | 同 Step 1；只有現成的板子，不能加自己的裝置 |
+| Linux 長期版 | 6.18.71（2026-12-23，`68322516d3`）；6.18 維護到 2028-12 | `https://github.com/gregkh/linux` 的 tag；kernel.org 的 releases 頁；實跑 |
+| Linux 其他版本 | 主線 7.4；較新的長期版 7.3（維護到 2028-10） | 同上（沒有建置） |
+| RISC-V Linux 編譯器（apt） | GCC 13.3.0（`gcc-riscv64-linux-gnu`） | `riscv64-linux-gnu-gcc --version`；核心 6.18 要求 8.1 以上（`Documentation/process/changes.rst`） |
+| OpenSBI | v1.8.1，QEMU 內附 | 開機時印出的版本；實跑 |
+
+這台機器的網路連不到 download.qemu.org、cdn.kernel.org、gitlab.com，所以原始碼都從 GitHub 的鏡像抓。QEMU 建置時要的子專案（`keycodemapdb` 等）預設從 gitlab.com 抓，改從 `github.com/qemu/` 抓 `.wrap` 檔寫的同一個 commit。GitHub Actions 的網路限制不同，Step 43 當天在 CI 上再確認一次。
+
+### 實測確認的事
+
+- **QEMU 建得起來也不慢**：只建 `riscv32-softmmu`、`riscv64-softmmu`，加 `--without-default-features`，設定 15 秒、編譯 1 分 41 秒（4 核心），執行檔去掉除錯資訊後一個 15 MB。
+- **現成的板子跑不了我們的韌體**：`spike` 直接拒絕（「HTIF tohost must be 8 bytes」，因為 `crt0.S` 的符號沒有大小）；補上大小之後會印出正確的輸出，但不會結束，因為 HTIF 要等高的那 32 位元也寫了才動作，韌體只寫低的。`virt` 沒有 tohost。
+- **換成自己的板子之後，韌體不改一行就能跑**：三支 C 程式的輸出相同；`npu_demo` 的輪詢、中斷、錯誤三種，與 FreeRTOS 的 `npu_rtos` 三種、`rtos_queue` 四種，除了統計行，輸出與結束碼都和 `bitexact run` 相同；100 張的 NPU 週期是 245300。
+- **外殼可以直接用現有的 C++ 模型**：經過一層 C 介面，外殼的原型約 50 行；函式庫是 176 KB 的 `.so`，換掉它不用重建 QEMU。
+- **官方測試**：CPU 選 `rv32i,m=on,zicsr=on,zifencei=on,zicntr=on,pmp=on` 時 67 支過 65 支。`ma_data` 是規格允許的差別（D11）；`instret_overflow` 不過，加 `-icount` 也一樣。
+- **`tohost` 拖慢整頁**：`tohost` 在 0x80001000，`.data`、`.bss` 緊跟在後面。QEMU 一頁裡只要有裝置，整頁都走慢的路：`bench-O2.elf` 3.3 秒，把 `.data` 移到下一頁之後 0.11 秒（`bitexact run` 是 1.2 秒）。
+- **`-icount shift=3` 加上一個週期 8 奈秒**，等於一條指令一個 NPU 週期：中斷版的指令數 7660333（模擬器 7660332），輪詢版 7864733（模擬器 7864432）。
+- **寬度不對的存取**：在板子上對 NPU 讀 1 個位元組，核心收到 `mcause` = 5。但是經 qtest 做同一件事只會讀到 0、看不到錯誤，所以這一項要用指令測。
+- **Linux**：從 `tinyconfig` 加一份小設定，核心 64 秒建好，映像 2.7 MB。原型驅動（約 50 行，沒有檢查參數）加上一般程式，開機到跑完 300 張、關機共 1.3 秒：2100 層和功能模型逐位元相同，答對 287 張，NPU 週期 735900。
+- **除錯核心**（KASAN、lockdep、DMA 除錯）：2 分鐘建好，同一套跑 10.6 秒，沒有警告。KASAN 要先把 `tinyconfig` 的 `SLUB_TINY` 關掉，否則選項會被默默拿掉。
+- **只建 `Image` 不夠**：沒有跑過 `make modules` 就沒有 `Module.symvers`，外部模組連結時每個核心函式都找不到。
+
+### 讀原始碼確認的事
+
+- `virt` 的位址表（QEMU 11.2 的 `hw/riscv/virt.c`）：UART 在 0x1000_0000（和我們的 console 相同）、virtio 到 0x1000_8FFF、第二個 UART 在 0x1000_A000、fw_cfg 在 0x1010_0000。NPU 的 0x1001_0000 是空的。PLIC 的中斷用掉 1–8、10–12、32–39、64–95，13 是空的。
+- `CONFIG_KASAN` 在 RISC-V 只支援 64 位元核心（`arch/riscv/Kconfig`：`select HAVE_ARCH_KASAN if MMU && 64BIT`）。
+- RISC-V 核心預設裝置的 DMA 和快取一致（`ARCH_DMA_DEFAULT_COHERENT`），裝置樹寫 `dma-noncoherent` 才例外。
+- 寫驅動會用到的函式有些只給 GPL 模組用（例如 `__platform_driver_register`、`devm_platform_ioremap_resource` 是 `EXPORT_SYMBOL_GPL`），所以模組一定要標 GPL。
+
+### 規劃時在現有程式裡發現的事（排進後續 Step，這次不修）
+
+| 發現 | 現在有沒有影響 | 排到 |
+|---|---|---|
+| NPU 只檢查位址「在 RAM 裡」，輸出多長由層紀錄決定。Linux 上的程式把輸出放在緩衝區尾端，就會蓋到別人的記憶體：實測緩衝區外面有 495 個位元組被改掉 | 沒有：韌體自己先算過上限（`tiny_cnn.c` 的 `out_bound`），而且整台機器只有它一支程式 | Step 50：規格 1.4 加 DMA 視窗 |
+| `fw/link.ld` 讓 `tohost` 和 `.data` 在同一頁 | 沒有：只在 QEMU 上變慢，答案不變 | Step 44：獨立一個 commit |
+| 每晚的 CI 要 39–55 分鐘（最近 6 次），上限設 60 分鐘 | 快碰到了 | Step 43：新項目放另一個 job |
+| 這個 repo 是公開的，但沒有 `LICENSE` 檔 | 沒有寫授權，別人原則上不能用；和 GPL 的程式編在一起時，授權要相容才能發佈執行檔 | Step 43 之前由使用者決定（D217） |
+
+### 決策
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D206 | QEMU 用腳本從原始碼建，釘 v11.2.0；自己的檔案放 `qemu/`，建置時放進去、套 patch；不 fork、不用 submodule | 和 Spike、Verilator 同樣的做法（D3、D80）；只有自己寫的部分進這個 repo，看得出改了什麼 | patch 變多到難維護時，改成自己的 fork |
+| D207 | QEMU 裡只寫外殼，NPU 的暫存器與運算用現有的 C++ 模型，經一層 C 介面呼叫 | 同一個模型不寫兩份：用 C 重寫一次要多兩三個 Step，學到的和 Phase 3、4 重複，之後改規格還要改兩邊。答案對不對由 NumPy 判定，它本來就是另外寫的 | 想練習純 C 的裝置時，另外寫一個只有功能模型的版本，和這個互比 |
+| D208 | 模型編成共享函式庫，QEMU 執行時才載入 | 改模型不用重建 QEMU；CI 的快取只看 `qemu/` 與建置腳本。這份函式庫固定不開 sanitizer：開了的話，沒開的 QEMU 載不進來 | 載入路徑造成麻煩時改成靜態連結 |
+| D209 | 韌體用自己的板子 `-M bitexact`，Linux 用 `virt` 加一個 NPU；同一個外殼裝在兩塊板子上 | 韌體不改一行的前提是中斷直接接 MEIP、有 tohost；Linux 要的 PLIC、裝置樹、關機，`virt` 都有。同一個 IP 放進兩顆 SoC，外殼不該知道自己在哪裡 | 只做 `virt`，韌體另外改一版 |
+| D210 | NPU 的一個週期預設 10 奈秒，用 QEMU 的虛擬時鐘；要可重現時用 `-icount` | 和 TLM 平台同一個數字（D193）；平常不需要 `-icount` 的代價 | — |
+| D211 | Linux 用 64 位元（rv64），NPU 照舊是 32 位元的裝置 | KASAN 只支援 64 位元；apt 的編譯器與 C 函式庫只有 rv64 版，rv32 要自己建工具鏈；32 位元裝置配 64 位元核心是真實會遇到的情況，順便學 DMA 遮罩 | rv32 核心（一般程式的工具鏈用 Buildroot 建） |
+| D212 | NPU 是平台裝置，用裝置樹描述，位址固定；不做成 PCI | SoC 裡的 IP 就是這樣接的；位址和規格相同；PCI 還要學組態空間與 MSI | — |
+| D213 | 不用 Buildroot 與發行版：小設定的核心，加上自己寫的 `init` | 每一個檔案都看得懂；1.3 秒就跑完一次，回歸跑得起。Buildroot 會多一層要學的東西 | 需要很多現成的套件時再換 Buildroot |
+| D214 | 驅動提供一個 misc 字元裝置，`ioctl` 加 `mmap` | 最少的核心概念就能做到正確。UIO 把暫存器整個交給一般程式，等於讓它能叫 NPU 寫任何記憶體；`drivers/accel` 是主線的正式位置，但要先學 DRM 的緩衝區管理 | 做完之後把 accel 當選修 |
+| D215 | 每次 `open` 配一塊固定大小、連續、一致的緩衝區，程式只給位移 | NPU 沒有分散與聚集的能力，要連續的記憶體；程式看不到位址就不會給錯 | 要多塊時加上配置的 `ioctl` |
+| D216 | 由硬體檢查 DMA 的範圍（規格 1.4 的兩個暫存器），不在驅動裡解析層紀錄 | 解析要在核心裡再寫一份，而且程式可以在檢查之後改掉內容；硬體檢查的是它自己讀到的那一份。也示範了模型的用途：做晶片之前就發現規格缺東西 | 驅動把層紀錄複製到程式改不到的地方，再自己算上限 |
+| D217 | `qemu/` 用 `GPL-2.0-or-later`、核心模組用 `GPL-2.0-only`、共用標頭加 `Linux-syscall-note`；`regs.h` 與模型要用和 GPL-2.0 相容的授權；建出的 QEMU、核心映像不當成 CI 的產物上傳。其餘部分的授權由使用者在 Step 43 之前決定，建議 MIT 或 BSD-3-Clause | 編在一起的程式要發佈時，整體要能照 GPL 發佈；不發佈執行檔就先避開這個問題。這是工程上的整理，不是法律意見 | 整個 repo 都用 GPL-2.0-or-later |
+| D218 | Phase 11、12 的回歸放在 CI 的另一個 job，跑的仍是 `scripts/regress.sh --only …` | 現在的 job 快碰到 60 分鐘；兩個 job 同時跑，互不拖慢 | 每晚版再拆 |
