@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 46 — DMA、時間與中斷：同一支韌體跑完 100 張 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step45.html">← Step 45：NPU 的外殼</a><span class="off">Step 47：Linux 在 QEMU 裡開機（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 46</span>
+  <h1>DMA、時間與中斷：同一支韌體跑完 100 張</h1>
+  <p class="lede">上一章的 NPU 會收命令，但碰不到 RAM，也永遠算不完。這一章接上三樣東西：<strong class="key">DMA、時間、中斷</strong>。
+接完之後，六支用到 NPU 的韌體一個位元組都不用改，在 QEMU 裡跑出一樣的答案。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-time">2</a>、<a href="#sec-dma">3</a></td><td>qemu/hw/bitexact_npu.c</td><td>定時器、讀寫 RAM</td></tr>
+  <tr><td><a href="#sec-two">4</a></td><td>scripts/npu_fw_reference.py</td><td>多一個 <code>--numpy</code>：答案由 NumPy 自己算</td></tr>
+  <tr><td><a href="#sec-two">4</a></td><td class="new">tests/test_qemu_npu_fw.sh</td><td>六支韌體，和 NumPy、模擬器比</td></tr>
+  <tr><td><a href="#sec-random">5</a></td><td class="new">test/tools/dump_random_layers.cpp、scripts/random_layers.py</td><td>隨機層寫成檔案（題目），NumPy 算答案</td></tr>
+  <tr><td><a href="#sec-random">5</a></td><td class="new">tests/test_qemu_npu_random.py</td><td>1000 層，時間準到 1 奈秒</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>答案在啟動的那一刻就算好了，到了該做完的時刻才說。</div>
+  <div><h4>這一章的互動雙方</h4>NPU 的模型 ⇄ QEMU 的時鐘與 RAM。</div>
+  <div><h4>這一步不做</h4>不模擬匯流排的競爭（第 42 章的工作）；Linux 是 Phase 12。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">QEMU 原本的</span><span class="host">韌體、標準答案</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：100 張影像</h2>
+<!--@@run {"file": "step46/demo.txt", "cmd": "bash docs/examples/step46/demo.sh", "marks": {"layer 0": 1, "correct 96/100": 2, "stats npu_cycles": 3, "stats irqs": 4, "和 NumPy 相同": 5}, "last": true}@@-->
+<ol class="marks">
+  <li data-m="①">每一層 100 張的輸出接起來算的檢查碼（第 18 章的韌體，沒有改）。</li>
+  <li data-m="②">答對 96 張，和第 18 章相同。</li>
+  <li data-m="③">韌體從 CYCLES 讀到的總和，和模擬器相同。</li>
+  <li data-m="④">100 張 × 7 層，每層一次中斷。</li>
+  <li data-m="⑤">NumPy 自己讀模型檔、自己算，逐行相同。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-time">2　時間：早就算完，晚點才說</h2>
+<!--@@fig {"name": "timeline", "no": "46.1", "cap": "虛擬平台都這樣做：功能在一個時刻做完，時間另外算。第 40 章的 TLM 也是。"}@@-->
+<!--@@excerpt {"src": "qemu/hw/bitexact_npu.c", "from": "/* 任何可能改變模型的事之後", "to": "    npu_sync(s);", "hl": ["timer_del(s->timer);", "} else if (!timer_pending(s->timer)) {", "timer_mod(", "->run_to_event("], "cap": "整個時間的部分就這兩個函式", "lang": "c"}@@-->
+<!--@@fig {"name": "timer", "no": "46.2", "cap": "綠線是對的做完時刻，紅線是寫錯時的。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-dma">3　DMA：和核心走同一條路</h2>
+<!--@@fig {"name": "dma", "no": "46.3", "cap": "DMA（direct memory access）：裝置自己讀寫 RAM，不用核心一個字一個字搬。"}@@-->
+<!--@@excerpt {"src": "qemu/hw/bitexact_npu.c", "from": "static int npu_dma(", "to": "MEMTXATTRS_UNSPECIFIED", "hl": ["dma_memory_rw", "!= MEMTX_OK"], "cap": "第 45 章留的空位，填上這一個呼叫", "lang": "c"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-two">4　答案要和誰比</h2>
+<!--@@fig {"name": "answers", "no": "46.4", "cap": "兩種比對都留著：NumPy 看答案，模擬器看平台（週期、中斷次數、結束碼、每一行輸出）。"}@@-->
+<p>以前的 <code>npu_fw_reference.py</code> 看起來像另一份標準答案，其實是把 C++ 功能模型的輸出排版。這一章才加上真的另一份。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-random">5　1000 個隨機層，準到 1 奈秒</h2>
+<!--@@fig {"name": "nanosecond", "no": "46.5", "cap": "0xA5 只是一個不容易剛好出現的值。"}@@-->
+<h3>先跑一次</h3>
+<!--@@run {"file": "step46/tests.txt", "cmd": "bash docs/examples/step46/tests.sh", "marks": {"1000 層": 1, "addresses": 2, "every_layer": 3, "reset_then": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">六種層都有；20 層故意大到溢位，只檢查錯誤碼與時間。</li>
+  <li data-m="②">不在 RAM 裡、超出尾巴、蓋到 tohost：都是 ERR_ADDR。</li>
+  <li data-m="③">圖 46.5 的檢查做 1000 次。</li>
+  <li data-m="④">圖 46.2 最下面那個錯，只有這一項抓得到。</li>
+</ol>
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:20rem">改壞的地方</th><th>隨機層</th><th>六支韌體</th></tr>
+  <tr><td>輸出沒有寫進 RAM</td><td class="ok">抓到</td><td class="ok">抓到</td></tr>
+  <tr><td>DMA 的位址差 1</td><td class="ok">抓到</td><td class="ok">抓到</td></tr>
+  <tr><td>做完時沒有拉中斷線</td><td class="ok">抓到</td><td class="ok">抓到</td></tr>
+  <tr><td>早 1 個週期做完</td><td class="ok">抓到</td><td class="bad">全過</td></tr>
+  <tr><td>重設時忘了取消定時器</td><td class="ok">抓到</td><td class="bad">全過</td></tr>
+  <tr><td>忙的時候寫暫存器會重排定時器</td><td class="ok">抓到</td><td class="bad">全過</td></tr>
+  <tr><td>DMA 失敗不回報</td><td class="ok">抓到</td><td class="bad">全過</td></tr>
+  <tr><td>模型的捨入改錯</td><td class="ok">抓到</td><td class="ok">和 NumPy 比抓到；和模擬器比全過</td></tr>
+</table>
+<p>真的韌體是好公民，不會在忙的時候亂寫、不會給錯的位址。所以只跑韌體會漏掉一半的錯。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-icount">6　核心的時間為什麼和模擬器不同</h2>
+<p>平常的 QEMU 不數指令，板子的時鐘跟著電腦的時鐘走，所以輪詢幾圈每次都不同。<code>-icount</code> 改成「一條指令 1 奈秒」，再把 NPU 的一個週期也設成 1 奈秒，就是規格第 10 節的對齊方式，每次跑都一樣。</p>
+<table>
+  <tr><th style="width:12rem">核心的指令數</th><th>模擬器</th><th>QEMU -icount</th><th>差</th></tr>
+  <tr><td>中斷版</td><td>7,660,332</td><td>7,660,333</td><td>1</td></tr>
+  <tr><td>輪詢版</td><td>7,864,432</td><td>7,864,733</td><td>301</td></tr>
+</table>
+<!--@@fig {"name": "icount", "no": "46.6", "cap": "兩邊的 NPU 都是 245300 個週期。差的是「核心在哪一條指令看到它」。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-speed">7　三個平台的速度</h2>
+<!--@@fig {"name": "speed", "no": "46.7", "cap": "同一台機器、同一個 ELF，跑 7 次取中位數。"}@@-->
+<table>
+  <tr><th style="width:9rem">平台</th><th>適合</th><th>不適合</th></tr>
+  <tr><td>模擬器</td><td>逐指令對時間、除錯</td><td>跑作業系統</td></tr>
+  <tr><td>TLM</td><td>匯流排的競爭（第 42 章）</td><td>跑很多指令</td></tr>
+  <tr><td>QEMU</td><td>跑很多指令：Linux 開機</td><td>量核心的時間</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --only qemu-fw,qemu-npu-random\nscripts/run_qemu.sh build/regress-qemu/fw/npu_demo_poll.elf -icount shift=0,sleep=off -global bitexact-npu.ns-per-cycle=1"}@@-->
+<p>試試看：把 <code>npu_sync</code> 裡的 <code>timer_del</code> 拿掉，先猜哪一項會紅，再跑第一行。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>重設之後做的第一層，偶爾提早做完</dd>
+  <dt>後果</dt><dd>很少發生，很難重現</dd>
+  <dt>正解</dt><dd>重設要取消所有排好的事。測試要「重設後馬上再做一次」</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>QEMU 和自己的模擬器完全相同，就以為答案是對的</dd>
+  <dt>後果</dt><dd>模型的錯兩邊都有，永遠是綠的</dd>
+  <dt>正解</dt><dd>先問兩邊有沒有共用程式。另外找一份獨立寫的來比</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>在 QEMU 裡讀 <code>minstret</code>，數字大得離譜，每次都不同</dd>
+  <dt>後果</dt><dd>拿它當效能的依據</dd>
+  <dt>正解</dt><dd>沒有 <code>-icount</code> 時，那是電腦的時鐘換算來的，不是指令數</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試連寫兩次 START，期待第二次「忙」；本機幾乎都過，CI 偶爾紅</dd>
+  <dt>後果</dt><dd>板子的時鐘跟著電腦走，兩條指令之間 NPU 可能已經做完了</dd>
+  <dt>正解</dt><dd>跑指令的測試不能假設多快，要等到條件成立。要測時刻就用 qtest，自己撥時鐘</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試只檢查「做完之後對不對」</dd>
+  <dt>後果</dt><dd>太早寫輸出也會過，真的韌體卻可能讀到一半新、一半舊</dd>
+  <dt>正解</dt><dd>做完前的那一刻也要檢查：還是 BUSY、輸出區沒有動過</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：虛擬平台裡的加速器，時間怎麼模擬？</p>
+  <p>結論：<strong>功能和時間分開：啟動時一次算完，排一個「T 個週期之後」的事件，到時才把結果放出來</strong>。理由：軟體只看得到暫存器、RAM 與中斷，這三樣在對的時刻改變就夠了；一個週期一個週期走會慢很多。代價：中途的狀態看不到，匯流排的競爭也沒有。邊界：軟體在忙的時候去讀輸出區，看到的就和真的硬體不同，所以規格要寫明不可以。</p>
+  <p class="q">Q：你怎麼證明 QEMU 裡的 NPU 是對的？</p>
+  <p>結論：<strong>分成兩個問題，各找一個獨立的標準答案</strong>。答案對不對，和沒有共用程式的 NumPy 比：1000 個隨機層逐位元相同。平台對不對，和模擬器比：六支韌體的輸出、週期、中斷次數相同，時間準到 1 奈秒。我把模型的捨入故意改錯過：只和模擬器比是全綠的，和 NumPy 比馬上變紅。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>功能在啟動時做完，時間用定時器表達；重設要取消，忙的時候不能重排。</li>
+  <li>DMA 走系統的位址空間，失敗要一路傳回 ERR_CODE。</li>
+  <li>同一份模型的兩個平台相同，只證明外殼對；模型對不對要靠獨立的答案。</li>
+  <li><strong class="ok">結果：韌體不改一行，100 張、245300 個週期，全部相同</strong>。Phase 11 完成。</li>
+</ul>
+<p><strong>下一步</strong>：板子夠快也夠完整了，可以跑 Linux。Phase 12 從 Linux 開機開始，最後寫一個真的 NPU 驅動。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 韌體在 BUSY 時去讀輸出區，QEMU 與真的硬體各讀到什麼？</summary>
+<p>QEMU 是整塊舊的。真的硬體（第 26 章的 RTL）最後幾個週期才陸續寫，可能一半新、一半舊。所以規格不准。</p></details>
+<details><summary>2. 「忙的時候又寫 START」為什麼要特別處理定時器？</summary>
+<p>模型一直說「還要 100 個週期」，因為外殼沒有告訴它時間過了多少。照著重排，做完的時刻就往後延。</p></details>
+<details><summary>3. 六支韌體都過了，為什麼還要隨機層？</summary>
+<p>韌體只有 7 種形狀，也從來不做錯事。第 5 節的表裡有四種錯，韌體全部放過。</p></details>
+<details><summary>4. 隨機層的檔案裡，為什麼 C++ 的工具不順便附上答案？</summary>
+<p>那樣就是自己比自己。題目由 C++ 產生，答案由 NumPy 算。</p></details>
+<details><summary>5. NPU 的一個週期設成 10 奈秒，改成 3 奈秒，CYCLES 會變嗎？</summary>
+<p>不會。CYCLES 是模型算的週期數；變的只有板子的時鐘走多少。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step45.html">← Step 45：NPU 的外殼</a><span class="off">Step 47：Linux 在 QEMU 裡開機（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

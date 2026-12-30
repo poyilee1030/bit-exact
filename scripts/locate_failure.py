@@ -17,8 +17,8 @@ scripts/regress.sh 在一項失敗之後呼叫它；也可以自己跑。印出�
                           架構模型 vs 功能模型（預設與縮小的緩衝區）：第一個不同的地方，附上逐步計算
   rtl-e2e                 RTL vs 功能模型：第一個不同的影像、層、座標；累加器相同 → 錯在再量化，不同 → 錯在乘加或搬運
   qemu-build、qemu-host-build  編譯的第一個 error
-  qemu-board              第一個沒過的情境與它的細節
-  qemu-unit、qemu-npu-regs  QEMU 裝置的測試：第一個沒過的測試與原因
+  qemu-board、qemu-fw     第一個沒過的情境與它的細節
+  qemu-unit、qemu-npu-*   QEMU 裝置的測試：第一個沒過的測試與原因（隨機層也看題目與答案那兩步）
   npu-fw、rtl-fw          韌體收到的 NPU 錯誤碼與第幾張、第幾層；或第一個和功能模型不同的層；或中斷版逾時
 
 用法：scripts/locate_failure.py <項目> --root <repo> --bitexact <路徑> [--fw-dir <目錄>] [--log <檔案>]
@@ -94,6 +94,12 @@ def locate_unittest(log, **_):
     if len(parts) > 1:
         lines.append("  全部：" + "、".join(n for n, _ in parts[:8]) + ("…" if len(parts) > 8 else ""))
     return lines
+
+
+def locate_random_layers(log, **_):
+    """先產生題目、算答案，才輪到測試：前兩步的錯誤是一行，說出種子與那一層。"""
+    m = re.search(r"^(?:dump_)?random_layers：.*$", log, re.M)
+    return [f"定位：{m.group(0)}"] if m else locate_unittest(log)
 
 
 def locate_scenarios(log, **_):
@@ -371,6 +377,8 @@ HANDLERS = {
     "qemu-board": locate_scenarios,
     "qemu-unit": locate_unittest,
     "qemu-npu-regs": locate_unittest,
+    "qemu-npu-random": locate_random_layers,
+    "qemu-fw": locate_scenarios,
     "rtl-lint": locate_rtl_lint,
     "rtl-unit": locate_rtl_unit,
     "riscv-tests": locate_riscv,

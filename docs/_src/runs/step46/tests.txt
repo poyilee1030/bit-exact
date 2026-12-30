@@ -1,0 +1,9 @@
+1000 層：avg_pool 144、conv2d 253、depthwise_conv2d 120、fully_connected 171、max_pool 134、relu 178；溢位 20
+ok  test_addresses_outside_ram
+ok  test_cycle_length_is_a_property
+ok  test_every_layer_matches_numpy_to_the_nanosecond
+ok  test_reset_in_the_middle
+ok  test_reset_then_start_again
+ok  test_second_start_does_not_move_the_finish
+Ran 6 tests
+OK

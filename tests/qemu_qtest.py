@@ -18,6 +18,11 @@ DEFAULT_PREFIX = Path(os.environ.get("BITEXACT_QEMU", Path.home() / ".local" / "
 DEADLINE_S = 60  # 一台 QEMU 最多活多久
 
 
+def escaped(path) -> str:
+    """放進 -M 的路徑：QEMU 用逗號隔開選項，路徑裡的逗號要寫兩個。"""
+    return str(path).replace(",", ",,")
+
+
 class QemuGone(Exception):
     """QEMU 已經結束（可能正是測試要的）：之後用 wait() 看結束碼。"""
 
@@ -71,6 +76,20 @@ class Qtest:
                 if got in waiting:
                     waiting.remove(got)
         self.command("endianness")  # 重設時中斷線的變化寫在這條管線上，讀進來才算數
+
+    def qmp(self, execute: str, **arguments) -> dict:
+        """一個 QMP 命令的回答（{"return": …} 或 {"error": …}）。"""
+        self.command("endianness")
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(self.qmp_path)
+            f = s.makefile("rw")
+            f.readline()
+            for m in ({"execute": "qmp_capabilities"}, {"execute": execute, "arguments": arguments}):
+                f.write(json.dumps(m) + "\n")
+                f.flush()
+                while "event" in (reply := json.loads(f.readline())):
+                    pass
+            return reply
 
     def command(self, line: str) -> list[str]:
         try:

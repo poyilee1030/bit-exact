@@ -6,18 +6,25 @@
  * 模型在 libbitexact_npu.so 裡，執行時才載入，中間隔一層 C 介面（include/bitexact/npu/c_api.h，建置時複製到這個目錄）。
  *
  *   核心 ──sw──▶ npu_write ──api->write──▶ NpuDevice（C++）
- *   MEIP ◀─────── npu_update_irq ◀──api->irq──┘
+ *   MEIP ◀──────── npu_sync ◀───api->irq───┘
  *
- * 還沒有的（Step 46）：NPU 讀寫 RAM、算完要多久。所以現在寫 START 之後會一直是 BUSY。
+ * 時間與 DMA（Step 46）：模型在寫 START 的那一刻就把輸入讀走、算完了，但不說；它只說「還要 T 個週期」。
+ * 外殼排一個 T 個週期之後的定時器，時間到才叫模型把輸出寫進 RAM、把 DONE 設起來（規格第 10 節）。
+ *
+ *   寫 START ──▶ npu_sync 排定時器 ──（T × ns-per-cycle）──▶ npu_timer_expired ──api->run_to_event──▶ 輸出、DONE、中斷
  */
 #include "qemu/osdep.h"
 #include <dlfcn.h>
 #include "qapi/error.h"
 #include "qemu/error-report.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
+#include "migration/vmstate.h"
+#include "system/address-spaces.h"
+#include "system/dma.h"
 #include "c_api.h"
 
 #define TYPE_BITEXACT_NPU "bitexact-npu"
@@ -27,12 +34,14 @@ struct NpuState {
     SysBusDevice parent_obj;
     MemoryRegion mmio;
     qemu_irq irq;
+    QEMUTimer *timer;       /* 這一層做完的那一刻 */
     void *handle;           /* dlopen 拿到的 */
     const bx_npu_api *api;  /* 模型的函式表 */
     bx_npu *model;
     /* 屬性：由板子設定 */
     char *lib;
     uint32_t ram_base, ram_size;
+    uint32_t ns_per_cycle;  /* NPU 的一個週期是幾奈秒；預設 10，也就是 100 MHz */
 };
 
 /* 模型自己壞了（C++ 丟了例外）：結果不能再相信，說出原因、馬上結束。
@@ -45,10 +54,26 @@ static void npu_check(NpuState *s, int result)
     }
 }
 
-/* 中斷線是位準：任何可能改變它的事之後，都照模型現在的值再拉一次。 */
-static void npu_update_irq(NpuState *s)
+/* 任何可能改變模型的事之後都叫一次：中斷線是位準，照模型現在的值再拉一次；定時器跟著模型有沒有在算。 */
+static void npu_sync(NpuState *s)
 {
+    uint64_t cycles = s->api->cycles_to_event(s->model);
+
     qemu_set_irq(s->irq, s->api->irq(s->model));
+    if (cycles == 0) {
+        timer_del(s->timer);  /* 沒在算。重設時正在算的那一層也走這裡，不然時間到了還會有遲到的事 */
+    } else if (!timer_pending(s->timer)) {
+        /* 已經排好的不能重排：BUSY 時又寫別的暫存器，做完的時刻不變。 */
+        timer_mod(s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + cycles * s->ns_per_cycle);
+    }
+}
+
+static void npu_timer_expired(void *opaque)
+{
+    NpuState *s = opaque;
+
+    npu_check(s, s->api->run_to_event(s->model));
+    npu_sync(s);
 }
 
 /* 回報 MEMTX_ERROR，核心就會收到 access fault。 */
@@ -69,7 +94,7 @@ static MemTxResult npu_write(void *opaque, hwaddr offset, uint64_t data, unsigne
     int result = s->api->write(s->model, offset, size, data);
 
     npu_check(s, result);
-    npu_update_irq(s);
+    npu_sync(s);
     return result == BX_NPU_OK ? MEMTX_OK : MEMTX_ERROR;
 }
 
@@ -81,10 +106,12 @@ static const MemoryRegionOps npu_ops = {
     .valid = { .min_access_size = 4, .max_access_size = 4 },
 };
 
-/* Step 46 才接上 RAM：現在每一次都回報「那裡沒有東西」。 */
+/* 模型要讀寫 RAM。走系統的位址空間，和核心看到的是同一個；蓋到別的裝置（例如 tohost）時那個裝置會拒絕。 */
 static int npu_dma(void *opaque, uint32_t addr, void *data, uint32_t size, int is_write)
 {
-    return 1;
+    return dma_memory_rw(&address_space_memory, addr, data, size,
+                         is_write ? DMA_DIRECTION_FROM_DEVICE : DMA_DIRECTION_TO_DEVICE,
+                         MEMTXATTRS_UNSPECIFIED) != MEMTX_OK;
 }
 
 static bool npu_load_model(NpuState *s, Error **errp)
@@ -125,6 +152,10 @@ static void npu_realize(DeviceState *dev, Error **errp)
 {
     NpuState *s = BITEXACT_NPU(dev);
 
+    if (s->ns_per_cycle == 0) {
+        error_setg(errp, "bitexact-npu: ns-per-cycle must be at least 1");
+        return;
+    }
     if (!npu_load_model(s, errp)) {
         if (s->handle) {
             dlclose(s->handle);
@@ -132,6 +163,7 @@ static void npu_realize(DeviceState *dev, Error **errp)
         }
         return;
     }
+    s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, npu_timer_expired, s);
     memory_region_init_io(&s->mmio, OBJECT(dev), &npu_ops, s, TYPE_BITEXACT_NPU, 0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->mmio);
     sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->irq);
@@ -142,13 +174,21 @@ static void npu_reset(Object *obj, ResetType type)
     NpuState *s = BITEXACT_NPU(obj);
 
     npu_check(s, s->api->reset(s->model));
-    npu_update_irq(s);
+    npu_sync(s);
 }
 
 static const Property npu_properties[] = {
     DEFINE_PROP_STRING("lib", NpuState, lib),
     DEFINE_PROP_UINT32("ram-base", NpuState, ram_base, 0x80000000),
     DEFINE_PROP_UINT32("ram-size", NpuState, ram_size, 0),
+    DEFINE_PROP_UINT32("ns-per-cycle", NpuState, ns_per_cycle, 10),
+};
+
+/* 模型的狀態在 C++ 那一側，沒有存檔的格式。明說不能存，savevm 與遷移才會拒絕；
+ * 不說的話 QEMU 照樣存，還原之後 NPU 是閒置的，韌體等不到中斷。 */
+static const VMStateDescription npu_vmstate = {
+    .name = TYPE_BITEXACT_NPU,
+    .unmigratable = 1,
 };
 
 static void npu_class_init(ObjectClass *klass, const void *data)
@@ -157,6 +197,7 @@ static void npu_class_init(ObjectClass *klass, const void *data)
 
     dc->realize = npu_realize;
     dc->desc = "bit-exact NPU (register shell around libbitexact_npu.so)";
+    dc->vmsd = &npu_vmstate;
     device_class_set_props(dc, npu_properties);
     RESETTABLE_CLASS(klass)->phases.hold = npu_reset;
 }

@@ -56,7 +56,7 @@ AFTER_BUILD="rtl-unit tlm-unit tlm-run runner-tests riscv-tests diff-trace-tests
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos freertos npu-rtos tlm-fw tlm-at rtl-e2e rtl-fw"
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 CORE_ITEMS=" $(echo $ALL_ITEMS $AFTER_BUILD $SLOW) "
-QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board qemu-npu-regs "
+QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board qemu-npu-regs qemu-npu-random qemu-fw "
 # --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。
 if [[ -z "$GROUP" ]]; then
     GROUP=core
@@ -96,7 +96,7 @@ if [[ -n "$ONLY" ]]; then
         fi
         # 後面的項目用這兩個建出來的東西，不拿舊的來測。
         need=""
-        case "$name" in qemu-unit) need="qemu-build" ;; qemu-board | qemu-npu-*) need="qemu-build qemu-host-build" ;; esac
+        case "$name" in qemu-unit) need="qemu-build" ;; qemu-board | qemu-npu-* | qemu-fw) need="qemu-build qemu-host-build" ;; esac
         for dep in $need; do
             [[ "$ONLY" != *",$dep,"* ]] || continue
             echo "（--only 列了 $name：自動補上 $dep）"
@@ -171,6 +171,10 @@ want() {
 }
 
 # 要真的建 QEMU 時，先確認套件都在：缺套件是「量不到」，不是裝置壞了。
+# NumPy 算標準答案（Step 46）。沒有它是量不到，不是 NPU 錯了。
+if want qemu-npu-random || want qemu-fw; then
+    python3 -c 'import numpy' 2> /dev/null || { echo "無法量測：python3 沒有 NumPy（apt 的 python3-numpy）" >&2; exit 2; }
+fi
 if want qemu-build && ! "$ROOT/scripts/build_qemu.sh" --check "${BITEXACT_QEMU:-$HOME/.local/qemu}" >/dev/null; then
     echo "無法量測：建不了 QEMU（原因在上一行）" >&2
     exit 2
@@ -405,7 +409,7 @@ item qemu-build bash "$ROOT/scripts/build_qemu.sh" --work "$ROOT/build/qemu" "$Q
 QBUILD="$ROOT/build/regress-qemu"
 qemu_host_build() {
     "$CMAKE" -S "$ROOT" -B "$QBUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBITEXACT_RTL=OFF -DBITEXACT_TLM=OFF &&
-        "$CMAKE" --build "$QBUILD" --target bitexact bitexact_npu bitexact_asm fw_elfs host_crc32 host_sort host_matmul
+        "$CMAKE" --build "$QBUILD" --target bitexact bitexact_npu bitexact_asm fw_elfs dump_random_layers host_crc32 host_sort host_matmul
 }
 item qemu-host-build qemu_host_build
 # qemu_item <名稱> <它要用到的建置項目> <指令…>：那些建置失敗時不跑，明確記成 FAIL。
@@ -418,7 +422,7 @@ qemu_item() {
         fi
     done
     shift 2
-    item "$name" env BITEXACT_QEMU="$QEMU_PREFIX" "$@"
+    BITEXACT_QEMU="$QEMU_PREFIX" item "$name" "$@"
 }
 # 自己寫的裝置（Step 43）：不跑指令，經 qtest 直接讀寫位址。
 qemu_item qemu-unit "qemu-build" python3 "$ROOT/tests/test_qemu_devices.py"
@@ -426,6 +430,16 @@ qemu_item qemu-unit "qemu-build" python3 "$ROOT/tests/test_qemu_devices.py"
 qemu_item qemu-board "qemu-build qemu-host-build" bash "$ROOT/tests/test_qemu_board.sh" "$QBUILD/bitexact" "$QBUILD/fw"
 # NPU 的外殼（Step 45）：同一串隨機讀寫送進 QEMU 與 C 介面，值、中斷線逐次相同。
 qemu_item qemu-npu-regs "qemu-build qemu-host-build" python3 "$ROOT/tests/test_qemu_npu_regs.py" --lib "$QBUILD/libbitexact_npu.so"
+# 真的算（Step 46）：1000 個隨機層，題目由 C++ 產生、答案由 NumPy 算；時鐘由測試撥，差 1 奈秒都看得出來。
+qemu_npu_random() {
+    local layers="$QBUILD/random_layers"
+    "$QBUILD/test/dump_random_layers" "$layers.in" 1000 &&
+        python3 "$ROOT/scripts/random_layers.py" "$layers.in" "$layers.bin" &&
+        python3 "$ROOT/tests/test_qemu_npu_random.py" --layers "$layers.bin" --lib "$QBUILD/libbitexact_npu.so"
+}
+qemu_item qemu-npu-random "qemu-build qemu-host-build" qemu_npu_random
+# 六支用到 NPU 的韌體（Step 46）：和 NumPy、模擬器相同。
+qemu_item qemu-fw "qemu-build qemu-host-build" bash "$ROOT/tests/test_qemu_npu_fw.sh" "$QBUILD/bitexact" "$QBUILD/fw" "$QBUILD/libbitexact_npu.so"
 
 # 總表：每一項一列（略過的也列出來），失敗的附上定位。
 echo
