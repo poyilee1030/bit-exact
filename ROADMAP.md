@@ -69,7 +69,7 @@ Phase 0–5（已完成）─┬─▶ Phase 6 RTL（已完成）──▶ Phase
                         Phase 10 的 Step 39、40 只需要 Phase 5
 
 Phase 5 ─▶ Phase 11 QEMU 裡的 NPU ─▶ Phase 12 Linux 與驅動
-           （FreeRTOS 的韌體要 Phase 9；隨機層要 Step 29）
+           （另外用到 Step 29 的隨機層、Step 41 的事件介面；FreeRTOS 的韌體要 Phase 9）
 ```
 
 ### 進度

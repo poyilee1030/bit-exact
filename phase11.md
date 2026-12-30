@@ -1,8 +1,8 @@
 # Phase 11 — NPU 變成 QEMU 裡的一個裝置
 
 > Parent roadmap: `ROADMAP.md`
-> 規格：`docs/npu-spec.md`（第 6、7、10 節）、QEMU 11.2 的原始碼與文件；標準答案：現有的模擬器（同一個 ELF）、`scripts/npu_fw_reference.py`（NumPy）
-> 前置：Phase 5；要跑 FreeRTOS 的那一項需要 Phase 9。和 Phase 6–8、10 互相獨立。不需要用過 QEMU，Step 43 從零開始
+> 規格：`docs/npu-spec.md`（第 6、7、10 節）、QEMU 11.2 的原始碼與文件；標準答案：現有的模擬器（同一個 ELF）、`scripts/golden/`（NumPy）
+> 前置：Phase 5；另外用到 Step 29 的隨機層、Step 41 的「還有幾個週期會有事」（`cycles_to_event`），跑 FreeRTOS 的韌體要 Phase 9。不需要用過 QEMU，Step 43 從零開始
 
 ## 目的
 
@@ -72,8 +72,9 @@
 - `scripts/build_qemu.sh`：抓釘住的 v11.2.0，放進我們的檔案、套上 patch、只建 `riscv32` 與 `riscv64` 兩個系統模擬器；冪等，做法照 `build_spike.sh`
 - `qemu/`：自己寫的裝置放 `qemu/hw/`；對 QEMU 既有檔案的修改放 `qemu/patches/`，只做接線
 - `qemu/hw/bitexact_tohost.c`：第一個裝置
+- `scripts/regress.sh` 加上 `--group core|qemu|linux|all`：現有的項目都是 `core`，也是不加參數時跑的那一組；要檢查哪些工具由那一組決定
 - 授權：`qemu/` 的檔案標 `GPL-2.0-or-later`；整個 repo 的授權在這一步之前決定（決策 D217）
-- 環境檢查、`docs/setup.md` 加上 QEMU；CI 加一個獨立的 job（決策 D218）；回歸加 `qemu-unit`
+- 環境檢查、`docs/setup.md` 加上 QEMU；CI 加一個獨立的 job，只跑新的那幾組（決策 D218）；回歸加 `qemu-unit`
 
 <!-- STEP_DETAIL_START -->
 ### 這一步到底要做什麼
@@ -95,7 +96,7 @@
 
 ```text
 tests/test_qemu_devices.py（經 qtest）:
-  - 寫 1：結束碼 0；寫 (5 << 1) | 1：回報第 5 項失敗；寫 0：不結束
+  - 寫 1：結束碼 0；寫 (5 << 1) | 1：回報第 5 項失敗；寫 0：不結束；只寫 1 個位元組：不結束
 tests/test_build_qemu.sh:
   - 已經建好同一版就直接結束；缺工具時結束碼 2，說出缺哪一個；patch 套不上去時停下來
 ```
@@ -105,11 +106,12 @@ tests/test_build_qemu.sh:
 ```text
 scripts/build_qemu.sh  qemu/hw/bitexact_tohost.c  qemu/patches/0001-*.patch
 tests/{test_build_qemu.sh,test_qemu_devices.py}
-scripts/check_host_env.sh  .github/workflows/ci.yml
+scripts/{regress.sh,check_host_env.sh}  .github/workflows/ci.yml
 ```
 
 ### 驗證
 
+- `--group core` 跑的項目和這一步之前完全相同；`--group qemu` 在沒有 Spike、Verilator 的機器上也跑得起來
 - 本機與 CI 從零建得起來，第二次起用快取；建置時間記進 baseline（規劃時在 4 核心的雲端機器上是 1 分 41 秒）
 - 突變：讀寫的長度限制拿掉，測試指出哪一筆存取不該通過
 
@@ -228,7 +230,7 @@ QEMU（C）                          libbitexact_npu.so（C++）
 要實際弄懂：
 
 - 為什麼中間要隔一層 C：QEMU 是 C，C++ 的類別、例外、名稱修飾都不能越過這條線。例外一定要在介面裡接住
-- **模型改了，QEMU 不用重建。** 函式庫是執行時才載入的，所以 CI 的快取只看外殼有沒有變
+- **模型改了，QEMU 不用重建。** 函式庫是執行時才載入的，所以 CI 的快取只看 `qemu/`、建置腳本與 `c_api.h` 有沒有變；介面另外帶一個版本號，載入時對不上就停下來
 - 存取寬度不對時，QEMU 要回報錯誤，核心才會收到 access fault
 
 先寫測試：
@@ -237,6 +239,7 @@ QEMU（C）                          libbitexact_npu.so（C++）
 test/test_npu_c_api.cpp:
   - 20 萬次隨機的讀寫與推進：C 介面和直接用 NpuDevice，每一次的值、錯誤、中斷線都相同
   - C++ 那一側丟例外：介面回傳錯誤，不會穿過去
+  - 介面的版本號不合：外殼說出兩邊的版本、不開機
 tests/test_qemu_npu_regs.py（經 qtest）:
   - 同一串隨機讀寫送進 QEMU，和 C 介面的答案逐次比；失敗時印出第幾次、哪個暫存器
   - 重設之後每個暫存器都是規格的值
@@ -283,6 +286,8 @@ C 介面 == NpuDevice；QEMU 的外殼 == C 介面
 
 - DMA：外殼提供讀寫 RAM 的函式；讀寫的時刻照規格第 10 節（啟動時讀、完成時寫）
 - 時間：模型說還要 T 個週期，外殼用 `QEMUTimer` 排在 T × 週期長度之後；週期長度是裝置的參數，預設 10 奈秒（和 Step 40 的 TLM 平台相同）
+- 真正的 NumPy 標準答案：現在的 `scripts/npu_fw_reference.py` 只是把 C++ 功能模型的輸出排版，和 QEMU 裡的是同一份程式。加上 `--numpy`，改由 `scripts/golden/model.py` 自己讀模型檔、自己算
+- 把 Step 29 的隨機層寫成檔案的小工具，輸出由 NumPy 算好附在旁邊；Phase 12 也用同一批
 - 回歸加 `qemu-fw`、`qemu-npu-random`；`scripts/locate_failure.py` 認得它們的輸出
 
 <!-- STEP_DETAIL_START -->
@@ -308,9 +313,9 @@ C 介面 == NpuDevice；QEMU 的外殼 == C 介面
 ```text
 tests/test_qemu_npu_fw.sh:
   - 輪詢、中斷、錯誤三支韌體，與 FreeRTOS 的三支：檢查碼、分類、NPU 週期、結束碼
-    和 scripts/npu_fw_reference.py、模擬器相同
+    和 npu_fw_reference.py --numpy、模擬器相同
 tests/test_qemu_npu_random.py（經 qtest）:
-  - 1000 個隨機層（沿用 Step 29 的約束），輸出與 CYCLES 和功能模型、架構模型相同
+  - 1000 個隨機層：輸出和 NumPy 逐位元相同，CYCLES 和架構模型相同
   - 時鐘撥到完成前 1 奈秒：還是 BUSY、輸出區沒動；再撥 1 奈秒：DONE、輸出都在
   - 算到一半重設：不會有遲到的中斷或輸出
 ```
@@ -319,13 +324,13 @@ tests/test_qemu_npu_random.py（經 qtest）:
 
 ```text
 qemu/hw/bitexact_npu.c  tests/{test_qemu_npu_fw.sh,test_qemu_npu_random.py}
-scripts/{regress.sh,locate_failure.py}
+scripts/{npu_fw_reference.py,regress.sh,locate_failure.py}  test/tools/dump_random_layers.cpp
 ```
 
 ### 驗證
 
 - 規劃時的原型：六支韌體的答案都相同，100 張的 NPU 週期是 245300；用 `-icount` 時，指令數和模擬器只差一點：中斷版差 1（7660333 對 7660332）、輪詢版差 301（7864733 對 7864432），差在哪裡要查出來寫進 baseline
-- 突變：完成時忘記寫輸出、重設時忘記取消定時器、DMA 的位址少加基底，各由哪個測試抓到
+- 突變：把 C++ 模型的捨入改錯一處，`--numpy` 的比對會紅、和模擬器的比對不會紅（證明兩種都需要）；完成時忘記寫輸出、重設時忘記取消定時器、DMA 的位址少加基底，各由哪個測試抓到
 - 速度：模擬器、TLM 平台、QEMU 並列一張表
 
 ### 這一步不做

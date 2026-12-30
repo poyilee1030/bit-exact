@@ -1,8 +1,8 @@
 # Phase 12 — RISC-V Linux 與 NPU 驅動：一般程式也能叫 NPU 推論
 
 > Parent roadmap: `ROADMAP.md`
-> 規格：`docs/npu-spec.md`、Linux 核心附的文件（driver-api、dma-api-howto、devicetree）、RISC-V 特權規格的 S-mode；標準答案：`scripts/npu_fw_reference.py`（NumPy）、功能模型
-> 前置：Phase 11。不需要寫過核心驅動程式，Step 47 從零開始
+> 規格：`docs/npu-spec.md`、Linux 核心附的文件（driver-api、dma-api-howto、devicetree）、RISC-V 特權規格的 S-mode；標準答案：`scripts/npu_fw_reference.py --numpy`、Step 46 存下來的隨機層（輸出由 NumPy 算）
+> 前置：Phase 11 全部。不需要寫過核心驅動程式，Step 47 從零開始
 
 ## 目的
 
@@ -64,7 +64,7 @@ Phase 5 的韌體獨佔整台機器：想讀哪個位址就讀哪個位址。真
 - `scripts/build_linux.sh`：抓釘住的 6.18.71 長期版，用 `linux/configs/virt.config` 這份小設定建核心；冪等
 - `linux/init/init.c`：核心開機後跑的第一支程式：掛上 `/dev`、`/proc`、`/sys`，執行指定的測試，把結果印出來，關機
 - `scripts/run_linux.sh`：打包 initramfs、開 QEMU、逾時就殺掉、把客體的結果換成結束碼
-- 環境檢查、`docs/setup.md`、CI 加上 `gcc-riscv64-linux-gnu`；回歸加 `linux-boot`
+- 環境檢查、`docs/setup.md`、CI 加上 `gcc-riscv64-linux-gnu`、`g++-riscv64-linux-gnu`；回歸加 `linux-boot`
 
 <!-- STEP_DETAIL_START -->
 ### 這一步到底要做什麼
@@ -128,7 +128,7 @@ tests/test_linux_boot.sh
 
 **實作範圍**
 
-- `qemu/patches/0003-*.patch`：`virt` 板子多一個 NPU：同樣在 `0x1001_0000`，中斷接到 PLIC，裝置樹多一個節點；告訴外殼這塊板子的 RAM 有多大
+- `qemu/patches/0003-*.patch`：`virt` 板子多一個 NPU：同樣在 `0x1001_0000`，中斷接到 PLIC，裝置樹多一個節點；NPU 看得到的 RAM 最多到 4 GiB 的位址為止（從 `0x8000_0000` 起 2 GiB），再大也只告訴模型這麼多
 - `linux/driver/`：核心模組 `bitexact_npu.ko`；暫存器位址用同一份產生的 `regs.h`
 - 除錯用的第二份核心設定 `debug.config`：KASAN、lockdep、DMA 除錯、在不能睡的地方睡覺會叫
 
@@ -233,7 +233,7 @@ wait_for_completion_timeout ─────────────────�
 tests/test_linux_selftest.sh:
   - 六種層各一筆：輸出、CYCLES 和入庫的向量相同；連跑 1000 次，中斷次數剛好 1000
   - NPU 不回應：逾時、重設、回報錯誤；下一次照樣成功
-  - 記憶體給到 4 GiB：緩衝區仍然在 NPU 搆得到的範圍
+  - 客體的記憶體給 4 GiB：緩衝區仍然在 NPU 搆得到的那 2 GiB 裡，層照樣跑得完
 ```
 
 ### 預期檔案
@@ -351,6 +351,7 @@ test/test_npu_device.cpp  linux/driver/npu_hw.c
 - `docs/npu-uapi.md`：每個操作的參數、錯誤碼、誰負責什麼；`linux/uapi/bitexact_npu.h` 是程式與核心共用的標頭
 - 三個操作：`open`（一人一塊緩衝區）、`mmap`（直接讀寫它，不用複製）、`ioctl` 兩個：查硬體資訊、跑一層
 - 程式只給「緩衝區裡的位移」，永遠不給、也看不到位址
+- 一把鎖：NPU 同時只做一層，後到的等前一個做完（公平、逾時、中途被殺掉留到 Step 53）
 
 <!-- STEP_DETAIL_START -->
 ### 這一步到底要做什麼
@@ -380,6 +381,7 @@ linux/tests/uapi_test.cpp（一般程式，在客體裡跑）:
   - 每個欄位各給一個壞值：回傳文件寫的那個 errno，核心沒有警告
   - 對應的長度太大、位移不是 0；重複 mmap；close 之後記憶體還對應著
   - 剛配到的緩衝區全是 0
+  - 兩支程式同時各送 1000 層：答案都對
 ```
 
 ### 預期檔案
@@ -438,8 +440,8 @@ linux/tests/uapi_test.cpp  tests/test_linux_uapi.sh
 
 ```text
 tests/test_linux_cnn.sh:
-  - 100 張：輸出和 scripts/npu_fw_reference.py 逐行相同（和 Phase 5 的韌體是同一份標準答案）
-  - 300 張 --check：2100 層逐位元相同、答對 287 張、NPU 週期合計 735900
+  - 300 張：每層檢查碼與分類和 npu_fw_reference.py --numpy --count 300 逐行相同
+  - 答對 287 張、NPU 週期合計 735900；--check 時 2100 層和功能模型也相同
   - 模型檔壞掉、裝置不存在：說出原因、非 0 結束、沒有洩漏
 ```
 
@@ -479,7 +481,7 @@ linux/lib/{npu_session.h,npu_session.cpp}  linux/apps/bxnpu_run.cpp  tests/test_
 
 **實作範圍**
 
-- 排隊：同時只有一層在算，先來先做；等的時候可以被訊號打斷
+- 排隊：把 Step 51 的那把鎖換成先來先做的隊伍；等的時候可以被訊號打斷
 - 收尾：程式在任何時刻消失，NPU 停下來之後才釋放緩衝區
 - 逾時之後重設 NPU，只影響送出那一層的程式
 - 回歸加 `linux-npu`；每晚加隨機層與隨機的「何時殺掉」，種子印出來可以重現
@@ -507,7 +509,7 @@ linux/tests/stress.cpp、tests/test_linux_stress.sh:
   - 在 0–500 微秒之間的隨機時刻殺掉其中一支，重複 500 次：其他程式不受影響、沒有洩漏
   - 讓 NPU 卡住：只有那一支收到逾時，下一支照常
   - 還開著檔案就卸載模組：被拒絕，或安全地結束
-  - 1000 個隨機層（沿用 Step 29 的約束），和功能模型相同
+  - 1000 個隨機層（Step 46 的那一批檔案），和 NumPy 的輸出相同
 ```
 
 ### 預期檔案
