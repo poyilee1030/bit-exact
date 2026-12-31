@@ -1,0 +1,10 @@
+$ riscv64-linux-gnu-g++ -static -Ilinux/uapi hello.cpp -o hello
+$ scripts/run_linux.sh --npu … --module bitexact_npu.ko ./hello
+init: Linux 6.18.71 riscv64
+bitexact-npu 10010000.npu: bit-exact NPU, version 1.4, 8 x 8 MACs
+NPU 1.4, 8 x 8 MACs, buffer 262144 bytes
+error 0, output 8 x 8 x 8, 388 cycles, same as NumPy
+output at the last byte: ioctl 0, NPU error 5
+output past the end: Invalid argument
+init: result 0
+reboot: Power down

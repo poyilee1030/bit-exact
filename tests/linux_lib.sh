@@ -3,7 +3,7 @@
 # 讀進來就會檢查量不量得到（QEMU、要用的核心、編譯器），量不到就以結束碼 2 結束。讀之前可以先設：
 #   NEED_DEBUG=1  也要會抓錯的那一份核心
 #   OUTER_LIMIT=秒  expect 最多等多久（預設 90）；要比 run_linux.sh 的 --timeout 長
-# 之後有：$RUN（scripts/run_linux.sh）、$WORK（暫存目錄，結束時刪掉）、pass、fail、expect、has、hasnt、guest、broken、finish。
+# 之後有：$RUN（scripts/run_linux.sh）、$WORK（暫存目錄，結束時刪掉）、pass、fail、expect、has、hasnt、guest、guest++、broken、finish。
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN="$ROOT/scripts/run_linux.sh"
 KERNEL="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
@@ -29,6 +29,8 @@ expect() {
 has() { if grep -qE -- "$2" "$WORK/out" "$WORK/err"; then pass "…$1"; else fail "…$1（要有「$2」）"; fi; }
 hasnt() { if ! grep -qE -- "$2" "$WORK/out" "$WORK/err"; then pass "…$1"; else fail "…$1（不能有「$2」）"; fi; }
 guest() { riscv64-linux-gnu-gcc -static -O1 -Wall -Wextra -Werror -o "$WORK/$1" "${@:2}"; }  # <名稱> <原始碼…>：編一支客體的程式
+# 同上，C++ 的程式：認得 repo 的標頭與和驅動共用的那一份
+guest++() { riscv64-linux-gnu-g++ -std=c++20 -static -O1 -Wall -Wextra -Wconversion -Wsign-conversion -Werror -I"$ROOT/include" -I"$ROOT/linux/uapi" -o "$WORK/$1" "${@:2}"; }
 # broken <驅動的檔案> <原本的字> <換成什麼>：複製一份驅動、改壞、給會抓錯的核心編。編好的在 $BAD。
 broken() {
     rm -rf "$WORK/bad"; cp -r "$ROOT/linux/driver" "$WORK/bad"

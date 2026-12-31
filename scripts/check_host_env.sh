@@ -245,10 +245,11 @@ else
     pass "qemu-bitexact" "$(version_of "$qemu_dir/bin/qemu-system-riscv32" --version)（$qemu_dir）"
 fi
 # RISC-V 的 Linux（Step 47）：只有回歸的 linux 那一組要用，所以缺了是 WARN。
-if have riscv64-linux-gnu-gcc; then
-    pass "riscv64-linux-gnu-gcc" "$(version_of riscv64-linux-gnu-gcc --version)"
+# 看 g++ 就好：apt 裝它的時候會一起裝 gcc。核心與驅動用 gcc，一般程式用 g++。
+if have riscv64-linux-gnu-g++; then
+    pass "riscv64-linux-gnu-g++" "$(version_of riscv64-linux-gnu-g++ --version)"
 else
-    warn "riscv64-linux-gnu-gcc" "找不到（Phase 12 才要用）；安裝：sudo apt install gcc-riscv64-linux-gnu"
+    warn "riscv64-linux-gnu-g++" "找不到（Phase 12 才要用）；安裝：sudo apt install g++-riscv64-linux-gnu"
 fi
 if have sparse; then
     pass "sparse" "$(version_of sparse --version)"
