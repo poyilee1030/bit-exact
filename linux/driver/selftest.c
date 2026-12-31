@@ -163,6 +163,7 @@ static void check_window(struct bitexact_npu *npu, const struct firmware *fw)
 	dma_addr_t buf_dma = npu->buf_dma, area_dma;
 	size_t pos = HEADER_SIZE;
 	struct question q;
+	u32 fits;
 	s32 end;
 
 	if (next_question(fw, &pos, &q))
@@ -176,10 +177,11 @@ static void check_window(struct bitexact_npu *npu, const struct firmware *fw)
 	npu->buf = area + BITEXACT_NPU_BUF_SIZE;
 	npu->buf_dma = area_dma + BITEXACT_NPU_BUF_SIZE;
 	end = BITEXACT_NPU_BUF_SIZE - q.size;
-	if (window_holds(npu, &q, end, NPU_ERR_NONE) &&              /* 剛好貼齊尾端 */
-	    window_holds(npu, &q, end + q.size / 2, NPU_ERR_ADDR) && /* 一半在外面 */
-	    window_holds(npu, &q, end + 1, NPU_ERR_ADDR) &&          /* 尾端多一個位元組 */
-	    window_holds(npu, &q, -1, NPU_ERR_ADDR))                 /* 開頭前面一個位元組 */
+	fits = q.v.overflow ? NPU_ERR_OVERFLOW : NPU_ERR_NONE;
+	if (window_holds(npu, &q, end, fits) &&                                  /* 剛好貼齊尾端 */
+	    window_holds(npu, &q, end + DIV_ROUND_UP(q.size, 2), NPU_ERR_ADDR) && /* 一半在外面 */
+	    window_holds(npu, &q, end + 1, NPU_ERR_ADDR) &&                      /* 尾端多一個位元組 */
+	    window_holds(npu, &q, -1, NPU_ERR_ADDR))                             /* 開頭前面一個位元組 */
 		dev_info(npu->dev, "selftest: DMA window: one byte past either end is refused, nothing outside changed\n");
 	npu->buf = buf;
 	npu->buf_dma = buf_dma;

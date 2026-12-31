@@ -107,14 +107,17 @@ TEST(NpuCApi, RandomTrafficMatchesTheDevice) {
             }
             p.setup();
         } else if (r < 30) {
-            done += p.ref.busy();
+            done += p.ref.busy() && p.ref.cycles_to_event() > bitexact::npu::kNpuStartCycles;  // 啟動時就被拒絕的不算
             ASSERT_EQ(p.api->run_to_event(p.c), BX_NPU_OK);
             p.ref.run_to_event();
         } else {
             const unsigned size = rnd(8) ? 4 : 1u << rnd(2);
             const uint32_t off = size == 4 && rnd(8) ? rnd(24) * 4 : rnd(0x1000);
             if (r < 200 && (off < NPU_LAYER_ADDR_OFFSET || off > NPU_IN_ZP_OFFSET)) {  // 層的設定留著，才算得完
-                const uint32_t v = off == NPU_CTRL_OFFSET ? rnd(4) & NPU_CTRL_IRQ_EN_MASK : static_cast<uint32_t>(gen());
+                uint32_t v = off == NPU_CTRL_OFFSET ? rnd(4) & NPU_CTRL_IRQ_EN_MASK : static_cast<uint32_t>(gen());
+                // DMA 視窗大多打開：亂寫的值幾乎都把 RAM 擋在外面，之後每一層都會被拒絕。
+                if (off == NPU_DMA_BASE_OFFSET && rnd(8)) v = 0;
+                if (off == NPU_DMA_LIMIT_OFFSET && rnd(8)) v = 0xFFFFFFFFu;
                 p.write(off, v, size);
             } else {
                 uint32_t got = 0, want = 0;
@@ -127,7 +130,7 @@ TEST(NpuCApi, RandomTrafficMatchesTheDevice) {
         ASSERT_EQ(p.api->irq(p.c) != 0, p.ref.irq()) << "第 " << step << " 次之後的中斷線";
         ASSERT_EQ(p.api->cycles_to_event(p.c), p.ref.cycles_to_event()) << "第 " << step << " 次之後";
     }
-    EXPECT_GT(done, 100);  // 真的算完過、碰過存取錯誤與重設，上面的比較才有意義
+    EXPECT_GT(done, 400);  // 真的算完過、碰過存取錯誤與重設，上面的比較才有意義；視窗老是關著的話不到 300
     EXPECT_GT(faults, 1000);
     EXPECT_GT(resets, 100);
     for (uint32_t a = 0; a < kRamSize; ++a) {
