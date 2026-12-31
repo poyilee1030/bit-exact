@@ -25,7 +25,7 @@ while [[ "${1:-}" == --* ]]; do
 done
 [[ $# -le 1 ]] || usage
 OUT="$(realpath -m "${1:-$ROOT/build/linux-driver$KIND}")"
-if [[ ! -f "$KERNEL/dev/Makefile" ]]; then echo "找不到 $KERNEL/dev；先跑 scripts/build_linux.sh${KIND:+ --debug}" >&2; exit 2; fi
+if [[ ! -f "$KERNEL/linux-dev/Makefile" ]]; then echo "找不到 $KERNEL/linux-dev；先跑 scripts/build_linux.sh${KIND:+ --debug}" >&2; exit 2; fi
 if ! command -v riscv64-linux-gnu-gcc > /dev/null; then echo "找不到 riscv64-linux-gnu-gcc；安裝：sudo apt install gcc-riscv64-linux-gnu" >&2; exit 2; fi
 
 if [[ "$CHECK" == 1 ]] && ! command -v sparse > /dev/null; then echo "找不到 sparse；安裝：sudo apt install sparse" >&2; exit 2; fi
@@ -39,7 +39,7 @@ if [[ "$CHECK" == 1 ]]; then
     FLAGS+=(C=2 CHECK="$OUT/sparse")  # C=2：沒有要重編的檔案也檢查
 fi
 # M= 是模組的原始碼，MO= 是輸出：中間檔不會散在原始碼旁邊。標頭永遠用這個 repo 的，--src 給別的目錄時也是。
-if ! make -C "$KERNEL/dev" M="$SRC" MO="$OUT" ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- \
+if ! make -C "$KERNEL/linux-dev" M="$SRC" MO="$OUT" ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- \
         "${FLAGS[@]}" KCFLAGS="-Werror -I$ROOT/include" modules > "$OUT/build.log" 2>&1; then
     grep -E -A 4 'error:|ERROR:|\*\*\*' "$OUT/build.log" >&2 || tail -n 20 "$OUT/build.log" >&2
     exit 1

@@ -17,7 +17,7 @@ KO[normal]="$("$ROOT/scripts/build_driver.sh" "$WORK/normal")" || exit 1
 KO[debug]="$("$ROOT/scripts/build_driver.sh" --debug "$WORK/debug")" || exit 1
 
 # checkpatch 是核心自己的風格檢查。中文註解一個字算三個位元組，行寬的那一條不適用。
-CHECKPATCH="$KERNEL/dev/scripts/checkpatch.pl"
+CHECKPATCH="$KERNEL/linux-dev/scripts/checkpatch.pl"
 if perl "$CHECKPATCH" --no-tree --strict --ignore LONG_LINE,LONG_LINE_COMMENT,LONG_LINE_STRING -q -f "$ROOT"/linux/driver/*.[ch] > "$WORK/out" 2> "$WORK/err"; then
     pass "checkpatch：核心的程式風格"; else fail "checkpatch：核心的程式風格"; fi
 

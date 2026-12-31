@@ -194,6 +194,11 @@ if want linux-build && ! { "$ROOT/scripts/build_linux.sh" --check "$LINUX_PREFIX
     exit 2
 fi
 
+# 核心模組的靜態檢查（Step 48）。
+if want linux-probe; then
+    for t in sparse perl; do command -v "$t" > /dev/null || { echo "無法量測：找不到 $t（安裝：sudo apt install $t）" >&2; exit 2; }; done
+fi
+
 # locate <名稱> <log>：失敗之後找出最小的出錯位置（scripts/locate_failure.py），印出來並記進 LOC。
 LOC=""
 locate() {

@@ -62,13 +62,13 @@ run() { # <說明> <結束碼> <輸出要有的字（! 開頭是不能有）> <�
 
 d="$(copy ok)"; B="$d/scripts/build_linux.sh"
 run "從頭建到裝好" 0 "已安裝到" "$B" --work "$WORK/w" "$WORK/p"
-ok=1; for f in Image config dev/Makefile .linux-stamp; do [[ -s "$WORK/p/$f" ]] || ok=0; done
+ok=1; for f in Image config linux-dev/Makefile .linux-stamp; do [[ -s "$WORK/p/$f" ]] || ok=0; done
 check "映像、設定、編模組要的東西、版本紀錄都裝了" "$ok" "$(ls -la "$WORK/p")"
 ok=1; grep '^CONFIG_' "$ROOT/linux/configs/virt.config" | while read -r l; do grep -qxF "$l" "$WORK/p/config" || exit 1; done || ok=0
 grep -qx 'CONFIG_TINY=y' "$WORK/p/config" && ! grep -q 'MMU is not set' "$WORK/p/config" || ok=0
 check "virt.config 的每一項都在，蓋過 tinyconfig 的" "$ok" "$(cat "$WORK/p/config")"
 check "交叉編譯、固定的時間、版本沒有尾巴" "$(head -1 "$WORK/p/Image" | grep -qx 'riscv riscv64-linux-gnu- 2026-12-30 \[\]' && echo 1 || echo 0)" "$(head -1 "$WORK/p/Image")"
-check "打包時說兩個編譯器相同：不要把工具換成 riscv64 的" "$(grep -qx 'same same' "$WORK/p/dev/Makefile" && echo 1 || echo 0)" "$(cat "$WORK/p/dev/Makefile")"
+check "打包時說兩個編譯器相同：不要把工具換成 riscv64 的" "$(grep -qx 'same same' "$WORK/p/linux-dev/Makefile" && echo 1 || echo 0)" "$(cat "$WORK/p/linux-dev/Makefile")"
 run "同一版再跑一次 → 直接結束，不用連網路" 0 "核心已建好" env BUILD_LINUX_REPO=file:///nonexistent "$B" "$WORK/p"
 run "--stamp 和裝好的紀錄相同" 0 "^$(cat "$WORK/p/.linux-stamp")$" "$B" --stamp
 

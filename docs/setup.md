@@ -105,9 +105,9 @@ scripts/run_linux.sh            # init: Linux 6.18.71 riscv64 … reboot: Power 
 
 ```bash
 riscv64-linux-gnu-gcc -static hello.c -o hello && scripts/run_linux.sh ./hello     # 跑自己的程式
+scripts/regress.sh --group linux                                                    # 這一組的全部測試
 scripts/build_driver.sh                                                             # NPU 的驅動 → build/linux-driver/bitexact_npu.ko
 scripts/run_linux.sh --npu build/regress-linux/libbitexact_npu.so --module build/linux-driver/bitexact_npu.ko
-scripts/regress.sh --group linux                                                    # 這一組的全部測試
 ```
 
 ## 4. riscv-tests

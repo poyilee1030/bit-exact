@@ -10,7 +10,7 @@
 #
 # 做法：抓釘住的 commit → tinyconfig（全部關掉）→ 加上 virt.config（與 debug.config）→ 確認每一項都還在 → 建核心映像。
 # 裝好的東西：PREFIX/Image（核心映像）、PREFIX/config（完整的設定，給人看）、
-#             PREFIX/dev（編核心模組要的標頭、設定與工具，等於發行版的 linux-headers 套件；scripts/build_driver.sh 用）。
+#             PREFIX/linux-dev（編核心模組要的標頭、設定與工具，等於發行版的 linux-headers 套件；scripts/build_driver.sh 用）。
 #
 # 冪等：PREFIX/.linux-stamp 和 --stamp 印的一樣就直接結束。設定或這支腳本改了一個字，就會重建。
 # 結束碼：0 = 已建好、1 = 建置失敗（含設定被默默拿掉）、2 = 用法錯誤或缺工具。
@@ -96,7 +96,7 @@ install -m 644 "$OUT/arch/riscv/boot/Image" "$PREFIX/Image"
 install -m 644 "$OUT/.config" "$PREFIX/config"
 # 核心自己打包 linux-headers 用的腳本。它看到兩個編譯器不同（交叉編譯）時，會把 modpost 等工具也編成 riscv64 的，
 # 那是給目標機器用的；我們在這台編模組，所以告訴它兩個相同，留下已經編好的。
-rm -rf "$PREFIX/dev"
-kmake run-command KBUILD_RUN_COMMAND="CC=same HOSTCC=same \$(srctree)/scripts/package/install-extmod-build $PREFIX/dev" || failed
+rm -rf "$PREFIX/linux-dev"
+kmake run-command KBUILD_RUN_COMMAND="CC=same HOSTCC=same \$(srctree)/scripts/package/install-extmod-build $PREFIX/linux-dev" || failed
 echo "$WANT" > "$PREFIX/.linux-stamp"
 echo "核心已安裝到 $PREFIX/Image（$(stat -c %s "$PREFIX/Image") 位元組）"

@@ -32,7 +32,7 @@ while [[ "${1:-}" == --* ]]; do
         --verbose) VERBOSE=1; shift ;;
         --append) [[ $# -ge 2 ]] || usage; APPEND=" $2"; shift 2 ;;
         --npu) [[ $# -ge 2 ]] || usage; [[ -f "$2" ]] || die "找不到 $2"; NPU="$(realpath "$2")"; shift 2 ;;
-        --module) [[ $# -ge 2 ]] || usage; [[ -f "$2" ]] || die "找不到 $2"; MODULE="$2"; shift 2 ;;
+        --module) [[ $# -ge 2 ]] || usage; [[ -f "$2" ]] || die "找不到 $2"; [[ "$2" == *.ko ]] || die "$2 不是 .ko：init 只載入這種檔名"; MODULE="$2"; shift 2 ;;
         --file) [[ $# -ge 2 && "$2" == /*=* ]] || usage; [[ -f "${2#*=}" ]] || die "找不到 ${2#*=}"; EXTRA_FILES+=("$2"); shift 2 ;;
         --debug) KIND=" --debug"; KERNEL="${BITEXACT_LINUX_DEBUG:-$HOME/.local/riscv-linux-debug}"; MEMORY=256M; shift ;;
         --qemu) [[ $# -ge 2 ]] || usage; read -ra words <<<"$2"; QEMU_ARGS+=(${words[@]+"${words[@]}"}); shift 2 ;;
@@ -69,28 +69,31 @@ if [[ $# -gt 0 ]]; then
         INIT_ARGS+=" $a"
     done
 fi
-CMDLINE="console=ttyS0$APPEND${INIT_ARGS:+ --$INIT_ARGS}"
+# printk.time=1：核心印的每一行前面有「[    1.234567] 」，才分得出是核心說的還是程式印的。顯示的時候拿掉。
+CMDLINE="console=ttyS0 printk.time=1$APPEND${INIT_ARGS:+ --$INIT_ARGS}"
 [[ "$(printf %s "$CMDLINE" | wc -c)" -lt 1024 ]] || die "參數太長：核心命令列最多 1023 個位元組"
 
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/init" "$ROOT/linux/init/init.c" || die "init.c 編不過"
 python3 "$ROOT/scripts/make_initramfs.py" "$WORK/initramfs" "${FILES[@]}" || exit 2
 
 # 先存成完整的 log，同時把該印的印出來。UART 的一行結尾是 CR LF，把 CR 拿掉。
-SHOW='/^init: /,$p'
-if [[ "$VERBOSE" == 1 ]]; then SHOW=p; fi
+STAMP='\[ *[0-9]+\.[0-9]{6}\] '
+SHOW="s/$STAMP//; /^init: /,\$p"
+if [[ "$VERBOSE" == 1 ]]; then SHOW="s/$STAMP//; p"; fi
 rc=0
 # -no-reboot：核心 panic 之後會重開，這裡變成結束。--foreground 的理由同 scripts/run_qemu.sh。
 { timeout --foreground -k 5 "$LIMIT" "$QEMU" -M "$MACHINE" -m "$MEMORY" -nodefaults -display none -serial stdio -no-reboot \
     -kernel "$IMAGE" -initrd "$WORK/initramfs" -append "$CMDLINE" ${QEMU_ARGS[@]+"${QEMU_ARGS[@]}"} < /dev/null 2> "$WORK/qemu.err" || echo "$?" > "$WORK/rc"; } |
-    sed -u 's/\r//g' | tee "$WORK/log" | sed -u -n "$SHOW"
+    sed -u 's/\r//g' | tee "$WORK/log" | sed -u -n -E "$SHOW"
 if [[ -f "$WORK/rc" ]]; then rc="$(cat "$WORK/rc")"; fi
 
 # QEMU 正常關機與核心 panic 的結束碼都是 0：有沒有過，只能看 init 印的最後那一行。
 result="$(sed -n 's/^init: result \([0-9]*\)$/\1/p' "$WORK/log" | tail -n 1)"
 # 說了 result 之後才 panic 也不算過：那一行只說程式跑完了，沒說核心還好好的。
 panic="$(sed -n 's/.*Kernel panic - not syncing: //p' "$WORK/log" | head -n 1)"
-# 核心的抱怨：WARN()、BUG()、KASAN、lockdep、DMA 除錯的第一行都是這兩個字開頭；Oops 是碰了不該碰的位址。
-complaint="$(grep -m 1 -oE '((WARNING|BUG): |Oops|Unable to handle kernel).*' "$WORK/log" || true)"
+# 核心的抱怨：WARN()、KASAN、lockdep、DMA 除錯的第一行是「WARNING: 」或「BUG: 」；BUG() 是「kernel BUG at 檔案:行」；
+# Oops 是碰了不該碰的位址。只看核心印的那些行：程式自己也可能印「WARNING: …」。
+complaint="$(grep -m 1 -E "$STAMP.*((WARNING|BUG): |kernel BUG at |Oops|Unable to handle kernel)" "$WORK/log" | sed -E "s/^.*$STAMP//" || true)"
 if [[ "$rc" == 0 && "$result" == 0 && -z "$panic" && -z "$complaint" ]]; then exit 0; fi
 {
     if [[ -n "$complaint" ]]; then
@@ -101,9 +104,9 @@ if [[ "$rc" == 0 && "$result" == 0 && -z "$panic" && -z "$complaint" ]]; then ex
         if [[ -n "$ko" ]]; then
             grep -oE "[A-Za-z0-9_.]+\+0x[0-9a-f]+/0x[0-9a-f]+ \[$(basename "$ko" .ko)\]" "$WORK/log" | awk '!seen[$1]++ {print $1}' | head -n 8 |
                 while read -r at; do
-                    line="$(CROSS_COMPILE=riscv64-linux-gnu- "$KERNEL/dev/scripts/faddr2line" "$ko" "$at" 2> /dev/null | sed -n '2,$p' | sed '/^$/d; s/^ *(inlined by) *//; s/ (discriminator.*//' | tail -n 1)"
+                    line="$(CROSS_COMPILE=riscv64-linux-gnu- "$KERNEL/linux-dev/scripts/faddr2line" "$ko" "$at" 2> /dev/null | sed -n '2,$p' | sed '/^$/d; s/^ *(inlined by) *//; s/ (discriminator.*//' | tail -n 1)" || true
                     if [[ -n "$line" ]]; then echo "    ${line//"$ROOT/"/}"; fi
-                done | awk '!seen[$0]++'
+                done | awk '!seen[$0]++' || true  # 堆疊裡沒有這個模組，或換算不出來：下面的還是要印
         fi
     fi
     if [[ -n "$result" && "$rc" == 0 && -z "$panic" ]]; then
@@ -118,7 +121,7 @@ if [[ "$rc" == 0 && "$result" == 0 && -z "$panic" && -z "$complaint" ]]; then ex
     elif grep -q 'OpenSBI' "$WORK/log"; then where="停在 OpenSBI 之後：核心什麼都沒有印（映像不對，或看不到序列埠）"
     else where="QEMU 什麼都沒有印"; fi
     echo "run_linux：$why，$where。最後幾行："
-    tail -n 15 "$WORK/log" | sed 's/^/    | /'
+    tail -n 15 "$WORK/log" | sed -E "s/$STAMP//" | sed 's/^/    | /'
     head -n 3 "$WORK/qemu.err" | sed 's/^/    ! /'
 } >&2
 exit 1

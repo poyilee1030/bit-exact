@@ -23,11 +23,11 @@ expect() {
     local name="$1" want="$2" pat="$3" rc=0; shift 3
     # 上面再包一層：run_linux.sh 自己的逾時壞掉時，測試還是會結束。
     timeout "${OUTER_LIMIT:-90}" "$RUN" "$@" < /dev/null > "$WORK/out" 2> "$WORK/err" || rc=$?
-    if [[ "$rc" == "$want" ]] && cat "$WORK/out" "$WORK/err" | grep -qE -- "$pat"; then pass "$name"; else fail "$name（結束碼 $rc，應該是 $want；要有「$pat」）"; fi
+    if [[ "$rc" == "$want" ]] && grep -qE -- "$pat" "$WORK/out" "$WORK/err"; then pass "$name"; else fail "$name（結束碼 $rc，應該是 $want；要有「$pat」）"; fi
 }
 # 上一次 expect 的輸出裡，還要有（不能有）什麼
-has() { if cat "$WORK/out" "$WORK/err" | grep -qE -- "$2"; then pass "…$1"; else fail "…$1（要有「$2」）"; fi; }
-hasnt() { if ! cat "$WORK/out" "$WORK/err" | grep -qE -- "$2"; then pass "…$1"; else fail "…$1（不能有「$2」）"; fi; }
+has() { if grep -qE -- "$2" "$WORK/out" "$WORK/err"; then pass "…$1"; else fail "…$1（要有「$2」）"; fi; }
+hasnt() { if ! grep -qE -- "$2" "$WORK/out" "$WORK/err"; then pass "…$1"; else fail "…$1（不能有「$2」）"; fi; }
 guest() { riscv64-linux-gnu-gcc -static -O1 -Wall -Wextra -Werror -o "$WORK/$1" "${@:2}"; }  # <名稱> <原始碼…>：編一支客體的程式
 finish() {
     if ! pgrep -af "qemu-system-riscv64.*$WORK/" > "$WORK/left"; then pass "沒有殘留的 QEMU"; else cp "$WORK/left" "$WORK/out"; fail "沒有殘留的 QEMU"; fi

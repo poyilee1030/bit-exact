@@ -50,6 +50,7 @@ static long cat(const char *path) {
         total += n;
     }
     close(fd);
+    if (n < 0) return printf("%s: read: %s\n", path, strerror(errno)), -1; /* 讀不到不能當成「裡面是空的」 */
     return total;
 }
 
