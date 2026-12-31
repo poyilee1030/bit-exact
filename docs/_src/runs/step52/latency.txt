@@ -1,0 +1,4 @@
+getppid                            1.60 us
+ioctl INFO                         2.00 us
+ioctl RUN, refused by the driver   2.10 us
+ioctl RUN, refused by the NPU     62.80 us

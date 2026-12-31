@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 52 — 一般程式跑完小 CNN · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step51.html">← Step 51：給一般程式用的介面</a><span class="off">Step 53：很多程式同時用，以及出事的時候（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 52</span>
+  <h1>一般程式跑完小 CNN</h1>
+  <p class="lede">介面有了，這一章寫一支<strong class="key">普通的 Linux 程式</strong>，用 NPU 認完 300 張手寫數字。先把 <code>ioctl</code> 包成一個 C++ 物件，再用它把七層接起來。
+最後拿三份答案來比：韌體的、功能模型的、<strong class="key">NumPy 自己算的</strong>。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-raii">3</a></td><td class="new">linux/lib/npu_session.h、.cpp</td><td>開檔、對應、送出一層、歸還，全部跟著一個物件</td></tr>
+  <tr><td><a href="#sec-plan">2</a></td><td class="new">linux/apps/bxnpu_run.cpp</td><td>讀模型與影像，七層接起來，印檢查碼與預測</td></tr>
+  <tr><td><a href="#sec-repro">7</a></td><td class="new">scripts/build_linux_apps.sh</td><td>編成 riscv64、靜態連結</td></tr>
+  <tr><td><a href="#sec-check">5</a></td><td class="new">tests/test_linux_cnn.sh</td><td>300 張逐行比，加上故意寫錯的</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>上一層的輸出就是下一層的輸入，不用搬；一個物件管好開檔到歸還。</div>
+  <div><h4>這一章的互動雙方</h4>應用程式 ⇄ 函式庫，下面才是第 51 章的介面。</div>
+  <div><h4>這一步不做</h4>沒有圖形介面、沒有常駐的服務；一次送一層，不能一次送七層。</div>
+</div>
+
+<div class="legend"><span class="host">一般程式</span><span class="model">自己寫的驅動與模型</span><span class="guest">QEMU 裡的 NPU</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　跑一次，和 NumPy 比</h2>
+<!--@@run {"file": "step52/run.txt", "cmd": "bash docs/examples/step52/run.sh", "marks": {"correct 287/300": 1, "npu_cycles": 2, "check 2100 layers": 3, "NumPy 自己算的": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">答對 287 張，和第 13 章匯出模型時的數字相同。</li>
+  <li data-m="②">剛好是韌體跑 100 張（245,300）的三倍：時間只看形狀，不看內容。</li>
+  <li data-m="③">每一層另外用功能模型算一次，每個位元組都相同。</li>
+  <li data-m="④">下半是另外一份程式的答案，檢查碼逐行相同。</li>
+</ol>
+<!--@@fig {"name": "stack", "no": "52.1", "cap": "想換掉其中一層，只要動它和上下兩個鄰居。例如 NPU 換成真的晶片，上面三層都不用改。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-plan">2　七層怎麼接：兩塊輪流用</h2>
+<!--@@fig {"name": "pingpong", "no": "52.2", "cap": "第 18 章的韌體也是這樣接。這叫乒乓緩衝（ping-pong buffer）。"}@@-->
+<!--@@excerpt {"src": "linux/apps/bxnpu_run.cpp", "from": "for (size_t k = 0; k < layers; ++k) {", "to": "if (check) compare", "hl": ["plan.area[k % 2]", "session.run("], "cap": "整個網路就是這個迴圈", "lang": "cpp"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-raii">3　讓物件管生命期</h2>
+<!--@@fig {"name": "raii", "no": "52.3", "cap": "RAII：拿到資源的那一刻，就把歸還的責任交給一個物件。"}@@-->
+<!--@@excerpt {"src": "linux/lib/npu_session.cpp", "from": "NpuSession::NpuSession(const std::string& path)", "to": "throw;", "hl": ["close(fd_)", "throw;"], "cap": "建構子：中途失敗要自己收", "lang": "cpp"}@@-->
+<p>兩種錯誤也分成兩種例外：送不進去是 <code>std::system_error</code>（帶著 <code>errno</code>），NPU 說不行是 <code>NpuLayerError</code>（帶著它的錯誤碼）。這樣就沒有人會忘記看 <code>error</code>。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-cost">4　時間花在哪裡</h2>
+<!--@@fig {"name": "cost", "no": "52.4", "cap": "量的方法：一段一段往裡面走，相減就是中間那一段。"}@@-->
+<!--@@run {"file": "step52/latency.txt", "cmd": "bash docs/examples/step52/latency.sh", "marks": {"refused by the NPU": 1}}@@-->
+<ol class="marks">
+  <li data-m="①">只有這一種真的睡過一次。每次跑大約在 48 到 63 微秒之間。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-check">5　三份答案，各能證明什麼</h2>
+<!--@@fig {"name": "three_builds", "no": "52.5", "cap": "比對之前先問：這兩份答案是不是同一份程式算的？"}@@-->
+<!--@@fig {"name": "check", "no": "52.6", "cap": "和第 7 章拿 Spike 逐指令比是同一個想法：找第一個不同的地方。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-mut">6　故意改壞，看測試抓不抓得到</h2>
+<table>
+  <tr><th style="width:26rem">改壞的地方</th><th>看到的</th></tr>
+  <tr><td>第 2 層的 zero point 差 1</td><td class="ok">第 0 張、第 2 層、第一個不同的座標，兩邊的值都印出來</td></tr>
+  <tr><td>輸入與輸出沒有輪流</td><td class="ok">第 0 張、第 1 層</td></tr>
+  <tr><td>層紀錄沒有放到對齊的位置</td><td class="ok">一開始<strong>沒抓到</strong>：小 CNN 的七筆剛好都是 4 的倍數。另外做一個只有 9 個權重的模型，才看得到 NPU 說錯誤碼 5</td></tr>
+  <tr><td>模型檔截斷、和影像檔給反、板子上沒有 NPU</td><td class="ok">各說出原因，結束碼 1</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --group linux --only linux-cnn\nbash docs/examples/step52/run.sh\nbash docs/examples/step52/latency.sh"}@@-->
+<p>試試看：<code>MODEL=自己的.bin bash docs/examples/step52/run.sh</code>，換成你自己用 <code>scripts/export_model.py</code> 匯出的模型。程式不用改，因為層數、形狀、zero point 都從檔案來。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>第一層對，從某一層開始全錯</dd>
+  <dt>後果</dt><dd>zero point 用了自己的，沒有用上一層的</dd>
+  <dt>正解</dt><dd>輸入的 zero point 永遠是「上一層輸出的」；池化與 ReLU 不改變它</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>這個模型好好的，換一個就說位址不對</dd>
+  <dt>後果</dt><dd>剛好對齊，不是真的有處理</dd>
+  <dt>正解</dt><dd>測試要有一筆長度不是 4 的倍數的</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>建構子丟例外之後，檔案一直開著</dd>
+  <dt>後果</dt><dd>以為解構子會收</dd>
+  <dt>正解</dt><dd>物件沒建好，解構子不會跑；已經拿到的自己還，或一個資源一個小物件</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>跑起來說「not found」，檔案明明在</dd>
+  <dt>後果</dt><dd>動態連結的程式找不到它的載入器</dd>
+  <dt>正解</dt><dd>客體裡沒有函式庫，要用 <code>-static</code></dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：加速器算一層只要幾微秒，為什麼整體沒有變快？</p>
+  <p>結論：<strong>啟動與等待的成本是固定的，每一層都付一次；工作太小時，大部分時間在來回</strong>。理由：我量過自己的系統，NPU 平均一層 3.5 微秒，但是送出、睡著、中斷、叫醒要約 50 微秒。解法是一次送很多層、最後才中斷一次，或在很短的工作上改用輪詢。邊界：這是在 QEMU 上量的，絕對值不代表晶片；但是「固定成本要攤在夠大的工作上」到哪裡都成立。</p>
+  <p class="q">Q：你怎麼證明整條路都是對的？</p>
+  <p>結論：<strong>和一份獨立寫的答案逐位元比，而且每一層都比，不是只比最後的預測</strong>。理由：我的 NPU 模型、韌體、Linux 程式共用同一份 C++，它們互相相同只能說沒接錯；NumPy 那一份是另外寫的，相同才能說算對了。只比預測的話，中間錯了幾個值，答案常常還是同一個數字。邊界：兩份都照同一份規格寫，規格本身錯了，這個方法看不出來。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>程式庫只認得「一層」，網路怎麼接是應用程式的事。</li>
+  <li>兩塊緩衝區輪流用，層與層之間不用搬資料。</li>
+  <li>開檔到歸還交給物件；建構子中途失敗要自己收。</li>
+  <li>一次來回約 50 微秒，NPU 只算 3.5 微秒：瓶頸在等待。</li>
+  <li><strong class="ok">結果：300 張、2100 層和 NumPy、功能模型逐位元相同，答對 287 張，735900 個週期</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：一支程式、一切順利的時候都對了。第 53 步讓八支一起跑，再隨機殺掉其中幾支，看驅動站不站得住。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼不讓 <code>NpuSession</code> 直接收一個模型檔？</summary>
+<p>那樣它就綁死在這種模型。只認得一層，別的網路、別的格式也能用它。</p></details>
+<details><summary>2. 兩塊區域要多大？</summary>
+<p>每一塊都要放得下所有輸入、輸出裡最大的那一個，因為每一層都可能輪到任何一塊。</p></details>
+<details><summary>3. 300 張的週期為什麼剛好是 100 張的三倍？</summary>
+<p>這個 NPU 的時間只看形狀。每張影像的形狀都相同，週期就相同。</p></details>
+<details><summary>4. <code>--check</code> 用的功能模型和 QEMU 裡的 NPU 是同一份程式，那它有什麼用？</summary>
+<p>抓「接錯」：參數傳錯、記憶體放錯、結果讀錯。數值對不對，要靠 NumPy 那一份。</p></details>
+<details><summary>5. 為什麼複製 <code>NpuSession</code> 是禁止的？</summary>
+<p>兩個物件會各自歸還同一個檔案與同一段對應。只能搬走：原本的那個變成空的。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step51.html">← Step 51：給一般程式用的介面</a><span class="off">Step 53：很多程式同時用，以及出事的時候（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>
