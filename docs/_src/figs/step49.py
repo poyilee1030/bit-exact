@@ -54,7 +54,7 @@ def timeline():
         f.text(20, y + 25, t, "lbl")
         f.line((160, y + 40), (1020, y + 40), dash=True)
     rect(f, 170, 50, 130, 34, M, 0.45); f.text(235, 72, "寫暫存器", "sm", "middle")
-    rect(f, 304, 50, 440, 34, "var(--muted)", 0.08, True); f.text(524, 72, "睡在 done 上（不佔 CPU）", "sm", "middle")
+    rect(f, 304, 50, 542, 34, "var(--muted)", 0.08, True); f.text(575, 72, "睡在 done 上（不佔 CPU）", "sm", "middle")
     rect(f, 850, 50, 130, 34, M, 0.45); f.text(915, 72, "讀結果", "sm", "middle")
     rect(f, 304, 130, 366, 34, H, 0.35); f.text(487, 152, "照常執行", "sm", "middle")
     rect(f, 674, 210, 110, 34, K, 0.4); f.text(729, 232, "清掉、叫醒", "sm", "middle")
@@ -82,7 +82,7 @@ def order():
             rect(f, rx, y, 90, 34, "var(--ok)" if not bad else "var(--bad)", 0.35)
             f.text(rx + 45, y + 22, f"讀到第 {i} 層" if not bad else f"讀到第 {i - 1} 層", "sm", "middle")
     f.text(20, 112, "第 0 層：388 週期　　第 1 層：201 週期　　第 2 層：848 週期", "mono")
-    f.text(20, 244, "中斷線一直拉著，處理函式一直被叫，complete() 多叫了好幾次。", "sm")
+    f.text(20, 244, "中斷線一直拉著：剛歸零，處理函式又被叫一次，complete() 就多了一次。", "sm")
     f.text(20, 270, "實測印出：layer 1: 388 cycles, expected 201。整串結果往後錯一格，7 層只對 1 層。", "bad")
     f.text(20, 294, "規矩和第 18、38 章相同：先清掉，再叫醒；啟動之前先歸零。", "key")
     return f
@@ -97,7 +97,7 @@ def giveup():
         if i < 4:
             f.arrow((x + 182, 85), (x + 202, 85))
     f.text(518, 146, "少了這一步", "bad", "middle").text(722, 146, "少了這一步", "bad", "middle")
-    f.text(518, 168, "NPU 之後還會寫進緩衝區", "sm", "middle").text(722, 188, "遲到的中斷會算在下一層頭上", "sm", "middle")
+    f.text(518, 168, "NPU 之後還會寫進緩衝區", "sm", "middle").text(722, 168, "遲到的中斷會算在下一層頭上", "sm", "middle")
     f.text(20, 232, "時限怎麼定：規格允許的最慢一層是 2^28 次比較，一個週期比一次，100 MHz 要 2.7 秒。時限一定要比它長。", "key")
     f.text(20, 260, "QEMU 要「真的去算」，那段時間 CPU 停在寫 START 的那一行，時鐘照走，所以再留一些。", "sm")
     f.text(20, 284, "真的 NPU 不會讓 CPU 停住。", "sm")

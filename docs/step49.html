@@ -283,8 +283,8 @@ details summary { cursor: pointer; color: var(--head); }
   <path class="s-dash" d="M160 330 L1020 330"/>
   <rect x="170.0" y="50" width="130.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
   <text class="s-sm" x="235" y="72" text-anchor="middle">寫暫存器</text>
-  <rect x="304.0" y="50" width="440.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.08" stroke="var(--muted)" stroke-dasharray="4 3"/>
-  <text class="s-sm" x="524" y="72" text-anchor="middle">睡在 done 上（不佔 CPU）</text>
+  <rect x="304.0" y="50" width="542.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.08" stroke="var(--muted)" stroke-dasharray="4 3"/>
+  <text class="s-sm" x="575" y="72" text-anchor="middle">睡在 done 上（不佔 CPU）</text>
   <rect x="850.0" y="50" width="130.0" height="34" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
   <text class="s-sm" x="915" y="72" text-anchor="middle">讀結果</text>
   <rect x="304.0" y="130" width="366.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
@@ -377,7 +377,7 @@ details summary { cursor: pointer; color: var(--head); }
   <rect x="834.0" y="176" width="90.0" height="34" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
   <text class="s-sm" x="879" y="198" text-anchor="middle">讀到第 1 層</text>
   <text class="s-mono" x="20" y="112">第 0 層：388 週期　　第 1 層：201 週期　　第 2 層：848 週期</text>
-  <text class="s-sm" x="20" y="244">中斷線一直拉著，處理函式一直被叫，complete() 多叫了好幾次。</text>
+  <text class="s-sm" x="20" y="244">中斷線一直拉著：剛歸零，處理函式又被叫一次，complete() 就多了一次。</text>
   <text class="s-bad" x="20" y="270">實測印出：layer 1: 388 cycles, expected 201。整串結果往後錯一格，7 層只對 1 層。</text>
   <text class="s-key" x="20" y="294">規矩和第 18、38 章相同：先清掉，再叫醒；啟動之前先歸零。</text>
 </svg>
@@ -418,7 +418,7 @@ details summary { cursor: pointer; color: var(--head); }
   <text class="s-bad" x="518" y="146" text-anchor="middle">少了這一步</text>
   <text class="s-bad" x="722" y="146" text-anchor="middle">少了這一步</text>
   <text class="s-sm" x="518" y="168" text-anchor="middle">NPU 之後還會寫進緩衝區</text>
-  <text class="s-sm" x="722" y="188" text-anchor="middle">遲到的中斷會算在下一層頭上</text>
+  <text class="s-sm" x="722" y="168" text-anchor="middle">遲到的中斷會算在下一層頭上</text>
   <text class="s-key" x="20" y="232">時限怎麼定：規格允許的最慢一層是 2^28 次比較，一個週期比一次，100 MHz 要 2.7 秒。時限一定要比它長。</text>
   <text class="s-sm" x="20" y="260">QEMU 要「真的去算」，那段時間 CPU 停在寫 START 的那一行，時鐘照走，所以再留一些。</text>
   <text class="s-sm" x="20" y="284">真的 NPU 不會讓 CPU 停住。</text>

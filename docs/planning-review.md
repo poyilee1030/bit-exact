@@ -853,3 +853,13 @@ Spike 預設支援 S、U-mode；Step 7 逐指令比對時要用 `--priv=m`，mst
 | D245 | 核心模組不進 CMake，用核心自己的建置系統，由 `scripts/build_driver.sh` 包起來 | 模組的編譯選項由核心的設定決定，自己抄一份遲早會不一樣 | — |
 | D246 | CMake 加 `BITEXACT_TESTS`，Linux 那一組關掉它 | 那一組只要 NPU 的模型，不該要求裸機的編譯器與 GoogleTest | — |
 | D247 | sparse 與 checkpatch 進回歸 | 有一種錯只有靜態檢查看得出來（見 baseline）；檢查一般程式的位址有沒有用錯，第 51 步更需要 | — |
+
+### 決策記錄（Step 49）
+
+| 編號 | 決策 | 理由 | 後備 |
+|---|---|---|---|
+| D248 | 模組分成 `npu_main.c`（找裝置）、`npu_hw.c`（暫存器、記憶體、中斷）、`selftest.c`；只有 `npu_hw.c` 碰暫存器 | 核心規定模組的名字不能和它的其中一個檔案相同，本來就要改名；之後的介面（Step 51）只叫 `bitexact_npu_run()` | — |
+| D249 | 自我測試的題目與答案用 `request_firmware` 從檔案讀，格式沿用 Step 46 的 BXRL | 不必把資料編進模組；隨機層的檔案也能直接用 | KUnit |
+| D250 | 小 CNN 的題目由 Python 產生（`scripts/cnn_layers.py`），週期用 `report_npu.py` 的公式 | 整條標準答案都沒有用到 C++ 的模型 | — |
+| D251 | 時限預設 10 秒，可以用模組參數改 | 規格允許的最慢一層要 2.7 秒，見 baseline | — |
+| D252 | 讓 NPU 不回應的參數是「第 N 次啟動」（`x-test-hang=N`），不是從頭到尾都不回應 | 才測得到「放棄之後，下一層照樣成功」 | — |
