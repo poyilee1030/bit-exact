@@ -110,6 +110,19 @@ scripts/build_driver.sh                                                         
 scripts/run_linux.sh --npu build/regress-linux/libbitexact_npu.so --module build/linux-driver/bitexact_npu.ko
 ```
 
+## 3e. 合成工具（從原始碼建置，Step 55；非必要）
+
+量面積與時脈才要，回歸與 CI 都不需要。腳本從原始碼建 Yosys 0.72 與 OpenSTA，並把 SkyWater 130 奈米的元件庫組成兩個條件的 `.lib`，全部釘版本（4 核心約 30 分鐘，幾乎都在建 Yosys）：
+
+```bash
+sudo apt-get install -y build-essential cmake git bison flex libfl-dev swig tcl-dev libeigen3-dev libffi-dev libreadline-dev zlib1g-dev python3
+scripts/build_synth.sh              # 裝到 ~/.local/synth
+scripts/synth.py                    # 約 2 分鐘：面積表、每一種最長的路、兩個條件的最高時脈
+scripts/check_netlist.sh            # 約 6 分鐘：合成出來的電路跑原本給 RTL 的整層測試（要 3b 的 Verilator）
+```
+
+元件庫（`sky130_fd_sc_hd`）是 Apache 2.0 授權，兩個檔共 25 MB，不放進這個 repo，每次從官方的來源組出來再核對雜湊。
+
 ## 4. riscv-tests
 
 `third_party/riscv-tests` 是 git submodule，釘在 `d11abcf438`（裡面還有一層子模組 `env`）。

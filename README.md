@@ -6,14 +6,14 @@
 2. **NPU 的 C-Model**：逐位元正確的 int8 卷積與量化（功能模型），以及 MAC 陣列的週期近似模型（架構模型）。
 3. **系統整合**：RISC-V 韌體經記憶體映射暫存器驅動 NPU，跑完一個小 CNN。
 
-完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–54 全部完成。
+完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–55 全部完成。
 
 ## 目前進度（照實寫）
 
 | 部分 | 狀態 |
 |---|---|
 | 開發環境檢查（`scripts/check_host_env.sh`） | 完成，本機全過（Step 1） |
-| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸全過（目前 58 項，另有 QEMU 的 8 項、Linux 的 9 項；一鍵回歸與自動定位見下面「建置與測試」） |
+| 專案骨架、建置、回歸腳本、CI | 完成（Step 2）；本機與 GitHub Actions 回歸全過（目前 59 項，另有 QEMU 的 8 項、Linux 的 9 項；一鍵回歸與自動定位見下面「建置與測試」） |
 | RV32I 模擬器 | 完成（Step 3–6）：解碼器、執行核心與記憶體、CSR／M-mode trap／tohost、ELF 載入。官方 riscv-tests 的 rv32ui-p 與 rv32mi-p 共 59 個：58 個通過，`rv32ui-p-ma_data` 照規格略過（它要求硬體直接做非對齊存取，本模型和 Spike 預設一樣回報例外，見 baseline）。和 Spike 逐指令比對（Step 7）：59 個官方測試從入口到寫 tohost，每一條指令的 PC、暫存器、CSR、記憶體都和 Spike 相同 |
 | Spike 差分、RV32M、C 程式 | 完成（Phase 2）：Spike 逐指令比對（Step 7）、RV32M 乘除法（Step 8）完成：rv32um-p 8 個全過，官方測試共 67 個與 Spike 逐指令相同。C 程式（Step 9）完成：CRC-32、排序、矩陣乘法各編 -O0、-O2 兩份，模擬器的輸出 == 同一份 C 在 x86 上的輸出 == Spike 的輸出，6 個 ELF 也和 Spike 逐指令相同。效能（Step 10）完成：解碼快取讓模擬器從約 42 MIPS 到約 70 MIPS（Release 建置、本機），快取開與關的逐指令紀錄完全相同 |
 | NPU 功能模型、架構模型 | 功能模型完成（Phase 3）；架構模型完成（Phase 4）：NPU 規格寫好（[docs/npu-spec.md](docs/npu-spec.md)，Step 14）：8×8 的 weight-stationary MAC 陣列、每個週期的時序與週期公式（附手算例子）、暫存器表與協定；暫存器表由 `spec/npu_regs.toml` 產生 C 與 C++ 共用的標頭。週期模型完成（Step 15）：逐週期模擬 N×N 個 PE（每個週期先用上一個週期的暫存器算新值、再一起換上），每一層的數值和功能模型逐位元相同、週期數等於規格的公式；小 CNN 一張影像 2453 週期（計算 1562）、外部記憶體 4190 位元組，和規格 9.1 的表一致。切塊完成（Step 16，規格 1.1）：緩衝區放不下的層切成「一組輸出通道 × 一段輸出列」，卷積多搬 halo；緩衝區縮到各 256、128 位元組，小 CNN 100 張 × 7 層照樣和 NumPy 逐位元相同；每一層的總週期拆成計算、搬運、等待，三種緩衝區大小都和 `scripts/report_npu.py` 另外寫的公式相同（一張 2453、3119、5290 週期）。Phase 3：量化規格定案（[docs/quant-spec.md](docs/quant-spec.md)，TFLite v2.16.1 的雙次捨入）；再量化與張量完成（Step 11），C++ 與獨立寫的 NumPy 參考實作在 10 萬組向量上逐位元相同。卷積與 depthwise 卷積完成（Step 12）：各 1000 組隨機形狀與 NumPy 逐位元相同，padding 照規格填輸入的 zero point。池化、ReLU、全連接與端到端的小 CNN 完成（Step 13）：手寫數字的 7 層 CNN 量化成 int8（[models/](models/README.md)），測試集 300 張 × 7 層，C++ 每一層的輸出與累加器都和自己讀檔的 NumPy 逐位元相同；浮點模型答對 288 張、int8 答對 287 張 |
@@ -24,6 +24,7 @@
 | 計時器中斷、FreeRTOS | 完成（Phase 9，[phase09.md](phase09.md)）：CLINT 完成（Step 35）——`mtime`、`mtimecmp`、`msip`（位址和 Spike 相同）、三種中斷與優先序、`time`／`timeh`；`wfi` 真的停住，停住的步不退休、裝置照走。NPU 的驅動改成不會睡死的等法。最小的工作切換完成（Step 36，`fw/minirtos/`）：固定時間片、兩個工作輪流；FreeRTOS V11.3.3 移植完成（Step 37，`fw/rtos/`），核心不修改；NPU 的推論是其中一個工作（Step 38），等的時候讓出 CPU，結果與三種 NPU 模型都相同 |
 | SystemC／TLM | 完成（Phase 10，[phase10.md](phase10.md)）：SystemC 接進建置（Step 39，`tlm/`，執行檔 `bitexact-tlm`）：延遲線和 RTL 逐週期相同；照事件走的計時器。TLM 平台（Step 40，`bitexact-tlm run`）：核心、匯流排、RAM、console、tohost 用 TLM-2.0 接起來，73 支程式的逐指令紀錄和 `bitexact run` 相同，速度約七分之一。NPU、CLINT、中斷也接上了（Step 41），10 支韌體的逐指令紀錄相同；`--quantum Q` 讓核心先跑 Q 步再對時，Q = 100 時快 4 倍、答案不變。`--bus=at`（Step 42，[docs/bus-spec.md](docs/bus-spec.md)）模擬核心與 NPU 的 DMA 搶匯流排，手算的時間軸逐筆相同 |
 | QEMU 裡的 NPU、RISC-V Linux 驅動 | Phase 11、12 完成（[phase11.md](phase11.md)、[phase12.md](phase12.md)）：從原始碼建 QEMU 11.2.0，裡面有第一個自己寫的裝置 `tohost`（Step 43）。板子 `-M bitexact` 的位址和模擬器相同，沒用到 NPU 的韌體不改就能跑（Step 44，`scripts/run_qemu.sh <elf>`）：官方測試 67 支有 66 支結果相同，C 程式、`two_tasks`、FreeRTOS 的輸出與結束碼都相同。NPU 的外殼（Step 45）：同一份 C++ 模型編成 `libbitexact_npu.so`，經一層 C 介面（[c_api.h](include/bitexact/npu/c_api.h)）裝進板子，暫存器、存取錯誤、重設、中斷線和模型逐次相同。Step 46 接上 DMA、時間與中斷：100 張影像的答案和 NumPy 相同、NPU 245300 個週期和模擬器相同（`scripts/run_qemu.sh build/dev/fw/npu_demo_irq.elf`）。Step 47：在 QEMU 的 `virt` 板子上開一個自己建的最小 Linux（6.18.71，17 項設定），跑自己寫的 init，約半秒開機到關機（`scripts/run_linux.sh`）。Step 48：`virt` 板子接上同一個 NPU（`-M virt,npu-lib=…`），核心模組 `bitexact_npu.ko` 照裝置樹找到它、讀出 ID 與版本；另外建一份開了 KASAN、kmemleak、lockdep 的核心，故意寫錯一個位元組，腳本指得出是哪一行。Step 49：驅動自己配 NPU 搆得到的記憶體、睡著等中斷；載入時加 `selftest=1000`，小 CNN 的七層輪流跑 1000 次，輸出和 NumPy 逐位元相同、中斷剛好 1000 次；NPU 不回應時會放棄、重設，下一層照常。Step 50：規格 1.4 替 NPU 加上 DMA 視窗，寫錯的層紀錄寫不到緩衝區外面。Step 51：`/dev/bitexact-npu`，一般程式開檔、直接寫進 NPU 看得到的記憶體、送出一層（[docs/npu-uapi.md](docs/npu-uapi.md)）。Step 52：一般的 C++ 程式 `bxnpu_run` 在 Linux 上跑完 300 張影像，2100 層和 NumPy、功能模型逐位元相同，答對 287 張、735900 個週期（`scripts/build_linux_apps.sh`）。Step 53：先來先做的隊伍；四顆 CPU、8 支程式同時用、隨機殺掉 1000 支、NPU 卡住，沒有一層算錯，也沒有漏掉記憶體。Step 54：DMA 視窗的檢查做進 RTL，電路自己擋住視窗外的讀寫，週期數不變 |
+| 合成：面積與時脈 | 完成（Phase 13，[phase13.md](phase13.md)，Step 55）：用 Yosys、OpenSTA 與 SkyWater 130 奈米的元件庫合成現有的 RTL，不改電路。運算邏輯 0.79 mm²；緩衝區與累加器照現在的寫法只能用正反器，要 44 mm²。最高時脈約 14 MHz（典型條件、沒有算拉線），瓶頸是一個週期做完的平均池化除法；修好之後輪到再量化（約 30 MHz）。合成出來的網表跑過整層測試，答案與週期和 RTL 相同 |
 
 `bitexact run <elf> [--max-insns N]` 載入 ELF、跑到程式寫 `tohost` 為止：結束碼 0 = 通過，1 = 失敗或逾時（印出第幾項，以及第一次與最後一次 trap），2 = 載不進來或用法錯誤。`scripts/run_riscv_tests.sh --bitexact build/dev/bitexact` 建出並跑完整套官方測試。加上 `--trace FILE` 會每條退休的指令寫一行紀錄（格式和 Spike 的 `--log-commits` 相同）；`scripts/diff_spike.sh --bitexact build/dev/bitexact <elf>...` 讓兩邊各跑一次、逐指令比對，指出第一個不同的地方。`scripts/run_random.sh --bitexact build/dev/bitexact --count C --seed S` 產生 C 支隨機程式、每一支都這樣比；有不同時印出種子與重現的指令，程式和兩邊的紀錄留在 `build/random-fail/`。`scripts/run_isa_coverage.sh --bitexact build/dev/bitexact` 列出規格的哪些情況發生過、還缺哪些；`scripts/code_coverage.sh` 量程式碼覆蓋率（要 `gcovr`）。
 
@@ -50,7 +51,7 @@ scripts/regress.sh --group linux # Phase 12 的 9 項，加上建 QEMU（第一�
 
 `regress.sh` 的結束碼：0 = 全過、1 = 有項目沒過、2 = 無法量測（工具不在）或用法錯誤。
 每一項印一行；有項目沒過時，印出 log 的最後幾行，再由 `scripts/locate_failure.py` 自動指出最小的出錯位置（「定位：」那一行：哪一條指令和 Spike 分歧、哪一張影像哪一層哪個座標、錯在乘加還是再量化、韌體收到哪個錯誤碼）。最後一張總表列出每一項的結果、秒數與定位。每一項的完整輸出在 `build/regress-logs/`。
-CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--quick`，每晚與手動觸發跑完整版。目前完整版 58 項；QEMU 的 8 項、Linux 的 9 項各在另一個 job 同時跑。
+CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--quick`，每晚與手動觸發跑完整版。目前完整版 59 項；QEMU 的 8 項、Linux 的 9 項各在另一個 job 同時跑。
 
 ### 每一項在驗什麼
 
@@ -58,7 +59,7 @@ CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--
 |---|---|
 | env-check-tests、line-endings、book | 環境檢查腳本本身；所有檔案是 LF；教學書的連結、節錄、圖與重建結果 |
 | decode-vectors、golden-quant、golden-conv、golden-layers、golden-model | 解碼器與量化、卷積、各層的向量檔是最新的；NumPy 參考實作本身的測試 |
-| compare-tensors-tests、export-model-tests、report-npu-tests、locate-tests、model-reproducible、gen-regs-tests | 比對、匯出、週期公式、自動定位這些工具本身；入庫的模型可以重新產生；暫存器標頭和描述檔一致 |
+| compare-tensors-tests、export-model-tests、report-npu-tests、locate-tests、model-reproducible、gen-regs-tests、synth-tests | 比對、匯出、週期公式、自動定位這些工具本身；入庫的模型可以重新產生；暫存器標頭和描述檔一致 |
 | build-gcc、unit-gcc、build-clang、unit-clang | 兩個編譯器各建一次（Debug + ASan/UBSan、警告當錯誤），跑全部單元測試（`--quick` 只有 GCC；GCC 的 RTL 測試另外算在 rtl-unit） |
 | tlm-run | TLM 平台跑 67 支官方測試與 6 支 C 程式：輸出、結束碼、逐指令紀錄都和原本的模擬器逐位元組相同 |
 | tlm-fw | 10 支韌體（NPU、計時器、FreeRTOS）在 TLM 平台上：每一步對時就和原本逐指令相同；先跑 10、100、1000 步再對時，答案相同 |
@@ -109,6 +110,7 @@ fw/          RV32 韌體與啟動碼（Phase 2、5）
 scripts/     環境、回歸、差分比對、向量產生、NumPy 參考實作、訓練與量化
 tests/       scripts/ 自己的測試
 qemu/        編進 QEMU 的裝置與板子（Phase 11；GPL-2.0-or-later）
+syn/         合成用的檔案：記憶體的模型與量好的大小、網表的外殼（Phase 13）
 linux/       RISC-V Linux 的核心設定、第一支程式 init、NPU 的驅動（Phase 12）
 models/      入庫的小 CNN（浮點權重、int8 模型、測試影像，Step 13）
 third_party/ riscv-tests（Step 6）、FreeRTOS-Kernel（Step 37）：都是 submodule

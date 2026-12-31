@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 55 — 量面積與時脈：這顆 NPU 有多大、能跑多快 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step54.html">← Step 54：把門做進電路</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 55</span>
+  <h1>量面積與時脈：這顆 NPU 有多大、能跑多快</h1>
+  <p class="lede">到上一章為止，我們知道一張影像要 2453 個週期，卻不知道一個週期有多長。
+這一章把 RTL <strong class="key">合成</strong>成真的元件，量出這顆 NPU 有多大、時脈最快多少、是誰拖慢了大家。電路一個字都沒有改。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-repro">9</a></td><td class="new">scripts/build_synth.sh</td><td>備好 Yosys、OpenSTA 與元件庫，全部釘版本</td></tr>
+  <tr><td><a href="#sec-path">4</a></td><td class="new">scripts/synth.py</td><td>合成、列出面積、找出每一種最長的路</td></tr>
+  <tr><td><a href="#sec-memory">3</a></td><td class="new">syn/memories.json</td><td>記憶體單獨量好的大小與延遲</td></tr>
+  <tr><td><a href="#sec-trust">7</a></td><td class="new">scripts/check_netlist.sh</td><td>拿合成出來的電路，跑原本給 RTL 的測試</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>整顆晶片的速度，由最慢的那一條路決定。</div>
+  <div><h4>這一章的互動雙方</h4>你寫的 RTL ⇄ 晶圓廠賣的元件。</div>
+  <div><h4>這一步不做</h4>不改電路。找到的問題列成建議（第 8 節），附上好處與代價。</div>
+</div>
+
+<div class="legend"><span class="npu">運算</span><span class="model">記憶與控制</span><span class="host">資料搬運</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-tools">1　合成就是編譯</h2>
+<!--@@fig {"name": "tools", "no": "55.1", "cap": "差別在輸出：g++ 給你一串指令，Yosys 給你一張「要買哪些元件、怎麼接」的清單，叫網表。"}@@-->
+<!--@@fig {"name": "cells", "no": "55.2", "cap": "元件庫就是晶圓廠的指令集。µm² 是平方微米；一根頭髮的截面大約 4000 µm²。"}@@-->
+<p>拿上一章那三行的窗口檢查來試，它變成這些元件：</p>
+<!--@@run {"file": "step55/small.txt", "cmd": "bash docs/examples/step55/small.sh", "marks": {"388 個元件": 1, "xnor2_1": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">一個 33 位元的加法、兩個比較，388 個元件。沒有正反器：純組合邏輯。</li>
+  <li data-m="②">XNOR、XOR 和 maj3（三個裡面取多數）是加法器的零件：前兩個算這一位的和，後一個算進位。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-area">2　運算有多大</h2>
+<!--@@fig {"name": "modules", "no": "55.3", "cap": "寬度決定面積：乘法器的大小大約是兩邊位元數的乘積。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-memory">3　記憶體：寫得出來，買不到</h2>
+<!--@@fig {"name": "scale", "no": "55.4", "cap": "方塊的面積照比例。C++ 的陣列愛讀幾次就讀幾次，硬體的每一次「同時讀」都要多一整組電路。"}@@-->
+<p>所以這本書的數字分成兩份：運算邏輯可以當真，記憶體只是在說「照現在的寫法會這麼誇張」。真的晶片會用 SRAM，那就要改讀的方式（第 8 節）。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-path">4　時脈由最長的路決定</h2>
+<!--@@fig {"name": "clock", "no": "55.5", "cap": "OpenSTA 不跑模擬，它把每一條可能的路都加總一遍，找出最長的。叫靜態時序分析。"}@@-->
+<!--@@fig {"name": "longest", "no": "55.6", "cap": "C++ 裡 a / b 和 a + b 一樣是一行；在電路裡差了幾十倍。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-ladder">5　修好第一名，換第二名</h2>
+<!--@@fig {"name": "ladder", "no": "55.7", "cap": "每一條都是單獨量的。最後一列是乘加陣列自己的極限：外面全部修好，也不會比它快。"}@@-->
+<!--@@fig {"name": "corners", "no": "55.8", "cap": "元件庫裡有好幾份時間表，叫 corner。典型的看趨勢，最慢的決定規格。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-window">6　上一章的門花了多少</h2>
+<!--@@fig {"name": "window", "no": "55.9", "cap": "同一支腳本、同一套設定，量 Step 54 之前和之後的 RTL。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-trust">7　這些數字可以相信到哪裡</h2>
+<!--@@fig {"name": "trust", "no": "55.10", "cap": "比例和排名比絕對值可靠。"}@@-->
+<p>還有一個更基本的問題：量的真的是這顆 NPU 嗎？工具要是讀錯一行，量到的就是別的電路。所以把網表接上原本的測試再跑一次：</p>
+<table>
+  <tr><th style="width:24rem">10 萬個元件的網表，跑原本給 RTL 的測試</th><th>結果</th></tr>
+  <tr><td>小 CNN 一張影像，7 層</td><td class="ok">答案與每一層的週期都和 RTL 相同，合計 2453 個週期</td></tr>
+  <tr><td>DMA 視窗的 7 個測試</td><td class="ok">全部通過</td></tr>
+  <tr><td>40 個隨機層、最大的形狀</td><td class="ok">和功能模型、架構模型逐位元、逐週期相同</td></tr>
+</table>
+<p>這個檢查真的有用嗎？把 10 萬個元件裡的一個 NAND 換成 NOR，5 個測試馬上變紅，第一個就說出是哪一張影像、哪一層、哪一個座標。</p>
+<p>路徑也核對過：把第一名的除法切掉，剩下最長的剛好等於表上的第二名；再切掉第二名，剩下第三名，一路對到底。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-advice">8　想變快、變小，該改哪裡</h2>
+<p>這一章只量，不改。照好處排：</p>
+<table>
+  <tr><th style="width:2.5rem">#</th><th style="width:19rem">改什麼</th><th style="width:19rem">好處</th><th>代價</th></tr>
+  <tr><td>1</td><td>把除法分成好幾個週期做，或改成乘以倒數</td><td class="ok">時脈 14 → 30 MHz，加倍</td><td>規格第 5 節與架構模型要改；一個週期算一位的話，小 CNN 一張多約 170 個週期（7%）</td></tr>
+  <tr><td>2</td><td>把乘法、捨入、夾值切成兩三級管線</td><td class="ok">時脈 30 → 60 MHz（要先做第 1 項）</td><td>每一塊多兩三個週期；多幾百個正反器；規格 4.2 的公式要改</td></tr>
+  <tr><td>3</td><td>緩衝區的位址先記進正反器，下一個週期才讀</td><td class="ok">時脈 60 → 約 85 MHz（用現有的路扣掉算位址的時間估的；要先做前兩項）</td><td>每一塊多 1 個週期；這也是換成 SRAM 的第一步</td></tr>
+  <tr><td>4</td><td>m、s、bias 不要一個週期讀完 12 個位元組</td><td class="ok">面積少約 7 mm²</td><td>每個通道的參數多花幾個週期，要另外排時間</td></tr>
+  <tr><td>5</td><td>緩衝區與累加器換成 SRAM，RTL 改成同步讀、分塊</td><td class="ok">記憶體從 44 mm² 降到個位數（24 KB 的現成 SRAM 約 3.4 mm²，只算容量）</td><td>改動最大：位址產生要重做，規格 1.3 的「N 個讀取埠」要換掉</td></tr>
+</table>
+<p>順序很重要：第 1 項沒做之前，做第 2 項時脈不會動。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/build_synth.sh          # 第一次約半小時，要先裝 docs/setup.md 列的套件\nscripts/synth.py                # 約 2 分鐘\nscripts/check_netlist.sh        # 約 6 分鐘"}@@-->
+<p>試試看：複製一份 <code>rtl/</code>，把 <code>ppu.sv</code> 裡的 <code>/ $signed(SUM_W'(count))</code> 改成 <code>&gt;&gt;&gt; 2</code>（答案當然不對了），用 <code>scripts/synth.py --rtl 那個目錄</code> 量一次。猜猜時脈會變成多少？</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>模擬每個週期都對，時脈卻只能跑預期的十分之一</dd>
+  <dt>後果</dt><dd>一行 <code>/</code> 或很寬的 <code>*</code> 塞在一個週期裡</dd>
+  <dt>正解</dt><dd>合成一次看最長的路；除法改成查表、或分好幾個週期做</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>面積比預期大幾十倍</dd>
+  <dt>後果</dt><dd>記憶體用了 SRAM 做不到的讀法，全部變成正反器與選擇器</dd>
+  <dt>正解</dt><dd>先看元件庫有哪幾種 SRAM，再決定 RTL 一個週期讀幾次</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>花很多力氣縮短一條路，時脈沒有變</dd>
+  <dt>後果</dt><dd>修的不是最長的那一條</dd>
+  <dt>正解</dt><dd>先排名，從第一名開始修，修完重新排一次</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>改了 A 模組，沒動的 B 模組面積也變了</dd>
+  <dt>後果</dt><dd>把工具的雜訊當成改動的效果</dd>
+  <dt>正解</dt><dd>先量同一份 RTL 會差多少，比那個小的差異不要解讀</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>分析說某一種路「沒有」或特別短</dd>
+  <dt>後果</dt><dd>條件寫錯，漏掉了真的最長的那一條</dd>
+  <dt>正解</dt><dd>換一種問法再算一次：把它切掉，看總表的第一名有沒有跟著換人</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你的加速器時脈可以跑多快？</p>
+  <p>結論：<strong>合成後的估計是典型條件 14 MHz、最慢條件 7 MHz（SkyWater 130 奈米），瓶頸是平均池化的除法，不是乘加陣列</strong>。理由：我用 Yosys 合成、OpenSTA 做靜態時序分析，除法那條路 70 ns，乘加陣列自己只要 6.6 ns。把除法拿掉重跑，時脈變成 30 MHz，下一個瓶頸是再量化的 32 位元乘法。邊界：沒有擺放與拉線，緩衝區是用正反器模擬的，所以我只用它排名和比較，不當成規格。</p>
+  <p class="q">Q：C-Model 的週期數很準，為什麼還要看合成？</p>
+  <p>結論：<strong>時間等於週期數乘上週期的長度，C-Model 只知道前面那一個</strong>。理由：我的池化單元在最後一格的同一個週期做除法，架構模型說這樣最省週期，合成後才發現這個決定讓整顆晶片的時脈只剩一半。邊界：合成的數字還沒有算拉線，比例可以用來做決定，絕對值要等擺放與拉線之後才算數。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結</h2>
+<ul>
+  <li>合成把 RTL 變成一張元件清單；面積是元件加起來，時脈是最長的那一條路。</li>
+  <li>記憶體和運算要分開看：同時讀好幾個位址的記憶體，沒有現成的可以買。</li>
+  <li>先排名再動手；修好第一名，第二名就變成瓶頸。</li>
+  <li>量之前先確認量的是對的電路：網表跑一次原本的測試。</li>
+  <li><strong class="ok">結果：運算 0.79 mm²，記憶體照現在的寫法要 44 mm²；最高 14 MHz，被平均池化的除法卡住；窗口檢查只花 1% 的面積</strong>。</li>
+</ul>
+
+<h3>自我測驗</h3>
+<details><summary>1. 把除法改成分 8 個週期做，小 CNN 一張影像會變快還是變慢？</summary>
+<p>快很多。8 個週期用到除法，每一次多 7 個週期，2453 變成 2509；時脈從 14 MHz 變成 30 MHz（輪到再量化）。一張從 172 µs 變成 82 µs。</p></details>
+<details><summary>2. 為什麼 WBUF 和 IBUF 一樣是 8 KB，卻大這麼多？</summary>
+<p>它有 20 個讀取埠，IBUF 只有 8 個。每一個埠都要一整組 8192 選 1 的選擇器。</p></details>
+<details><summary>3. 窗口檢查的路比乘加陣列還長，為什麼說它不影響時脈？</summary>
+<p>時脈看的是最長的那一條。它前面還有除法、再量化、池化、輸入、權重、累加，要這些全部修到比它短，才輪到它。</p></details>
+<details><summary>4. 測試全部通過，為什麼看不出除法有問題？</summary>
+<p>模擬裡一個週期要多長都可以，除法一定來得及。時脈是模擬看不到的東西。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step54.html">← Step 54：把門做進電路</a><span class="off">（最後一章）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>
