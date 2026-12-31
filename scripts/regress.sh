@@ -51,7 +51,7 @@ FW="$ROOT/build/regress-$FIRST_CC/fw"
 
 # 全部的項目，照執行的順序（--only 拿它檢查名字；加新項目時兩邊都要加）。
 ALL_ITEMS="env-check-tests line-endings book decode-vectors golden-quant golden-conv compare-tensors-tests
-golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases golden-pipeline report-cpi-tests isa-coverage-tests rtl-coverage-tests rtl-lint"
+golden-layers golden-model export-model-tests report-npu-tests locate-tests model-reproducible gen-regs-tests gen-random-tests shrink-tests pipeline-cases golden-pipeline report-cpi-tests isa-coverage-tests rtl-coverage-tests synth-tests rtl-lint"
 for cc in $COMPILERS; do ALL_ITEMS+=" build-$cc unit-$cc"; done
 AFTER_BUILD="rtl-unit tlm-unit tlm-run runner-tests riscv-tests diff-trace-tests diff-spike-tests spike-diff run-random-tests random-isa isa-coverage shrunk-isa nightly-random-tests pipeline-model
 fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-cycle npu-fw minirtos freertos npu-rtos tlm-fw tlm-at rtl-e2e rtl-fw"
@@ -327,6 +327,7 @@ item report-cpi-tests python3 "$ROOT/tests/test_report_cpi.py"
 item isa-coverage-tests python3 "$ROOT/tests/test_isa_coverage.py"
 # RTL 的覆蓋率報告本身（Step 29）：合併、和理由雙向對帳、壞檔。
 item rtl-coverage-tests python3 "$ROOT/tests/test_rtl_coverage.py"
+item synth-tests python3 "$ROOT/tests/test_synth.py"
 # RTL 的靜態檢查（Step 20）：每個模組各當一次頂層，Verilator 的警告全開、有警告就算失敗。
 item rtl-lint bash "$ROOT/scripts/lint_rtl.sh"
 for cc in $COMPILERS; do

@@ -182,7 +182,7 @@ rtl/requant.sv  test/rtl/test_requant.cpp
 
 ### 這一步不做
 
-- 不切管線、不量時脈頻率（要合成工具與元件庫，這個 repo 沒有）
+- 不切管線、不量時脈頻率（要合成工具與元件庫；Step 55 才量，見 `phase13.md`）
 <!-- STEP_DETAIL_END -->
 
 **驗收條件**
@@ -502,7 +502,7 @@ scripts/{regress.sh,locate_failure.py}
 ### 這一步不做
 
 - 暫存器與層紀錄的解析不寫成 RTL（記在選修清單）
-- 不合成、不上 FPGA
+- 不合成（Step 55 才做，見 `phase13.md`）、不上 FPGA
 <!-- STEP_DETAIL_END -->
 
 **驗收條件**
