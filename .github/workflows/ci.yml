@@ -160,6 +160,11 @@ jobs:
       - name: Regression (linux)
         run: scripts/regress.sh --group linux
 
+      # 每晚換新的種子（Step 53）：什麼時候殺、哪一批隨機層都不同。紅了就用印出來的種子重跑。
+      - name: Stress (new seed every night)
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        run: tests/test_linux_stress.sh build/regress-linux/libbitexact_npu.so build/regress-linux/dump_random_layers --seed "$(date -u +%y%m%d)$(printf %02d $((GITHUB_RUN_NUMBER % 100)))" --rounds 2000
+
       - name: Upload regression logs
         if: failure()
         uses: actions/upload-artifact@v4

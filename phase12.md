@@ -480,7 +480,7 @@ scripts/build_linux_apps.sh  tests/test_linux_cnn.sh
 **規模目標**
 
 ```text
-預估新增 code：約 200 lines
+預估新增 code：約 200 lines；實際驅動約 70 行，另有壓力測試與腳本約 330 行
 ```
 
 **實作範圍**
@@ -488,7 +488,7 @@ scripts/build_linux_apps.sh  tests/test_linux_cnn.sh
 - 排隊：把 Step 51 的那把鎖換成先來先做的隊伍；等的時候可以被訊號打斷
 - 收尾：程式在任何時刻消失，NPU 停下來之後才釋放緩衝區
 - 逾時之後重設 NPU，只影響送出那一層的程式
-- 回歸加 `linux-npu`；每晚加隨機層與隨機的「何時殺掉」，種子印出來可以重現
+- 回歸加 `linux-stress`；每晚加隨機層與隨機的「何時殺掉」，種子印出來可以重現
 
 <!-- STEP_DETAIL_START -->
 ### 這一步到底要做什麼
@@ -519,8 +519,8 @@ linux/tests/stress.cpp、tests/test_linux_stress.sh:
 ### 預期檔案
 
 ```text
-linux/driver/{queue.c,…}  linux/tests/stress.cpp  tests/test_linux_stress.sh
-scripts/{regress.sh,nightly_random.sh}  .github/workflows/ci.yml
+linux/driver/npu_hw.c  linux/configs/{virt,debug}.config  linux/tests/{stress.cpp,npu_client.h}
+tests/test_linux_stress.sh  scripts/regress.sh  .github/workflows/ci.yml
 ```
 
 ### 驗證

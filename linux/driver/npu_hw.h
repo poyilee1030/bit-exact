@@ -4,8 +4,9 @@
 #define BITEXACT_NPU_HW_H
 
 #include <linux/completion.h>
+#include <linux/list.h>
 #include <linux/miscdevice.h>
-#include <linux/mutex.h>
+#include <linux/spinlock.h>
 #include <linux/sizes.h>
 #include <linux/types.h>
 
@@ -23,7 +24,9 @@ struct bitexact_npu {
 	u32 version, config;    /* 載入時讀出來的 VERSION、CONFIG */
 	struct miscdevice misc; /* /dev/bitexact-npu */
 
-	struct mutex lock; /* NPU 同時只能做一層：拿著它才能碰暫存器與下面的 done */
+	/* 排隊的人，先來的在前面。排在最前面的那一個，才能碰暫存器與下面的 done。 */
+	struct list_head queue;
+	spinlock_t queue_lock; /* 保護這條隊伍本身：只拿一下子，拿著的時候不睡 */
 
 	/* 中斷處理函式寫，等的那一方讀；done 保證先寫完才讀。 */
 	struct completion done;

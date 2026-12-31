@@ -58,7 +58,7 @@ fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 CORE_ITEMS=" $(echo $ALL_ITEMS $AFTER_BUILD $SLOW) "
 QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board qemu-npu-regs qemu-npu-random qemu-fw "
-LINUX_ITEMS=" qemu-build linux-build-tests linux-build linux-host-build linux-boot linux-probe linux-selftest linux-uapi linux-cnn "  # 要用同一個 QEMU，所以 qemu-build 兩組都有
+LINUX_ITEMS=" qemu-build linux-build-tests linux-build linux-host-build linux-boot linux-probe linux-selftest linux-uapi linux-cnn linux-stress "  # 要用同一個 QEMU，所以 qemu-build 兩組都有
 # --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。沒有一組全部都有，就是 all。
 all_in() { for name in ${ONLY//,/ }; do [[ "$1" == *" $name "* ]] || return 1; done; }
 any_in() { for name in ${ONLY//,/ }; do [[ "$1" != *" $name "* ]] || return 0; done; return 1; }
@@ -98,7 +98,7 @@ if [[ -n "$ONLY" ]]; then
         fi
         # 後面的項目用這兩個建出來的東西，不拿舊的來測。
         need=""
-        case "$name" in qemu-unit) need="qemu-build" ;; linux-boot) need="qemu-build linux-build" ;; linux-probe | linux-selftest | linux-uapi | linux-cnn) need="qemu-build linux-build linux-host-build" ;; qemu-board | qemu-npu-* | qemu-fw) need="qemu-build qemu-host-build" ;; esac
+        case "$name" in qemu-unit) need="qemu-build" ;; linux-boot) need="qemu-build linux-build" ;; linux-probe | linux-selftest | linux-uapi | linux-cnn | linux-stress) need="qemu-build linux-build linux-host-build" ;; qemu-board | qemu-npu-* | qemu-fw) need="qemu-build qemu-host-build" ;; esac
         for dep in $need; do
             [[ "$ONLY" != *",$dep,"* ]] || continue
             echo "（--only 列了 $name：自動補上 $dep）"
@@ -179,11 +179,11 @@ want() {
 }
 
 # NumPy 算標準答案（Step 46）。沒有它是量不到，不是 NPU 錯了。
-if want qemu-npu-random || want qemu-fw || want linux-selftest || want linux-uapi || want linux-cnn; then
+if want qemu-npu-random || want qemu-fw || want linux-selftest || want linux-uapi || want linux-cnn || want linux-stress; then
     python3 -c 'import numpy' 2> /dev/null || { echo "無法量測：python3 沒有 NumPy（apt 的 python3-numpy）" >&2; exit 2; }
 fi
 # 在客體裡跑的 C++ 程式（Step 51）。
-if { want linux-uapi || want linux-cnn; } && ! command -v riscv64-linux-gnu-g++ > /dev/null; then
+if { want linux-uapi || want linux-cnn || want linux-stress; } && ! command -v riscv64-linux-gnu-g++ > /dev/null; then
     echo "無法量測：找不到 riscv64-linux-gnu-g++（apt 的 g++-riscv64-linux-gnu）" >&2
     exit 2
 fi
@@ -457,7 +457,7 @@ qemu_item qemu-npu-regs "qemu-build qemu-host-build" python3 "$ROOT/tests/test_q
 # 真的算（Step 46）：1000 個隨機層，題目由 C++ 產生、答案由 NumPy 算；時鐘由測試撥，差 1 奈秒都看得出來。
 qemu_npu_random() {
     local layers="$QBUILD/random_layers"
-    "$QBUILD/test/dump_random_layers" "$layers.in" 1000 &&
+    "$QBUILD/dump_random_layers" "$layers.in" 1000 &&
         python3 "$ROOT/scripts/random_layers.py" "$layers.in" "$layers.bin" &&
         python3 "$ROOT/tests/test_qemu_npu_random.py" --layers "$layers.bin" --lib "$QBUILD/libbitexact_npu.so"
 }
@@ -482,7 +482,7 @@ item linux-build linux_build
 LBUILD="$ROOT/build/regress-linux"
 linux_host_build() {
     "$CMAKE" -S "$ROOT" -B "$LBUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBITEXACT_RTL=OFF -DBITEXACT_TLM=OFF -DBITEXACT_TESTS=OFF &&
-        "$CMAKE" --build "$LBUILD" --target bitexact_npu
+        "$CMAKE" --build "$LBUILD" --target bitexact_npu dump_random_layers
 }
 item linux-host-build linux_host_build
 # 在 virt 板子上開機、跑 init、關機；開不起來時說得出停在哪裡（Step 47）。
@@ -497,6 +497,9 @@ qemu_item linux-selftest "qemu-build linux-build linux-host-build" linux_driver 
 qemu_item linux-uapi "qemu-build linux-build linux-host-build" linux_driver test_linux_uapi.sh
 # 一般程式跑完小 CNN（Step 52）：300 張、2100 層和 NumPy、功能模型逐位元相同，答對 287 張。
 qemu_item linux-cnn "qemu-build linux-build linux-host-build" linux_driver test_linux_cnn.sh
+# 八支程式同時用、隨機的時刻殺掉、NPU 卡住（Step 53）：一顆與四顆 CPU；加上 1000 個隨機層。
+linux_stress() { BITEXACT_LINUX="$LINUX_PREFIX" BITEXACT_LINUX_DEBUG="$LINUX_DEBUG_PREFIX" bash "$ROOT/tests/test_linux_stress.sh" "$LBUILD/libbitexact_npu.so" "$LBUILD/dump_random_layers"; }
+qemu_item linux-stress "qemu-build linux-build linux-host-build" linux_stress
 
 # 總表：每一項一列（略過的也列出來），失敗的附上定位。
 echo

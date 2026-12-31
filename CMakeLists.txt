@@ -113,6 +113,10 @@ if(BITEXACT_TLM)
     endif()
 endif()
 
+# 把隨機層寫成檔案（Step 46），給 QEMU 與 Linux 驅動的測試當題目。Linux 那一組不建 test/，所以放在這裡。
+add_executable(dump_random_layers EXCLUDE_FROM_ALL test/tools/dump_random_layers.cpp)
+target_link_libraries(dump_random_layers PRIVATE bitexact_core)
+
 # 只要模型的時候可以關掉（Step 48：Linux 那一組回歸只用 bitexact_npu），就不需要裸機的 RISC-V 編譯器與 GoogleTest。
 option(BITEXACT_TESTS "建置 test/ 的單元測試與 fw/ 的韌體" ON)
 if(BITEXACT_TESTS)
