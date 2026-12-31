@@ -68,7 +68,8 @@ expect "題目檔被截斷 → 說出來，核心沒事" 0 'selftest: layer [0-9
 expect "沒有題目檔 → 說出來，核心沒事" 0 'selftest: cannot read .*selftest.bin: -2' --npu "$LIB" --file "/bitexact_npu.ko=$KO" "$WORK/tool" load=selftest=7
 echo "--- 故意寫錯"
 broken npu_hw.c '	complete(&npu->done);' '	schedule_timeout_uninterruptible(1); complete(&npu->done);'
-expect "在中斷處理函式裡睡覺：除錯的核心當場說" 1 'BUG: scheduling while atomic' --debug --npu "$LIB" --file "/bitexact_npu.ko=$BAD" --file "/lib/firmware/bitexact/selftest.bin=$WORK/cnn.bin" "$WORK/tool" load=selftest=1
+# 說完之後，核心有一半的機會整個停住（它已經壞了）：不必等滿 60 秒。
+expect "在中斷處理函式裡睡覺：除錯的核心當場說" 1 'BUG: scheduling while atomic' --debug --timeout 25 --npu "$LIB" --file "/bitexact_npu.ko=$BAD" --file "/lib/firmware/bitexact/selftest.bin=$WORK/cnn.bin" "$WORK/tool" load=selftest=1
 has "指得出是哪個函式" 'bitexact_npu_irq at .*/npu_hw\.c:[0-9]+$'
 broken selftest.c '	bitexact_npu_buffer_free(npu, &buf);' ''
 expect "緩衝區忘了還：DMA 除錯的清單上還有它" 1 'dmaleft: .*10010000\.npu coherent' --debug --npu "$LIB" --file "/bitexact_npu.ko=$BAD" --file "/lib/firmware/bitexact/selftest.bin=$WORK/cnn.bin" "$WORK/tool" load=selftest=1 unload dmaleft

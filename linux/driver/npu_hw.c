@@ -69,9 +69,8 @@ int bitexact_npu_hw_init(struct bitexact_npu *npu, struct platform_device *pdev)
 	int ret;
 
 	init_completion(&npu->done);
-	ret = devm_mutex_init(dev, &npu->lock);
-	if (ret)
-		return ret;
+	INIT_LIST_HEAD(&npu->queue);
+	spin_lock_init(&npu->queue_lock);
 
 	/* NPU 的位址暫存器只有 32 位元：告訴核心，配給它的記憶體要在 4 GiB 以下。 */
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
@@ -104,11 +103,52 @@ void bitexact_npu_buffer_free(struct bitexact_npu *npu, struct bitexact_npu_buff
 	dma_free_coherent(npu->dev, BITEXACT_NPU_BUF_SIZE, buf->cpu, buf->dma);
 }
 
-/* 拿著 npu->lock 才能叫。 */
-static int run_locked(struct bitexact_npu *npu, const struct bitexact_npu_buffer *buf,
-		      const struct bitexact_npu_job *job, struct bitexact_npu_result *result)
+/* 排隊的一個人。放在他自己的堆疊上：離開隊伍之前，他不會回去。 */
+struct turn {
+	struct list_head node;
+	struct completion mine; /* 輪到我了 */
+};
+
+/*
+ * 離開隊伍，叫醒現在排在最前面的人。做完了、不想等了，都走這裡。
+ * 離開的是中間的人時，最前面那一個早就在做了：多叫他一次沒有作用，不必分兩種情況。
+ */
+static void leave_queue(struct bitexact_npu *npu, struct turn *turn)
+{
+	struct turn *next;
+
+	spin_lock(&npu->queue_lock);
+	list_del(&turn->node);
+	next = list_first_entry_or_null(&npu->queue, struct turn, node);
+	if (next)
+		complete(&next->mine);
+	spin_unlock(&npu->queue_lock);
+}
+
+/* 排到隊伍後面，等到輪到我。回傳 0，或 -ERESTARTSYS（等的時候收到訊號，已經離開隊伍了）。 */
+static int join_queue(struct bitexact_npu *npu, struct turn *turn)
+{
+	bool first;
+
+	init_completion(&turn->mine);
+	spin_lock(&npu->queue_lock);
+	first = list_empty(&npu->queue);
+	list_add_tail(&turn->node, &npu->queue);
+	spin_unlock(&npu->queue_lock);
+
+	if (first || !wait_for_completion_interruptible(&turn->mine))
+		return 0;
+	/* 訊號和「輪到你了」可能同時來：不能走掉就算了，要叫下一個，不然後面的人永遠等不到。 */
+	leave_queue(npu, turn);
+	return -ERESTARTSYS;
+}
+
+/* 排到最前面才能叫。 */
+static int run_first(struct bitexact_npu *npu, const struct bitexact_npu_buffer *buf,
+		     const struct bitexact_npu_job *job, struct bitexact_npu_result *result)
 {
 	u32 base = lower_32_bits(buf->dma);
+	long left;
 
 	/* 要在 START 之前：做完的中斷可能馬上就來。 */
 	reinit_completion(&npu->done);
@@ -130,13 +170,17 @@ static int run_locked(struct bitexact_npu *npu, const struct bitexact_npu_buffer
 	/* writel 保證：前面寫進緩衝區的東西，NPU 看到 START 的時候都已經看得到。 */
 	npu_write(npu, NPU_CTRL_OFFSET, NPU_CTRL_IRQ_EN_MASK | NPU_CTRL_START_MASK);
 
-	if (!wait_for_completion_timeout(&npu->done, msecs_to_jiffies(max(timeout_ms, 1)))) {
-		dev_err(npu->dev, "no answer after %u ms, status %#x: resetting\n", timeout_ms,
-			npu_read(npu, NPU_STATUS_OFFSET));
+	/* 一般的訊號不理：層已經開始了，等它做完。只有要殺掉這支程式的訊號會叫醒。 */
+	left = wait_for_completion_killable_timeout(&npu->done, msecs_to_jiffies(max(timeout_ms, 1)));
+	if (left <= 0) {
+		if (left == 0)
+			dev_err(npu->dev, "no answer after %u ms, status %#x: resetting\n", timeout_ms,
+				npu_read(npu, NPU_STATUS_OFFSET));
+		/* 這一層沒有人要了。先讓 NPU 停下來才能回去：回去之後，緩衝區隨時會還給別人。 */
 		bitexact_npu_reset(npu);
 		/* 別的 CPU 可能正在處理剛好這時才來的中斷：等它做完，才輪到下一層。 */
 		synchronize_irq(npu->irq);
-		return -ETIMEDOUT;
+		return left ? -ERESTARTSYS : -ETIMEDOUT;
 	}
 
 	*result = (struct bitexact_npu_result){ .cycles = npu_read(npu, NPU_CYCLES_OFFSET) };
@@ -151,17 +195,20 @@ static int run_locked(struct bitexact_npu *npu, const struct bitexact_npu_buffer
 }
 
 /*
- * 做一層，睡到它做完。NPU 正在忙就排隊。
- * 回傳 0（NPU 自己說的錯在 result->error）、-ETIMEDOUT，或 -ERESTARTSYS（排隊時收到訊號，還沒開始）。
+ * 做一層，睡到它做完。前面有人就排隊，先來先做。
+ * 回傳 0（NPU 自己說的錯在 result->error）、-ETIMEDOUT，或 -ERESTARTSYS（排隊時收到訊號，或做到一半被殺掉）。
+ * 不管怎麼回來，NPU 都已經停了，不會再碰 buf。
  */
 int bitexact_npu_run_layer(struct bitexact_npu *npu, const struct bitexact_npu_buffer *buf,
 			   const struct bitexact_npu_job *job, struct bitexact_npu_result *result)
 {
+	struct turn turn;
 	int ret;
 
-	if (mutex_lock_interruptible(&npu->lock))
-		return -ERESTARTSYS;
-	ret = run_locked(npu, buf, job, result);
-	mutex_unlock(&npu->lock);
+	ret = join_queue(npu, &turn);
+	if (ret)
+		return ret;
+	ret = run_first(npu, buf, job, result);
+	leave_queue(npu, &turn);
 	return ret;
 }

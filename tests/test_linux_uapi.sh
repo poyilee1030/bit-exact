@@ -37,9 +37,9 @@ for kernel in normal debug; do
 done
 expect "板子上沒有 NPU" 0 '^PASS  ENOENT' "${opts[@]}" "$WORK/tool" load "exec=/uapi_test,/cnn.bin,absent"
 echo "--- 故意寫錯"
-broken npu_hw.c '	if (mutex_lock_interruptible(&npu->lock))' '	if (0)'
+broken npu_hw.c 'if (first || !wait_for_completion_interruptible(&turn->mine))' 'if (first || true)'
 opts[-1]="/bitexact_npu.ko=$BAD"
-expect "拿掉鎖：兩支程式同時用，答案就錯了" 1 '^FAIL  兩支程式同時各送 1000 層' --npu "$LIB" "${opts[@]}" "$WORK/tool" load=timeout_ms=1000 "exec=/uapi_test,/cnn.bin,two"
+expect "不排隊就用：兩支程式同時用，答案就錯了" 1 '^FAIL  兩支程式同時各送 1000 層' --npu "$LIB" "${opts[@]}" "$WORK/tool" load=timeout_ms=1000 "exec=/uapi_test,/cnn.bin,two"
 broken chardev.c '	bitexact_npu_buffer_free(client->npu, &client->buf);' ''
 expect "關檔時忘了還緩衝區：DMA 除錯的清單上還有" 1 '^dmaleft: .*10010000\.npu coherent' --npu "$LIB" "${opts[@]}" "$WORK/tool" load "exec=/uapi_test,/cnn.bin,info" unload dmaleft
 finish

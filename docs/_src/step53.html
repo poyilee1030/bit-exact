@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 53 — 很多程式同時用，以及出事的時候 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step52.html">← Step 52：一般程式跑完小 CNN</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 53</span>
+  <h1>很多程式同時用，以及出事的時候</h1>
+  <p class="lede">一支程式、一切順利的時候，前面幾章已經都對了。驅動最難的是<strong class="key">其他時候</strong>：很多支一起來、有人算到一半被殺掉、NPU 不回應。
+這一章讓四顆 CPU 上的 8 支程式同時搶一個 NPU，再隨機殺掉 1000 支，看<strong class="key">沒被殺的有沒有受影響</strong>。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-queue">2</a>、<a href="#sec-kill">3</a></td><td class="mod">linux/driver/npu_hw.c</td><td>先來先做的隊伍；被殺掉時先停 NPU</td></tr>
+  <tr><td><a href="#sec-fair">1</a></td><td class="new">linux/tests/stress.cpp</td><td>同時用、隨機殺、NPU 卡住</td></tr>
+  <tr><td>—</td><td class="new">linux/tests/npu_client.h</td><td>兩支測試程式共用的部分，從 uapi_test.cpp 搬出來</td></tr>
+  <tr><td><a href="#sec-smp">4</a></td><td class="mod">linux/configs/virt.config、debug.config</td><td>可以有很多顆 CPU；檢查串列有沒有壞</td></tr>
+  <tr><td><a href="#sec-tools">6</a></td><td class="new">tests/test_linux_stress.sh</td><td>一顆與四顆 CPU、兩份核心、1000 個隨機層；每晚換種子</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>先來先做；誰走了都要叫下一個；NPU 停了才能還記憶體。</div>
+  <div><h4>這一章的互動雙方</h4>程式 ⇄ 程式，中間隔著一個 NPU；核心隨時可能把其中一支拿掉。</div>
+  <div><h4>這一步不做</h4>沒有優先權、沒有好幾個 NPU、沒有省電。</div>
+</div>
+
+<div class="legend"><span class="host">一般程式</span><span class="model">自己寫的驅動</span><span class="guest">NPU</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-fair">1　都對，但不公平</h2>
+<!--@@fig {"name": "fair", "no": "53.1", "cap": "只看答案，兩種都是滿分。要多量一個數字，才看得到有人一直在插隊。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-queue">2　排隊</h2>
+<!--@@fig {"name": "line", "no": "53.2", "cap": "保護這條串列的是 spinlock：只改兩三個指標，拿著的時候不睡。"}@@-->
+<!--@@excerpt {"src": "linux/driver/npu_hw.c", "from": "static void leave_queue", "to": "spin_unlock(&npu->queue_lock);", "hl": ["list_del", "complete(&next->mine)"], "cap": "離開只有這一條路", "lang": "c"}@@-->
+<!--@@fig {"name": "lost", "no": "53.3", "cap": "寫好之後特地把空隙拉長，確認拿掉「再交一次」真的會停住。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-kill">3　算到一半被殺掉</h2>
+<!--@@fig {"name": "killed", "no": "53.4", "cap": "第 49 章的逾時是同一個道理：放棄一層之前，先確定裝置停了。"}@@-->
+<!--@@excerpt {"src": "linux/driver/npu_hw.c", "from": "left = wait_for_completion_killable_timeout", "to": "return left ? -ERESTARTSYS", "hl": ["wait_for_completion_killable_timeout", "bitexact_npu_reset(npu)", "synchronize_irq"], "cap": "逾時和被殺掉，走同一段收尾", "lang": "c"}@@-->
+<p>一般的訊號不理會，等這一層做完；只有「一定要死」的訊號才中斷它。第 51 章的寫法完全不理訊號：NPU 卡住時，連 <code>kill -9</code> 都要等 10 秒才有反應，現在是 5 毫秒。</p>
+<!--@@run {"file": "step53/crowd.txt", "cmd": "bash docs/examples/step53/crowd.sh", "marks": {"waits:": 1, "PASS  殺掉別人": 2, "FAIL  殺掉別人": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">「7:5515」是 5515 層等的時候，別人剛好做完 7 層。</li>
+  <li data-m="②">殺掉 600 支的同時，旁邊兩支一直在算，沒有一層錯。</li>
+  <li data-m="③">拿掉一行：NPU 還在替死掉的那一支做事，下一個人被說「忙」，或提早醒來。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-smp">4　真的同時：四顆 CPU</h2>
+<!--@@fig {"name": "two_cpus", "no": "53.5", "cap": "一顆 CPU 時，中斷處理一定整個做完才回到原本的程式，這種錯不可能發生。"}@@-->
+<p>第 49 章有一行怎麼拿掉都測不出來：啟動前把 <code>done</code> 歸零。換成四顆 CPU 就看到了，49 層算錯；同一個改壞的驅動在一顆 CPU 上還是全對。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-hang">5　NPU 卡住的時候</h2>
+<table>
+  <tr><th style="width:26rem">情況</th><th>結果</th></tr>
+  <tr><td>4 支程式各 200 層，第 100 次啟動永遠做不完</td><td class="ok">799 層正確，1 層收到 <code>ETIMEDOUT</code>；其他三支只是多等 1 秒</td></tr>
+  <tr><td>卡住的時候，把送出的那一支殺掉</td><td class="ok">5 毫秒就結束，下一層照常</td></tr>
+  <tr><td>有人開著檔案時卸載驅動</td><td class="ok">核心拒絕（第 51 章）</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-tools">6　每一種錯，是誰看出來的</h2>
+<table>
+  <tr><th style="width:24rem">改壞的地方</th><th style="width:22rem">誰看出來</th><th>看到的</th></tr>
+  <tr><td>被殺掉時沒有停 NPU</td><td class="ok">旁邊那兩支一直在比答案的程式</td><td>一兩百層算錯；偶爾有人寫進還回去的緩衝區</td></tr>
+  <tr><td>啟動前沒有把 <code>done</code> 歸零</td><td class="ok">同上，但只有四顆 CPU 時</td><td>49 層算錯</td></tr>
+  <tr><td>沒有等別的 CPU 的中斷處理</td><td class="ok">同上，要把處理函式放慢</td><td>2 層算錯</td></tr>
+  <tr><td>走掉時沒有叫下一個</td><td class="ok">測試的逾時，要把空隙拉長</td><td>整個停住</td></tr>
+  <tr><td>後到的先做</td><td class="ok">數「多等了幾層」</td><td>合計多等 17,060 層（原本 0）</td></tr>
+  <tr><td>改隊伍時沒有上鎖</td><td class="ok">會抓錯的核心（DEBUG_LIST），要把空隙拉長</td><td>串列的前後指標對不上</td></tr>
+  <tr><td>完全不理訊號</td><td class="ok">量「殺掉之後多久才結束」</td><td>9.9 秒</td></tr>
+</table>
+<p>三種要「拉長空隙」才看得到。平常跑幾千次都是綠的，不代表沒有錯，只代表還沒碰到。每晚的回歸換一個種子、殺四千多支，就是為了多碰一些。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --group linux --only linux-stress\nbash docs/examples/step53/crowd.sh"}@@-->
+<p>試試看：把 <code>list_add_tail</code> 改成 <code>list_add</code>，再跑一次，看 <code>waits</code> 那一行變成什麼樣子。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>壓力測試全綠，上線後偶爾算錯</dd>
+  <dt>後果</dt><dd>只在一顆 CPU 上測過</dd>
+  <dt>正解</dt><dd>用很多顆跑；懷疑哪裡有空隙，就把那裡拉長</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>程式殺不掉，一直是 D 狀態</dd>
+  <dt>後果</dt><dd>驅動用了不能被打斷的等法</dd>
+  <dt>正解</dt><dd>用 killable 的版本，醒來之後先收拾裝置</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>拿著 spinlock 時偶爾整台停住</dd>
+  <dt>後果</dt><dd>拿著它的時候睡了</dd>
+  <dt>正解</dt><dd>spinlock 裡只改資料；要等的事放在外面。lockdep 會當場說</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>某一支程式特別慢，其他都很快</dd>
+  <dt>後果</dt><dd>只看平均與總時間，看不出有人一直排不到</dd>
+  <dt>正解</dt><dd>量每一次等了多久，看分佈，不看平均</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：程式在 DMA 進行中被殺掉，驅動要怎麼處理？</p>
+  <p>結論：<strong>先讓裝置停下來、確定它停了，再歸還記憶體；記憶體的主人包括裝置</strong>。理由：裝置不知道程式死了，會照原本的位址寫進去，那塊記憶體可能已經是別人的。我用 killable 的等待，被殺掉時重設 NPU、等中斷處理做完，才讓下一個人用。驗證的方法是隨機殺掉 1000 支，旁邊兩支一直比答案；拿掉重設那一行，馬上看到一百多層算錯。邊界：我的裝置能中途重設；不能的話，要等它做完，或把緩衝區留著、做完再還。</p>
+  <p class="q">Q：怎麼測競爭條件（race condition）？</p>
+  <p>結論：<strong>先想清楚空隙在哪裡，把它拉長，確認拿掉保護真的會錯；再用很多顆 CPU 與隨機的時刻大量地跑</strong>。理由：空隙常常只有幾十奈秒，單靠跑很多次碰不到。我有三處保護，拿掉之後殺 1000 次也全對，在那個位置加上幾十微秒的延遲，每次都錯。這樣才知道保護有用、測試也有用。邊界：沒想到的空隙就拉長不了，所以還要 lockdep、KASAN 這類不必真的撞到也會說話的工具。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結：Phase 12 到這裡</h2>
+<!--@@fig {"name": "phase", "no": "53.6", "cap": "從下往上蓋。每一層都只認得相鄰的那一層。"}@@-->
+<ul>
+  <li>答案都對，還要問公不公平：看分佈，不看平均。</li>
+  <li>離開隊伍只有一條路，而且一定叫醒下一個。</li>
+  <li>裝置停了，才能還記憶體。逾時和被殺掉是同一種收尾。</li>
+  <li>一顆 CPU 測不出兩顆 CPU 的錯。</li>
+  <li><strong class="ok">結果：8 支程式同時、殺掉 1000 支、NPU 卡住，沒有一層算錯，沒有漏掉記憶體，核心沒有警告</strong>。</li>
+</ul>
+<p><strong>到這裡</strong>：規格、C++ 模型、RTL、韌體、QEMU、Linux 驅動、一般程式，用的是同一份規格、同一份標準答案。接下來沒有排定的步驟；想繼續，可以看 <a href="../ROADMAP.md">ROADMAP</a> 最後的選修。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. mutex 明明會排隊，為什麼還是有人插隊？</summary>
+<p>放開的那一刻鎖是空的。被叫醒的人要花時間才上得了 CPU，剛放開的那一支還在跑，馬上又拿走。核心這樣設計是為了整體快，不是為了公平。</p></details>
+<details><summary>2. 為什麼排隊時可以被一般的訊號打斷，做到一半卻不行？</summary>
+<p>排隊時什麼都還沒開始，走掉沒有損失，之後可以重送。做到一半就要重設 NPU，前面的都白做了，而一層最多幾秒就會做完。</p></details>
+<details><summary>3. 多叫醒最前面的人一次，為什麼沒有關係？</summary>
+<p>他已經在用 NPU 了，不會再看自己的 <code>mine</code>。用完離開，那個 completion 就跟著堆疊消失。</p></details>
+<details><summary>4. 測試怎麼知道「還回去的緩衝區有沒有人再寫」？</summary>
+<p>殺掉之後馬上開一塊新的，很可能就是剛還的那一塊。剛配到一定全是 0；等 0.6 毫秒再看一次，不是 0 就是有人還在寫。</p></details>
+<details><summary>5. 為什麼四顆 CPU 才抓得到「沒有歸零」？</summary>
+<p>要有一次「做完」剛好和「被殺掉」同時發生：一顆 CPU 處理中斷、另一顆放棄這一層。只有一顆的時候，兩件事一定有先後。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step52.html">← Step 52：一般程式跑完小 CNN</a><span class="off">（最後一章）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

@@ -1,0 +1,14 @@
+# 現在的驅動
+share: 8 programs, 5600 layers, 0 wrong
+waits:  0:10 1:1 2:1 3:1 4:1 5:2 6:67 7:5515 8:2
+PASS  8 支程式同時用：每一層都對
+PASS  先來先做：等的時候，別人只做了各一層（合計多等了 0 層）
+kill: 600 programs killed; meanwhile the others did 6689 layers, 0 wrong
+PASS  殺掉別人的時候，自己的答案不受影響
+PASS  還回去的緩衝區沒有人再寫（0 次有人寫）
+PASS  殺掉之後送出的第一層就對（0 次不對）
+# 拿掉一行：被殺掉時沒有先讓 NPU 停下來
+kill: 600 programs killed; meanwhile the others did 5606 layers, 158 wrong
+FAIL  殺掉別人的時候，自己的答案不受影響
+PASS  還回去的緩衝區沒有人再寫（0 次有人寫）
+PASS  殺掉之後送出的第一層就對（0 次不對）
