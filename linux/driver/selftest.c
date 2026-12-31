@@ -227,6 +227,10 @@ void bitexact_npu_selftest(struct bitexact_npu *npu, unsigned int layers)
 		}
 		if (silent)
 			continue;
+		if (ret == -ERESTARTSYS) {
+			dev_info(npu->dev, "selftest: interrupted at layer %u\n", index);
+			goto free;
+		}
 		if (ret < 0) {
 			dev_err(npu->dev, "selftest: layer %u: bad data in selftest.bin: %d\n", index, ret);
 			break;
@@ -237,6 +241,7 @@ void bitexact_npu_selftest(struct bitexact_npu *npu, unsigned int layers)
 		 npu->interrupts - before);
 	if (silent < GIVE_UP_AFTER)
 		check_window(npu, fw);
+free:
 	bitexact_npu_buffer_free(npu, &buf);
 out:
 	release_firmware(fw);

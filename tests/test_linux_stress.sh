@@ -73,5 +73,5 @@ DELAY=('#include <linux/dma-mapping.h>' $'#include <linux/delay.h>\n#include <li
 wrong "被殺掉之後沒有先讓 NPU 停下來" '^FAIL  殺掉別人的時候' kill=300 $'		bitexact_npu_reset(npu);\n		/* 別的 CPU' '		/* 別的 CPU'
 wrong "後到的先做" '^FAIL  先來先做' share=8 'list_add_tail(&turn->node, &npu->queue);' 'list_add(&turn->node, &npu->queue);'
 # 下面這種平常很難碰到：把那個空隙拉長，才每次都看得到。
-wrong "沒有等別的 CPU 把中斷處理完（處理函式放慢 100 微秒）" '^FAIL  殺掉' kill=500 "${DELAY[@]}" '	complete(&npu->done);' '	udelay(100); complete(&npu->done);' '		synchronize_irq(npu->irq);' ''
+wrong "沒有等別的 CPU 把中斷處理完（處理函式放慢 300 微秒）" '^FAIL  殺掉' kill=500 "${DELAY[@]}" '	complete(&npu->done);' '	udelay(300); complete(&npu->done);' '		synchronize_irq(npu->irq);' ''
 finish

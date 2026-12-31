@@ -43,6 +43,14 @@ pid_t spawn(F work) {
 
 void reset_counters() { new (shared) Shared; }
 
+// 等到有 n 支說準備好了。有人開不了裝置就永遠湊不齊，所以最多等 20 秒，等不到就整個結束。
+void wait_ready(uint32_t n) {
+    for (int i = 0; shared->ready < n; ++i) {
+        usleep(50);
+        if (i > 400000) std::printf("FAIL  只有 %u 支程式準備好（要 %u 支）\n", shared->ready.load(), n), std::fflush(stdout), _exit(1);
+    }
+}
+
 void share(uint32_t programs) {
     reset_counters();
     std::vector<pid_t> children;
@@ -50,7 +58,7 @@ void share(uint32_t programs) {
         children.push_back(spawn([p, programs] {
             Device d;
             ++shared->ready;
-            while (shared->ready < programs) usleep(100);  // 等大家都到齊才開始
+            wait_ready(programs);  // 等大家都到齊才開始
             for (size_t i = 0; i < questions.size(); ++i) {
                 const Question& q = questions[(i + p * 131) % questions.size()];
                 bitexact_npu_run run = put(d, q);
@@ -102,7 +110,7 @@ void kill_users(uint32_t rounds) {
                 ++shared->ready;
                 for (;;) solve(d, slow[0]);  // 一層約 0.4 毫秒：殺到一半的機會很大
             });
-        while (shared->ready < 2) usleep(50);
+        wait_ready(2);
         usleep(rnd(500));
         for (const pid_t v : victims) kill(v, SIGKILL);
         for (const pid_t v : victims) waitpid(v, nullptr, 0);
@@ -148,11 +156,15 @@ void hang(uint32_t programs) {
 }
 
 void kill_hung(uint32_t) {
+    reset_counters();
     const pid_t victim = spawn([] {
         Device d;
-        solve(d, questions[0]);
+        bitexact_npu_run run = put(d, questions[0]);
+        ++shared->ready;
+        submit(d.fd, &run);
     });
-    usleep(200000);
+    wait_ready(1);
+    usleep(200000);  // 說完準備好，到真的啟動，只差一個系統呼叫
     const auto start = std::chrono::steady_clock::now();
     kill(victim, SIGKILL);
     int status = 0;

@@ -434,7 +434,7 @@ details summary { cursor: pointer; color: var(--head); }
   <text class="s-lbl" x="748" y="224" text-anchor="middle">B：歸零、啟動</text>
   <rect x="852.0" y="202" width="150.0" height="34" rx="4" fill="var(--ok)" fill-opacity="0.4" stroke="var(--ok)"/>
   <text class="s-lbl" x="927" y="224" text-anchor="middle">等真的做完</text>
-  <text class="s-key" x="20" y="314">只有真的兩顆 CPU 同時跑才會發生。空隙不到一微秒，殺 1000 次也沒碰到；把處理函式放慢 100 微秒，才看得到。</text>
+  <text class="s-key" x="20" y="314">只有真的兩顆 CPU 同時跑才會發生。空隙不到一微秒，殺 1000 次也沒碰到；把處理函式放慢 300 微秒，才看得到。</text>
 </svg>
 <figcaption>圖 53.5　一顆 CPU 時，中斷處理一定整個做完才回到原本的程式，這種錯不可能發生。</figcaption>
 </figure>
@@ -455,7 +455,7 @@ details summary { cursor: pointer; color: var(--head); }
   <tr><th style="width:24rem">改壞的地方</th><th style="width:22rem">誰看出來</th><th>看到的</th></tr>
   <tr><td>被殺掉時沒有停 NPU</td><td class="ok">旁邊那兩支一直在比答案的程式</td><td>一兩百層算錯；偶爾有人寫進還回去的緩衝區</td></tr>
   <tr><td>啟動前沒有把 <code>done</code> 歸零</td><td class="ok">同上，但只有四顆 CPU 時</td><td>49 層算錯</td></tr>
-  <tr><td>沒有等別的 CPU 的中斷處理</td><td class="ok">同上，要把處理函式放慢</td><td>2 層算錯</td></tr>
+  <tr><td>沒有等別的 CPU 的中斷處理</td><td class="ok">同上，要把處理函式放慢</td><td>十幾層算錯</td></tr>
   <tr><td>走掉時沒有叫下一個</td><td class="ok">測試的逾時，要把空隙拉長</td><td>整個停住</td></tr>
   <tr><td>後到的先做</td><td class="ok">數「多等了幾層」</td><td>合計多等 17,060 層（原本 0）</td></tr>
   <tr><td>改隊伍時沒有上鎖</td><td class="ok">會抓錯的核心（DEBUG_LIST），要把空隙拉長</td><td>串列的前後指標對不上</td></tr>
