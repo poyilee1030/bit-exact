@@ -65,7 +65,7 @@ class NpuDevice : public Device {
     void start();
     // 規格 7.2 的檢查與計算；回傳這一層的 Job。
     Job prepare();
-    bool in_ram(uint64_t addr, uint64_t n) const;
+    bool dma_allowed(uint64_t addr, uint64_t n) const;
     // 讀 n 個位元組；有任何一個讀不到（沒有裝置、裝置拒收）回傳 false。
     bool dma_read(uint32_t addr, uint32_t n, std::vector<unsigned char>& out);
 
@@ -74,7 +74,7 @@ class NpuDevice : public Device {
     NpuConfig cfg_;
     Mode mode_;
     LayerEngine* engine_;
-    std::vector<uint32_t> regs_;  // 每 4 位元組一個（0x000–0x048）
+    std::vector<uint32_t> regs_;  // 每 4 位元組一個，照暫存器表的位址
     std::optional<Job> job_;
 };
 

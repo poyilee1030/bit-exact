@@ -30,7 +30,7 @@
 #define NPU_VERSION_MAJOR_SHIFT 8u
 #define NPU_VERSION_MAJOR_MASK 0x0000ff00u
 #define NPU_VERSION_MAJOR_WIDTH 8u
-#define NPU_VERSION_RESET 0x00000102u
+#define NPU_VERSION_RESET 0x00000104u
 #define NPU_VERSION_RO_MASK 0x0000ffffu
 #define NPU_VERSION_RW_MASK 0x00000000u
 #define NPU_VERSION_W1C_MASK 0x00000000u
@@ -256,10 +256,34 @@
 #define NPU_OUT_C_W1C_MASK 0x00000000u
 #define NPU_OUT_C_W1P_MASK 0x00000000u
 
+// DMA_BASE（0x050）：DMA 視窗的第一個位元組（第 7.5 節）：NPU 只碰得到 DMA_BASE 到 DMA_LIMIT，兩端都算
+#define NPU_DMA_BASE_OFFSET 0x050u
+//   [31:0] ADDR（rw）：位元組位址
+#define NPU_DMA_BASE_ADDR_SHIFT 0u
+#define NPU_DMA_BASE_ADDR_MASK 0xffffffffu
+#define NPU_DMA_BASE_ADDR_WIDTH 32u
+#define NPU_DMA_BASE_RESET 0x00000000u
+#define NPU_DMA_BASE_RO_MASK 0x00000000u
+#define NPU_DMA_BASE_RW_MASK 0xffffffffu
+#define NPU_DMA_BASE_W1C_MASK 0x00000000u
+#define NPU_DMA_BASE_W1P_MASK 0x00000000u
+
+// DMA_LIMIT（0x054）：DMA 視窗的最後一個位元組（含）：重置值是最大的位址，也就是不限制
+#define NPU_DMA_LIMIT_OFFSET 0x054u
+//   [31:0] ADDR（rw）：位元組位址
+#define NPU_DMA_LIMIT_ADDR_SHIFT 0u
+#define NPU_DMA_LIMIT_ADDR_MASK 0xffffffffu
+#define NPU_DMA_LIMIT_ADDR_WIDTH 32u
+#define NPU_DMA_LIMIT_RESET 0xffffffffu
+#define NPU_DMA_LIMIT_RO_MASK 0x00000000u
+#define NPU_DMA_LIMIT_RW_MASK 0xffffffffu
+#define NPU_DMA_LIMIT_W1C_MASK 0x00000000u
+#define NPU_DMA_LIMIT_W1P_MASK 0x00000000u
+
 // 每個暫存器一次，照位址排：X(名字, 位址, 重置值, rw 遮罩, w1c 遮罩, w1p 遮罩)
 #define NPU_REGISTER_LIST(X) \
     X(ID, 0x000u, 0x4e505530u, 0x00000000u, 0x00000000u, 0x00000000u) \
-    X(VERSION, 0x004u, 0x00000102u, 0x00000000u, 0x00000000u, 0x00000000u) \
+    X(VERSION, 0x004u, 0x00000104u, 0x00000000u, 0x00000000u, 0x00000000u) \
     X(CONFIG, 0x008u, 0x08080808u, 0x00000000u, 0x00000000u, 0x00000000u) \
     X(ACC_ROWS, 0x00cu, 0x00000100u, 0x00000000u, 0x00000000u, 0x00000000u) \
     X(CTRL, 0x010u, 0x00000000u, 0x00000002u, 0x00000000u, 0x80000001u) \
@@ -275,7 +299,9 @@
     X(IN_ZP, 0x03cu, 0x00000000u, 0x000000ffu, 0x00000000u, 0x00000000u) \
     X(OUT_H, 0x040u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u) \
     X(OUT_W, 0x044u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u) \
-    X(OUT_C, 0x048u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u)
+    X(OUT_C, 0x048u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u) \
+    X(DMA_BASE, 0x050u, 0x00000000u, 0xffffffffu, 0x00000000u, 0x00000000u) \
+    X(DMA_LIMIT, 0x054u, 0xffffffffu, 0xffffffffu, 0x00000000u, 0x00000000u)
 
 // ERR：ERR_CODE 的值（第 7.3 節）
 #define NPU_ERR_NONE 0u  // 沒有錯誤
@@ -283,7 +309,7 @@
 #define NPU_ERR_LAYER_TYPE 2u  // 層的種類不認得
 #define NPU_ERR_LAYER_SIZE 3u  // 層紀錄的長度和內容對不上
 #define NPU_ERR_SHAPE 4u  // 形狀或參數不合規格（含 C_in 和 IN_C 不同）
-#define NPU_ERR_ADDR 5u  // 位址不在 RAM 裡、或沒對齊
+#define NPU_ERR_ADDR 5u  // 位址不在 RAM 裡、在 DMA 視窗外、或沒對齊
 #define NPU_ERR_OVERFLOW 6u  // 累加器超出 int32（規格 7.4）
 #define NPU_ERR_TOO_LARGE 7u  // 切到最小的塊仍放不進緩衝區（第 8.2 節）
 

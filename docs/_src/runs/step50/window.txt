@@ -1,0 +1,6 @@
+# 驅動沒有設 DMA_LIMIT：等於沒有視窗
+selftest: 7 of 7 layers correct, 7 interrupts
+selftest: DMA window: output at offset 261888: NPU error code 0, expected 5; 253 bytes outside changed
+# 現在的驅動
+selftest: 7 of 7 layers correct, 7 interrupts
+selftest: DMA window: one byte past either end is refused, nothing outside changed

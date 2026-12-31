@@ -1,6 +1,7 @@
 #include "bitexact/npu/device.h"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 
@@ -14,14 +15,13 @@ namespace bitexact::npu {
 
 namespace {
 
-constexpr uint32_t kRegCount = (NPU_OUT_C_OFFSET / 4) + 1;  // 0x000–0x048
-
 struct Access {
     uint32_t offset, reset, rw, w1c, w1p;
 };
 #define BX_NPU_REG(name, off, reset, rw, w1c, w1p) Access{off, reset, rw, w1c, w1p},
 constexpr Access kTable[] = {NPU_REGISTER_LIST(BX_NPU_REG)};
 #undef BX_NPU_REG
+constexpr uint32_t kRegCount = kTable[std::size(kTable) - 1].offset / 4 + 1;  // 表照位址排：最後一個就是最大的
 
 const Access* find(uint32_t offset) {
     for (const Access& a : kTable)
@@ -101,8 +101,9 @@ MemResult NpuDevice::write(uint32_t offset, unsigned size, uint32_t value) {
         }
         return MemResult::Ok;
     }
-    // BUSY 期間寫設定暫存器（0x020–0x03C）沒有作用。
-    if (busy && offset >= NPU_LAYER_ADDR_OFFSET && offset <= NPU_IN_ZP_OFFSET) return MemResult::Ok;
+    // BUSY 期間寫設定暫存器（0x020–0x03C、0x050–0x054）沒有作用。
+    if (busy && ((offset >= NPU_LAYER_ADDR_OFFSET && offset <= NPU_IN_ZP_OFFSET) || offset >= NPU_DMA_BASE_OFFSET))
+        return MemResult::Ok;
     uint32_t& r = reg(offset);
     r = (r & ~a->rw) | (value & a->rw);  // rw：只換欄位內的位元
     r &= ~(value & a->w1c);              // w1c：寫 1 清除
@@ -180,8 +181,10 @@ void NpuDevice::start() {
     job_ = prepare();
 }
 
-bool NpuDevice::in_ram(uint64_t addr, uint64_t n) const {
-    return addr >= ram_base_ && addr + n <= uint64_t{ram_base_} + ram_size_;
+bool NpuDevice::dma_allowed(uint64_t addr, uint64_t n) const {
+    const uint64_t base = regs_[NPU_DMA_BASE_OFFSET / 4], limit = regs_[NPU_DMA_LIMIT_OFFSET / 4];
+    return addr >= ram_base_ && addr + n <= uint64_t{ram_base_} + ram_size_ &&  // 在 RAM 裡
+           addr >= base && addr + n <= limit + 1;                               // 也在視窗裡（規格 7.5，limit 含在內）
 }
 
 bool NpuDevice::dma_read(uint32_t addr, uint32_t n, std::vector<unsigned char>& out) {
@@ -204,14 +207,14 @@ NpuDevice::Job NpuDevice::prepare() {
         return j;
     };
     const uint32_t la = reg(NPU_LAYER_ADDR_OFFSET);
-    // 1. 層紀錄對齊 4 位元組、標頭（8 位元組）在 RAM 裡。
+    // 1. 層紀錄對齊 4 位元組、標頭（8 位元組）碰得到。
     std::vector<unsigned char> hdr, body, raw, probe;
-    if (la % 4 != 0 || !in_ram(la, 8) || !dma_read(la, 8, hdr)) return fail(NPU_ERR_ADDR);
+    if (la % 4 != 0 || !dma_allowed(la, 8) || !dma_read(la, 8, hdr)) return fail(NPU_ERR_ADDR);
     const uint32_t type = le32(hdr, 0), b = le32(hdr, 4);
     // 2. 種類。
     if (type < 1 || type > 6) return fail(NPU_ERR_LAYER_TYPE);
-    // 3. 整筆紀錄在 RAM 裡；B 和依內容算出的大小相同。
-    if (!in_ram(uint64_t{la} + 8, b) || !dma_read(la + 8, b, body)) return fail(NPU_ERR_ADDR);
+    // 3. 整筆紀錄碰得到；B 和依內容算出的大小相同。
+    if (!dma_allowed(uint64_t{la} + 8, b) || !dma_read(la + 8, b, body)) return fail(NPU_ERR_ADDR);
     const int h = static_cast<int>(reg(NPU_IN_H_OFFSET)), w = static_cast<int>(reg(NPU_IN_W_OFFSET)),
               c = static_cast<int>(reg(NPU_IN_C_OFFSET));
     const auto zp = static_cast<int32_t>(static_cast<int8_t>(reg(NPU_IN_ZP_OFFSET) & 0xFFu));  // int8 的二補數
@@ -232,12 +235,12 @@ NpuDevice::Job NpuDevice::prepare() {
     } catch (const NpuError& e) {
         return fail(e.code);
     }
-    // 6. 輸入與輸出的範圍都在 RAM 裡，而且每一個位元組都存取得到（規格第 10 節）：
+    // 6. 輸入與輸出的範圍都在 RAM 與視窗裡，而且每一個位元組都存取得到（規格第 10 節）：
     //    輸入在這一刻讀進來（DMA 啟動時讀）；輸出區先試讀一次，完成時才寫。
     const uint32_t ia = reg(NPU_IN_ADDR_OFFSET), oa = reg(NPU_OUT_ADDR_OFFSET);
     const Shape os = L.output_shape;
     const auto in_n = static_cast<uint32_t>(in_shape.elements()), out_n = static_cast<uint32_t>(os.elements());
-    if (!in_ram(ia, in_n) || !in_ram(oa, out_n) || !dma_read(ia, in_n, raw) || !dma_read(oa, out_n, probe))
+    if (!dma_allowed(ia, in_n) || !dma_allowed(oa, out_n) || !dma_read(ia, in_n, raw) || !dma_read(oa, out_n, probe))
         return fail(NPU_ERR_ADDR);
     Tensor<int8_t> input(in_shape);
     for (size_t i = 0; i < raw.size(); ++i) input.data()[i] = static_cast<int8_t>(raw[i]);

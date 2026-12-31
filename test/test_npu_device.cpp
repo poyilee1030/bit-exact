@@ -184,7 +184,7 @@ TEST(NpuDevice, EachBitBehavesAsItsAccessType) {
 
 TEST(NpuDevice, UnlistedAddressesReadZeroAndIgnoreWrites) {
     Fixture f;
-    for (uint32_t off : {0x02Cu, 0x04Cu, 0x050u, 0x100u, 0xFFCu}) {
+    for (uint32_t off : {0x02Cu, 0x04Cu, 0x058u, 0x100u, 0xFFCu}) {
         f.wr(off, 0x12345678u);
         EXPECT_EQ(f.rd(off), 0u) << std::hex << off;
     }
@@ -621,6 +621,208 @@ TEST(NpuDevice, DmaRangeMustBeReachable) {
             }
         }
     }
+}
+
+// ---------- DMA 視窗（規格 7.5，Step 50） ----------
+
+// 記下 DMA 碰過的最低與最高的位址，再轉給真的匯流排。
+class RecordingBus : public bitexact::Bus {
+  public:
+    explicit RecordingBus(bitexact::Bus& to) : to_(to) {}
+    MemResult read(uint32_t addr, unsigned size, uint32_t& value) override {
+        note(addr, size);
+        return to_.read(addr, size, value);
+    }
+    MemResult write(uint32_t addr, unsigned size, uint32_t value) override {
+        note(addr, size);
+        return to_.write(addr, size, value);
+    }
+    uint32_t lowest = 0xFFFFFFFFu, highest = 0;
+
+  private:
+    void note(uint32_t addr, unsigned size) {
+        lowest = std::min(lowest, addr);
+        highest = std::max(highest, addr + size - 1);
+    }
+    bitexact::Bus& to_;
+};
+
+// 小 CNN 的第 0 層（紀錄 220 位元組、輸入 64、輸出 512），三樣東西照指定的順序緊緊排在一起。
+struct WindowFixture {
+    enum What { Record, Input, Output };
+    explicit WindowFixture(const std::vector<What>& order)
+        : ram(kRamSize), engine(make_engine()), dma(bus), dev(dma, kRamBase, kRamSize, {}, kMode, engine.get()) {
+        bus.map(kRamBase, ram);
+        // 整塊 RAM 先填滿 0x55：之後少了哪一個位元組、多寫了哪一個，都看得出來。
+        for (uint32_t i = 0; i < kRamSize; i += 4) EXPECT_EQ(bus.write(kRamBase + i, 4, 0x55555555u), MemResult::Ok);
+        const auto model = npu::Model::load(kModel);
+        const auto rec = records(kModel)[0];
+        const auto img = images().images[0];
+        want = model.run(img)[0].out.data();
+        EXPECT_EQ(rec.size(), 220u);
+        const uint32_t size[] = {220, 64, 512};
+        uint32_t at = first = kRamBase + 0x1000;
+        for (const What w : order) {
+            addr[w] = at;
+            at += size[w];
+        }
+        last = at - 1;
+        for (uint32_t i = 0; i < 220; ++i) EXPECT_EQ(bus.write(addr[Record] + i, 1, rec[i]), MemResult::Ok);
+        for (uint32_t i = 0; i < 64; ++i) EXPECT_EQ(bus.write(addr[Input] + i, 1, static_cast<uint8_t>(img.data()[i])), MemResult::Ok);
+        zp = static_cast<uint32_t>(model.input_zero_point()) & 0xFFu;
+        before = memory();
+    }
+    void wr(uint32_t off, uint32_t v) { EXPECT_EQ(dev.write(off, 4, v), MemResult::Ok); }
+    uint32_t rd(uint32_t off) {
+        uint32_t v = 0;
+        EXPECT_EQ(dev.read(off, 4, v), MemResult::Ok);
+        return v;
+    }
+    // 設好視窗、跑一層、回傳 STATUS。
+    uint32_t run(uint32_t base, uint32_t limit) {
+        wr(NPU_DMA_BASE_OFFSET, base);
+        wr(NPU_DMA_LIMIT_OFFSET, limit);
+        wr(NPU_LAYER_ADDR_OFFSET, addr[Record]);
+        wr(NPU_IN_ADDR_OFFSET, addr[Input]);
+        wr(NPU_OUT_ADDR_OFFSET, addr[Output]);
+        wr(NPU_IN_H_OFFSET, 8);
+        wr(NPU_IN_W_OFFSET, 8);
+        wr(NPU_IN_C_OFFSET, 1);
+        wr(NPU_IN_ZP_OFFSET, zp);
+        wr(NPU_CTRL_OFFSET, NPU_CTRL_START_MASK);
+        for (int i = 0; i < 1000; ++i) dev.tick();
+        return rd(NPU_STATUS_OFFSET);
+    }
+    std::vector<uint32_t> memory() {
+        std::vector<uint32_t> m(kRamSize / 4);
+        for (uint32_t i = 0; i < m.size(); ++i) EXPECT_EQ(bus.read(kRamBase + 4 * i, 4, m[i]), MemResult::Ok);
+        return m;
+    }
+    std::vector<int8_t> output() {
+        std::vector<int8_t> out(512);
+        for (uint32_t i = 0; i < 512; ++i) {
+            uint32_t v = 0;
+            EXPECT_EQ(bus.read(addr[Output] + i, 1, v), MemResult::Ok);
+            out[i] = static_cast<int8_t>(static_cast<uint8_t>(v));
+        }
+        return out;
+    }
+
+    bitexact::Ram ram;
+    bitexact::SystemBus bus;
+    std::unique_ptr<npu::LayerEngine> engine;
+    RecordingBus dma;
+    NpuDevice dev;
+    uint32_t addr[3] = {}, first = 0, last = 0, zp = 0;
+    std::vector<int8_t> want;
+    std::vector<uint32_t> before;
+};
+
+// 三樣東西輪流排在最前面與最後面：視窗剛好貼齊就成功，少一個位元組就拒絕，而且記憶體一個位元組都沒變。
+TEST(NpuDmaWindow, ExactlyFitsOrIsRefused) {
+    using W = WindowFixture;
+    const char* names[] = {"層紀錄", "輸入", "輸出"};
+    for (const auto& order : std::vector<std::vector<W::What>>{
+             {W::Record, W::Input, W::Output}, {W::Output, W::Record, W::Input}, {W::Record, W::Output, W::Input},
+             {W::Input, W::Output, W::Record}}) {
+        // 輸出 512、輸入 64、紀錄 220 都是 4 的倍數，所以紀錄在哪裡都對齊。
+        {
+            W f(order);
+            EXPECT_EQ(f.run(f.first, f.last), NPU_STATUS_DONE_MASK) << "剛好貼齊";
+            EXPECT_EQ(f.output(), f.want);
+            EXPECT_EQ(f.rd(NPU_CYCLES_OFFSET), 388u) << "視窗不花時間";
+            EXPECT_EQ(f.dma.lowest, f.first) << "DMA 碰到的，剛好就是這三樣東西";
+            EXPECT_EQ(f.dma.highest, f.last);
+            EXPECT_EQ(f.rd(NPU_DMA_BASE_OFFSET), f.first) << "做完之後視窗還在";
+            EXPECT_EQ(f.rd(NPU_DMA_LIMIT_OFFSET), f.last);
+        }
+        struct { uint32_t base, limit; const char* what; } cuts[] = {{1, 0, names[order.front()]}, {0, 1, names[order.back()]}};
+        for (const auto& cut : cuts) {
+            W f(order);
+            EXPECT_EQ(f.run(f.first + cut.base, f.last - cut.limit), NPU_STATUS_ERROR_MASK) << cut.what << "超出一個位元組";
+            EXPECT_EQ(f.rd(NPU_ERR_CODE_OFFSET), NPU_ERR_ADDR) << cut.what;
+            EXPECT_EQ(f.rd(NPU_CYCLES_OFFSET), npu::kNpuStartCycles) << cut.what;
+            EXPECT_EQ(f.memory(), f.before) << cut.what << "：記憶體沒有動";
+            if (f.dma.lowest <= f.dma.highest) {
+                EXPECT_GE(f.dma.lowest, f.first + cut.base) << cut.what << "：視窗外面連讀都沒有讀";
+                EXPECT_LE(f.dma.highest, f.last - cut.limit) << cut.what;
+            }
+        }
+    }
+}
+
+// 層紀錄分兩段讀（先標頭、再內容）：只有標頭在視窗裡，內容一樣不能讀。起點比終點大：什麼都不能碰。
+TEST(NpuDmaWindow, HeaderInsideIsNotEnough) {
+    using W = WindowFixture;
+    const std::vector<W::What> order = {W::Input, W::Output, W::Record};
+    for (const uint32_t bytes : {0u, 4u, 7u, 8u, 9u, 219u}) {
+        W f(order);
+        EXPECT_EQ(f.run(f.first, f.addr[W::Record] + bytes - 1), NPU_STATUS_ERROR_MASK) << bytes;
+        EXPECT_EQ(f.rd(NPU_ERR_CODE_OFFSET), NPU_ERR_ADDR) << bytes;
+        EXPECT_EQ(f.dma.lowest <= f.dma.highest, bytes >= 8) << bytes << "：整個標頭都在裡面才讀";
+        if (bytes >= 8) {
+            EXPECT_EQ(f.dma.highest, f.addr[W::Record] + 7) << bytes << "：只讀了標頭";
+        }
+    }
+    W f(order);
+    EXPECT_EQ(f.run(f.last, f.first), NPU_STATUS_ERROR_MASK);
+    EXPECT_EQ(f.rd(NPU_ERR_CODE_OFFSET), NPU_ERR_ADDR);
+    EXPECT_GT(f.dma.lowest, f.dma.highest) << "一次都沒有碰";
+    EXPECT_EQ(f.run(0, 0xFFFFFFFFu), NPU_STATUS_DONE_MASK) << "打開之後又可以了";
+    EXPECT_EQ(f.output(), f.want);
+}
+
+// 視窗只會更嚴，不會更鬆：打開到最大，不在 RAM 裡的仍然不行。
+TEST(NpuDmaWindow, OpenWindowStillChecksTheRam) {
+    WindowFixture f({WindowFixture::Record, WindowFixture::Input, WindowFixture::Output});
+    f.addr[WindowFixture::Output] = kRamBase + kRamSize - 511;
+    EXPECT_EQ(f.run(0, 0xFFFFFFFFu), NPU_STATUS_ERROR_MASK);
+    EXPECT_EQ(f.rd(NPU_ERR_CODE_OFFSET), NPU_ERR_ADDR);
+    bitexact::Ram other(0x1000);  // 匯流排上有別的裝置：讀寫得到，但不是 RAM，NPU 不准碰
+    f.bus.map(0x20000000u, other);
+    f.addr[WindowFixture::Output] = 0x20000000u;
+    EXPECT_EQ(f.run(0, 0xFFFFFFFFu), NPU_STATUS_ERROR_MASK);
+    EXPECT_EQ(f.rd(NPU_ERR_CODE_OFFSET), NPU_ERR_ADDR);
+    f.addr[WindowFixture::Output] = 0xFFFFFF00u;  // 加上 512 會繞回 0
+    EXPECT_EQ(f.run(0, 0xFFFFFFFFu), NPU_STATUS_ERROR_MASK);
+    EXPECT_EQ(f.rd(NPU_ERR_CODE_OFFSET), NPU_ERR_ADDR);
+    EXPECT_EQ(f.memory(), f.before);
+}
+
+// 檢查與使用之間沒有空隙：啟動之後才把 RAM 裡的層紀錄改掉（種類、長度、形狀都改），DMA 照樣只碰檢查過的範圍。
+TEST(NpuDmaWindow, ChangingTheRecordAfterStartCannotEscape) {
+    using W = WindowFixture;
+    W f({W::Record, W::Input, W::Output});
+    f.wr(NPU_DMA_BASE_OFFSET, f.first);
+    f.wr(NPU_DMA_LIMIT_OFFSET, f.last);
+    f.wr(NPU_LAYER_ADDR_OFFSET, f.addr[W::Record]);
+    f.wr(NPU_IN_ADDR_OFFSET, f.addr[W::Input]);
+    f.wr(NPU_OUT_ADDR_OFFSET, f.addr[W::Output]);
+    f.wr(NPU_IN_H_OFFSET, 8);
+    f.wr(NPU_IN_W_OFFSET, 8);
+    f.wr(NPU_IN_C_OFFSET, 1);
+    f.wr(NPU_CTRL_OFFSET, NPU_CTRL_START_MASK);
+    for (uint32_t i = 0; i < 40; i += 4) EXPECT_EQ(f.bus.write(f.addr[W::Record] + i, 4, 0x00000400u), MemResult::Ok);
+    for (int i = 0; i < 1000; ++i) f.dev.tick();
+    EXPECT_EQ(f.rd(NPU_STATUS_OFFSET), NPU_STATUS_DONE_MASK);
+    EXPECT_EQ(f.dma.lowest, f.first);
+    EXPECT_EQ(f.dma.highest, f.last);
+}
+
+// 忙的時候改視窗沒有作用（這一層已經檢查過了）；SOFT_RESET 之後回到全部都可以。
+TEST(NpuDmaWindow, FrozenWhileBusyAndOpenAfterReset) {
+    WindowFixture f({WindowFixture::Record, WindowFixture::Input, WindowFixture::Output});
+    ASSERT_EQ(f.run(f.first, f.last), NPU_STATUS_DONE_MASK);
+    f.wr(NPU_CTRL_OFFSET, NPU_CTRL_START_MASK);
+    f.dev.tick();
+    ASSERT_EQ(f.rd(NPU_STATUS_OFFSET), NPU_STATUS_BUSY_MASK);
+    f.wr(NPU_DMA_BASE_OFFSET, 0x1234);
+    f.wr(NPU_DMA_LIMIT_OFFSET, 0x5678);
+    EXPECT_EQ(f.rd(NPU_DMA_BASE_OFFSET), f.first);
+    EXPECT_EQ(f.rd(NPU_DMA_LIMIT_OFFSET), f.last);
+    f.wr(NPU_CTRL_OFFSET, NPU_CTRL_SOFT_RESET_MASK);
+    EXPECT_EQ(f.rd(NPU_DMA_BASE_OFFSET), 0u);
+    EXPECT_EQ(f.rd(NPU_DMA_LIMIT_OFFSET), 0xFFFFFFFFu);
 }
 
 }  // namespace

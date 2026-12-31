@@ -272,7 +272,7 @@ NPU 不回應時，系統還活著
 **規模目標**
 
 ```text
-預估新增 code：約 100 lines
+預估新增 code：約 100 lines；實際約 130 行（暫存器與檢查約 30、驅動 15、自我測試裡試著闖出去的那一段 85），另有測試
 ```
 
 **實作範圍**
@@ -315,13 +315,14 @@ tests/test_linux_selftest.sh（新增）:
 
 ```text
 docs/npu-spec.md  spec/npu_regs.toml  include/bitexact/npu/regs.h  src/npu/device.cpp
-test/test_npu_device.cpp  linux/driver/npu_hw.c
+test/test_npu_device.cpp  linux/driver/{npu_hw.c,npu_main.c,selftest.c}  tests/test_linux_selftest.sh
 ```
 
 ### 驗證
 
 - 先在舊的模型上跑新測試，看它紅；再加視窗
 - 原本的完整回歸：除了 `VERSION` 的值，所有數字都不變
+- 驅動自己試四個位置：貼齊尾端、一半在外面、尾端多一個位元組、開頭前面一個位元組
 
 ### 這一步不做
 
