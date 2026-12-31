@@ -44,7 +44,7 @@ if [[ "$CHECK" == 1 ]]; then
 fi
 # M= 是模組的原始碼，MO= 是輸出：中間檔不會散在原始碼旁邊。標頭永遠用這個 repo 的，--src 給別的目錄時也是。
 if ! make -C "$KERNEL/linux-dev" M="$SRC" MO="$OUT" ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- \
-        "${FLAGS[@]}" KCFLAGS="-Werror -I$ROOT/include" modules > "$OUT/build.log" 2>&1; then
+        "${FLAGS[@]}" KCFLAGS="-Werror -I$ROOT/include -I$ROOT/linux/uapi" modules > "$OUT/build.log" 2>&1; then
     grep -E -A 4 'error:|ERROR:|\*\*\*' "$OUT/build.log" >&2 || tail -n 20 "$OUT/build.log" >&2
     exit 1
 fi

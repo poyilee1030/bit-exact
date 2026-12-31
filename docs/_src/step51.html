@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 51 — 給一般程式用的介面：/dev/bitexact-npu · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step50.html">← Step 50：硬體少了一道門</a><span class="off">Step 52：一般程式跑完小 CNN（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 51</span>
+  <h1>給一般程式用的介面：/dev/bitexact-npu</h1>
+  <p class="lede">驅動會用 NPU 了，現在要開放給<strong class="key">任何一支程式</strong>。這一章在 <code>/dev</code> 底下多出一個檔案，程式開它、把資料放進去、送出一層。
+呼叫的人不能信，介面公布之後又不能改，所以<strong class="key">先寫文件，再寫程式，最後照文件一條一條測</strong>。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td>全章</td><td class="new">docs/npu-uapi.md</td><td>約定：每個操作、每個欄位、每一種錯誤</td></tr>
+  <tr><td><a href="#sec-abi">4</a></td><td class="new">linux/uapi/bitexact_npu.h</td><td>程式與驅動共用的標頭</td></tr>
+  <tr><td><a href="#sec-memory">2</a>、<a href="#sec-errors">5</a></td><td class="new">linux/driver/chardev.c</td><td>開檔、對應、送出、歸還</td></tr>
+  <tr><td><a href="#sec-lock">6</a></td><td class="mod">linux/driver/npu_hw.c</td><td>緩衝區改成一人一塊；多一把鎖</td></tr>
+  <tr><td><a href="#sec-mut">7</a></td><td class="new">linux/tests/uapi_test.cpp</td><td>一般程式，照文件檢查 57 項</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>開檔就有一塊自己的記憶體；說「第幾個位元組」，不說位址；做完才回來。</div>
+  <div><h4>這一章的互動雙方</h4>一般程式 ⇄ 核心，中間是系統呼叫。</div>
+  <div><h4>這一步不做</h4>不能送了就走（非同步）；排隊公不公平、做到一半被殺掉，留給第 53 步。</div>
+</div>
+
+<div class="legend"><span class="host">一般程式</span><span class="model">自己寫的驅動</span><span class="guest">NPU</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-hello">1　一支普通的程式</h2>
+<!--@@fig {"name": "calls", "no": "51.1", "cap": "寫過 Qt 的 QFile 就看得懂前後兩個；中間多了「直接拿到那塊記憶體」。"}@@-->
+<!--@@excerpt {"src": "docs/examples/step51/hello.cpp", "from": "auto* buf = static_cast", "to": "return std::perror(\"RUN\")", "hl": ["mmap(", "ioctl(fd, BITEXACT_NPU_IOC_RUN"], "cap": "整支程式 50 行，沒有任何位址或暫存器", "lang": "cpp"}@@-->
+<!--@@run {"file": "step51/hello.txt", "cmd": "bash docs/examples/step51/hello.sh", "marks": {"same as NumPy": 1, "NPU error 5": 2, "Invalid argument": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">第 0 層，388 個週期，和第 14 章的手算、第 49 章在核心裡跑的相同。</li>
+  <li data-m="②">起點合法、寫下去會出界：驅動放行，NPU 的視窗擋住（上一章的門）。</li>
+  <li data-m="③">起點就不在緩衝區裡：驅動自己擋。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-memory">2　一塊記憶體，三個人看</h2>
+<!--@@fig {"name": "one_memory", "no": "51.2", "cap": "第 49 章是兩個位址，現在多了第三個：程式自己的虛擬位址。"}@@-->
+<!--@@excerpt {"src": "linux/driver/chardev.c", "from": "static int npu_mmap", "to": "return dma_mmap_coherent", "hl": ["vma->vm_pgoff", "VM_SHARED"], "cap": "長度是程式說的，不檢查就會把後面別人的記憶體也對應過去", "lang": "c"}@@-->
+<!--@@fig {"name": "private", "no": "51.3", "cap": "寫入時才複製（copy on write）。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-owner">3　什麼時候還</h2>
+<!--@@fig {"name": "owners", "no": "51.4", "cap": "C++ 的人可以想成 shared_ptr：核心手上有一個計數，歸零的那一刻叫 release。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-abi">4　公布之後就不能改</h2>
+<!--@@fig {"name": "layout", "no": "51.5", "cap": "函式庫改了可以重編，已經裝在別人機器上的程式不會跟著你重編。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-errors">5　兩種錯誤，兩個地方看</h2>
+<!--@@fig {"name": "two_errors", "no": "51.6", "cap": "分界只有一句話：寫進暫存器會變成別的意思的，驅動擋；其餘 NPU 自己會說。"}@@-->
+<!--@@excerpt {"src": "linux/driver/chardev.c", "from": "只複製這一次", "to": "return -EINVAL;", "hl": ["copy_from_user"], "cap": "上一章的規矩：檢查和使用同一份。直接讀程式的記憶體，每讀一次都可能不一樣", "lang": "c"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-lock">6　兩支程式一起來</h2>
+<!--@@fig {"name": "queue", "no": "51.7", "cap": "等 NPU 的時候鎖一直拿著。中斷處理函式不拿這把鎖：它不能睡。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-mut">7　故意改壞，看測試抓不抓得到</h2>
+<table>
+  <tr><th style="width:26rem">改壞的地方</th><th>看到的</th></tr>
+  <tr><td>參數的檢查一項一項拿掉（10 種）</td><td class="ok">每一種都指得出是哪一個欄位</td></tr>
+  <tr><td>邊長的上限寫成 2047（欄位放得下的最大值）</td><td class="ok">只有「1025」那兩項紅</td></tr>
+  <tr><td>拿掉鎖</td><td class="ok">兩支程式同時用，答案錯</td></tr>
+  <tr><td>忘了放開鎖</td><td class="ok">會抓錯的核心：lock held when returning to user space</td></tr>
+  <tr><td>關檔時忘了還緩衝區</td><td class="ok">DMA 除錯的清單上還有它</td></tr>
+  <tr><td>沒說模組是誰的（<code>.owner</code>）</td><td class="ok">開著檔案就能卸載，下一次呼叫整個核心當掉</td></tr>
+  <tr><td>對應時告訴核心的大小寫成兩倍</td><td class="bad">沒有差別：前面已經檢查過程式要的長度</td></tr>
+  <tr><td>記憶體不夠時要不要印訊息</td><td class="bad">沒有差別：只影響核心的紀錄有多吵</td></tr>
+</table>
+<p>另外亂送 10 萬組參數：約 5 萬 4 千組送進 NPU，其中 4 萬 5 千組真的算完，其餘被驅動擋下。只出現文件寫的那幾種結果，除錯核心沒有警告。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --group linux --only linux-uapi\nbash docs/examples/step51/hello.sh"}@@-->
+<p>試試看：把 <code>hello.cpp</code> 的 <code>MAP_SHARED</code> 改成 <code>MAP_PRIVATE</code> 再跑。接著把驅動裡的那個檢查也拿掉，看錯誤變成什麼。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd><code>ioctl</code> 回傳 0，輸出卻是舊的</dd>
+  <dt>後果</dt><dd>NPU 說不行，程式沒看 <code>error</code></dd>
+  <dt>正解</dt><dd>兩個都看：先看有沒有送成功，再看有沒有算成功</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>C++ 的程式一開始就死在「futex facility returned an unexpected error」</dd>
+  <dt>後果</dt><dd>以為是程式寫錯，其實是核心設定太小，沒有那個系統呼叫</dd>
+  <dt>正解</dt><dd>打開 <code>CONFIG_FUTEX</code>；自己裁剪的核心要記得這種可能</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>權限設好了，誰都還是打得開</dd>
+  <dt>後果</dt><dd>核心沒開 <code>CONFIG_MULTIUSER</code>，每一支程式都是 root</dd>
+  <dt>正解</dt><dd>權限要用「不是 root 的程式」真的試一次</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>驅動裡直接用 <code>*arg</code> 讀參數，大部分時候會動</dd>
+  <dt>後果</dt><dd>指標是別人給的，可能指到核心自己的資料</dd>
+  <dt>正解</dt><dd>一律用 <code>copy_from_user</code>；sparse 會把直接用的地方指出來</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：設計一個給一般程式用的驅動介面，你會注意什麼？</p>
+  <p>結論：<strong>輸入全部不能信，格式一旦公布就不能改，兩種錯誤要分開</strong>。理由：任何程式都能傳任何數字，所以只複製一次、檢查、再用同一份；結構用固定大小的型別、保留欄位並檢查是 0，以後才加得了東西；「送不進去」用 errno，「硬體說不行」放在結果裡。我替自己的 NPU 先寫文件，再照文件寫了 57 項檢查，每拿掉一個檢查，測試都說得出是哪一個欄位。邊界：高吞吐的裝置還要能一次送很多、送了就走，那要另外設計佇列與通知。</p>
+  <p class="q">Q：<code>mmap</code> 比 <code>read</code>／<code>write</code> 好在哪裡？</p>
+  <p>結論：<strong>省掉複製：程式直接在裝置看得到的記憶體上讀寫</strong>。理由：<code>write</code> 要從程式複製到核心，再交給裝置；層與層之間的資料也不必搬出來再搬回去。代價是核心看不到程式什麼時候改了內容，所以不能在外面先檢查內容再放行，要靠裝置自己的保護。邊界：資料很小、很零碎時，一次系統呼叫的時間比複製還久，<code>write</code> 反而簡單。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結與下一步</h2>
+<ul>
+  <li>開檔拿到自己的緩衝區，<code>mmap</code> 之後直接讀寫，不用複製。</li>
+  <li>程式只說位移；換成位址是驅動的事。</li>
+  <li>最後一個使用者離開，核心才叫 <code>release</code>：還的時機不用自己猜。</li>
+  <li>驅動只擋「寫進暫存器會變成別的意思」的參數，其餘讓 NPU 說。</li>
+  <li><strong class="ok">結果：一般程式送出六種層，和 NumPy 逐位元相同；文件的每一條錯誤都有測試</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：直接用 <code>ioctl</code> 寫程式很囉唆。第 52 步包成一個 C++ 的小函式庫，再用它跑完整個小 CNN，300 張影像。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼不讓程式直接給位址？</summary>
+<p>它只知道自己的虛擬位址，NPU 看不懂；就算是實體位址，也不能信。位移只要比大小就能檢查。</p></details>
+<details><summary>2. <code>close</code> 之後，為什麼還能用 <code>mmap</code> 來的指標？</summary>
+<p>那段對應自己也算一個使用者。核心等它也拿掉了，才叫 <code>release</code>。</p></details>
+<details><summary>3. <code>in_h</code> 是 0，為什麼驅動不擋？</summary>
+<p>0 寫進暫存器還是 0，NPU 會回答「形狀不對」。驅動不必重寫一份規則，兩份規則遲早會不一樣。</p></details>
+<details><summary>4. 剛配到的緩衝區為什麼一定要是 0？</summary>
+<p>那塊記憶體剛才可能是別的程式的，裡面有它的資料。不清掉，就等於讓下一個人偷看。</p></details>
+<details><summary>5. <code>ioctl</code> 的號碼為什麼不直接用 0、1？</summary>
+<p>開錯檔案時，0 對別的裝置可能是「清除」。號碼裡放了裝置的代號、方向、結構的大小，送錯對象會得到「不認得」。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step50.html">← Step 50：硬體少了一道門</a><span class="off">Step 52：一般程式跑完小 CNN（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

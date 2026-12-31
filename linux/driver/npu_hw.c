@@ -2,7 +2,7 @@
 /*
  * linux/driver/npu_hw.c — 暫存器、共用的記憶體、中斷（Step 49）。
  *
- *   bitexact_npu_run()                NPU                      核心的其他部分
+ *   bitexact_npu_run_layer()          NPU                      核心的其他部分
  *   寫暫存器 ───── START ──────────▶  BUSY
  *   睡在 npu->done 上 ─────────────────────────────────────▶   去跑別的程式
  *                                     做完，拉中斷線 ──PLIC──▶  bitexact_npu_irq()：
@@ -69,19 +69,16 @@ int bitexact_npu_hw_init(struct bitexact_npu *npu, struct platform_device *pdev)
 	int ret;
 
 	init_completion(&npu->done);
+	ret = devm_mutex_init(dev, &npu->lock);
+	if (ret)
+		return ret;
 
 	/* NPU 的位址暫存器只有 32 位元：告訴核心，配給它的記憶體要在 4 GiB 以下。 */
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 	if (ret)
 		return ret;
-	npu->buf = dmam_alloc_coherent(dev, BITEXACT_NPU_BUF_SIZE, &npu->buf_dma, GFP_KERNEL);
-	if (!npu->buf)
-		return -ENOMEM;
 
-	/*
-	 * 開機前的程式可能留著一層沒做完，先停掉。拿掉驅動時也要停：登記的順序在配記憶體之後，
-	 * 歸還的順序相反，所以一定是先停 NPU，才還記憶體。
-	 */
+	/* 開機前的程式可能留著一層沒做完，先停掉。拿掉驅動時也停一次：交還的是一顆閒著的 NPU。 */
 	bitexact_npu_reset(npu);
 	ret = devm_add_action_or_reset(dev, bitexact_npu_reset, npu);
 	if (ret)
@@ -93,11 +90,25 @@ int bitexact_npu_hw_init(struct bitexact_npu *npu, struct platform_device *pdev)
 	return devm_request_irq(dev, npu->irq, bitexact_npu_irq, 0, dev_name(dev), npu);
 }
 
-/* 做一層，睡到它做完。回傳 0（NPU 自己說的錯在 result->error）或 -ETIMEDOUT。一次只能有一個人叫。 */
-int bitexact_npu_run(struct bitexact_npu *npu, const struct bitexact_npu_job *job,
-		     struct bitexact_npu_result *result)
+/* 配一塊 CPU 與 NPU 都看得到的記憶體。這個函式配的一定是全 0：要給程式用的話，不能留著別人的資料。 */
+int bitexact_npu_buffer_alloc(struct bitexact_npu *npu, struct bitexact_npu_buffer *buf)
 {
-	u32 base = lower_32_bits(npu->buf_dma);
+	/* NOWARN：程式可以一直開到記憶體不夠，那是它的事，不必每次都在核心的訊息裡印一大段。 */
+	buf->cpu = dma_alloc_coherent(npu->dev, BITEXACT_NPU_BUF_SIZE, &buf->dma, GFP_KERNEL | __GFP_NOWARN);
+	return buf->cpu ? 0 : -ENOMEM;
+}
+
+/* 還回去。NPU 不能還在用它：run_layer 回來之後，NPU 一定已經停了。 */
+void bitexact_npu_buffer_free(struct bitexact_npu *npu, struct bitexact_npu_buffer *buf)
+{
+	dma_free_coherent(npu->dev, BITEXACT_NPU_BUF_SIZE, buf->cpu, buf->dma);
+}
+
+/* 拿著 npu->lock 才能叫。 */
+static int run_locked(struct bitexact_npu *npu, const struct bitexact_npu_buffer *buf,
+		      const struct bitexact_npu_job *job, struct bitexact_npu_result *result)
+{
+	u32 base = lower_32_bits(buf->dma);
 
 	/* 要在 START 之前：做完的中斷可能馬上就來。 */
 	reinit_completion(&npu->done);
@@ -137,4 +148,20 @@ int bitexact_npu_run(struct bitexact_npu *npu, const struct bitexact_npu_job *jo
 	result->w = npu_read(npu, NPU_OUT_W_OFFSET);
 	result->c = npu_read(npu, NPU_OUT_C_OFFSET);
 	return 0;
+}
+
+/*
+ * 做一層，睡到它做完。NPU 正在忙就排隊。
+ * 回傳 0（NPU 自己說的錯在 result->error）、-ETIMEDOUT，或 -ERESTARTSYS（排隊時收到訊號，還沒開始）。
+ */
+int bitexact_npu_run_layer(struct bitexact_npu *npu, const struct bitexact_npu_buffer *buf,
+			   const struct bitexact_npu_job *job, struct bitexact_npu_result *result)
+{
+	int ret;
+
+	if (mutex_lock_interruptible(&npu->lock))
+		return -ERESTARTSYS;
+	ret = run_locked(npu, buf, job, result);
+	mutex_unlock(&npu->lock);
+	return ret;
 }

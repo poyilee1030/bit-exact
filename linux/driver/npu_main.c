@@ -25,7 +25,7 @@ static int bitexact_npu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct bitexact_npu *npu;
-	u32 id, version, major, minor, config;
+	u32 id, major, minor;
 	int ret;
 
 	npu = devm_kzalloc(dev, sizeof(*npu), GFP_KERNEL);
@@ -44,9 +44,9 @@ static int bitexact_npu_probe(struct platform_device *pdev)
 				     id, NPU_ID_RESET);
 
 	/* 靠 NPU 的 DMA 視窗擋住寫錯的層（規格 1.4）；更早的 NPU 沒有，寫進那兩個暫存器也不會有人說。 */
-	version = readl(npu->regs + NPU_VERSION_OFFSET);
-	major = (version & NPU_VERSION_MAJOR_MASK) >> NPU_VERSION_MAJOR_SHIFT;
-	minor = (version & NPU_VERSION_MINOR_MASK) >> NPU_VERSION_MINOR_SHIFT;
+	npu->version = readl(npu->regs + NPU_VERSION_OFFSET);
+	major = (npu->version & NPU_VERSION_MAJOR_MASK) >> NPU_VERSION_MAJOR_SHIFT;
+	minor = (npu->version & NPU_VERSION_MINOR_MASK) >> NPU_VERSION_MINOR_SHIFT;
 	if (major != 1 || minor < 4)
 		return dev_err_probe(dev, -ENODEV, "NPU version %u.%u is not supported, need 1.4 or a later 1.x\n",
 				     major, minor);
@@ -55,13 +55,16 @@ static int bitexact_npu_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot set up memory and interrupt\n");
 
-	config = readl(npu->regs + NPU_CONFIG_OFFSET);
+	npu->config = readl(npu->regs + NPU_CONFIG_OFFSET);
 	dev_info(dev, "bit-exact NPU, version %u.%u, %u x %u MACs\n", major, minor,
-		 config & NPU_CONFIG_ARRAY_N_MASK, config & NPU_CONFIG_ARRAY_N_MASK);
-	dev_info(dev, "buffer of %u KiB, the NPU sees it at %pad\n", BITEXACT_NPU_BUF_SIZE / SZ_1K,
-		 &npu->buf_dma);
+		 npu->config & NPU_CONFIG_ARRAY_N_MASK, npu->config & NPU_CONFIG_ARRAY_N_MASK);
 	if (selftest)
 		bitexact_npu_selftest(npu, selftest);
+
+	/* 最後才開放給一般程式。 */
+	ret = bitexact_npu_chardev_init(npu);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot create /dev/bitexact-npu\n");
 	return 0;
 }
 
@@ -76,6 +79,8 @@ static struct platform_driver bitexact_npu_driver = {
 	.driver = {
 		.name = "bitexact-npu",
 		.of_match_table = bitexact_npu_of_match,
+		/* 不讓人從 /sys 單獨拿掉驅動：還有程式開著檔案時，那條路不會等。要拿掉就卸載模組，核心會先數有沒有人在用。 */
+		.suppress_bind_attrs = true,
 	},
 };
 module_platform_driver(bitexact_npu_driver);

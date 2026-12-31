@@ -346,7 +346,7 @@ test/test_npu_device.cpp  linux/driver/{npu_hw.c,npu_main.c,selftest.c}  tests/t
 **規模目標**
 
 ```text
-預估新增 code：約 300 lines
+預估新增 code：約 300 lines；實際約 270 行（chardev 170、共用的標頭 60、npu_hw 與接線 40），另有測試程式約 430 行
 ```
 
 **實作範圍**
@@ -380,7 +380,7 @@ close(fd)                       ──▶  還沒做完就先等它停，再釋�
 
 ```text
 linux/tests/uapi_test.cpp（一般程式，在客體裡跑）:
-  - 六種層各一筆：和功能模型逐位元相同
+  - 六種層各一筆：和標準答案（NumPy）逐位元相同；和功能模型比放在 Step 52 的 `--check`
   - 每個欄位各給一個壞值：回傳文件寫的那個 errno，核心沒有警告
   - 對應的長度太大、位移不是 0；重複 mmap；close 之後記憶體還對應著
   - 剛配到的緩衝區全是 0
@@ -390,8 +390,8 @@ linux/tests/uapi_test.cpp（一般程式，在客體裡跑）:
 ### 預期檔案
 
 ```text
-docs/npu-uapi.md  linux/uapi/bitexact_npu.h  linux/driver/{chardev.c,…}
-linux/tests/uapi_test.cpp  tests/test_linux_uapi.sh
+docs/npu-uapi.md  linux/uapi/bitexact_npu.h  linux/driver/{chardev.c,npu_hw.c,selftest.c}
+linux/configs/virt.config  linux/tests/uapi_test.cpp  tests/test_linux_uapi.sh
 ```
 
 ### 驗證

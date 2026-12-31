@@ -6,6 +6,7 @@
  *   reload=N      卸載再載入，N 次
  *   bound／unbound  核心有沒有把驅動配給 NPU
  *   cat=檔案      印出來
+ *   exec=程式,參數,…  跑一支程式，結束碼要是 0
  *   dmaleft       NPU 還有沒有沒還的 DMA 緩衝區（要除錯用的核心）；有就印出來
  *   leaks         請核心找漏掉的記憶體（要除錯用的核心，加上核心參數 kmemleak=on）；找到就印出來 */
 #include <errno.h>
@@ -15,6 +16,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int load(const char *params) {
@@ -87,6 +89,21 @@ static int leaks(void) {
     return found != 0;
 }
 
+static int run(char *words) {
+    char *args[16] = {NULL};
+    int n = 0, status = 0;
+    for (char *w = strtok(words, ","); w && n < 15; w = strtok(NULL, ",")) args[n++] = w;
+    fflush(stdout);
+    pid_t child = fork();
+    if (child == 0) {
+        execv(args[0], args);
+        printf("exec: %s: %s\n", args[0], strerror(errno));
+        fflush(stdout);
+        _exit(127);
+    }
+    return child < 0 || waitpid(child, &status, 0) != child || status != 0;
+}
+
 static int act(char *a) {
     char *value = strchr(a, '=');
     if (value) *value++ = '\0';
@@ -95,6 +112,7 @@ static int act(char *a) {
     if (!strcmp(a, "bound")) return !bound();
     if (!strcmp(a, "unbound")) return bound();
     if (!strcmp(a, "cat") && value) return cat(value) < 0;
+    if (!strcmp(a, "exec") && value) return run(value);
     if (!strcmp(a, "leaks")) return leaks();
     if (!strcmp(a, "dmaleft")) return dma_left();
     if (!strcmp(a, "reload") && value) {

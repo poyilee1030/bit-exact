@@ -60,7 +60,8 @@ static int next_question(const struct firmware *fw, size_t *pos, struct question
 }
 
 /* 把層紀錄和輸入放進緩衝區，填好 job：三樣東西照順序排，每一樣從 64 的倍數開始。 */
-static int load_question(struct bitexact_npu *npu, const struct question *q, struct bitexact_npu_job *job)
+static int load_question(const struct bitexact_npu_buffer *buf, const struct question *q,
+			 struct bitexact_npu_job *job)
 {
 	const struct vector *v = &q->v;
 
@@ -72,13 +73,14 @@ static int load_question(struct bitexact_npu *npu, const struct question *q, str
 	};
 	if (job->output + q->size > BITEXACT_NPU_BUF_SIZE)
 		return -EFBIG;
-	memcpy(npu->buf + job->layer, q->record, v->record_size);
-	memcpy(npu->buf + job->input, q->input, v->input_size);
+	memcpy(buf->cpu + job->layer, q->record, v->record_size);
+	memcpy(buf->cpu + job->input, q->input, v->input_size);
 	return 0;
 }
 
 /* 跑檔案裡的下一層。回傳 1 = 對、0 = 不對（原因印出來了）、-ETIMEDOUT = NPU 沒有回應、其他負的 = 檔案壞了。 */
-static int run_one(struct bitexact_npu *npu, const struct firmware *fw, size_t *pos, unsigned int index)
+static int run_one(struct bitexact_npu *npu, const struct bitexact_npu_buffer *buf, const struct firmware *fw,
+		   size_t *pos, unsigned int index)
 {
 	struct bitexact_npu_result r;
 	struct bitexact_npu_job job;
@@ -90,13 +92,13 @@ static int run_one(struct bitexact_npu *npu, const struct firmware *fw, size_t *
 
 	ret = next_question(fw, pos, &q);
 	if (!ret)
-		ret = load_question(npu, &q, &job);
+		ret = load_question(buf, &q, &job);
 	if (ret)
 		return ret;
-	output = npu->buf + job.output;
+	output = buf->cpu + job.output;
 	memset(output, 0xa5, q.size); /* 上一層留下的答案不能算數 */
 
-	ret = bitexact_npu_run(npu, &job, &r);
+	ret = bitexact_npu_run_layer(npu, buf, &job, &r);
 	if (ret) {
 		dev_err(npu->dev, "selftest: layer %u: error %d\n", index, ret);
 		return ret;
@@ -127,18 +129,19 @@ static int run_one(struct bitexact_npu *npu, const struct firmware *fw, size_t *
 }
 
 /* 把第一題的輸出放在 output（從緩衝區開頭算起，可以是負的），回傳對不對。前後各有一塊填滿 0xa5 的地方。 */
-static bool window_holds(struct bitexact_npu *npu, const struct question *q, s32 output, u32 want)
+static bool window_holds(struct bitexact_npu *npu, const struct bitexact_npu_buffer *buf, const struct question *q,
+			 s32 output, u32 want)
 {
-	const u8 *before = npu->buf - BITEXACT_NPU_BUF_SIZE, *after = npu->buf + BITEXACT_NPU_BUF_SIZE;
+	const u8 *before = buf->cpu - BITEXACT_NPU_BUF_SIZE, *after = buf->cpu + BITEXACT_NPU_BUF_SIZE;
 	struct bitexact_npu_result r;
 	struct bitexact_npu_job job;
 	size_t i, changed = 0;
 	int ret;
 
-	ret = load_question(npu, q, &job);
+	ret = load_question(buf, q, &job);
 	if (!ret) {
 		job.output = output;
-		ret = bitexact_npu_run(npu, &job, &r);
+		ret = bitexact_npu_run_layer(npu, buf, &job, &r);
 	}
 	if (ret) {
 		dev_err(npu->dev, "selftest: DMA window: error %d\n", ret);
@@ -159,8 +162,9 @@ static bool window_holds(struct bitexact_npu *npu, const struct question *q, s32
  */
 static void check_window(struct bitexact_npu *npu, const struct firmware *fw)
 {
-	void *buf = npu->buf, *area;
-	dma_addr_t buf_dma = npu->buf_dma, area_dma;
+	struct bitexact_npu_buffer buf;
+	dma_addr_t area_dma;
+	void *area;
 	size_t pos = HEADER_SIZE;
 	struct question q;
 	u32 fits;
@@ -174,17 +178,15 @@ static void check_window(struct bitexact_npu *npu, const struct firmware *fw)
 		return;
 	}
 	memset(area, 0xa5, 3 * BITEXACT_NPU_BUF_SIZE);
-	npu->buf = area + BITEXACT_NPU_BUF_SIZE;
-	npu->buf_dma = area_dma + BITEXACT_NPU_BUF_SIZE;
+	buf.cpu = area + BITEXACT_NPU_BUF_SIZE;
+	buf.dma = area_dma + BITEXACT_NPU_BUF_SIZE;
 	end = BITEXACT_NPU_BUF_SIZE - q.size;
 	fits = q.v.overflow ? NPU_ERR_OVERFLOW : NPU_ERR_NONE;
-	if (window_holds(npu, &q, end, fits) &&                                  /* 剛好貼齊尾端 */
-	    window_holds(npu, &q, end + DIV_ROUND_UP(q.size, 2), NPU_ERR_ADDR) && /* 一半在外面 */
-	    window_holds(npu, &q, end + 1, NPU_ERR_ADDR) &&                      /* 尾端多一個位元組 */
-	    window_holds(npu, &q, -1, NPU_ERR_ADDR))                             /* 開頭前面一個位元組 */
+	if (window_holds(npu, &buf, &q, end, fits) &&                                  /* 剛好貼齊尾端 */
+	    window_holds(npu, &buf, &q, end + DIV_ROUND_UP(q.size, 2), NPU_ERR_ADDR) && /* 一半在外面 */
+	    window_holds(npu, &buf, &q, end + 1, NPU_ERR_ADDR) &&                      /* 尾端多一個位元組 */
+	    window_holds(npu, &buf, &q, -1, NPU_ERR_ADDR))                             /* 開頭前面一個位元組 */
 		dev_info(npu->dev, "selftest: DMA window: one byte past either end is refused, nothing outside changed\n");
-	npu->buf = buf;
-	npu->buf_dma = buf_dma;
 	dma_free_coherent(npu->dev, 3 * BITEXACT_NPU_BUF_SIZE, area, area_dma);
 }
 
@@ -192,6 +194,7 @@ static void check_window(struct bitexact_npu *npu, const struct firmware *fw)
 void bitexact_npu_selftest(struct bitexact_npu *npu, unsigned int layers)
 {
 	unsigned int index, good = 0, silent = 0, before = npu->interrupts;
+	struct bitexact_npu_buffer buf;
 	const struct firmware *fw;
 	size_t pos = HEADER_SIZE;
 	int ret;
@@ -207,10 +210,16 @@ void bitexact_npu_selftest(struct bitexact_npu *npu, unsigned int layers)
 		dev_err(npu->dev, "selftest: selftest.bin is not a solved BXRL file\n");
 		goto out;
 	}
+	if (bitexact_npu_buffer_alloc(npu, &buf)) {
+		dev_err(npu->dev, "selftest: no memory for a buffer\n");
+		goto out;
+	}
+	dev_info(npu->dev, "selftest: buffer of %u KiB, the NPU sees it at %pad\n", BITEXACT_NPU_BUF_SIZE / SZ_1K,
+		 &buf.dma);
 	for (index = 0; index < layers; index++) {
 		if (pos == fw->size)
 			pos = HEADER_SIZE;
-		ret = run_one(npu, fw, &pos, index);
+		ret = run_one(npu, &buf, fw, &pos, index);
 		silent = ret == -ETIMEDOUT ? silent + 1 : 0;
 		if (silent == GIVE_UP_AFTER) {
 			dev_err(npu->dev, "selftest: %u layers in a row without an answer, giving up\n", silent);
@@ -228,6 +237,7 @@ void bitexact_npu_selftest(struct bitexact_npu *npu, unsigned int layers)
 		 npu->interrupts - before);
 	if (silent < GIVE_UP_AFTER)
 		check_window(npu, fw);
+	bitexact_npu_buffer_free(npu, &buf);
 out:
 	release_firmware(fw);
 }
