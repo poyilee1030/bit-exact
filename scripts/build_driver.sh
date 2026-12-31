@@ -30,7 +30,10 @@ if ! command -v riscv64-linux-gnu-gcc > /dev/null; then echo "找不到 riscv64-
 
 if [[ "$CHECK" == 1 ]] && ! command -v sparse > /dev/null; then echo "找不到 sparse；安裝：sudo apt install sparse" >&2; exit 2; fi
 
+# 換了一份核心就從頭編：make 只看檔案的時間，看不出設定換了，會留著照舊設定編的中間檔。
+if [[ -d "$OUT" ]] && ! cmp -s "$KERNEL/.linux-stamp" "$OUT/.kernel"; then rm -f "$OUT"/*.o "$OUT"/*.ko "$OUT"/.*.cmd "$OUT"/.*.o; fi
 mkdir -p "$OUT"
+cp "$KERNEL/.linux-stamp" "$OUT/.kernel"
 FLAGS=(W=1)
 if [[ "$CHECK" == 1 ]]; then
     # apt 的 sparse 不認得核心用的 -march=…_zicsr_zifencei；拿掉不影響它檢查的東西。

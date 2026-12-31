@@ -58,7 +58,7 @@ fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 CORE_ITEMS=" $(echo $ALL_ITEMS $AFTER_BUILD $SLOW) "
 QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board qemu-npu-regs qemu-npu-random qemu-fw "
-LINUX_ITEMS=" qemu-build linux-build-tests linux-build linux-host-build linux-boot linux-probe "  # 要用同一個 QEMU，所以 qemu-build 兩組都有
+LINUX_ITEMS=" qemu-build linux-build-tests linux-build linux-host-build linux-boot linux-probe linux-selftest "  # 要用同一個 QEMU，所以 qemu-build 兩組都有
 # --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。沒有一組全部都有，就是 all。
 all_in() { for name in ${ONLY//,/ }; do [[ "$1" == *" $name "* ]] || return 1; done; }
 any_in() { for name in ${ONLY//,/ }; do [[ "$1" != *" $name "* ]] || return 0; done; return 1; }
@@ -98,7 +98,7 @@ if [[ -n "$ONLY" ]]; then
         fi
         # 後面的項目用這兩個建出來的東西，不拿舊的來測。
         need=""
-        case "$name" in qemu-unit) need="qemu-build" ;; linux-boot) need="qemu-build linux-build" ;; linux-probe) need="qemu-build linux-build linux-host-build" ;; qemu-board | qemu-npu-* | qemu-fw) need="qemu-build qemu-host-build" ;; esac
+        case "$name" in qemu-unit) need="qemu-build" ;; linux-boot) need="qemu-build linux-build" ;; linux-probe | linux-selftest) need="qemu-build linux-build linux-host-build" ;; qemu-board | qemu-npu-* | qemu-fw) need="qemu-build qemu-host-build" ;; esac
         for dep in $need; do
             [[ "$ONLY" != *",$dep,"* ]] || continue
             echo "（--only 列了 $name：自動補上 $dep）"
@@ -179,7 +179,7 @@ want() {
 }
 
 # NumPy 算標準答案（Step 46）。沒有它是量不到，不是 NPU 錯了。
-if want qemu-npu-random || want qemu-fw; then
+if want qemu-npu-random || want qemu-fw || want linux-selftest; then
     python3 -c 'import numpy' 2> /dev/null || { echo "無法量測：python3 沒有 NumPy（apt 的 python3-numpy）" >&2; exit 2; }
 fi
 # 要真的建 QEMU、核心時，先確認套件都在：缺套件是「量不到」，不是裝置壞了。
@@ -486,6 +486,8 @@ qemu_item linux-boot "qemu-build linux-build" linux_boot
 # 驅動（Step 48 起）：兩份核心都跑。核心照裝置樹找到 NPU、讀出 ID；故意寫錯時，檢查工具說得出是哪一行。
 linux_driver() { BITEXACT_LINUX="$LINUX_PREFIX" BITEXACT_LINUX_DEBUG="$LINUX_DEBUG_PREFIX" bash "$ROOT/tests/$1" "$LBUILD/libbitexact_npu.so"; }
 qemu_item linux-probe "qemu-build linux-build linux-host-build" linux_driver test_linux_probe.sh
+# 驅動自己跑（Step 49）：六種層的答案和 NumPy 相同，1000 層剛好 1000 次中斷；NPU 不回應時放棄、重設，下一層照常。
+qemu_item linux-selftest "qemu-build linux-build linux-host-build" linux_driver test_linux_selftest.sh
 
 # 總表：每一項一列（略過的也列出來），失敗的附上定位。
 echo

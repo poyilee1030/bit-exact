@@ -29,7 +29,7 @@ CLAIMED='^10010000-10010fff : 10010000\.npu'
 for kernel in normal debug; do
     opts=(--file "/bitexact_npu.ko=${KO[$kernel]}")
     leaks=()
-    if [[ "$kernel" == debug ]]; then opts+=(--debug --timeout 150 --append kmemleak=on); leaks=(leaks); fi
+    if [[ "$kernel" == debug ]]; then opts+=(--debug --timeout 150 --append kmemleak=on); leaks=(dmaleft leaks); fi
     npu=(--npu "$LIB" "${opts[@]}")
     echo "--- $kernel"
     expect "載入：找到 NPU，印出版本；暫存器的位址記在驅動名下" 0 "$FOUND" "${npu[@]}" "$WORK/tool" load bound cat=/proc/iomem
@@ -54,18 +54,18 @@ expect "NPU 的函式庫是壞的 → 說出 QEMU 說的話" 1 'invalid ELF head
 # mutate <名稱> <要插進 probe 的一行>：回傳改壞的 .ko 在 $BAD，那一行的行號在 $LINE
 mutate() {
     rm -rf "$WORK/bad"; cp -r "$ROOT/linux/driver" "$WORK/bad"
-    LINE="$(($(grep -n '^	npu->dev = dev;$' "$WORK/bad/bitexact_npu.c" | cut -d: -f1) + 1))"
-    sed -i "${LINE}i\\	$1" "$WORK/bad/bitexact_npu.c"
+    LINE="$(($(grep -n '^	npu->dev = dev;$' "$WORK/bad/npu_main.c" | cut -d: -f1) + 1))"
+    sed -i "${LINE}i\\	$1" "$WORK/bad/npu_main.c"
     BAD="$("$ROOT/scripts/build_driver.sh" --debug --src "$WORK/bad" "$WORK/bad/out")"
 }
 echo "--- 故意寫錯"
 cp -r "$ROOT/linux/driver" "$WORK/raw"
-sed -i 's/readl(npu->regs + NPU_ID_OFFSET)/*(u32 *)npu->regs/' "$WORK/raw/bitexact_npu.c"
+sed -i 's/readl(npu->regs + NPU_ID_OFFSET)/*(u32 *)npu->regs/' "$WORK/raw/npu_main.c"
 rc=0; "$ROOT/scripts/build_driver.sh" --check --src "$WORK/raw" "$WORK/raw/out" > "$WORK/out" 2> "$WORK/err" || rc=$?
-if [[ "$rc" == 1 ]] && grep -q "bitexact_npu.c:[0-9]*:.*__iomem" "$WORK/err"; then pass "直接用指標讀暫存器：sparse 抓到"; else fail "直接用指標讀暫存器：sparse 抓到（結束碼 $rc）"; fi
+if [[ "$rc" == 1 ]] && grep -q "npu_main.c:[0-9]*:.*__iomem" "$WORK/err"; then pass "直接用指標讀暫存器：sparse 抓到"; else fail "直接用指標讀暫存器：sparse 抓到（結束碼 $rc）"; fi
 mutate '{ u8 *p = kmalloc(13, GFP_KERNEL); if (p) p[13] = 1; kfree(p); }'
 expect "多寫一個位元組：KASAN 當場抓到" 1 'KASAN: slab-out-of-bounds in bitexact_npu_probe' --debug --npu "$LIB" --file "/bitexact_npu.ko=$BAD" "$WORK/tool" load
-has "指得出是哪一行（$LINE）" "bitexact_npu_probe at .*/bitexact_npu\.c:$LINE\$"
+has "指得出是哪一行（$LINE）" "bitexact_npu_probe at .*/npu_main\.c:$LINE\$"
 has "程式自己的結束碼是 0：只看它會以為沒事" '^init: result 0$'
 mutate 'if (!kmalloc(77, GFP_KERNEL)) return -ENOMEM;'
 expect "配了記憶體忘了還：kmemleak 找到" 1 '^leaks: FOUND' --debug --timeout 150 --append kmemleak=on --npu "$LIB" --file "/bitexact_npu.ko=$BAD" "$WORK/tool" load unload leaks

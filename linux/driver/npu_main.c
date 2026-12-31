@@ -5,7 +5,7 @@
  *   裝置樹  npu@10010000 { compatible = "bitexact,npu"; reg = <…>; interrupts = <13>; }
  *              │ compatible 和下面的表對上
  *              ▼
- *   probe()    把暫存器對應到核心的虛擬位址 → 讀 ID，不對就退出 → 讀版本
+ *   probe()    把暫存器對應到核心的虛擬位址 → 讀 ID，不對就退出 → 讀版本 → 準備記憶體與中斷（npu_hw.c）
  *
  * 用 devm_ 開頭的函式拿的東西，probe 失敗或裝置拿掉時由核心照相反的順序歸還，不用自己寫。
  */
@@ -15,17 +15,18 @@
 #include <linux/platform_device.h>
 
 #include "bitexact/npu/regs.h"
+#include "npu_hw.h"
 
-struct bitexact_npu {
-	struct device *dev;
-	void __iomem *regs; /* 不是一般的指標：只能交給 readl、writel */
-};
+static unsigned int selftest;
+module_param(selftest, uint, 0444);
+MODULE_PARM_DESC(selftest, "run this many layers from bitexact/selftest.bin when the NPU is found");
 
 static int bitexact_npu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct bitexact_npu *npu;
 	u32 id, version, config;
+	int ret;
 
 	npu = devm_kzalloc(dev, sizeof(*npu), GFP_KERNEL);
 	if (!npu)
@@ -42,12 +43,20 @@ static int bitexact_npu_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -ENODEV, "not a bit-exact NPU: ID is %#010x, expected %#010x\n",
 				     id, NPU_ID_RESET);
 
+	ret = bitexact_npu_hw_init(npu, pdev);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot set up memory and interrupt\n");
+
 	version = readl(npu->regs + NPU_VERSION_OFFSET);
 	config = readl(npu->regs + NPU_CONFIG_OFFSET);
 	dev_info(dev, "bit-exact NPU, version %u.%u, %u x %u MACs\n",
 		 (version & NPU_VERSION_MAJOR_MASK) >> NPU_VERSION_MAJOR_SHIFT,
 		 (version & NPU_VERSION_MINOR_MASK) >> NPU_VERSION_MINOR_SHIFT,
 		 config & NPU_CONFIG_ARRAY_N_MASK, config & NPU_CONFIG_ARRAY_N_MASK);
+	dev_info(dev, "buffer of %u KiB, the NPU sees it at %pad\n", BITEXACT_NPU_BUF_SIZE / SZ_1K,
+		 &npu->buf_dma);
+	if (selftest)
+		bitexact_npu_selftest(npu, selftest);
 	return 0;
 }
 

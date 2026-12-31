@@ -6,6 +6,7 @@
  *   reload=N      卸載再載入，N 次
  *   bound／unbound  核心有沒有把驅動配給 NPU
  *   cat=檔案      印出來
+ *   dmaleft       NPU 還有沒有沒還的 DMA 緩衝區（要除錯用的核心）；有就印出來
  *   leaks         請核心找漏掉的記憶體（要除錯用的核心，加上核心參數 kmemleak=on）；找到就印出來 */
 #include <errno.h>
 #include <fcntl.h>
@@ -36,6 +37,10 @@ static int unload(void) {
 
 static int bound(void) { return access("/sys/bus/platform/drivers/bitexact-npu/10010000.npu", F_OK) == 0; }
 
+static void debugfs(void) {
+    if (access("/sys/kernel/debug/dma-api", F_OK) != 0) mount("none", "/sys/kernel/debug", "debugfs", 0, NULL);
+}
+
 /* 印出整個檔案，回傳印了幾個位元組；開不起來是 -1。 */
 static long cat(const char *path) {
     char buf[4096];
@@ -54,9 +59,23 @@ static long cat(const char *path) {
     return total;
 }
 
+/* DMA 除錯記著每一塊配出去的緩衝區，一行一塊。平台裝置卸載時它不會主動說還有沒還的（PCI 才會），所以自己去問。 */
+static int dma_left(void) {
+    static const char file[] = "/sys/kernel/debug/dma-api/dump";
+    char line[512];
+    int left = 0;
+    debugfs();
+    FILE *f = fopen(file, "r");
+    if (!f) return printf("dmaleft: %s: %s\n", file, strerror(errno)), 1;
+    while (fgets(line, sizeof line, f))
+        if (strstr(line, "10010000.npu")) left = 1, printf("dmaleft: %s", line);
+    fclose(f);
+    return left;
+}
+
 static int leaks(void) {
     static const char file[] = "/sys/kernel/debug/kmemleak";
-    if (access(file, F_OK) != 0) mount("none", "/sys/kernel/debug", "debugfs", 0, NULL);
+    debugfs();
     int fd = open(file, O_WRONLY);
     if (fd < 0) return printf("leaks: %s: %s\n", file, strerror(errno)), 1;
     sleep(6);                 /* 配來不到 5 秒的它不說：可能只是還沒記下來 */
@@ -77,6 +96,7 @@ static int act(char *a) {
     if (!strcmp(a, "unbound")) return bound();
     if (!strcmp(a, "cat") && value) return cat(value) < 0;
     if (!strcmp(a, "leaks")) return leaks();
+    if (!strcmp(a, "dmaleft")) return dma_left();
     if (!strcmp(a, "reload") && value) {
         for (int i = atoi(value); i > 0; --i)
             if (unload() || load("")) return 1;

@@ -123,6 +123,6 @@ docs/        setup、planning-review、baseline、教學章
 | 哪裡 | 授權 |
 |---|---|
 | [qemu/](qemu/README.md) | GPL-2.0-or-later（全文在 [qemu/LICENSE](qemu/LICENSE)）：會和 QEMU 編成同一支程式 |
-| [linux/driver/](linux/driver/bitexact_npu.c) | GPL-2.0-only（全文在 [linux/driver/LICENSE](linux/driver/LICENSE)）：載入後是 Linux 核心的一部分 |
+| [linux/driver/](linux/driver/npu_main.c) | GPL-2.0-only（全文在 [linux/driver/LICENSE](linux/driver/LICENSE)）：載入後是 Linux 核心的一部分 |
 | `third_party/` 的兩個 submodule | 各照原本的：riscv-tests 是 BSD-3-Clause，FreeRTOS-Kernel 是 MIT。不修改，也沒有把原始碼複製進來 |
 | `models/test_inputs.bin` 的影像 | 取自 UCI 的手寫數字資料集，CC BY 4.0，出處見 [models/README.md](models/README.md) |
