@@ -88,22 +88,26 @@ scripts/regress.sh --group qemu                                # 順便建出模
 scripts/run_qemu.sh build/regress-qemu/fw/crc32-O2.elf         # 用法和 bitexact run <elf> 對應
 ```
 
-## 3d. RISC-V Linux（從原始碼建置，Step 47）
+## 3d. RISC-V Linux（從原始碼建置，Step 47、48）
 
 Phase 12 在 QEMU 的 `virt` 板子上開 Linux。核心用腳本建置釘住的 6.18.71 長期版，設定在 `linux/configs/virt.config`（4 核心約 1 分半，中間檔約 2 GB，做完就刪）。先建好 3c 的 QEMU，再裝這幾個套件：
 
 ```bash
-sudo apt-get install -y make flex bison bc gcc-riscv64-linux-gnu
+sudo apt-get install -y make flex bison bc gcc-riscv64-linux-gnu sparse
 scripts/build_linux.sh          # 裝到 ~/.local/riscv-linux
+scripts/build_linux.sh --debug  # 會抓錯的那一份，裝到 ~/.local/riscv-linux-debug
 scripts/run_linux.sh            # init: Linux 6.18.71 riscv64 … reboot: Power down
 ```
 
 `gcc-riscv64-linux-gnu` 和第 2 節的 `gcc-riscv64-unknown-elf` 是兩套：這一套有 Linux 的 C 函式庫，編的是在 Linux 上跑的程式。
-裝在別處時設環境變數 `BITEXACT_LINUX`。改了 `virt.config` 就再跑一次；加上 `--work 目錄` 會留下原始碼與中間檔，下次只重編改過的。
+`sparse` 是核心模組的靜態檢查工具。
+裝在別處時設環境變數 `BITEXACT_LINUX`、`BITEXACT_LINUX_DEBUG`。改了 `linux/configs/` 就再跑一次；加上 `--work 目錄` 會留下原始碼與中間檔，下次只重編改過的。
 
 ```bash
 riscv64-linux-gnu-gcc -static hello.c -o hello && scripts/run_linux.sh ./hello     # 跑自己的程式
 scripts/regress.sh --group linux                                                    # 這一組的全部測試
+scripts/build_driver.sh                                                             # NPU 的驅動 → build/linux-driver/bitexact_npu.ko
+scripts/run_linux.sh --npu build/regress-linux/libbitexact_npu.so --module build/linux-driver/bitexact_npu.ko
 ```
 
 ## 4. riscv-tests

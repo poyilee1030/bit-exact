@@ -6,25 +6,7 @@
 # 結束碼：0 = 全過、1 = 有情境沒過、2 = 無法量測。
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RUN="$ROOT/scripts/run_linux.sh"
-KERNEL="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
-[[ -f "$KERNEL/Image" ]] || { echo "無法量測：沒有核心，先跑 scripts/build_linux.sh" >&2; exit 2; }
-[[ -x "${BITEXACT_QEMU:-$HOME/.local/qemu}/bin/qemu-system-riscv64" ]] || { echo "無法量測：沒有 QEMU，先跑 scripts/build_qemu.sh" >&2; exit 2; }
-command -v riscv64-linux-gnu-gcc > /dev/null || { echo "無法量測：沒有 riscv64-linux-gnu-gcc（apt 的 gcc-riscv64-linux-gnu）" >&2; exit 2; }
-
-PASSED=0; FAILED=0
-WORK="$(mktemp -d)"; export TMPDIR="$WORK"  # run_linux.sh 的暫存檔也放這裡：最後找得出哪些 QEMU 是這次開的
-trap 'rm -rf "$WORK"' EXIT
-pass() { echo "PASS  $1"; PASSED=$((PASSED + 1)); }
-fail() { echo "FAIL  $1"; { cat "$WORK/err"; tail -n 8 "$WORK/out"; } | sed 's/^/    | /'; FAILED=$((FAILED + 1)); }
-# expect <說明> <結束碼> <stdout 或 stderr 要有的字> <run_linux.sh 的參數…>
-expect() {
-    local name="$1" want="$2" pat="$3" rc=0; shift 3
-    # 上面再包一層：run_linux.sh 自己的逾時壞掉時，測試還是會結束。
-    timeout 90 "$RUN" "$@" < /dev/null > "$WORK/out" 2> "$WORK/err" || rc=$?
-    if [[ "$rc" == "$want" ]] && cat "$WORK/out" "$WORK/err" | grep -qE -- "$pat"; then pass "$name"; else fail "$name（結束碼 $rc，應該是 $want；要有「$pat」）"; fi
-}
+source "$(dirname "${BASH_SOURCE[0]}")/linux_lib.sh"
 prog() { riscv64-linux-gnu-gcc -static -O1 -o "$WORK/$1" -x c -; }  # 從 stdin 編一支客體的程式
 
 # --- 正常的路 ----------------------------------------------------------------
@@ -56,6 +38,9 @@ expect "程式被訊號殺掉 → 結束碼 1，說出是哪一個" 1 '訊號 11
 
 # --- 開不起來：每一種都要在時限內結束，說出停在哪裡 --------------------------------
 expect "核心 panic（找不到第一支程式）→ 馬上結束，不等逾時" 1 'QEMU 自己結束了，核心 panic：.*(root|init)' --timeout 20 --append rdinit=/nothing
+prog talks <<<'#include <stdio.h>
+int main(void) { puts("WARNING: this is me\nBUG: me too\nOops"); return 0; }'
+expect "程式自己印「WARNING: 」→ 不是核心說的，照樣通過" 0 '^WARNING: this is me$' "$WORK/talks"
 prog hang <<<'#include <unistd.h>
 int main(void) { while (write(1, "going to hang\n", 14) != 14) {} for (;;) {} }'
 start=$SECONDS
@@ -72,10 +57,13 @@ fake "核心開到一半卡住" '1 秒逾時，停在核心開機的途中' 'ech
 fake "QEMU 自己結束，核心一個字都沒有" 'QEMU 自己結束了，停在 OpenSBI 之後' 'echo "OpenSBI v1"'
 fake "QEMU 開不起來 → 印出它說的話" '結束碼 3.*什麼都沒有印' 'echo "bad option" >&2; exit 3'
 if grep -q 'bad option' "$WORK/err"; then pass "…那句話真的在"; else fail "…那句話真的在"; fi
+K='[    1.234567] '
+fake "核心 BUG() 只殺掉一支背景的工作，程式照樣是 0 → 沒過" '核心說有問題：kernel BUG at mm/slub.c:7' "printf 'init: Linux\\n${K}kernel BUG at mm/slub.c:7!\\n\\ninit: result 0\\n'"
+fake "核心有抱怨，接著 panic → 兩件事都說" 'panic：Fatal' "printf 'init: Linux\\n${K}WARNING: CPU: 0 PID: 1 at x.c:1\\n${K}Kernel panic - not syncing: Fatal\\n'"
+if grep -q '核心說有問題：WARNING: CPU' "$WORK/err"; then pass "…抱怨也在"; else fail "…抱怨也在"; fi
 fake "程式自己印了 result 0、init 說的是 5 → 聽 init 的" '結束碼 5' 'printf "init: Linux\ninit: result 0\n\ninit: result 5\n"'
 fake "說了 result 0 才 panic → 沒過" 'panic：Attempted' 'printf "init: Linux\n\ninit: result 0\nKernel panic - not syncing: Attempted to kill init!\n"'
 fake "說了 result 0 才逾時（關不了機）→ 沒過" '逾時' 'printf "init: Linux\n\ninit: result 0\n"; exec sleep 9'
-if ! pgrep -af "qemu-system-riscv64.*$WORK/" > "$WORK/left"; then pass "沒有殘留的 QEMU"; else cp "$WORK/left" "$WORK/out"; fail "沒有殘留的 QEMU"; fi
 
 # --- 用錯了：不開機就說 --------------------------------------------------------
 expect "沒有這支程式 → 2" 2 '讀不到' "$WORK/nothing"
@@ -85,5 +73,4 @@ expect "30 個參數 → 2" 2 '參數太多' "$WORK/args" $(seq 30)
 expect "參數太長 → 2（算位元組，不是算字）" 2 '太長' "$WORK/args" "$(printf '字%.0s' $(seq 350))"
 BITEXACT_LINUX="$WORK/none" expect "沒有核心 → 2" 2 'build_linux.sh'
 
-echo "test_linux_boot：$PASSED 過、$FAILED 沒過"
-[[ "$FAILED" == 0 ]]
+finish

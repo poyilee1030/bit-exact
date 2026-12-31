@@ -13,18 +13,23 @@ trap 'rm -rf "$WORK"' EXIT
 PASSED=0
 FAILED=0
 
-# --- 假的 QEMU：兩個檔案從入庫的 patch 倒推出來（把 patch 的上下文還原），所以 patch 一定套得上 ---------
+# --- 假的 QEMU：要改的檔案從入庫的 patch 倒推出來（把 patch 的上下文還原），所以 patch 一定套得上 ---------
 FAKE="$WORK/fake-qemu"
 mkdir -p "$FAKE/hw" "$FAKE/pc-bios"
-python3 - "$ROOT"/qemu/patches/0001-*.patch "$FAKE" <<'PY'
+python3 - "$FAKE" "$ROOT"/qemu/patches/*.patch <<'PY'
 import re, sys
-patch, out = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2]
-for part in re.split(r"^diff --git .*\n", patch, flags=re.M)[1:]:
-    name = re.search(r"^--- a/(.*)$", part, re.M).group(1)
-    start = int(re.search(r"^@@ -(\d+)", part, re.M).group(1))
-    body = part.split("@@", 2)[2].split("\n", 1)[1]
-    lines = [""] * (start - 1) + [l[1:] for l in body.splitlines() if l.startswith((" ", "-"))]
-    open(f"{out}/{name}", "w").write("\n".join(lines) + "\n")
+from pathlib import Path
+out = Path(sys.argv[1])
+for patch in sys.argv[2:]:
+    for part in re.split(r"^diff --git .*\n", Path(patch).read_text(encoding="utf-8"), flags=re.M)[1:]:
+        name = re.search(r"^--- a/(.*)$", part, re.M).group(1)
+        lines = []
+        for hunk in re.split(r"^(?=@@ )", part, flags=re.M)[1:]:
+            start = int(re.match(r"@@ -(\d+)", hunk).group(1))
+            lines += [f"/* {n} */" for n in range(len(lines) + 1, start)]  # patch 沒說的行，隨便填，行號對就好
+            lines += [l[1:] for l in hunk.splitlines()[1:] if l.startswith((" ", "-"))]
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        (out / name).write_text("\n".join(lines) + "\n")
 PY
 touch "$FAKE"/pc-bios/opensbi-riscv{32,64}-generic-fw_dynamic.bin
 # 假的 configure：寫一份 build.ninja，兩個「執行檔」是 /bin/echo 的副本（install -s 要真的 ELF）。

@@ -141,6 +141,15 @@ make_tool "$QEMU_HOME/bin" qemu-system-riscv32 'echo "QEMU emulator version 11.2
 run_case "QEMU 是現在的原始碼建的 → PASS" 0 "$bin" "PASS +qemu-bitexact +11\.2\.0"
 echo "old stamp" > "$QEMU_HOME/.qemu-stamp"
 run_case "qemu/ 改過、QEMU 沒重建 → WARN" 0 "$bin" "WARN +qemu-bitexact.*重跑 scripts/build_qemu.sh"
+
+run_case "沒有自己建的核心 → 兩份各一個 WARN" 0 "$bin" "WARN +riscv-linux .*build_linux.sh（" "WARN +riscv-linux-debug .*build_linux.sh --debug（"
+for d in "" -debug; do
+    mkdir -p "$WORK/.local/riscv-linux$d"; touch "$WORK/.local/riscv-linux$d/Image"
+    "$ROOT/scripts/build_linux.sh" ${d:+--debug} --stamp > "$WORK/.local/riscv-linux$d/.linux-stamp"
+done
+run_case "兩份核心都是現在的設定建的 → PASS" 0 "$bin" "PASS +riscv-linux " "PASS +riscv-linux-debug "
+cp "$WORK/.local/riscv-linux/.linux-stamp" "$WORK/.local/riscv-linux-debug/.linux-stamp"
+run_case "裝到另一份的位置 → WARN" 0 "$bin" "WARN +riscv-linux-debug.*重跑 scripts/build_linux.sh --debug"
 rm -r "$QEMU_HOME"
 
 # 5. 版本太舊 → FAIL，印出實際版本

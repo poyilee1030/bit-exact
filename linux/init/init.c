@@ -1,20 +1,25 @@
 /* linux/init/init.c — 核心開好機之後跑的第一支程式（PID 1，Step 47）。
  *
- * 發行版的這個位置是 systemd。這裡只做三件事：掛上三個虛擬檔案系統、跑一支指定的程式、關機。
+ * 發行版的這個位置是 systemd。這裡只做四件事：掛上三個虛擬檔案系統、載入核心模組（有的話）、
+ * 跑一支指定的程式、關機。
  *
  *   核心 ──▶ /init --run 程式 參數…      （來自核心命令列裡「--」後面的部分）
  *             ├─ 掛 /dev、/proc、/sys
+ *             ├─ 載入 /lib/modules/ 底下的每一個 .ko（Step 48）
  *             ├─ fork＋exec 那支程式，等它結束
  *             └─ 印「init: result N」，關機
  *
  * 結束碼沒有辦法直接傳到外面：關機就是關機，QEMU 的結束碼永遠是 0。所以印出來，讓 scripts/run_linux.sh 去讀。
  * PID 1 不能結束（核心會 panic），所以每一條路最後都要走到關機。 */
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -32,6 +37,28 @@ static int mount_all(void) {
         }
     }
     return 0;
+}
+
+/* 載入模組：把整個 .ko 交給核心，連結與初始化都在核心裡做。沒有這個目錄就是沒有模組，不算錯。 */
+static int load_modules(void) {
+    static const char dir[] = "/lib/modules";
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int result = 0;
+    for (struct dirent *e; (e = readdir(d));) {
+        const char *dot = strrchr(e->d_name, '.');
+        if (!dot || strcmp(dot, ".ko") != 0) continue;
+        char path[sizeof dir + 1 + sizeof e->d_name];
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0 || syscall(SYS_finit_module, fd, "", 0) != 0) {
+            printf("init: cannot load %s: %s\n", path, strerror(errno));
+            result = CANNOT_RUN;
+        }
+        if (fd >= 0) close(fd);
+    }
+    closedir(d);
+    return result;
 }
 
 /* 跑一支程式，等它結束。回傳它的結束碼；被訊號殺掉就是 128 + 訊號（也和 shell 相同）。 */
@@ -72,7 +99,9 @@ int main(int argc, char **argv) {
     struct utsname u;
     uname(&u);
     printf("init: Linux %s %s\n", u.release, u.machine);
+    fflush(stdout); /* 載入模組時核心也會印字：先後順序要對 */
     int result = mount_all();
+    if (result == 0) result = load_modules();
     char **what = program(argv);
     if (result == 0 && *what) result = run(what);
     /* 前面的換行：那支程式的最後一行可能沒有換行。 */
