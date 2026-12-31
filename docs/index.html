@@ -314,8 +314,10 @@ cd bit-exact</code></pre></div>
   <p>一份寫錯的層紀錄，會讓 NPU 寫到別人的記憶體，還回報成功。改規格、加兩個暫存器，把門補上。</p></a>
   <a class="card" href="step51.html"><span class="badge">STEP 51</span><h3>給一般程式用的介面：/dev/bitexact-npu</h3>
   <p>開檔拿到自己的緩衝區，直接寫進 NPU 看得到的記憶體，送出一層。先寫文件，再照文件測 59 項。</p></a>
+  <a class="card" href="step52.html"><span class="badge">STEP 52</span><h3>一般程式跑完小 CNN</h3>
+  <p>把 ioctl 包成一個 C++ 物件，七層接起來跑 300 張：和 NumPy 逐位元相同。順便量出時間都花在等。</p></a>
 </div>
-<p>Step 1–51 完成；接下來的 Step 52–53（NPU 的 Linux 驅動）已經排進 <a href="../ROADMAP.md">ROADMAP</a>。</p>
+<p>Step 1–52 完成；接下來的 Step 53（NPU 的 Linux 驅動）已經排進 <a href="../ROADMAP.md">ROADMAP</a>。</p>
 
 </div>
 <script>

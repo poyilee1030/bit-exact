@@ -421,7 +421,7 @@ linux/configs/virt.config  linux/tests/uapi_test.cpp  tests/test_linux_uapi.sh
 **規模目標**
 
 ```text
-預估新增 code：約 250 lines
+預估新增 code：約 250 lines；實際約 330 行（函式庫 160、bxnpu_run 170），另有建置腳本與測試
 ```
 
 **實作範圍**
@@ -451,7 +451,8 @@ tests/test_linux_cnn.sh:
 ### 預期檔案
 
 ```text
-linux/lib/{npu_session.h,npu_session.cpp}  linux/apps/bxnpu_run.cpp  tests/test_linux_cnn.sh
+linux/lib/{npu_session.h,npu_session.cpp}  linux/apps/bxnpu_run.cpp
+scripts/build_linux_apps.sh  tests/test_linux_cnn.sh
 ```
 
 ### 驗證
