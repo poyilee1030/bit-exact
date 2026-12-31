@@ -36,6 +36,7 @@ struct LayerConfig {
     // 三次搬運各幾個位元組（規格第 9 節；rtl/dma.sv）。
     int record_bytes = 8, header_bytes = 8;  // 整筆層紀錄；其中參數之前的部分不存進 WBUF
     int in_bytes = 1;                        // 只搬用得到的列（規格 8.1 的 r_in）
+    int in_whole = 1;                        // 整個輸入張量：DMA 視窗檢查的是它（規格 7.2）
     int out_bytes = 1;
 };
 

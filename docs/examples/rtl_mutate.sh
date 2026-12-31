@@ -8,7 +8,7 @@ mut_setup() {
     M="/tmp/$1/mut"
     rm -rf "$M"
     mkdir -p "$M"
-    cp -r CMakeLists.txt include src test fw models rtl "$M"
+    cp -r CMakeLists.txt include src test fw models rtl tlm "$M"
     cmake -S "$M" -B "$M/build" -G Ninja -DCMAKE_BUILD_TYPE=Release > /dev/null
     mut_build
     # 還沒改壞之前要全綠；本來就紅的話，後面「抓到了」不算數。

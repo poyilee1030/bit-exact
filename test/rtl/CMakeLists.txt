@@ -4,6 +4,7 @@ include(GoogleTest)
 
 add_executable(bitexact_rtl_tests
     test_addr_gen.cpp
+    test_dma_window.cpp
     test_gemm.cpp
     test_layer_compute.cpp
     test_mac_array.cpp

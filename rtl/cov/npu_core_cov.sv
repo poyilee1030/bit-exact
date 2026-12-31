@@ -18,6 +18,7 @@ module npu_core_cov #(
     input logic                              ready,
     input logic                              done,
     input logic                              overflow,
+    input logic                              refused,
     input logic                              use_ppu,
     input logic                              average,
     input logic        [            M_W-1:0] groups,
@@ -88,13 +89,14 @@ module npu_core_cov #(
 
   // 取樣的時刻：Verilator 5.054 在上升緣呼叫 sample() 時，讀到的可能是「更新之後」的正反器（在哪一段被重置，
   // 全部變成「閒著」）。所以上升緣先把這個週期的值記下來，等下降緣、大家都穩定了再取樣。
-  logic accepted, finished, was_reset, over_q, gap, moved;
+  logic accepted, finished, was_reset, over_q, refused_q, gap, moved;
   logic [2:0] stage_q, stage_seq;
   always_ff @(posedge clk) begin
     accepted  <= rst_n && start && ready;
     finished  <= rst_n && done;
     was_reset <= !rst_n;
     over_q    <= overflow;
+    refused_q <= refused;
     stage_q   <= stage;
     stage_seq <= rst_n ? stage : 3'd7;  // 重置打斷的不算轉換（從寫輸出被重置成閒著，不是「做完」）
     gap       <= mem_req && !mem_ack && moved;  // 已經搬了幾筆，記憶體又停一下
@@ -103,6 +105,7 @@ module npu_core_cov #(
 
   covergroup at_done;
     over: coverpoint over_q {bins fits = {0}; bins overflowed = {1};}
+    window: coverpoint refused_q {bins ran = {0}; bins stopped = {1};}
   endgroup
 
   // 每個週期：五段的轉換、記憶體搬到一半停一下；在哪一段被重置。
@@ -114,6 +117,7 @@ module npu_core_cov #(
       bins compute = (3 => 4);
       bins write_output = (4 => 5);
       bins finish = (5 => 0);
+      bins give_up = (1 => 0);  // 被 DMA 視窗擋下
     }
     slow_memory: coverpoint gap {bins steady = {0}; bins paused = {1};}
   endgroup

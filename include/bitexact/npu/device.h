@@ -65,7 +65,9 @@ class NpuDevice : public Device {
     void start();
     // 規格 7.2 的檢查與計算；回傳這一層的 Job。
     Job prepare();
-    bool dma_allowed(uint64_t addr, uint64_t n) const;
+    bool in_ram(uint64_t addr, uint64_t n) const;     // 規格 7.2 的「在 RAM 裡」
+    bool in_window(uint64_t addr, uint64_t n) const;  // 規格 7.5
+    DmaWindow window() const;
     // 讀 n 個位元組；有任何一個讀不到（沒有裝置、裝置拒收）回傳 false。
     bool dma_read(uint32_t addr, uint32_t n, std::vector<unsigned char>& out);
 

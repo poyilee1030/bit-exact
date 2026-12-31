@@ -34,7 +34,7 @@ struct RtlEngine::Impl {
     VerilatedContext ctx;
     std::unique_ptr<Vnpu_core> dut;
     std::unique_ptr<VerilatedFstC> wave;
-    bool overflow = false, fault = false;
+    bool overflow = false, refused = false, fault = false;
     // 外部記憶體（規格第 9 節）：每次搬運先等 16 個週期。
     uint32_t left = 0;  // 這次搬運還剩幾個位元組；0 = 沒有在搬
     int wait = 0;
@@ -69,7 +69,7 @@ struct RtlEngine::Impl {
         dut->rst_n = 1;
         dut->mem_ack = 0;  // 搬到一半被重置：這次搬運不算了，回應也要收回（rtl/sva/dma_sva.sv 的 ack_needs_req 抓到的）
         left = 0;
-        overflow = fault = false;
+        overflow = refused = fault = false;
     }
 
     // 這個週期的外部記憶體：看 RTL 要什麼，決定給不給。
@@ -108,7 +108,7 @@ struct RtlEngine::Impl {
         ++cycles;
         compute += dut->stage == kStageCompute;
         const bool done = dut->done;
-        if (done) overflow = dut->overflow;
+        if (done) overflow = dut->overflow, refused = dut->refused;
         edge();
         if (done) dut->mem_ack = 0;
         return done;
@@ -118,11 +118,13 @@ struct RtlEngine::Impl {
 RtlEngine::RtlEngine() : impl_(std::make_unique<Impl>()) {}
 RtlEngine::~RtlEngine() = default;
 bool RtlEngine::overflow() const { return impl_->overflow; }
+bool RtlEngine::refused() const { return impl_->refused; }
 bool RtlEngine::memory_fault() const { return impl_->fault; }
 void RtlEngine::reset() { impl_->reset(); }
 bool RtlEngine::tick(const ByteAccess& mem) { return impl_->tick(mem); }
 
-void RtlEngine::start(const LayerConfig& c, uint32_t record_addr, uint32_t in_addr, uint32_t out_addr) {
+void RtlEngine::start(const LayerConfig& c, uint32_t record_addr, uint32_t in_addr, uint32_t out_addr,
+                      const DmaWindow& window) {
     Vnpu_core& d = *impl_->dut;
     if (!d.ready) throw std::logic_error("RtlEngine::start：上一層還沒做完");
     d.use_ppu = c.use_ppu;
@@ -133,6 +135,9 @@ void RtlEngine::start(const LayerConfig& c, uint32_t record_addr, uint32_t in_ad
     put(d.record_bytes, c.record_bytes, 14);
     put(d.header_bytes, c.header_bytes, 14);
     put(d.in_bytes, c.in_bytes, 14);
+    put(d.in_whole, c.in_whole, 23);
+    d.dma_base = window.base;
+    d.dma_limit = window.limit;
     put(d.out_bytes, c.out_bytes, 14);
     put(d.dim_p, c.dim_p, 9);
     put(d.dim_k, c.dim_k, 14);
@@ -163,7 +168,7 @@ void RtlEngine::start(const LayerConfig& c, uint32_t record_addr, uint32_t in_ad
     put(d.out_zp, c.out_zp, 8);
     put(d.act_min, c.act_min, 8);
     put(d.act_max, c.act_max, 8);
-    impl_->overflow = impl_->fault = false;
+    impl_->overflow = impl_->refused = impl_->fault = false;
     d.start = 1;
     impl_->edge();
     d.start = 0;
@@ -217,7 +222,7 @@ LayerOutput RtlEngine::run_layer(const Layer& L, const Tensor<int8_t>& input, co
     }
     m.cycles = m.compute = m.beats = m.transfers = m.bytes = 0;
     m.acc.assign(c.use_ppu ? 0 : static_cast<size_t>(c.out_bytes), 0);
-    start(c, 0, static_cast<uint32_t>(in_at), static_cast<uint32_t>(out_at));
+    start(c, 0, static_cast<uint32_t>(in_at), static_cast<uint32_t>(out_at), {});
     while (!m.tick(mem)) {
         if (m.cycles > (uint64_t{1} << 32)) throw std::logic_error("RtlEngine：這一層一直沒有做完");
     }

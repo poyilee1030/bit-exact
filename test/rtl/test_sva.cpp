@@ -159,6 +159,11 @@ void core_legal(Vnpu_core_sva& d, int t) {
     d.done = d.stage == 5 && at == 1;
     d.mem_req = d.stage == 2 || d.stage == 3 || d.stage == 5;
     d.mem_write = d.stage == 5;
+    d.refused = 0;
+    d.dma_base = 0x100;  // 三段都從 0x100 起、一筆 8 個位元組：剛好貼齊視窗
+    d.dma_limit = 0x107;
+    d.mem_addr = 0x100;
+    for (size_t i = 0; i < 8; ++i) d.mem_strb[i] = d.mem_req;
     d.cfg = 1;
     for (size_t i = 0; i < 8; ++i) d.obuf_we[i] = d.stage == 4 && at > 2;
 }
@@ -174,8 +179,19 @@ TEST(Sva, NpuCore) {
               {"dma_only_in_its_stages", [](D& d, int t) { if (t == 12) d.mem_req = 1; }},
               {"dma_only_in_its_stages", [](D& d, int t) { if (t == 7) d.mem_req = 0; }},
               {"write_only_in_output", [](D& d, int t) { if (t == 7) d.mem_write = 1; }},
+              {"byte_in_window", [](D& d, int t) { if (t == 7) d.dma_base = 0x101; }},     // 第一個位元組在外面
+              {"byte_in_window", [](D& d, int t) { if (t == 7) d.dma_limit = 0x106; }},    // 最後一個在外面
               {"config_is_stable", [](D& d, int t) { if (t >= 12) d.cfg = 0; }},
               {"config_is_stable", [](D& d, int t) { if (t == 1) d.cfg = 0; }},
               {"obuf_only_in_compute", [](D& d, int t) { if (t == 6) d.obuf_we[5] = 1; }}});
+    // 被 DMA 視窗擋下的一層：啟動 4 個週期就回到閒著。
+    const auto refused = [](D& d, int t) {
+        core_legal(d, t < 6 ? t : 0);
+        d.refused = d.done = t == 5;
+        d.dma_base = 1, d.dma_limit = 0;  // 什麼都不能碰，也真的沒有碰
+    };
+    check<D>(12, refused,
+             {{"refused_is_done", [](D& d, int t) { if (t == 5) d.done = 0; }},
+              {"start_takes_4", [&](D& d, int t) { if (t >= 4) refused(d, t + 1); }}});  // 才檢查 3 個週期就放棄
 }
 }  // namespace

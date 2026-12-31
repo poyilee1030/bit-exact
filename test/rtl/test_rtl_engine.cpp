@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "bitexact/npu/mac_array.h"
 #include "bitexact/npu/model.h"
@@ -98,6 +99,29 @@ TEST(RtlEngine, TheDeviceRejectsOtherHardware) {
     EXPECT_THROW(npu::NpuDevice(bus, 0x80000000u, 0x1000, large, npu::NpuDevice::Mode::Rtl, &rtl), std::invalid_argument);
     EXPECT_THROW(npu::NpuDevice(bus, 0x80000000u, 0x1000, small, npu::NpuDevice::Mode::Rtl, &rtl), std::invalid_argument);
     EXPECT_NO_THROW(npu::NpuDevice(bus, 0x80000000u, 0x1000, npu::NpuConfig{}, npu::NpuDevice::Mode::Rtl, &rtl));
+}
+
+// 視窗的值真的接到了電路：直接叫引擎，沒有 NpuDevice 的任何檢查。記憶體一次都沒有被叫到。
+TEST(RtlEngine, TheCircuitRefusesByItself) {
+    npu::Layer L;
+    L.type = npu::LayerType::Relu;
+    const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, Tensor<int8_t>(Shape{1, 1, 1, 20})));
+    npu::RtlEngine rtl;
+    const auto run = [&](const npu::DmaWindow& w) {
+        int cycles = 1, calls = 0;
+        rtl.start(c, 0x1000, 0x2000, 0x3000, w);
+        while (!rtl.tick([&](uint32_t, bool, uint8_t&) { return ++calls > 0; })) ++cycles;
+        return std::pair{cycles, calls};
+    };
+    EXPECT_EQ(run({0x1000, 0x3000 + 19}), (std::pair{62, 8 + 20 + 20}));
+    EXPECT_FALSE(rtl.refused());
+    EXPECT_EQ(run({0x1001, 0x3000 + 19}), (std::pair{4, 0}));
+    EXPECT_TRUE(rtl.refused());
+    EXPECT_FALSE(rtl.overflow() || rtl.memory_fault());
+    EXPECT_EQ(run({0x1000, 0x3000 + 18}), (std::pair{4, 0}));
+    EXPECT_TRUE(rtl.refused());
+    EXPECT_EQ(run({}), (std::pair{62, 48}));
+    EXPECT_FALSE(rtl.refused()) << "上一層被擋，不影響這一層";
 }
 
 TEST(RtlEngine, RecordsOneLayerAsAWave) {

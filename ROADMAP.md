@@ -16,7 +16,7 @@ Step 1–19 已經完成上面三項。Phase 6–10（Step 20–42，已完成�
 7. **計時器中斷與 FreeRTOS**：韌體從一條執行緒變成多工。
 8. **SystemC／TLM**：把平台改寫成業界交換模型用的標準介面。
 
-Phase 11–12（Step 43–53，已完成）把模型交給寫軟體的人用：晶片還沒做好，驅動程式先寫好。
+Phase 11–12（Step 43–54，已完成）把模型交給寫軟體的人用：晶片還沒做好，驅動程式先寫好。
 
 9. **QEMU 裡的 NPU**：同一個 NPU 模型裝進 QEMU，現有的韌體不改一行，答案逐位元相同。
 10. **RISC-V Linux 與驅動程式**：在 QEMU 裡開 Linux，寫核心驅動，讓一般程式也能叫 NPU 推論。
@@ -55,7 +55,7 @@ Phase 11–12（Step 43–53，已完成）把模型交給寫軟體的人用：�
 | 09 | 計時器中斷與 FreeRTOS | 35, 36, 37, 38 | [phase09.md](phase09.md) |
 | 10 | SystemC／TLM | 39, 40, 41, 42 | [phase10.md](phase10.md) |
 | 11 | NPU 變成 QEMU 裡的一個裝置 | 43, 44, 45, 46 | [phase11.md](phase11.md) |
-| 12 | RISC-V Linux 與 NPU 驅動 | 47, 48, 49, 50, 51, 52, 53 | [phase12.md](phase12.md) |
+| 12 | RISC-V Linux 與 NPU 驅動 | 47, 48, 49, 50, 51, 52, 53, 54 | [phase12.md](phase12.md) |
 
 Step 編號跨 Phase 連續。
 
@@ -129,6 +129,7 @@ Phase 5 ─▶ Phase 11 QEMU 裡的 NPU ─▶ Phase 12 Linux 與驅動
 - [x] Step 51 — 給一般程式用的介面：`/dev/bitexact-npu`
 - [x] Step 52 — 一般程式跑完小 CNN
 - [x] Step 53 — 很多程式同時用，以及出事的時候
+- [x] Step 54 — 把門做進電路：RTL 自己檢查 DMA 視窗
 
 另有兩份規劃文件（Step 1 建立）：
 - `docs/planning-review.md` — 版本查證來源、決策記錄與後備方案

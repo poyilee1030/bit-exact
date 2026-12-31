@@ -24,6 +24,7 @@ namespace npu = bitexact::npu;
 using bitexact::rtl_test::LayerDut;
 using bitexact::rtl_test::LayerRun;
 using bitexact::rtl_test::Places;
+using bitexact::rtl_test::Window;
 using bitexact::test::LayerGenerator;
 using bitexact::test::RandomLayer;
 using npu::LayerType;
@@ -50,7 +51,7 @@ std::string at(const npu::LayerGeometry& g, size_t i) {
 }
 
 // 一層：三個都相同回傳空字串，否則說第一個不同在哪裡。stall 不是 0：外部記憶體快慢不定，總週期不比。
-std::string compare(LayerDut& dut, const RandomLayer& r, const Places& where, uint32_t stall, bool& overflowed) {
+std::string compare(LayerDut& dut, const RandomLayer& r, const Places& where, uint32_t stall, bool& overflowed, const Window& window = {}) {
     const npu::LayerConfig cfg = npu::layer_config(r.layer, r.geometry);
     std::vector<uint8_t> record(static_cast<size_t>(cfg.header_bytes), 0xEE);
     for (uint8_t b : npu::weight_buffer(r.layer)) record.push_back(b);
@@ -80,9 +81,10 @@ std::string compare(LayerDut& dut, const RandomLayer& r, const Places& where, ui
         npu::run_layer_cycle(calm, r.input, npu::NpuConfig{}, &st);
     }
 
-    const LayerRun got = dut.run(cfg, record, r.input.data(), st.total_cycles * 4 + 5000, stall, where);
+    const LayerRun got = dut.run(cfg, record, r.input.data(), st.total_cycles * 4 + 5000, stall, where, window);
     if (!got.memory_error.empty()) return "外部記憶體：" + got.memory_error;
     if (!got.finished) return "一直沒有做完（done 沒有舉起來）";
+    if (got.refused) return "被 DMA 視窗擋下來";
     if (got.overflow != overflowed) return std::string("overflow：RTL ") + (got.overflow ? "1" : "0") + "，功能模型 " + (overflowed ? "1" : "0");
     for (size_t i = 0; want && i < got.out.size(); ++i) {
         if (want->acc && (got.writes[i] != 1 || got.acc[i] != want->acc->data()[i]))
@@ -117,6 +119,24 @@ Places random_places(std::mt19937_64& rng, const npu::LayerConfig& c, size_t inp
         // 輸入要留整張圖的位置：valid padding 時 in_bytes 可能比較小（最後幾列用不到，不搬）。
         *which = place(which == &p.input ? input_bytes : static_cast<size_t>(which == &p.record ? c.record_bytes : c.out_bytes));
     return p;
+}
+
+// 三塊資料剛好放得進的視窗：最前面那一塊的第一個位元組，到最後面那一塊的最後一個。
+Window exact_window(const Places& p, const npu::LayerConfig& c) {
+    const auto end = [](uint32_t at, int n) { return at + static_cast<uint32_t>(n) - 1; };
+    return {std::min({p.record, p.input, p.output}), std::max({end(p.record, c.record_bytes), end(p.input, c.in_whole), end(p.output, c.out_bytes)})};
+}
+
+// 視窗從頭或從尾少掉 1 到 300 個位元組：應該 4 個週期就結束，外部記憶體一次都沒有碰。
+std::string cut_window(LayerDut& dut, const RandomLayer& r, const Places& where, Window w, std::mt19937_64& rng) {
+    const auto by = static_cast<uint32_t>(1 + (rng() % 2 ? 0 : rng() % 300));
+    if (rng() % 2) w.base += by;
+    else w.limit -= by;
+    const npu::LayerConfig cfg = npu::layer_config(r.layer, r.geometry);
+    const LayerRun got = dut.run(cfg, std::vector<uint8_t>(static_cast<size_t>(cfg.record_bytes), 0x77), r.input.data(), 1000, 0, where, w);
+    if (!got.finished || !got.refused) return "視窗少了 " + std::to_string(by) + " 個位元組，沒有擋下來";
+    if (got.cycles != npu::kNpuStartCycles || !got.transfers.empty() || !got.untouched) return "擋下來了，卻碰過外部記憶體，或不是 4 個週期";
+    return "";
 }
 
 uint64_t env(const char* name, uint64_t fallback) {
@@ -274,8 +294,12 @@ TEST(NpuRandom, ThreeModelsAgree) {
             ++aborted;
         }
         bool overflowed = false;
+        // 一半的層把 DMA 視窗設到剛好貼齊，答案與週期不能變；每一層之前先用少一截的視窗試一次，電路要擋下來。
+        const Window exact = exact_window(where, r.config()), window = rng() % 2 ? exact : Window{};
+        const std::string escaped = cut_window(dut, r, where, exact, rng);
+        ASSERT_TRUE(escaped.empty()) << "第一個不同：種子 " << seed << "：" << escaped << "\n  " << bitexact::test::describe(r);
         const uint64_t begin = dut.now();
-        const std::string d = compare(dut, r, where, stall, overflowed);
+        const std::string d = compare(dut, r, where, stall, overflowed, window);
         ASSERT_TRUE(d.empty()) << "第一個不同：種子 " << seed << "：" << d << "\n  " << bitexact::test::describe(r)
                                << (stall ? "、記憶體快慢不定" : "") << "\n  這一層是模擬的週期 " << begin << " 到 " << dut.now()
                                << "（斷言印的時間 ÷ 10 是週期）\n  只跑這一層：BITEXACT_RTL_SEED=" << seed
