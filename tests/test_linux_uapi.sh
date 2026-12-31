@@ -10,6 +10,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/linux_lib.sh"
 LIB="${1:-}"
 [[ -f "$LIB" ]] || cannot "用法：tests/test_linux_uapi.sh <libbitexact_npu.so>"
 
+command -v riscv64-linux-gnu-g++ > /dev/null || cannot "沒有 riscv64-linux-gnu-g++（apt 的 g++-riscv64-linux-gnu）"
 guest tool "$ROOT/linux/tests/module_tool.c"
 guest++ uapi_test "$ROOT/linux/tests/uapi_test.cpp"
 python3 "$ROOT/scripts/cnn_layers.py" "$WORK/cnn.bin" > /dev/null || cannot "scripts/cnn_layers.py 失敗（要 NumPy：apt 的 python3-numpy）"
@@ -29,7 +30,7 @@ for kernel in normal debug; do
     opts+=(--file "/bitexact_npu.ko=$KO")
     expect "文件的每一條都對，核心沒有抱怨，用完可以卸載${left:+，也沒有漏掉記憶體}" 0 '^PASS  不能從 /sys 單獨把驅動拿掉' \
         --npu "$LIB" "${opts[@]}" "$WORK/tool" load "exec=/uapi_test,/cnn.bin,$ITEMS" unload "${left[@]}"
-    items 53
+    items 55
     expect "NPU 不回應、排隊時收到訊號" 0 '^PASS  ETIMEDOUT' \
         --npu "$LIB" "${opts[@]}" --qemu "-global bitexact-npu.x-test-hang=1" "$WORK/tool" load=timeout_ms=1500 "exec=/uapi_test,/cnn.bin,timeout" unload "${left[@]}"
     items 3

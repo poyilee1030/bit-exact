@@ -182,6 +182,11 @@ want() {
 if want qemu-npu-random || want qemu-fw || want linux-selftest || want linux-uapi; then
     python3 -c 'import numpy' 2> /dev/null || { echo "無法量測：python3 沒有 NumPy（apt 的 python3-numpy）" >&2; exit 2; }
 fi
+# 在客體裡跑的 C++ 程式（Step 51）。
+if want linux-uapi && ! command -v riscv64-linux-gnu-g++ > /dev/null; then
+    echo "無法量測：找不到 riscv64-linux-gnu-g++（apt 的 g++-riscv64-linux-gnu）" >&2
+    exit 2
+fi
 # 要真的建 QEMU、核心時，先確認套件都在：缺套件是「量不到」，不是裝置壞了。
 if want qemu-build && ! "$ROOT/scripts/build_qemu.sh" --check "${BITEXACT_QEMU:-$HOME/.local/qemu}" >/dev/null; then
     echo "無法量測：建不了 QEMU（原因在上一行）" >&2

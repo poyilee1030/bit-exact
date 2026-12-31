@@ -29,7 +29,7 @@
   <tr><td><a href="#sec-abi">4</a></td><td class="new">linux/uapi/bitexact_npu.h</td><td>程式與驅動共用的標頭</td></tr>
   <tr><td><a href="#sec-memory">2</a>、<a href="#sec-errors">5</a></td><td class="new">linux/driver/chardev.c</td><td>開檔、對應、送出、歸還</td></tr>
   <tr><td><a href="#sec-lock">6</a></td><td class="mod">linux/driver/npu_hw.c</td><td>緩衝區改成一人一塊；多一把鎖</td></tr>
-  <tr><td><a href="#sec-mut">7</a></td><td class="new">linux/tests/uapi_test.cpp</td><td>一般程式，照文件檢查 57 項</td></tr>
+  <tr><td><a href="#sec-mut">7</a></td><td class="new">linux/tests/uapi_test.cpp</td><td>一般程式，照文件檢查 59 項</td></tr>
 </table>
 
 <div class="guide">
@@ -43,7 +43,7 @@
 <!-- ============================================================ -->
 <h2 id="sec-hello">1　一支普通的程式</h2>
 <!--@@fig {"name": "calls", "no": "51.1", "cap": "寫過 Qt 的 QFile 就看得懂前後兩個；中間多了「直接拿到那塊記憶體」。"}@@-->
-<!--@@excerpt {"src": "docs/examples/step51/hello.cpp", "from": "auto* buf = static_cast", "to": "return std::perror(\"RUN\")", "hl": ["mmap(", "ioctl(fd, BITEXACT_NPU_IOC_RUN"], "cap": "整支程式 50 行，沒有任何位址或暫存器", "lang": "cpp"}@@-->
+<!--@@excerpt {"src": "docs/examples/step51/hello.cpp", "from": "auto* buf = static_cast", "to": "return std::perror(\"RUN\")", "hl": ["mmap(", "ioctl(fd, BITEXACT_NPU_IOC_RUN"], "cap": "整支程式 40 行，沒有任何位址或暫存器", "lang": "cpp"}@@-->
 <!--@@run {"file": "step51/hello.txt", "cmd": "bash docs/examples/step51/hello.sh", "marks": {"same as NumPy": 1, "NPU error 5": 2, "Invalid argument": 3}}@@-->
 <ol class="marks">
   <li data-m="①">第 0 層，388 個週期，和第 14 章的手算、第 49 章在核心裡跑的相同。</li>
@@ -114,7 +114,7 @@
 <div class="box ask">
   <h4>面試怎麼答</h4>
   <p class="q">Q：設計一個給一般程式用的驅動介面，你會注意什麼？</p>
-  <p>結論：<strong>輸入全部不能信，格式一旦公布就不能改，兩種錯誤要分開</strong>。理由：任何程式都能傳任何數字，所以只複製一次、檢查、再用同一份；結構用固定大小的型別、保留欄位並檢查是 0，以後才加得了東西；「送不進去」用 errno，「硬體說不行」放在結果裡。我替自己的 NPU 先寫文件，再照文件寫了 57 項檢查，每拿掉一個檢查，測試都說得出是哪一個欄位。邊界：高吞吐的裝置還要能一次送很多、送了就走，那要另外設計佇列與通知。</p>
+  <p>結論：<strong>輸入全部不能信，格式一旦公布就不能改，兩種錯誤要分開</strong>。理由：任何程式都能傳任何數字，所以只複製一次、檢查、再用同一份；結構用固定大小的型別、保留欄位並檢查是 0，以後才加得了東西；「送不進去」用 errno，「硬體說不行」放在結果裡。我替自己的 NPU 先寫文件，再照文件寫了 59 項檢查，每拿掉一個檢查，測試都說得出是哪一個欄位。邊界：高吞吐的裝置還要能一次送很多、送了就走，那要另外設計佇列與通知。</p>
   <p class="q">Q：<code>mmap</code> 比 <code>read</code>／<code>write</code> 好在哪裡？</p>
   <p>結論：<strong>省掉複製：程式直接在裝置看得到的記憶體上讀寫</strong>。理由：<code>write</code> 要從程式複製到核心，再交給裝置；層與層之間的資料也不必搬出來再搬回去。代價是核心看不到程式什麼時候改了內容，所以不能在外面先檢查內容再放行，要靠裝置自己的保護。邊界：資料很小、很零碎時，一次系統呼叫的時間比複製還久，<code>write</code> 反而簡單。</p>
 </div>

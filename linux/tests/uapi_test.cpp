@@ -232,6 +232,14 @@ void mapping() {
     check(mremap(part, 4096, 2 * kSize, MREMAP_MAYMOVE) == MAP_FAILED, "對應好的不能再拉長");
     munmap(part, 4096);
 
+    // 唯讀開檔：看得到內容，不能寫。
+    const int ro = open("/dev/bitexact-npu", O_RDONLY);
+    auto* look = static_cast<uint8_t*>(mmap(nullptr, kSize, PROT_READ, MAP_SHARED, ro, 0));
+    check(look != MAP_FAILED && look[0] == 0 && mprotect(look, kSize, PROT_READ | PROT_WRITE) == -1 && errno == EACCES, "O_RDONLY：可以對應成唯讀，之後也改不成可寫");
+    check(map(ro, kSize, MAP_SHARED, 0) == MAP_FAILED && errno == EACCES, "EACCES：O_RDONLY 卻要對應成可寫");
+    munmap(look, kSize);
+    close(ro);
+
     // close 之後對應還在：最後一個 munmap 才歸還。
     int fd = open("/dev/bitexact-npu", O_RDWR);
     auto* p = static_cast<uint8_t*>(map(fd, kSize, MAP_SHARED, 0));

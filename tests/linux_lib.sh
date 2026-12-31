@@ -11,7 +11,7 @@ cannot() { echo "無法量測：$1" >&2; exit 2; }
 [[ -f "$KERNEL/Image" ]] || cannot "沒有核心，先跑 scripts/build_linux.sh"
 [[ "${NEED_DEBUG:-0}" == 0 || -f "${BITEXACT_LINUX_DEBUG:-$HOME/.local/riscv-linux-debug}/Image" ]] || cannot "沒有除錯用的核心，先跑 scripts/build_linux.sh --debug"
 [[ -x "${BITEXACT_QEMU:-$HOME/.local/qemu}/bin/qemu-system-riscv64" ]] || cannot "沒有 QEMU，先跑 scripts/build_qemu.sh"
-command -v riscv64-linux-gnu-g++ > /dev/null || cannot "沒有 riscv64-linux-gnu-g++（apt 的 g++-riscv64-linux-gnu，會一起裝 gcc）"
+command -v riscv64-linux-gnu-gcc > /dev/null || cannot "沒有 riscv64-linux-gnu-gcc（apt 的 gcc-riscv64-linux-gnu）"
 
 PASSED=0; FAILED=0
 WORK="$(mktemp -d)"; export TMPDIR="$WORK"  # run_linux.sh 的暫存檔也放這裡：最後找得出哪些 QEMU 是這次開的

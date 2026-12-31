@@ -60,8 +60,11 @@ static int npu_mmap(struct file *file, struct vm_area_struct *vma)
 
 	if (vma->vm_pgoff || vma->vm_end - vma->vm_start > BITEXACT_NPU_BUF_SIZE)
 		return -EINVAL;
-	/* 私有的對應，寫下去的那一刻會變成程式自己的一份：它以為放好了，NPU 卻看不到。 */
-	if (!(vma->vm_flags & VM_SHARED))
+	/*
+	 * 私有的對應，寫下去的那一刻會變成程式自己的一份：它以為放好了，NPU 卻看不到。
+	 * 看 MAYSHARE 不看 SHARED：用唯讀開檔時，核心會先拿掉 SHARED，那也是正當的對應。
+	 */
+	if (!(vma->vm_flags & VM_MAYSHARE))
 		return -EINVAL;
 	return dma_mmap_coherent(client->npu->dev, vma, client->buf.cpu, client->buf.dma, BITEXACT_NPU_BUF_SIZE);
 }
