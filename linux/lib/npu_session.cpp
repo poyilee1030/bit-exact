@@ -18,6 +18,7 @@ namespace {
 
 const char* reason(uint32_t code) {
     switch (code) {
+        case NPU_ERR_BUSY: return "NPU 還在忙的時候又被啟動（驅動的錯）";
         case NPU_ERR_LAYER_TYPE: return "層的種類不認得";
         case NPU_ERR_LAYER_SIZE: return "層紀錄的長度和內容對不上";
         case NPU_ERR_SHAPE: return "形狀或參數不合規格";

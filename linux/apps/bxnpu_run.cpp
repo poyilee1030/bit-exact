@@ -5,8 +5,8 @@
 // 印出的格式和韌體的 npu_demo、scripts/npu_fw_reference.py 相同，可以逐行比。
 // 結束碼：0 = 跑完、1 = 出錯或 --check 不同、2 = 用法錯誤。
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <fstream>
@@ -75,19 +75,29 @@ Plan load_model(const npu::NpuSession& s, const npu::Model& model, const std::ve
     return p;
 }
 
+std::string where(int image, size_t layer, const npu::Layer& L) {
+    return "第 " + std::to_string(image) + " 張、第 " + std::to_string(layer) + " 層（" + npu::layer_name(L.type) + "）";
+}
+
 // 和功能模型的輸出比；不同就說出是哪一張、哪一層、哪一個座標。
-void compare(int image, size_t layer, const npu::Layer& L, const npu::Shape& shape, const int8_t* got, const npu::Tensor<int8_t>& want) {
-    const std::string where = "第 " + std::to_string(image) + " 張、第 " + std::to_string(layer) + " 層（" + npu::layer_name(L.type) + "）";
-    if (!(shape == want.shape())) throw std::runtime_error("和功能模型不同：" + where + "的形狀");
+void compare(int image, size_t layer, const npu::Layer& L, const int8_t* got, const npu::Tensor<int8_t>& want) {
+    const npu::Shape& shape = want.shape();
     for (int h = 0; h < shape.h; ++h)
         for (int w = 0; w < shape.w; ++w)
             for (int c = 0; c < shape.c; ++c) {
                 const size_t i = want.offset(0, h, w, c);
                 if (got[i] == want.data()[i]) continue;
-                throw std::runtime_error("和功能模型不同：" + where + "的 [" + std::to_string(h) + ", " + std::to_string(w) + ", " +
+                throw std::runtime_error("和功能模型不同：" + where(image, layer, L) + "的 [" + std::to_string(h) + ", " + std::to_string(w) + ", " +
                                          std::to_string(c) + "]：NPU 是 " + std::to_string(got[i]) + "，功能模型是 " +
                                          std::to_string(want.data()[i]));
             }
+}
+
+// 整個字都是數字、大於 0、放得進 int 才算。
+bool positive(const char* text, int* value) {
+    const char* end = text + std::strlen(text);
+    const auto [p, ec] = std::from_chars(text, end, *value);
+    return ec == std::errc() && p == end && *value > 0;
 }
 
 int run(const std::string& model_path, const std::string& image_path, int count, bool check) {
@@ -96,6 +106,7 @@ int run(const std::string& model_path, const std::string& image_path, int count,
     const npu::TestImages images = npu::load_test_images(image_path);
     const int total = static_cast<int>(images.images.size());
     if (!(images.shape == model.input_shape())) throw std::runtime_error("影像的形狀和模型的輸入不同");
+    if (total == 0) throw std::runtime_error("影像檔裡沒有影像");
     if (count == 0) count = total;
     if (count > total) throw std::runtime_error("影像只有 " + std::to_string(total) + " 張");
     const size_t layers = model.layers().size();
@@ -116,11 +127,18 @@ int run(const std::string& model_path, const std::string& image_path, int count,
         npu::Shape shape = model.input_shape();
         for (size_t k = 0; k < layers; ++k) {
             const uint32_t input = plan.area[k % 2], output = plan.area[(k + 1) % 2];
-            const npu::NpuResult r = session.run({plan.record[k], input, output, shape, plan.in_zp[k]});
+            const npu::Layer& L = model.layers()[k];
+            npu::NpuResult r;
+            try {
+                r = session.run({plan.record[k], input, output, shape, plan.in_zp[k]});
+            } catch (const std::exception& e) {
+                throw std::runtime_error(where(n, k, L) + "：" + e.what());
+            }
+            if (!(r.out == L.output_shape)) throw std::runtime_error(where(n, k, L) + "：NPU 說的輸出形狀和模型不同");
             shape = r.out;
             cycles += r.cycles;
             crc[k] = crc32(crc[k], at(output), shape.elements());
-            if (check) compare(n, k, model.layers()[k], shape, reinterpret_cast<const int8_t*>(at(output)), want[k].out);
+            if (check) compare(n, k, L, reinterpret_cast<const int8_t*>(at(output)), want[k].out);
         }
         const auto* last = reinterpret_cast<const int8_t*>(at(plan.area[layers % 2]));
         const auto best = std::max_element(last, last + shape.elements()) - last;  // 同分取前面的
@@ -145,7 +163,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--check") check = true;
-        else if (a == "--count" && i + 1 < argc && (count = std::atoi(argv[i + 1])) > 0) ++i;
+        else if (a == "--count" && i + 1 < argc && positive(argv[i + 1], &count)) ++i;
         else if (!a.empty() && a[0] != '-') files.push_back(a);
         else files.clear(), i = argc;
     }

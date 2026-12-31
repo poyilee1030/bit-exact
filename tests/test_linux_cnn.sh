@@ -46,6 +46,9 @@ head -c 1000 "$ROOT/models/tiny_cnn.bin" > "$WORK/cut.bin"
 expect "模型檔被截斷" 1 '^bxnpu_run：.*第 [0-9]+ 層' "${GUEST[@]}" --file "/cut=$WORK/cut.bin" "$APP" /cut /i
 expect "模型檔與影像檔給反了" 1 '^bxnpu_run：.*魔術字' "${GUEST[@]}" "$APP" /i /m
 expect "張數超過影像檔裡的" 1 '^bxnpu_run：影像只有 300 張' "${GUEST[@]}" "$APP" --count 301 /m /i
+python3 -c 'import struct, sys; open(sys.argv[1], "wb").write(b"BXIN" + struct.pack("<IIiii", 1, 0, 8, 8, 1))' "$WORK/none.bin"
+expect "影像檔裡一張都沒有：不能當成全對" 1 '^bxnpu_run：影像檔裡沒有影像' "${GUEST[@]}" --file "/none=$WORK/none.bin" "$APP" --check /m /none
+expect "--count 不是整數 → 2" 1 '程式的結束碼 2' "${GUEST[@]}" "$APP" --count 3O0 /m /i
 expect "用法錯誤 → 2，印用法" 1 '程式的結束碼 2' "${GUEST[@]}" "$APP" --what /m /i
 has "用法" '^用法：bxnpu_run'
 
@@ -60,6 +63,8 @@ MODEL=/m
 wrong "第 2 層的 zero point 差 1：指得出哪一張、哪一層、哪個座標" apps/bxnpu_run.cpp 'p.in_zp.push_back(zp);' 'p.in_zp.push_back(p.in_zp.size() == 2 ? zp + 1 : zp);' \
     '^bxnpu_run：和功能模型不同：第 0 張、第 2 層（[a-z_0-9]+）的 \[[0-9], [0-9], [0-9]\]：NPU 是 -?[0-9]+，功能模型是 -?[0-9]+'
 wrong "輸入與輸出沒有輪流" apps/bxnpu_run.cpp 'const uint32_t input = plan.area[k % 2]' 'const uint32_t input = plan.area[0]' '和功能模型不同：第 0 張、第 1 層'
+wrong "函式庫把輸出的高與寬說反：形狀和模型不同" lib/npu_session.cpp 'static_cast<int>(r.out_h), static_cast<int>(r.out_w), static_cast<int>(r.out_c)' 'static_cast<int>(r.out_c), static_cast<int>(r.out_w), static_cast<int>(r.out_h)' \
+    '^bxnpu_run：第 0 張、第 1 層（max_pool）：NPU 說的輸出形狀和模型不同'
 MODEL=/odd
-wrong "層紀錄照檔案裡的位置放，沒有對齊" apps/bxnpu_run.cpp 'to = align(to + size, 4);' 'to += static_cast<uint32_t>(size);' '^bxnpu_run：NPU 錯誤碼 5：超出緩衝區，或層紀錄沒有對齊'
+wrong "層紀錄照檔案裡的位置放，沒有對齊" apps/bxnpu_run.cpp 'to = align(to + size, 4);' 'to += static_cast<uint32_t>(size);' '^bxnpu_run：第 0 張、第 1 層（relu）：NPU 錯誤碼 5：超出緩衝區，或層紀錄沒有對齊'
 finish

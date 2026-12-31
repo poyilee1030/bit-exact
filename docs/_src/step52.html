@@ -87,7 +87,7 @@
 <!-- ============================================================ -->
 <h2 id="sec-repro">7　自己重現這一章</h2>
 <!--@@cmd {"cmd": "scripts/regress.sh --group linux --only linux-cnn\nbash docs/examples/step52/run.sh\nbash docs/examples/step52/latency.sh"}@@-->
-<p>試試看：把 <code>MODEL</code> 換成你自己用 <code>scripts/export_model.py</code> 匯出的模型。程式不用改，因為層數、形狀、zero point 都從檔案來。</p>
+<p>試試看：<code>MODEL=自己的.bin bash docs/examples/step52/run.sh</code>，換成你自己用 <code>scripts/export_model.py</code> 匯出的模型。程式不用改，因為層數、形狀、zero point 都從檔案來。</p>
 
 <!-- ============================================================ -->
 <h2 id="sec-pitfalls">8　常見錯誤</h2>
