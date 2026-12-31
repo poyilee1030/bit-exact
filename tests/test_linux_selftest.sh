@@ -39,6 +39,8 @@ done
 
 echo "--- 其他"
 KO="$WORK/normal/bitexact_npu.ko"
+with "$WORK/cnn.bin" --qemu "-global bitexact-npu.x-test-hang=4294967295"
+expect "NPU 從頭到尾都不回應：連續 3 層之後就不再試，不會等 1000 次" 0 'selftest: 3 layers in a row without an answer, giving up' "${OPTS[@]}" "$WORK/tool" load=selftest=1000,timeout_ms=100 unload
 # 規格第 8 節的上限：2^28 次比較。只有一個通道的最大池化，一個週期比一次，QEMU 裡要 2.7 秒。
 python3 - "$ROOT" "$WORK/slow.bin" <<'PY' || cannot "產生最慢的一層失敗"
 import struct, sys

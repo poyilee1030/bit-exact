@@ -23,6 +23,8 @@ def layers(count):
     raw = (ROOT / "models" / "tiny_cnn.bin").read_bytes()
     m = model.parse_model(raw)
     _, images = model.parse_images((ROOT / "models" / "test_inputs.bin").read_bytes())
+    if not 1 <= count <= len(images):
+        raise ValueError(f"張數要在 1–{len(images)}")
     outs = [np.asarray(o).astype(np.int8) for o, _ in model.run_model(m, images[:count])]
     records, pos = [], 32  # 模型檔的標頭 32 位元組，後面一層接一層：種類、長度 B、B 個位元組
     while pos < len(raw):

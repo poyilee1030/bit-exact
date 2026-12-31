@@ -37,10 +37,15 @@ static void npu_write(struct bitexact_npu *npu, u32 offset, u32 value)
 	writel(value, npu->regs + offset);
 }
 
-/* 停下來，所有暫存器回到重置值：正在算的那一層不會再寫記憶體，中斷線也放開。 */
+/*
+ * 停下來，所有暫存器回到重置值：正在算的那一層不會再寫記憶體，中斷線也放開。
+ * 寫給裝置的東西可能還在路上（匯流排可以先收下、晚點才送到）；讀它一次，讀到了就表示前面的寫也到了。
+ * 回來之後，緩衝區才能還給別人。
+ */
 static void bitexact_npu_reset(void *data)
 {
 	npu_write(data, NPU_CTRL_OFFSET, NPU_CTRL_SOFT_RESET_MASK);
+	npu_read(data, NPU_STATUS_OFFSET);
 }
 
 /* 中斷處理函式：不能睡、不能久，只做「讀狀態、清掉、叫醒」。讀結果是醒來的那一方的事。 */
@@ -107,7 +112,7 @@ int bitexact_npu_run(struct bitexact_npu *npu, const struct bitexact_npu_job *jo
 	/* writel 保證：前面寫進緩衝區的東西，NPU 看到 START 的時候都已經看得到。 */
 	npu_write(npu, NPU_CTRL_OFFSET, NPU_CTRL_IRQ_EN_MASK | NPU_CTRL_START_MASK);
 
-	if (!wait_for_completion_timeout(&npu->done, msecs_to_jiffies(timeout_ms))) {
+	if (!wait_for_completion_timeout(&npu->done, msecs_to_jiffies(max(timeout_ms, 1)))) {
 		dev_err(npu->dev, "no answer after %u ms, status %#x: resetting\n", timeout_ms,
 			npu_read(npu, NPU_STATUS_OFFSET));
 		bitexact_npu_reset(npu);

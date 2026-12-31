@@ -25,13 +25,14 @@ while [[ "${1:-}" == --* ]]; do
 done
 [[ $# -le 1 ]] || usage
 OUT="$(realpath -m "${1:-$ROOT/build/linux-driver$KIND}")"
-if [[ ! -f "$KERNEL/linux-dev/Makefile" ]]; then echo "找不到 $KERNEL/linux-dev；先跑 scripts/build_linux.sh${KIND:+ --debug}" >&2; exit 2; fi
+if [[ ! -f "$KERNEL/linux-dev/Makefile" || ! -f "$KERNEL/.linux-stamp" ]]; then echo "找不到 $KERNEL/linux-dev；先跑 scripts/build_linux.sh${KIND:+ --debug}" >&2; exit 2; fi
 if ! command -v riscv64-linux-gnu-gcc > /dev/null; then echo "找不到 riscv64-linux-gnu-gcc；安裝：sudo apt install gcc-riscv64-linux-gnu" >&2; exit 2; fi
 
 if [[ "$CHECK" == 1 ]] && ! command -v sparse > /dev/null; then echo "找不到 sparse；安裝：sudo apt install sparse" >&2; exit 2; fi
 
 # 換了一份核心就從頭編：make 只看檔案的時間，看不出設定換了，會留著照舊設定編的中間檔。
-if [[ -d "$OUT" ]] && ! cmp -s "$KERNEL/.linux-stamp" "$OUT/.kernel"; then rm -f "$OUT"/*.o "$OUT"/*.ko "$OUT"/.*.cmd "$OUT"/.*.o; fi
+# 只清這支腳本建過的目錄（有 .kernel 的）。
+if [[ -f "$OUT/.kernel" ]] && ! cmp -s "$KERNEL/.linux-stamp" "$OUT/.kernel"; then rm -f "$OUT"/*.o "$OUT"/*.ko "$OUT"/.*.cmd "$OUT"/.*.o; fi
 mkdir -p "$OUT"
 cp "$KERNEL/.linux-stamp" "$OUT/.kernel"
 FLAGS=(W=1)

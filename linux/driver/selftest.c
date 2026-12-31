@@ -31,7 +31,10 @@ static const u8 *take(const struct firmware *fw, size_t *pos, size_t size)
 	return p;
 }
 
-/* 跑檔案裡的下一層。回傳 1 = 對、0 = 不對（原因印出來了）、負的 = 檔案壞了。 */
+/* NPU 連續這麼多層都沒有回應，就不再試：每一層都要等到時限。 */
+#define GIVE_UP_AFTER 3
+
+/* 跑檔案裡的下一層。回傳 1 = 對、0 = 不對（原因印出來了）、-ETIMEDOUT = NPU 沒有回應、其他負的 = 檔案壞了。 */
 static int run_one(struct bitexact_npu *npu, const struct firmware *fw, size_t *pos, unsigned int index)
 {
 	const u8 *head, *record, *input, *want;
@@ -70,7 +73,7 @@ static int run_one(struct bitexact_npu *npu, const struct firmware *fw, size_t *
 	ret = bitexact_npu_run(npu, &job, &r);
 	if (ret) {
 		dev_err(npu->dev, "selftest: layer %u: error %d\n", index, ret);
-		return 0;
+		return ret;
 	}
 	if (r.error != (v.overflow ? NPU_ERR_OVERFLOW : NPU_ERR_NONE)) {
 		dev_err(npu->dev, "selftest: layer %u: NPU error code %u\n", index, r.error);
@@ -100,7 +103,7 @@ static int run_one(struct bitexact_npu *npu, const struct firmware *fw, size_t *
 /* 照檔案的順序跑 layers 層，到底了就從頭再來。 */
 void bitexact_npu_selftest(struct bitexact_npu *npu, unsigned int layers)
 {
-	unsigned int index, good = 0, before = npu->interrupts;
+	unsigned int index, good = 0, silent = 0, before = npu->interrupts;
 	const struct firmware *fw;
 	size_t pos = HEADER_SIZE;
 	int ret;
@@ -120,6 +123,13 @@ void bitexact_npu_selftest(struct bitexact_npu *npu, unsigned int layers)
 		if (pos == fw->size)
 			pos = HEADER_SIZE;
 		ret = run_one(npu, fw, &pos, index);
+		silent = ret == -ETIMEDOUT ? silent + 1 : 0;
+		if (silent == GIVE_UP_AFTER) {
+			dev_err(npu->dev, "selftest: %u layers in a row without an answer, giving up\n", silent);
+			break;
+		}
+		if (silent)
+			continue;
 		if (ret < 0) {
 			dev_err(npu->dev, "selftest: layer %u: bad data in selftest.bin: %d\n", index, ret);
 			break;

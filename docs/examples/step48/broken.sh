@@ -4,8 +4,8 @@ cd "$(dirname "$0")/../../.." || exit 2
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 riscv64-linux-gnu-gcc -static -o "$T/tool" linux/tests/module_tool.c || exit 2
 cp -r linux/driver "$T/driver"
-sed -i '/^\tnpu->dev = dev;$/a\	{ u8 *p = kmalloc(13, GFP_KERNEL); p[13] = 1; kfree(p); }' "$T/driver/bitexact_npu.c"
-echo "插進第 $(grep -n 'p\[13\]' "$T/driver/bitexact_npu.c" | cut -d: -f1) 行：{ u8 *p = kmalloc(13, GFP_KERNEL); p[13] = 1; kfree(p); }"
+sed -i '/^\tnpu->dev = dev;$/a\	{ u8 *p = kmalloc(13, GFP_KERNEL); p[13] = 1; kfree(p); }' "$T/driver/npu_main.c"
+echo "插進第 $(grep -n 'p\[13\]' "$T/driver/npu_main.c" | cut -d: -f1) 行：{ u8 *p = kmalloc(13, GFP_KERNEL); p[13] = 1; kfree(p); }"
 for debug in "" --debug; do
     KO="$(scripts/build_driver.sh $debug --src "$T/driver" "$T/out$debug")" || exit 2
     echo; echo "\$ scripts/run_linux.sh $debug … ./tool load"

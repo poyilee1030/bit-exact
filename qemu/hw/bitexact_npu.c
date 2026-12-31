@@ -44,7 +44,7 @@ struct NpuState {
     uint32_t ns_per_cycle;  /* NPU 的一個週期是幾奈秒；預設 10，也就是 100 MHz */
     /* 只給測試用，經 -global bitexact-npu.x-test-…= 設定；平常不必管 */
     uint32_t test_id;       /* 不是 0 就拿它當 ID：看驅動認不認得出「這不是我的裝置」（Step 48） */
-    uint32_t test_hang;     /* 第幾次 START 永遠做不完（從 1 數起；0 是沒有這回事）：看驅動等不到會怎樣（Step 49） */
+    uint32_t test_hang;     /* 第幾次 START 永遠做不完（從 1 數起；0 是沒有這回事，UINT32_MAX 是每一次）：看驅動等不到會怎樣（Step 49） */
     uint32_t starts;        /* START 過幾次；重設不歸零 */
 };
 
@@ -66,7 +66,7 @@ static void npu_sync(NpuState *s)
     qemu_set_irq(s->irq, s->api->irq(s->model));
     if (cycles == 0) {
         timer_del(s->timer);  /* 沒在算。重設時正在算的那一層也走這裡，不然時間到了還會有遲到的事 */
-    } else if (s->test_hang && s->starts == s->test_hang) {
+    } else if (s->test_hang && (s->starts == s->test_hang || s->test_hang == UINT32_MAX)) {
         /* 故意的：一直 BUSY，直到有人重設 */
     } else if (!timer_pending(s->timer)) {
         /* 已經排好的不能重排：BUSY 時又寫別的暫存器，做完的時刻不變。 */
