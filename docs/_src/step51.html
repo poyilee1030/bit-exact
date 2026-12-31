@@ -54,7 +54,7 @@
 <!-- ============================================================ -->
 <h2 id="sec-memory">2　一塊記憶體，三個人看</h2>
 <!--@@fig {"name": "one_memory", "no": "51.2", "cap": "第 49 章是兩個位址，現在多了第三個：程式自己的虛擬位址。"}@@-->
-<!--@@excerpt {"src": "linux/driver/chardev.c", "from": "static int npu_mmap", "to": "return dma_mmap_coherent", "hl": ["vma->vm_pgoff", "VM_SHARED"], "cap": "長度是程式說的，不檢查就會把後面別人的記憶體也對應過去", "lang": "c"}@@-->
+<!--@@excerpt {"src": "linux/driver/chardev.c", "from": "static int npu_mmap", "to": "return dma_mmap_coherent", "hl": ["vma->vm_pgoff", "VM_MAYSHARE"], "cap": "長度是程式說的，不檢查就會把後面別人的記憶體也對應過去", "lang": "c"}@@-->
 <!--@@fig {"name": "private", "no": "51.3", "cap": "寫入時才複製（copy on write）。"}@@-->
 
 <!-- ============================================================ -->
