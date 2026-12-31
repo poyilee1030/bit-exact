@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 49 — 驅動的記憶體與中斷：在核心裡跑完一層 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step48.html">← Step 48：第一個核心模組</a><span class="off">Step 50：硬體少了一道門（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 49</span>
+  <h1>驅動的記憶體與中斷：在核心裡跑完一層</h1>
+  <p class="lede">找到 NPU 之後，要叫它做事。這一章替它準備一塊<strong class="key">它搆得到的記憶體</strong>，寫 START，然後<strong class="key">睡著等中斷</strong>。
+還沒有一般程式參與：驅動載入時自己跑 1000 層，和 NumPy 算的答案比。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-dma">2</a>、<a href="#sec-irq">3</a></td><td class="new">linux/driver/npu_hw.c</td><td>配記憶體、登記中斷、叫 NPU 做一層。只有它碰暫存器</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">linux/driver/selftest.c</td><td>從檔案讀題目與答案，一層一層跑、比</td></tr>
+  <tr><td><a href="#sec-run">1</a></td><td class="new">scripts/cnn_layers.py</td><td>小 CNN 的七層，答案由 NumPy 算</td></tr>
+  <tr><td><a href="#sec-hang">5</a></td><td class="mod">qemu/hw/bitexact_npu.c</td><td>多一個測試用的參數：第 N 次啟動永遠做不完</td></tr>
+  <tr><td><a href="#sec-mut">6</a></td><td class="new">tests/test_linux_selftest.sh</td><td>兩份核心各跑一遍，加上故意寫錯的</td></tr>
+</table>
+<p>上一章的 <code>bitexact_npu.c</code> 改名叫 <code>npu_main.c</code>：模組現在由好幾個檔案組成，核心規定模組的名字不能和其中一個相同。</p>
+
+<div class="guide">
+  <div><h4>一句話</h4>給 NPU 一塊記憶體、一個鬧鐘的號碼，然後去睡；它做完會叫醒你。</div>
+  <div><h4>這一章的互動雙方</h4>驅動 ⇄ NPU，中間隔著中斷控制器（PLIC）。</div>
+  <div><h4>這一步不做</h4>還沒有給一般程式用的介面（第 51 步）；NPU 還擋不住寫出緩衝區的層（第 50 步）。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的驅動</span><span class="guest">硬體與 Linux 核心</span><span class="host">一般程式</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：1000 層，1000 次中斷</h2>
+<!--@@run {"file": "step49/demo.txt", "cmd": "bash docs/examples/step49/demo.sh", "marks": {"7 層": 1, "NPU sees it at": 2, "1000 of 1000": 3, "SiFive PLIC  13": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">題目是第 13 章那個小 CNN 的七層。2453 個週期和規格 9.1 的手算表相同。</li>
+  <li data-m="②">緩衝區在 NPU 眼中的位址。</li>
+  <li data-m="③">輸出、形狀、週期全部相同，而且每一層剛好一次中斷。</li>
+  <li data-m="④">核心自己數的也是 1000。13 就是上一章寫在裝置樹裡的號碼。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-dma">2　同一塊記憶體，兩個位址</h2>
+<!--@@fig {"name": "two_addresses", "no": "49.1", "cap": "coherent（一致）：CPU 寫的，裝置馬上看得到，反過來也是。真的晶片上可能要關掉快取才做得到。"}@@-->
+<!--@@fig {"name": "reach", "no": "49.2", "cap": "64 位元的核心配 32 位元的裝置，真的 SoC 上很常見。"}@@-->
+<!--@@excerpt {"src": "linux/driver/npu_hw.c", "from": "/* NPU 的位址暫存器只有 32 位元", "to": "ret = devm_add_action_or_reset", "hl": ["dma_set_mask_and_coherent", "dmam_alloc_coherent", "devm_add_action_or_reset"], "cap": "拿掉驅動時先停 NPU、再還記憶體：順序由登記的先後決定", "lang": "c"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-irq">3　睡著，等它叫醒</h2>
+<!--@@fig {"name": "timeline", "no": "49.3", "cap": "韌體是停在 wfi，整顆 CPU 陪著等；這裡只有送出的那一支在等。"}@@-->
+<!--@@excerpt {"src": "linux/driver/npu_hw.c", "from": "static irqreturn_t bitexact_npu_irq", "to": "return IRQ_HANDLED;", "hl": ["IRQ_NONE", "npu_write(npu, NPU_STATUS_OFFSET", "complete("], "cap": "整個處理函式就這幾行", "lang": "c"}@@-->
+<!--@@fig {"name": "atomic", "no": "49.4", "cap": "和第 38 章的 FromISR 是同一個規矩：中斷裡只能用不會睡的函式。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-order">4　多出來的一次「完成」</h2>
+<!--@@fig {"name": "order", "no": "49.5", "cap": "真的把那一行拿掉跑出來的結果。原本以為系統會卡死在中斷裡，結果是默默讀到上一層的答案。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-hang">5　NPU 不回應</h2>
+<!--@@run {"file": "step49/hang.txt", "cmd": "bash docs/examples/step49/hang.sh", "marks": {"no answer": 1, "error -110": 2, "6 of 7": 3}}@@-->
+<ol class="marks">
+  <li data-m="①">等了 500 毫秒（測試用的時限），狀態是 0x1：還在忙。重設它。</li>
+  <li data-m="②">第 3 層（從 0 數起是 2）失敗。-110 就是 <code>-ETIMEDOUT</code>。</li>
+  <li data-m="③">其他六層照樣對：重設之後 NPU 是好的。</li>
+</ol>
+<!--@@fig {"name": "giveup", "no": "49.6", "cap": "等不到時最重要的一件事：先確定它真的停了，才能再用那塊記憶體。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-mut">6　故意改壞，看測試抓不抓得到</h2>
+<table>
+  <tr><th style="width:26rem">改壞的地方</th><th>看到的</th></tr>
+  <tr><td>處理函式忘了清 STATUS</td><td class="ok">結果往後錯一格，7 層只對 1 層</td></tr>
+  <tr><td>DMA 遮罩寫成 64 位元</td><td class="ok">4 GiB 的板子上，NPU 回報位址不對</td></tr>
+  <tr><td>在處理函式裡睡覺</td><td class="ok">會抓錯的核心：scheduling while atomic；平常的核心一聲不吭</td></tr>
+  <tr><td>緩衝區忘了還</td><td class="ok">DMA 除錯的清單上還有它。核心不會主動說，測試要自己去問</td></tr>
+  <tr><td>標準答案改掉一個位元組</td><td class="ok">說出第幾層、第幾個、應該是多少</td></tr>
+  <tr><td>拿掉 DMA 遮罩那一行</td><td class="bad">沒有差別：平台裝置的預設就是 32 位元</td></tr>
+  <tr><td>啟動前不把 done 歸零</td><td class="bad">沒抓到：只有「剛好在放棄的那一刻做完」才會出錯，單核心很難碰到</td></tr>
+</table>
+<p>還有一種測不出來的：<strong>快取</strong>。QEMU 沒有模擬快取，忘了同步也會對。所以照 DMA API 的規矩寫，再讓核心的 DMA 除錯檢查有沒有照規矩。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --group linux --only linux-selftest\nbash docs/examples/step49/demo.sh\nbash docs/examples/step49/hang.sh"}@@-->
+<p>試試看：把 <code>complete()</code> 移到清 STATUS 的前面，在兩份核心上各跑一次。現在是單核心，所以還是會對；想一想兩個核心時會怎樣。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>NPU 說位址不對，但是指標印出來好好的</dd>
+  <dt>後果</dt><dd>把核心的虛擬位址寫進了暫存器</dd>
+  <dt>正解</dt><dd>寫給裝置的一定是 <code>dma_addr_t</code> 那一個</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>答案整串往後錯一格</dd>
+  <dt>後果</dt><dd>以為是 NPU 算錯，其實讀的是上一層的</dd>
+  <dt>正解</dt><dd>數中斷：和層數不一樣，就是多叫或少叫了一次</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>平常沒事，換一台機器就偶爾當掉</dd>
+  <dt>後果</dt><dd>中斷處理裡呼叫了可能會睡的函式</dd>
+  <dt>正解</dt><dd>用會抓錯的核心跑一次，不用真的當掉它就會說</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>逾時之後，下一層的輸出有幾個位元組是錯的</dd>
+  <dt>後果</dt><dd>上一層還在寫同一塊記憶體</dd>
+  <dt>正解</dt><dd>放棄之前先重設裝置，確定它停了</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：驅動怎麼配一塊給裝置用的記憶體？</p>
+  <p>結論：<strong>先用 <code>dma_set_mask_and_coherent</code> 說裝置搆得到幾位元，再用 <code>dma_alloc_coherent</code>，它同時給 CPU 用的虛擬位址與裝置用的位址</strong>。理由：兩邊看同一塊記憶體的位址不同，而且裝置可能只有 32 位元。我在 64 位元核心、4 GiB 記憶體的板子上故意寫錯遮罩，核心給了 4 GiB 以上的位址，裝置馬上報錯。邊界：這是適合「配一次、一直用」的方法；資料很大或原本就在別處時用 <code>dma_map_single</code>，每次要指明方向並同步快取。</p>
+  <p class="q">Q：中斷處理函式裡能做什麼、不能做什麼？</p>
+  <p>結論：<strong>只做最少的事：讀狀態、清掉中斷、叫醒等的人；不能睡，也不能久</strong>。理由：它借用被打斷的那支程式的堆疊，睡下去就換不回來；做太久，別的中斷進不來。順序也重要：先清掉再叫醒，不然下一次會多一次假的完成。我試過忘了清，結果是每一層都讀到上一層的答案。邊界：真的有很多事要做，就用執行緒化的中斷或工作佇列，把重的部分搬出去。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>同一塊記憶體有兩個位址，寫給裝置的是 <code>dma_addr_t</code>。</li>
+  <li>等的人睡在 completion 上；處理函式清掉、叫醒，就這樣。</li>
+  <li>等不到要會放棄：先停裝置，再做別的。</li>
+  <li>答案對，不代表寫對了：在中斷裡睡覺，平常的核心也全對。</li>
+  <li><strong class="ok">結果：六種層的輸出和 NumPy 逐位元相同，1000 層剛好 1000 次中斷</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：再過兩步就要讓任何程式都能送工作進來。它給的層紀錄能信嗎？輸出的位置放在緩衝區尾端，NPU 會寫到外面去，而且沒有人知道。第 50 步在硬體上補一道門。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼不直接把 <code>npu-&gt;buf</code> 寫進 NPU 的暫存器？</summary>
+<p>那是核心的虛擬位址，要經過分頁表才有意義。NPU 沒有分頁表，而且它放不進 32 位元。</p></details>
+<details><summary>2. 等的時候 CPU 在做什麼？</summary>
+<p>去跑別的程式；沒有別的程式就執行 <code>wfi</code>。韌體是整顆陪著等。</p></details>
+<details><summary>3. <code>IRQ_NONE</code> 是說給誰聽的？</summary>
+<p>核心。一直回傳它，核心會認為這條線壞了，把它關掉。所以只有「真的不是我的」才能回。</p></details>
+<details><summary>4. 逾時之後為什麼要重設，不能直接回傳錯誤？</summary>
+<p>NPU 可能只是慢，過一會兒還是會把輸出寫進緩衝區。那時候裡面可能已經是下一層的資料。</p></details>
+<details><summary>5. 中斷次數剛好等於層數，為什麼值得特別測？</summary>
+<p>多一次，可能會讀到舊的結果；少一次，就會等到逾時。答案都對的時候，這兩種錯也可能存在。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step48.html">← Step 48：第一個核心模組</a><span class="off">Step 50：硬體少了一道門（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

@@ -44,6 +44,8 @@ struct NpuState {
     uint32_t ns_per_cycle;  /* NPU 的一個週期是幾奈秒；預設 10，也就是 100 MHz */
     /* 只給測試用，經 -global bitexact-npu.x-test-…= 設定；平常不必管 */
     uint32_t test_id;       /* 不是 0 就拿它當 ID：看驅動認不認得出「這不是我的裝置」（Step 48） */
+    uint32_t test_hang;     /* 第幾次 START 永遠做不完（從 1 數起；0 是沒有這回事，UINT32_MAX 是每一次）：看驅動等不到會怎樣（Step 49） */
+    uint32_t starts;        /* START 過幾次；重設不歸零 */
 };
 
 /* 模型自己壞了（C++ 丟了例外）：結果不能再相信，說出原因、馬上結束。
@@ -64,6 +66,8 @@ static void npu_sync(NpuState *s)
     qemu_set_irq(s->irq, s->api->irq(s->model));
     if (cycles == 0) {
         timer_del(s->timer);  /* 沒在算。重設時正在算的那一層也走這裡，不然時間到了還會有遲到的事 */
+    } else if (s->test_hang && (s->starts == s->test_hang || s->test_hang == UINT32_MAX)) {
+        /* 故意的：一直 BUSY，直到有人重設 */
     } else if (!timer_pending(s->timer)) {
         /* 已經排好的不能重排：BUSY 時又寫別的暫存器，做完的時刻不變。 */
         timer_mod(s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + cycles * s->ns_per_cycle);
@@ -96,9 +100,13 @@ static MemTxResult npu_read(void *opaque, hwaddr offset, uint64_t *data, unsigne
 static MemTxResult npu_write(void *opaque, hwaddr offset, uint64_t data, unsigned size, MemTxAttrs attrs)
 {
     NpuState *s = opaque;
+    bool idle = s->api->cycles_to_event(s->model) == 0;
     int result = s->api->write(s->model, offset, size, data);
 
     npu_check(s, result);
+    if (idle && s->api->cycles_to_event(s->model) != 0) {
+        s->starts++;
+    }
     npu_sync(s);
     return result == BX_NPU_OK ? MEMTX_OK : MEMTX_ERROR;
 }
@@ -188,6 +196,7 @@ static const Property npu_properties[] = {
     DEFINE_PROP_UINT32("ram-size", NpuState, ram_size, 0),
     DEFINE_PROP_UINT32("ns-per-cycle", NpuState, ns_per_cycle, 10),
     DEFINE_PROP_UINT32("x-test-id", NpuState, test_id, 0),
+    DEFINE_PROP_UINT32("x-test-hang", NpuState, test_hang, 0),
 };
 
 /* 模型的狀態在 C++ 那一側，沒有存檔的格式。明說不能存，savevm 與遷移才會拒絕；

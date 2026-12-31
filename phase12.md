@@ -199,14 +199,14 @@ tests/{test_linux_probe.sh,linux_lib.sh}
 **規模目標**
 
 ```text
-預估新增 code：約 250 lines
+預估新增 code：約 250 lines；實際約 230 行（npu_hw 110、selftest 105、其餘是 QEMU 外殼與接線），另有測試與腳本
 ```
 
 **實作範圍**
 
 - 緩衝區：`dma_set_mask_and_coherent`（32 位元）加 `dma_alloc_coherent`
 - 中斷：`devm_request_irq`、處理函式只做「讀狀態、清掉、叫醒」；用 `completion` 等，加上逾時
-- 自我測試：載入時帶參數就跑一層入庫的向量，結果印出來
+- 自我測試：載入時帶參數就跑 N 層，題目與答案從 `/lib/firmware` 讀（`scripts/cnn_layers.py` 用 NumPy 算好），結果印出來
 - QEMU 外殼加一個只給測試用的參數：啟動之後永遠不完成
 
 <!-- STEP_DETAIL_START -->
@@ -241,14 +241,14 @@ tests/test_linux_selftest.sh:
 ### 預期檔案
 
 ```text
-linux/driver/{bitexact_npu.c,npu_hw.c,npu_hw.h,selftest.c}  qemu/hw/bitexact_npu.c
-tests/test_linux_selftest.sh
+linux/driver/{npu_main.c,npu_hw.c,npu_hw.h,selftest.c}  qemu/hw/bitexact_npu.c
+scripts/cnn_layers.py  tests/test_linux_selftest.sh
 ```
 
 ### 驗證
 
 - 兩種核心設定（一般、除錯）都跑；除錯版沒有任何警告
-- 突變：中斷處理忘了清 DONE（中斷線一直拉著，系統卡在中斷裡）、拿掉 32 位元的宣告，各看到什麼訊息
+- 突變：中斷處理忘了清 DONE（中斷線一直拉著，系統卡在中斷裡）、拿掉 32 位元的宣告，各看到什麼訊息。結果和原本想的不同（2026-12-31，`docs/baseline.md`）：忘了清不會卡死，而是每一層都讀到上一層的結果；拿掉宣告沒有差別，因為平台裝置的預設就是 32 位元，要寫成 64 位元才看得到錯
 
 ### 這一步不做
 

@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * linux/driver/npu_hw.c — 暫存器、共用的記憶體、中斷（Step 49）。
+ *
+ *   bitexact_npu_run()                NPU                      核心的其他部分
+ *   寫暫存器 ───── START ──────────▶  BUSY
+ *   睡在 npu->done 上 ─────────────────────────────────────▶   去跑別的程式
+ *                                     做完，拉中斷線 ──PLIC──▶  bitexact_npu_irq()：
+ *   醒來，讀結果  ◀──────────────────────── complete() ───────  記下狀態、清掉
+ *
+ * 流程和韌體的驅動（fw/drivers/npu.c）相同；不同的是等的時候 CPU 可以去做別的事，而且等不到會放棄。
+ */
+#include <linux/dma-mapping.h>
+#include <linux/interrupt.h>
+#include <linux/io.h>
+#include <linux/module.h>
+#include <linux/platform_device.h>
+
+#include "bitexact/npu/regs.h"
+#include "npu_hw.h"
+
+/*
+ * 最慢的一層是 2^28 次比較（規格第 8 節的上限），只有一個通道時一個週期比一次：QEMU 裡一個週期 10 奈秒，
+ * 要 2.7 秒，加上模型真的去算的時間（那段時間 CPU 停在寫 START 的那一行）。等得不夠久，正常的層會被當成壞掉。
+ */
+static unsigned int timeout_ms = 10000;
+module_param(timeout_ms, uint, 0444);
+MODULE_PARM_DESC(timeout_ms, "how long to wait for one layer, in milliseconds");
+
+static u32 npu_read(struct bitexact_npu *npu, u32 offset)
+{
+	return readl(npu->regs + offset);
+}
+
+static void npu_write(struct bitexact_npu *npu, u32 offset, u32 value)
+{
+	writel(value, npu->regs + offset);
+}
+
+/*
+ * 停下來，所有暫存器回到重置值：正在算的那一層不會再寫記憶體，中斷線也放開。
+ * 寫給裝置的東西可能還在路上（匯流排可以先收下、晚點才送到）；讀它一次，讀到了就表示前面的寫也到了。
+ * 回來之後，緩衝區才能還給別人。
+ */
+static void bitexact_npu_reset(void *data)
+{
+	npu_write(data, NPU_CTRL_OFFSET, NPU_CTRL_SOFT_RESET_MASK);
+	npu_read(data, NPU_STATUS_OFFSET);
+}
+
+/* 中斷處理函式：不能睡、不能久，只做「讀狀態、清掉、叫醒」。讀結果是醒來的那一方的事。 */
+static irqreturn_t bitexact_npu_irq(int irq, void *data)
+{
+	struct bitexact_npu *npu = data;
+	u32 status = npu_read(npu, NPU_STATUS_OFFSET) & (NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK);
+
+	if (!status)
+		return IRQ_NONE; /* 不是我的 */
+	npu_write(npu, NPU_STATUS_OFFSET, status); /* 寫 1 清除：不清的話中斷線一直拉著，馬上又進來 */
+	npu->status = status;
+	npu->interrupts++;
+	complete(&npu->done);
+	return IRQ_HANDLED;
+}
+
+int bitexact_npu_hw_init(struct bitexact_npu *npu, struct platform_device *pdev)
+{
+	struct device *dev = npu->dev;
+	int ret;
+
+	init_completion(&npu->done);
+
+	/* NPU 的位址暫存器只有 32 位元：告訴核心，配給它的記憶體要在 4 GiB 以下。 */
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+	if (ret)
+		return ret;
+	npu->buf = dmam_alloc_coherent(dev, BITEXACT_NPU_BUF_SIZE, &npu->buf_dma, GFP_KERNEL);
+	if (!npu->buf)
+		return -ENOMEM;
+
+	/*
+	 * 開機前的程式可能留著一層沒做完，先停掉。拿掉驅動時也要停：登記的順序在配記憶體之後，
+	 * 歸還的順序相反，所以一定是先停 NPU，才還記憶體。
+	 */
+	bitexact_npu_reset(npu);
+	ret = devm_add_action_or_reset(dev, bitexact_npu_reset, npu);
+	if (ret)
+		return ret;
+
+	npu->irq = platform_get_irq(pdev, 0);
+	if (npu->irq < 0)
+		return npu->irq;
+	return devm_request_irq(dev, npu->irq, bitexact_npu_irq, 0, dev_name(dev), npu);
+}
+
+/* 做一層，睡到它做完。回傳 0（NPU 自己說的錯在 result->error）或 -ETIMEDOUT。一次只能有一個人叫。 */
+int bitexact_npu_run(struct bitexact_npu *npu, const struct bitexact_npu_job *job,
+		     struct bitexact_npu_result *result)
+{
+	u32 base = lower_32_bits(npu->buf_dma);
+
+	/* 要在 START 之前：做完的中斷可能馬上就來。 */
+	reinit_completion(&npu->done);
+
+	npu_write(npu, NPU_LAYER_ADDR_OFFSET, base + job->layer);
+	npu_write(npu, NPU_IN_ADDR_OFFSET, base + job->input);
+	npu_write(npu, NPU_OUT_ADDR_OFFSET, base + job->output);
+	npu_write(npu, NPU_IN_H_OFFSET, job->h);
+	npu_write(npu, NPU_IN_W_OFFSET, job->w);
+	npu_write(npu, NPU_IN_C_OFFSET, job->c);
+	npu_write(npu, NPU_IN_ZP_OFFSET, job->zero_point & NPU_IN_ZP_VALUE_MASK);
+	/* writel 保證：前面寫進緩衝區的東西，NPU 看到 START 的時候都已經看得到。 */
+	npu_write(npu, NPU_CTRL_OFFSET, NPU_CTRL_IRQ_EN_MASK | NPU_CTRL_START_MASK);
+
+	if (!wait_for_completion_timeout(&npu->done, msecs_to_jiffies(max(timeout_ms, 1)))) {
+		dev_err(npu->dev, "no answer after %u ms, status %#x: resetting\n", timeout_ms,
+			npu_read(npu, NPU_STATUS_OFFSET));
+		bitexact_npu_reset(npu);
+		/* 別的 CPU 可能正在處理剛好這時才來的中斷：等它做完，才輪到下一層。 */
+		synchronize_irq(npu->irq);
+		return -ETIMEDOUT;
+	}
+
+	*result = (struct bitexact_npu_result){ .cycles = npu_read(npu, NPU_CYCLES_OFFSET) };
+	if (npu->status & NPU_STATUS_ERROR_MASK) {
+		result->error = npu_read(npu, NPU_ERR_CODE_OFFSET);
+		return 0;
+	}
+	result->h = npu_read(npu, NPU_OUT_H_OFFSET);
+	result->w = npu_read(npu, NPU_OUT_W_OFFSET);
+	result->c = npu_read(npu, NPU_OUT_C_OFFSET);
+	return 0;
+}

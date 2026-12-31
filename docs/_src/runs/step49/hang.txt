@@ -1,0 +1,7 @@
+$ scripts/run_linux.sh --npu … --qemu "-global bitexact-npu.x-test-hang=3" ./tool load=selftest=7,timeout_ms=500
+bitexact-npu 10010000.npu: bit-exact NPU, version 1.2, 8 x 8 MACs
+bitexact-npu 10010000.npu: buffer of 256 KiB, the NPU sees it at 0x0000000080d80000
+bitexact-npu 10010000.npu: no answer after 500 ms, status 0x1: resetting
+bitexact-npu 10010000.npu: selftest: layer 2: error -110
+bitexact-npu 10010000.npu: selftest: 6 of 7 layers correct, 6 interrupts
+init: result 0
