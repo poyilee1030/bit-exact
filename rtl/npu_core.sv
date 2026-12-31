@@ -26,7 +26,7 @@ module npu_core #(
     output logic overflow,  // done 時：這一層有累加值超出 int32
     output logic refused,   // done 時：有一段在 DMA 視窗外，這一層沒有做
 
-    // 層的設定（include/bitexact/npu/layer_config.h 換算）；忙的時候不能變
+    // 層的設定（include/bitexact/npu/layer_config.h 換算）；忙的時候不能變（位址與長度例外：start 的時候就記下來了）
     input logic                   use_ppu,       // 池化、ReLU
     input logic                   average,
     input logic        [ D_W-1:0] filter_h,
@@ -66,7 +66,7 @@ module npu_core #(
     input logic signed [     7:0] act_min,
     input logic signed [     7:0] act_max,
 
-    // DMA 視窗：DMA_BASE、DMA_LIMIT 暫存器的值，兩端都算在內；忙的時候不能變
+    // DMA 視窗：DMA_BASE、DMA_LIMIT 暫存器的值，兩端都算在內
     input logic        [    31:0] dma_base,
     input logic        [    31:0] dma_limit,
 
@@ -116,6 +116,24 @@ module npu_core #(
     end
   end
 
+  // ---- 啟動時記下來：之後檢查的和搬的都是這一份。外面在檢查完之後才換掉接腳，也騙不過電路 ----
+  logic [31:0] record_from, in_from, out_from, window_base, window_limit;
+  logic [LEN_W-1:0] record_len, in_len, out_len;
+  logic [SPAN_W-1:0] in_span;
+  always_ff @(posedge clk) begin
+    if (ready && start) begin
+      record_from  <= record_addr;
+      record_len   <= record_bytes;
+      in_from      <= in_addr;
+      in_len       <= in_bytes;
+      in_span      <= in_whole;
+      out_from     <= out_addr;
+      out_len      <= out_bytes;
+      window_base  <= dma_base;
+      window_limit <= dma_limit;
+    end
+  end
+
   // ---- DMA 視窗：4 個週期看 4 段，前 3 次的結果記在 outside，第 4 次當場決定 ----
   logic [31:0] check_addr;
   logic [SPAN_W-1:0] check_bytes;
@@ -123,25 +141,25 @@ module npu_core #(
   always_comb begin
     case (start_cnt)
       2'd0: begin
-        check_addr  = record_addr;
-        check_bytes = SPAN_W'(record_bytes);
+        check_addr  = record_from;
+        check_bytes = SPAN_W'(record_len);
       end
       2'd1: begin
-        check_addr  = in_addr;
-        check_bytes = SPAN_W'(in_bytes);  // 真的要搬的。in_whole 不會比它小，但是擋不擋得住不靠這個前提
+        check_addr  = in_from;
+        check_bytes = SPAN_W'(in_len);  // 真的要搬的。in_whole 不會比它小，但是擋不擋得住不靠這個前提
       end
       2'd2: begin
-        check_addr  = in_addr;
-        check_bytes = in_whole;
+        check_addr  = in_from;
+        check_bytes = in_span;
       end
       default: begin
-        check_addr  = out_addr;
-        check_bytes = SPAN_W'(out_bytes);
+        check_addr  = out_from;
+        check_bytes = SPAN_W'(out_len);
       end
     endcase
   end
   dma_window u_window (
-      .base(dma_base), .limit(dma_limit), .addr(check_addr), .bytes(check_bytes), .ok(inside_window));
+      .base(window_base), .limit(window_limit), .addr(check_addr), .bytes(check_bytes), .ok(inside_window));
   always_ff @(posedge clk) outside <= state == START && (outside || !inside_window);
   assign refused = state == START && start_cnt == 2'd3 && (outside || !inside_window);
 
@@ -154,17 +172,17 @@ module npu_core #(
     seg_skip = '0;
     case (state)
       RECORD: begin
-        seg_addr  = record_addr;
-        seg_bytes = record_bytes;
+        seg_addr  = record_from;
+        seg_bytes = record_len;
         seg_skip  = header_bytes;
       end
       INPUT: begin
-        seg_addr  = in_addr;
-        seg_bytes = in_bytes;
+        seg_addr  = in_from;
+        seg_bytes = in_len;
       end
       default: begin
-        seg_addr  = out_addr;
-        seg_bytes = out_bytes;
+        seg_addr  = out_from;
+        seg_bytes = out_len;
       end
     endcase
   end

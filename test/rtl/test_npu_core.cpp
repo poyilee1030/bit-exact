@@ -298,6 +298,41 @@ TEST(NpuCoreWindow, WholeInputUpToTheLimit) {
     EXPECT_EQ(relu_layer(dut, 20), "");
 }
 
+// 尾巴繞回位址 0：視窗全開也不行。
+TEST(NpuCoreWindow, NeverWrapsAround) {
+    LayerDut dut("core_WindowWrap");
+    npu::Layer L;
+    L.type = npu::LayerType::Relu;
+    const std::vector<int8_t> input(16, 9);
+    const bitexact::rtl_test::Places p{0xFFFF0000u, 0xFFFF0100u, 0xFFFFFFF0u, 0xFFFF0200u};
+    for (const int n : {16, 17, 24}) {
+        const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, Tensor<int8_t>(Shape{1, 1, 1, n})));
+        const LayerRun r = dut.run(c, std::vector<uint8_t>(8, 0), input, 1000, 0, p);
+        if (n > 16) EXPECT_EQ(refusal(r), "") << n;
+        else EXPECT_TRUE(LayerDut::clean(r) && !r.refused && r.out == input) << "最後一個位元組剛好是 0xFFFFFFFF";
+    }
+}
+
+// 啟動之後任何一個週期才把位址、長度與視窗換掉：該擋的照擋，該做的照做，用的都是啟動時的那一份。
+TEST(NpuCoreWindow, ChangingThePinsAfterStartChangesNothing) {
+    LayerDut dut("core_WindowSwap");
+    npu::Layer L;
+    L.type = npu::LayerType::Relu;
+    const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, Tensor<int8_t>(Shape{1, 1, 1, 20})));
+    const bitexact::rtl_test::Places p{0x1000, 0x1000, 0x1100, 0x1200};
+    const std::vector<int8_t> input(20, 5);
+    for (uint64_t when = 0; when < 62; ++when) {
+        const LayerRun r = dut.run(c, std::vector<uint8_t>(8, 0), input, 1000, 0, p, {0x1000, 0x1213}, when);
+        ASSERT_TRUE(LayerDut::clean(r)) << "第 " << when << " 個週期換：" << r.memory_error;
+        ASSERT_FALSE(r.refused) << when;
+        ASSERT_EQ(r.out, input) << when;
+        ASSERT_EQ(r.cycles, 62u) << when;
+        if (when < 4) {
+            ASSERT_EQ(refusal(dut.run(c, std::vector<uint8_t>(8, 0), input, 1000, 0, p, {0x1000, 0x1212}, when)), "") << when;
+        }
+    }
+}
+
 // 擋下一層之後，狀態是乾淨的：上一層的溢位不會算到它頭上，下一層照常。
 TEST(NpuCoreWindow, NothingIsLeftBehind) {
     LayerDut dut("core_WindowAfter");

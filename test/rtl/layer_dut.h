@@ -147,8 +147,9 @@ class LayerDut {
     // 做完了，而且輸出區後面的記號還在。
     static bool clean(const LayerRun& r) { return r.finished && r.memory_error.empty() && r.guard == std::vector<uint8_t>(8, 0xCC); }
     // record：整筆層紀錄。limit：超過這麼多週期還沒 done 就停，不讓壞掉的 RTL 卡住測試。
+    // swap_at：第幾個週期換掉位址、長度與視窗的接腳（模仿檢查完才被改掉）。
     LayerRun run(const npu::LayerConfig& c, const std::vector<uint8_t>& record, const std::vector<int8_t>& input, uint64_t limit,
-                 uint32_t stall_seed = 0, const Places& at_addr = {0, kRecord, kInput, kOutput}, const Window& window = {}) {
+                 uint32_t stall_seed = 0, const Places& at_addr = {0, kRecord, kInput, kOutput}, const Window& window = {}, uint64_t swap_at = UINT64_MAX) {
         ExternalMemory mem(0x10000, stall_seed, at_addr.base);
         mem.put(at_addr.record, record);
         mem.put(at_addr.input, {input.begin(), input.end()});
@@ -168,6 +169,13 @@ class LayerDut {
         dut_.tick();
         dut_->start = 0;
         for (; !r.finished && r.cycles < limit; ++r.cycles) {
+            if (r.cycles == swap_at) {  // 啟動之後才換掉位址、長度與視窗的接腳：電路要照啟動時的那一份走
+                dut_->record_addr = dut_->in_addr = dut_->out_addr = 0x66666660u;
+                dut_->record_bytes = dut_->in_bytes = dut_->out_bytes = 0x1FFF;
+                dut_->in_whole = 1;
+                dut_->dma_base = 0;
+                dut_->dma_limit = 0xFFFFFFFFu;
+            }
             dut_.settle();  // 先看它要什麼，再回應（同一個週期）
             mem.respond(*dut_);
             dut_.settle();

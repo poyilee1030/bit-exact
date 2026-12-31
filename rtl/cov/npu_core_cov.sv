@@ -14,8 +14,6 @@ module npu_core_cov #(
 ) (
     input logic                              clk,
     input logic                              rst_n,
-    input logic                              start,
-    input logic                              ready,
     input logic                              done,
     input logic                              overflow,
     input logic                              refused,
@@ -89,10 +87,9 @@ module npu_core_cov #(
 
   // 取樣的時刻：Verilator 5.054 在上升緣呼叫 sample() 時，讀到的可能是「更新之後」的正反器（在哪一段被重置，
   // 全部變成「閒著」）。所以上升緣先把這個週期的值記下來，等下降緣、大家都穩定了再取樣。
-  logic accepted, finished, was_reset, over_q, refused_q, gap, moved;
+  logic finished, was_reset, over_q, refused_q, gap, moved;
   logic [2:0] stage_q, stage_seq;
   always_ff @(posedge clk) begin
-    accepted  <= rst_n && start && ready;
     finished  <= rst_n && done;
     was_reset <= !rst_n;
     over_q    <= overflow;
@@ -143,7 +140,7 @@ module npu_core_cov #(
     if (was_reset) begin
       cg_reset.sample();
     end else begin
-      if (accepted) begin
+      if (finished && !refused_q) begin  // 真的做完的才算；被視窗擋下的不是「上一層」
         cg_layer.sample();
         if (use_ppu) cg_ppu.sample();
         else cg_mac.sample();

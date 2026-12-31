@@ -9,11 +9,11 @@ python3 - /tmp/step17/mut/src/npu/device.cpp <<'PY'
 import sys
 p = sys.argv[1]
 s = open(p).read()
-old = "    if (--job_->remaining > 0) return;"
+old = "    } else if (--job_->remaining > 0) {"
 if old not in s:
     sys.exit("突變沒發生：src/npu/device.cpp 的寫法變了，要跟著改")
 # 先比較再減：要走 T + 1 個週期才完成，但 CYCLES 照樣寫 T。
-open(p, "w").write(s.replace(old, "    if (job_->remaining-- > 0) return;  // 突變"))
+open(p, "w").write(s.replace(old, "    } else if (job_->remaining-- > 0) {  // 突變"))
 PY
 cmake -S /tmp/step17/mut -B /tmp/step17/mut/build -G Ninja -DBITEXACT_RTL=OFF > /dev/null
 cmake --build /tmp/step17/mut/build --target bitexact_tests > /dev/null

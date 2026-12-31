@@ -234,6 +234,7 @@ LayerOutput RtlEngine::run_layer(const Layer& L, const Tensor<int8_t>& input, co
         const auto size = std::filesystem::file_size(wave, ec);
         if (ec || size == 0) throw std::runtime_error("波形檔沒有寫進去：" + wave);
     }
+    if (m.refused) throw std::logic_error("RtlEngine：視窗全開，RTL 卻說這一層在視窗外");
     if (m.fault) throw std::logic_error("RtlEngine：RTL 存取了這一層以外的位址");
     if (m.overflow) throw std::overflow_error(std::string(layer_name(L.type)) + "：累加器超出 int32（docs/quant-spec.md 第 7.4 節）");
 

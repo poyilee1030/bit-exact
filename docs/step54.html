@@ -281,7 +281,7 @@ details summary { cursor: pointer; color: var(--head); }
 </figure>
 <p>把同一層送兩次，把電路裡的訊號一個週期印一行：</p>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step54/refuse.sh</code></pre></div>
-<div class="out" data-run="step54/refuse.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">週期    階段  第幾段  起點  長度  視窗到  在裡面  擋下  mem_req</span><span class="ol">   1    閒著       0  4096     8    4626       1     0        0</span><span class="ol">   2    啟動       0  4096     8    4626       1     0        0<span class="mark">①</span></span><span class="ol">   3    啟動       1  4352    20    4626       1     0        0</span><span class="ol">   4    啟動       2  4352    20    4626       1     0        0</span><span class="ol">   5    啟動       3  4608    20    4626       0     1        0<span class="mark">②</span></span><span class="ol">   6    閒著       0  4096     8    4627       1     0        0</span><span class="ol">   7    啟動       0  4096     8    4627       1     0        0</span><span class="ol">   8    啟動       1  4352    20    4627       1     0        0</span><span class="ol">   9    啟動       2  4352    20    4627       1     0        0</span><span class="ol">  10    啟動       3  4608    20    4627       1     0        0<span class="mark">③</span></span><span class="ol">  11  讀紀錄       0  4096     8    4627       1     0        1<span class="mark">④</span></span><span class="ol">  12  讀紀錄       0  4096     8    4627       1     0        1</span><span class="ol">  13  讀紀錄       0  4096     8    4627       1     0        1</span><span class="ol">  14  讀紀錄       0  4096     8    4627       1     0        1</span></code></pre></div>
+<div class="out" data-run="step54/refuse.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">週期    階段  第幾段  起點  長度  視窗到  在裡面  擋下  mem_req</span><span class="ol">   1    閒著       0     0     0    4626       0     0        0</span><span class="ol">   2    啟動       0  4096     8    4626       1     0        0<span class="mark">①</span></span><span class="ol">   3    啟動       1  4352    20    4626       1     0        0</span><span class="ol">   4    啟動       2  4352    20    4626       1     0        0</span><span class="ol">   5    啟動       3  4608    20    4626       0     1        0<span class="mark">②</span></span><span class="ol">   6    閒著       0  4096     8    4627       1     0        0</span><span class="ol">   7    啟動       0  4096     8    4627       1     0        0</span><span class="ol">   8    啟動       1  4352    20    4627       1     0        0</span><span class="ol">   9    啟動       2  4352    20    4627       1     0        0</span><span class="ol">  10    啟動       3  4608    20    4627       1     0        0<span class="mark">③</span></span><span class="ol">  11  讀紀錄       0  4096     8    4627       1     0        1<span class="mark">④</span></span><span class="ol">  12  讀紀錄       0  4096     8    4627       1     0        1</span><span class="ol">  13  讀紀錄       0  4096     8    4627       1     0        1</span><span class="ol">  14  讀紀錄       0  4096     8    4627       1     0        1</span></code></pre></div>
 <ol class="marks">
   <li data-m="①">第一次，視窗只到 4626。前三段都在裡面。</li>
   <li data-m="②">輸出是 4608 到 4627，多出 1 個：當場擋下，<code>mem_req</code> 從頭到尾都是 0。</li>
@@ -299,7 +299,7 @@ details summary { cursor: pointer; color: var(--head); }
   <text class="s-sm" x="34" y="92">1  要搬的輸入</text>
   <text class="s-sm" x="34" y="111">2  整個輸入</text>
   <text class="s-sm" x="34" y="130">3  輸出</text>
-  <text class="s-lbl" x="110" y="28" text-anchor="middle">四段的起點、長度</text>
+  <text class="s-lbl" x="110" y="28" text-anchor="middle">啟動時記下的四段</text>
   <rect class="s-box npu" x="250" y="60" width="120" height="76" rx="6"/>
   <text class="s-lbl" x="310" y="93.5" text-anchor="middle">四選一</text>
   <text class="s-mono" x="310" y="112.5" text-anchor="middle">start_cnt</text>
@@ -335,12 +335,48 @@ details summary { cursor: pointer; color: var(--head); }
 <figcaption>圖 54.3　第 4 段不必等到下一個週期：比較的結果直接用，所以剛好 4 個週期。</figcaption>
 </figure>
 <figure class="code" data-src="rtl/dma_window.sv" data-start="17" data-end="19" data-rev="WORKTREE"><figcaption><span class="src">rtl/dma_window.sv:17–19</span> — 整個檢查就這三行。純組合邏輯：輸入一變，ok 跟著變，不用等時脈<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="17">  logic [32:0] last;</span><span class="ln hl" data-n="18">  assign last = {1&#x27;b0, addr} + 33&#x27;(bytes) - 33&#x27;d1;</span><span class="ln" data-n="19">  assign ok   = addr &gt;= base &amp;&amp; last &lt;= {1&#x27;b0, limit};</span></code></pre></figure>
-<figure class="code" data-src="rtl/npu_core.sv" data-start="145" data-end="146" data-rev="WORKTREE"><figcaption><span class="src">rtl/npu_core.sv:145–146</span> — 前三段的結果記在 outside；離開啟動那一段就自動清掉<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln hl" data-n="145">  always_ff @(posedge clk) outside &lt;= state == START &amp;&amp; (outside || !inside_window);</span><span class="ln" data-n="146">  assign refused = state == START &amp;&amp; start_cnt == 2&#x27;d3 &amp;&amp; (outside || !inside_window);</span></code></pre></figure>
+<figure class="code" data-src="rtl/npu_core.sv" data-start="163" data-end="164" data-rev="WORKTREE"><figcaption><span class="src">rtl/npu_core.sv:163–164</span> — 前三段的結果記在 outside；離開啟動那一段就自動清掉<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln hl" data-n="163">  always_ff @(posedge clk) outside &lt;= state == START &amp;&amp; (outside || !inside_window);</span><span class="ln" data-n="164">  assign refused = state == START &amp;&amp; start_cnt == 2&#x27;d3 &amp;&amp; (outside || !inside_window);</span></code></pre></figure>
 
 <!-- ============================================================ -->
-<h2 id="sec-traps">4　兩個容易漏掉的地方</h2>
-<h3>尾巴會繞回 0</h3>
+<h2 id="sec-traps">4　三個容易漏掉的地方</h2>
+<h3>檢查完才被換掉</h3>
 <figure class="fig" id="fig-54-4">
+<svg viewBox="0 0 1040 330" role="img" aria-label="檢查和搬運如果各看一次接腳，中間被換掉就會搬到別的地方；啟動時先記進電路自己的正反器，之後都用這一份，外面怎麼換都沒有影響">
+  <defs><marker id="step54-latch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-bad" x="20" y="28">各看一次接腳</text>
+  <rect x="160.0" y="44" width="200.0" height="40" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="260" y="69" text-anchor="middle">檢查：1200，可以</text>
+  <rect x="364.0" y="44" width="330.0" height="40" rx="4" fill="var(--muted)" fill-opacity="0.35" stroke="var(--muted)"/>
+  <text class="s-lbl" x="529" y="69" text-anchor="middle">搬層紀錄、搬輸入、計算</text>
+  <rect x="698.0" y="44" width="322.0" height="40" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="859" y="69" text-anchor="middle">搬輸出：寫到 6660</text>
+  <text class="s-lbl" x="20" y="69">電路</text>
+  <text class="s-lbl" x="20" y="121">接腳</text>
+  <rect x="160.0" y="96" width="330.0" height="40" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="325" y="121" text-anchor="middle">輸出在 1200</text>
+  <rect x="494.0" y="96" width="526.0" height="40" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="757" y="121" text-anchor="middle">換成 6660</text>
+  <path class="s-arrow" d="M860 94 L860 87" marker-end="url(#step54-latch)"/>
+  <path class="s-arrow" d="M260 94 L260 87" marker-end="url(#step54-latch)"/>
+  <text class="s-ok" x="20" y="180">啟動時記下來</text>
+  <rect x="160.0" y="196" width="200.0" height="40" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="260" y="221" text-anchor="middle">檢查：1200，可以</text>
+  <rect x="364.0" y="196" width="330.0" height="40" rx="4" fill="var(--muted)" fill-opacity="0.35" stroke="var(--muted)"/>
+  <text class="s-lbl" x="529" y="221" text-anchor="middle">搬層紀錄、搬輸入、計算</text>
+  <rect x="698.0" y="196" width="322.0" height="40" rx="4" fill="var(--ok)" fill-opacity="0.35" stroke="var(--ok)"/>
+  <text class="s-lbl" x="859" y="221" text-anchor="middle">搬輸出：寫到 1200</text>
+  <text class="s-lbl" x="20" y="221">電路</text>
+  <text class="s-lbl" x="20" y="273">記下的</text>
+  <rect x="160.0" y="248" width="860.0" height="40" rx="4" fill="var(--ok)" fill-opacity="0.2" stroke="var(--ok)"/>
+  <text class="s-lbl" x="590" y="273" text-anchor="middle">輸出在 1200，這一層做完之前不會變</text>
+  <path class="s-arrow" d="M860 246 L860 239" marker-end="url(#step54-latch)"/>
+  <path class="s-arrow" d="M260 246 L260 239" marker-end="url(#step54-latch)"/>
+  <text class="s-key" x="20" y="316">代價是 225 個正反器。原本只有約定「忙的時候接腳不能變」：斷言在模擬時盯得住，做成晶片就沒有人盯了。</text>
+</svg>
+<figcaption>圖 54.4　第 50 章的老問題，換一個地方又出現：檢查的和使用的，一定要是同一份。</figcaption>
+</figure>
+<h3>尾巴會繞回 0</h3>
+<figure class="fig" id="fig-54-5">
 <svg viewBox="0 0 1040 270" role="img" aria-label="起點 FFFFFF00、長度 512：32 位元加起來變成 000000FF，看起來比上限小；多留一個位元就看得出來超過了">
   <defs><marker id="step54-wrap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
   <text class="s-lbl" x="20" y="28">起點 0xFFFF_FF00，長 512 個位元組，視窗全部打開（到 0xFFFF_FFFF）</text>
@@ -359,10 +395,10 @@ details summary { cursor: pointer; color: var(--head); }
   <text class="s-key" x="20" y="212">第 50 章在 C++ 裡用 64 位元避開同一個錯。電路裡每一條線都要錢，多 1 個位元就夠。</text>
   <text class="s-sm" x="20" y="240">拿掉這個位元，Verilator 會先警告「last 的第 32 位元沒有人用」。要是連警告也躲過，還有專門的測試。</text>
 </svg>
-<figcaption>圖 54.4　位址加長度，永遠要比位址多留一個位元。</figcaption>
+<figcaption>圖 54.5　位址加長度，永遠要比位址多留一個位元。</figcaption>
 </figure>
 <h3>要搬的，和規格要查的，不是同一個長度</h3>
-<figure class="fig" id="fig-54-5">
+<figure class="fig" id="fig-54-6">
 <svg viewBox="0 0 1040 300" role="img" aria-label="整個輸入 8 列，stride 是 3，只有前 7 列用得到，RTL 只搬 56 個位元組；規格說整個 64 個位元組都要在視窗裡，所以兩個長度都要檢查">
   <text class="s-lbl" x="20" y="28">輸入 8 × 8，1 × 1 的池化、stride 3</text>
   <rect x="20.0" y="42" width="240.0" height="20" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)"/>
@@ -389,7 +425,7 @@ details summary { cursor: pointer; color: var(--head); }
   <text class="s-bad" x="20" y="262">只查要搬的：第 7 列在視窗外時，RTL 說好、模型說不行，兩邊對不起來。</text>
   <text class="s-key" x="20" y="288">只查整個：這個數字是 C++ 算的，萬一算小了，電路就搬出去了。所以兩個都查。</text>
 </svg>
-<figcaption>圖 54.5　C++ 的模型一次把整個輸入讀進來，RTL 只搬用得到的列。兩邊的答案一樣，碰到的位元組卻不同。</figcaption>
+<figcaption>圖 54.6　C++ 的模型一次把整個輸入讀進來，RTL 只搬用得到的列。兩邊的答案一樣，碰到的位元組卻不同。</figcaption>
 </figure>
 
 <!-- ============================================================ -->
@@ -397,23 +433,24 @@ details summary { cursor: pointer; color: var(--head); }
 <p>這是這一章最重要的一節。整個裝置一起測時，C++ 可能先攔掉了，測試照樣是綠的。所以分三層：</p>
 <table>
   <tr><th style="width:15rem">哪一層</th><th style="width:22rem">怎麼測</th><th>證明什麼</th></tr>
-  <tr><td>只有電路</td><td>測試直接撥 <code>npu_core</code> 的接腳，沒有 C++ 外殼。小 CNN 7 層 × 4 種排法 × 兩端各少 1 個位元組；1000 個隨機層各切一次</td><td class="ok">擋下的只可能是電路；4 個週期結束，記憶體一次都沒有被要求</td></tr>
+  <tr><td>只有電路</td><td>測試直接撥 <code>npu_core</code> 的接腳，沒有 C++ 外殼。小 CNN 7 層 × 4 種排法 × 兩端各少 1 個位元組；1000 個隨機層各切一次；62 個週期裡每一個都試著把接腳換掉</td><td class="ok">擋下的只可能是電路；4 個週期結束，記憶體一次都沒有被要求</td></tr>
   <tr><td>斷言</td><td>不看檢查的結果，只看匯流排上真的出現的位址</td><td class="ok">檢查寫錯時，另一雙眼睛會叫</td></tr>
   <tr><td>整個裝置</td><td>第 50 章的測試原封不動再跑一次，裡面換成 RTL</td><td class="ok">軟體看到的和其他模型完全相同</td></tr>
 </table>
-<figure class="code" data-src="rtl/sva/npu_core_sva.sv" data-start="55" data-end="58" data-rev="WORKTREE"><figcaption><span class="src">rtl/sva/npu_core_sva.sv:55–58</span> — 不管前面怎麼檢查的，只看送出去的每一個位元組<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="55">  // DMA 視窗（規格 7.5）。不管前面怎麼檢查的，只看真的送上匯流排的每一個位元組。</span><span class="ln" data-n="56">  for (genvar i = 0; i &lt; npu_pkg::BUS_BYTES; i++) begin : g_window</span><span class="ln hl" data-n="57">    byte_in_window : assert property (mem_req &amp;&amp; mem_strb[i] |-&gt; mem_addr + 32&#x27;(i) &gt;= dma_base &amp;&amp; mem_addr + 32&#x27;(i) &lt;= dma_limit)</span><span class="ln" data-n="58">      else $error(&quot;DMA 要碰視窗外的位元組：%08x&quot;, mem_addr + 32&#x27;(i));</span></code></pre></figure>
-<p>再把電路弄壞五種，看是誰叫的：</p>
+<figure class="code" data-src="rtl/sva/npu_core_sva.sv" data-start="56" data-end="59" data-rev="WORKTREE"><figcaption><span class="src">rtl/sva/npu_core_sva.sv:56–59</span> — 不管前面怎麼檢查的，只看送出去的每一個位元組<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="56">  // DMA 視窗（規格 7.5）。不管前面怎麼檢查的，只看真的送上匯流排的每一個位元組。</span><span class="ln" data-n="57">  for (genvar i = 0; i &lt; npu_pkg::BUS_BYTES; i++) begin : g_window</span><span class="ln hl" data-n="58">    byte_in_window : assert property (mem_req &amp;&amp; mem_strb[i] |-&gt; mem_addr + 32&#x27;(i) &gt;= window_base &amp;&amp; mem_addr + 32&#x27;(i) &lt;= window_limit)</span><span class="ln" data-n="59">      else $error(&quot;DMA 要碰視窗外的位元組：%08x&quot;, mem_addr + 32&#x27;(i));</span></code></pre></figure>
+<p>再把電路弄壞六種，看是誰叫的：</p>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step54/mutate.sh</code></pre></div>
-<div class="out" data-run="step54/mutate.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== 拿掉檢查</span><span class="ol">  測試：繞回 0：全部打開也不行</span><span class="ol">  斷言：DMA 要碰視窗外的位元組：80001003<span class="mark">①</span></span><span class="ol">== 輸出那一段查成輸入</span><span class="ol">  測試：沒有擋下來</span><span class="ol">  斷言：DMA 要碰視窗外的位元組：8000131e</span><span class="ol">== 前面查到的沒有記住</span><span class="ol">  測試：沒有擋下來</span><span class="ol">  斷言：DMA 要碰視窗外的位元組：80001003</span><span class="ol">== 加法只有 32 位元<span class="mark">②</span></span><span class="ol">  測試：繞回 0：全部打開也不行</span><span class="ol">  斷言：沒有叫</span><span class="ol">== 上一層的溢位算到被擋的這一層<span class="mark">③</span></span><span class="ol">  測試：舉起了 overflow</span><span class="ol">  斷言：沒有叫</span></code></pre></div>
+<div class="out" data-run="step54/mutate.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">== 拿掉檢查</span><span class="ol">  測試：沒有擋下來</span><span class="ol">  斷言：DMA 要碰視窗外的位元組：00001213<span class="mark">①</span></span><span class="ol">== 輸出那一段查成輸入</span><span class="ol">  測試：沒有擋下來</span><span class="ol">  斷言：DMA 要碰視窗外的位元組：00001213</span><span class="ol">== 前面查到的沒有記住</span><span class="ol">  測試：沒有擋下來</span><span class="ol">  斷言：DMA 要碰視窗外的位元組：80001003</span><span class="ol">== 加法只有 32 位元</span><span class="ol">  測試：沒有擋下來</span><span class="ol">  斷言：DMA 的位址繞回 0 了：從 fffffff0 起的一段，碰到 00000000<span class="mark">②</span></span><span class="ol">== 搬的時候又去看接腳<span class="mark">③</span></span><span class="ol">  測試：第 0 個週期換掉接腳，答案就不對</span><span class="ol">  斷言：DMA 要碰視窗外的位元組：66666660</span><span class="ol">== 上一層的溢位算到被擋的這一層<span class="mark">④</span></span><span class="ol">  測試：舉起了 overflow</span><span class="ol">  斷言：沒有叫</span></code></pre></div>
 <ol class="marks">
   <li data-m="①">真的要碰視窗外面了，斷言說出是哪一個位址。</li>
-  <li data-m="②">斷言沒有叫：繞回去的位址在全開的視窗裡都是「合法」的。這種錯只有專門的測試抓得到。</li>
-  <li data-m="③">沒有做的那一層，溢位的燈還亮著上一層的結果。擋下來也要把話說清楚。</li>
+  <li data-m="②">第一版的斷言這裡沒有叫：繞回去的位址，在全開的視窗裡每一個都「合法」。所以再加一條：不能碰到這一段起點前面。</li>
+  <li data-m="③">檢查都對，搬的時候卻又看了一次接腳：中途換掉就跑出去了。</li>
+  <li data-m="④">沒有做的那一層，溢位的燈還亮著上一層的結果。擋下來也要把話說清楚。</li>
 </ol>
 
 <!-- ============================================================ -->
 <h2 id="sec-who">6　還有什麼留在 C++</h2>
-<figure class="fig" id="fig-54-6">
+<figure class="fig" id="fig-54-7">
 <svg viewBox="0 0 1040 390" role="img" aria-label="現在哪些檢查在電路裡、哪些還在 C++ 外殼裡">
   <rect x="20.0" y="40" width="480.0" height="290" rx="4" fill="var(--c-model)" fill-opacity="0.1" stroke="var(--c-model)"/>
   <rect x="540.0" y="40" width="480.0" height="290" rx="4" fill="var(--c-npu)" fill-opacity="0.15" stroke="var(--c-npu)"/>
@@ -442,7 +479,7 @@ details summary { cursor: pointer; color: var(--head); }
   <text class="s-key" x="20" y="358">要整顆都做成電路，還差一個讀層紀錄的前端，那是另一個題目（決策 D82）。</text>
   <text class="s-sm" x="20" y="382">在那之前，層紀錄的長度是 C++ 告訴電路的；電路保證的是：不管告訴它什麼，它都不會搬到視窗外。</text>
 </svg>
-<figcaption>圖 54.6　說清楚哪些還沒有做，和說做了什麼一樣重要。</figcaption>
+<figcaption>圖 54.7　說清楚哪些還沒有做，和說做了什麼一樣重要。</figcaption>
 </figure>
 
 <!-- ============================================================ -->
@@ -468,6 +505,9 @@ bash docs/examples/step54/refuse.sh</code></pre></div>
   <div><dl><dt>症狀</dt><dd>模擬全部通過，晶片回來卻擋不住</dd>
   <dt>後果</dt><dd>檢查寫在測試環境或外殼裡，沒有合成進電路</dd>
   <dt>正解</dt><dd>把外殼拿掉，直接測電路的接腳</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>檢查通過了，搬的卻是另一個位址</dd>
+  <dt>後果</dt><dd>檢查時看一次接腳，搬的時候又看一次</dd>
+  <dt>正解</dt><dd>啟動時記進正反器，兩邊都用這一份</dd></dl></div>
   <div><dl><dt>症狀</dt><dd>擋下一次之後，下一層也被擋</dd>
   <dt>後果</dt><dd>「有不對的」那個正反器沒有清掉</dd>
   <dt>正解</dt><dd>離開啟動就清；測「擋下、再送一個好的」，還有查到一半被重置</dd></dl></div>
@@ -492,6 +532,7 @@ bash docs/examples/step54/refuse.sh</code></pre></div>
 <ul>
   <li>保護要裝在會留下來的那個東西上。</li>
   <li>先全部查完再動手；被擋下時，外面看不到任何動作。</li>
+  <li>位址、長度、視窗在啟動時記下來，之後不再看接腳。</li>
   <li>位址加長度要多留一個位元。</li>
   <li>檢查和斷言分開寫：一個負責擋，一個負責看有沒有漏。</li>
   <li><strong class="ok">結果：超出任何一端一個位元組，電路自己在 4 個週期內拒絕；視窗全開時，答案與週期數完全沒有變</strong>。</li>

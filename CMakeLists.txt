@@ -101,8 +101,9 @@ if(BITEXACT_RTL)
 endif()
 
 # SystemC／TLM 平台（Step 39 起）：要 libsystemc-dev。沒有裝就略過，模擬器照樣建得起來。
+# 各章的突變示範只複製一部分的目錄出去改，沒有 tlm/ 時也略過。
 option(BITEXACT_TLM "建置 tlm/ 與它的測試（要 SystemC）" ON)
-if(BITEXACT_TLM)
+if(BITEXACT_TLM AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tlm)
     find_path(SYSTEMC_INCLUDE_DIR systemc)
     find_library(SYSTEMC_LIBRARY systemc)
     if(NOT SYSTEMC_INCLUDE_DIR OR NOT SYSTEMC_LIBRARY)

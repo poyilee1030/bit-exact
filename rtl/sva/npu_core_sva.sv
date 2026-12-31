@@ -14,8 +14,9 @@ module npu_core_sva #(
     input logic             mem_write,
     input logic [     31:0] mem_addr,
     input logic             mem_strb[npu_pkg::BUS_BYTES],
-    input logic [     31:0] dma_base,
-    input logic [     31:0] dma_limit,
+    input logic [     31:0] seg_addr,      // 這一段的起點
+    input logic [     31:0] window_base,   // 啟動時記下來的 DMA_BASE、DMA_LIMIT
+    input logic [     31:0] window_limit,
     input logic             obuf_we[N],
     input logic [CFG_W-1:0] cfg          // 層的設定，全部接在一起
 );
@@ -54,8 +55,10 @@ module npu_core_sva #(
 
   // DMA 視窗（規格 7.5）。不管前面怎麼檢查的，只看真的送上匯流排的每一個位元組。
   for (genvar i = 0; i < npu_pkg::BUS_BYTES; i++) begin : g_window
-    byte_in_window : assert property (mem_req && mem_strb[i] |-> mem_addr + 32'(i) >= dma_base && mem_addr + 32'(i) <= dma_limit)
+    byte_in_window : assert property (mem_req && mem_strb[i] |-> mem_addr + 32'(i) >= window_base && mem_addr + 32'(i) <= window_limit)
       else $error("DMA 要碰視窗外的位元組：%08x", mem_addr + 32'(i));
+    never_wraps : assert property (mem_req && mem_strb[i] |-> mem_addr + 32'(i) >= seg_addr)
+      else $error("DMA 的位址繞回 0 了：從 %08x 起的一段，碰到 %08x", seg_addr, mem_addr + 32'(i));
   end
 
   for (genvar i = 0; i < N; i++) begin : g

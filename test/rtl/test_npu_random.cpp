@@ -157,18 +157,19 @@ std::string kind_of(const std::string& d) {
 
 // 一個形狀、一組數值，單獨跑：新的電路、固定的位址、照規格的記憶體。回傳不同在哪裡；相同是空字串。
 // name 是波形與覆蓋率的檔名：每一層要不同，不然後面的蓋掉前面的。
-std::string run_alone(const bitexact::test::ShrunkLayer& s, const std::string& name, std::string* what = nullptr, bool quiet = false) {
+std::string run_alone(const bitexact::test::ShrunkLayer& s, const std::string& name, std::string* what = nullptr, bool quiet = false, bool tight = false) {
     const RandomLayer r = LayerGenerator(s.values).fill(s.plan);
     if (npu::plan_tiles(r.geometry, npu::NpuConfig{}).tiles.size() != 1) throw npu::NpuError(0, "放不進緩衝區");
     if (what) *what = bitexact::test::describe(r);
     LayerDut dut(name);
     if (quiet) dut.ignore_assertions();
     bool overflowed = false;
-    return compare(dut, r, Places{0, LayerDut::kRecord, LayerDut::kInput, LayerDut::kOutput}, 0, overflowed);
+    const Places p{0, LayerDut::kRecord, LayerDut::kInput, LayerDut::kOutput};
+    return compare(dut, r, p, 0, overflowed, tight ? exact_window(p, r.config()) : Window{});
 }
 
 // 比出不同的那一層縮到最小：形狀變小、數值換 8 組，只要有一組還是同一種不同就算。單獨跑不會錯（例如和上一層有關）時說縮不了。
-std::string shrink(const LayerPlan& plan, const std::string& d) {
+std::string shrink(const LayerPlan& plan, const std::string& d, bool tight) {
     bitexact::test::ShrunkLayer best{plan, 0};
     std::string found;
     // 形狀變小，運算量不一定變小（stride 變 1，輸出就變多）：比原本還慢、又超過產生器上限的不試。
@@ -177,7 +178,7 @@ std::string shrink(const LayerPlan& plan, const std::string& d) {
         for (uint64_t v = 1; v <= 8; ++v) {
             try {
                 if (LayerGenerator::steps(LayerGenerator(v).fill(p).geometry) > limit) return false;
-                const std::string e = run_alone({p, v}, "npu_shrink", nullptr, true);
+                const std::string e = run_alone({p, v}, "npu_shrink", nullptr, true, tight);
                 if (!e.empty() && kind_of(e) == kind_of(d)) {
                     best = {p, v}, found = e;
                     return true;
@@ -193,7 +194,7 @@ std::string shrink(const LayerPlan& plan, const std::string& d) {
     if (!fails(plan)) return "沒有縮短：單獨跑這一層（記憶體照規格、固定的位址）不會錯，和前一層、記憶體的快慢或位址有關";
     bitexact::test::shrink_plan(plan, fails);
     std::string what;
-    run_alone(best, "npu_shrink", &what, true);
+    run_alone(best, "npu_shrink", &what, true, tight);
     return "縮短：" + what + "\n    " + found + "\n    只跑它：BITEXACT_RTL_PLAN='" + to_text(best) +
            "' build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuRandom.Shrunk*'";
 }
@@ -295,15 +296,17 @@ TEST(NpuRandom, ThreeModelsAgree) {
         }
         bool overflowed = false;
         // 一半的層把 DMA 視窗設到剛好貼齊，答案與週期不能變；每一層之前先用少一截的視窗試一次，電路要擋下來。
-        const Window exact = exact_window(where, r.config()), window = rng() % 2 ? exact : Window{};
+        const bool tight = rng() % 2;
+        const Window exact = exact_window(where, r.config()), window = tight ? exact : Window{};
         const std::string escaped = cut_window(dut, r, where, exact, rng);
-        ASSERT_TRUE(escaped.empty()) << "第一個不同：種子 " << seed << "：" << escaped << "\n  " << bitexact::test::describe(r);
+        ASSERT_TRUE(escaped.empty()) << "第一個不同：種子 " << seed << "：" << escaped << "\n  " << bitexact::test::describe(r)
+                                     << "\n  只跑這一層：BITEXACT_RTL_SEED=" << seed << " build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuRandom.*'";
         const uint64_t begin = dut.now();
         const std::string d = compare(dut, r, where, stall, overflowed, window);
         ASSERT_TRUE(d.empty()) << "第一個不同：種子 " << seed << "：" << d << "\n  " << bitexact::test::describe(r)
-                               << (stall ? "、記憶體快慢不定" : "") << "\n  這一層是模擬的週期 " << begin << " 到 " << dut.now()
+                               << (stall ? "、記憶體快慢不定" : "") << (tight ? "、視窗剛好貼齊" : "") << "\n  這一層是模擬的週期 " << begin << " 到 " << dut.now()
                                << "（斷言印的時間 ÷ 10 是週期）\n  只跑這一層：BITEXACT_RTL_SEED=" << seed
-                               << " build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuRandom.*'\n  " << shrink(r.plan, d);
+                               << " build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='NpuRandom.*'\n  " << shrink(r.plan, d, tight);
         ASSERT_FALSE(HasFailure()) << "第一個不同：種子 " << seed << "：答案都對，但有斷言違規\n  " << bitexact::test::describe(r);
         ++kinds[static_cast<int>(r.layer.type)];
         overflows += overflowed;
