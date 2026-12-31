@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -186,5 +187,173 @@ TEST(NpuCore, OverflowKeepsTheTiming) {
     npu::Layer R;
     R.type = npu::LayerType::Relu;
     EXPECT_FALSE(dut.run(npu::layer_config(R, npu::layer_geometry(R, input)), std::vector<uint8_t>(8, 0), {1}, 1000).overflow);
+}
+// ---- DMA 視窗（規格 7.5）。這裡沒有 NpuDevice，沒有任何 C++ 先檢查過：擋下來的就是電路。 ----
+
+// 被擋下的一層：第 4 個週期就結束，外部記憶體一次都沒有要求過，也沒有變。
+std::string refusal(const LayerRun& r) {
+    if (!r.finished) return "一直沒有做完";
+    if (!r.refused) return "沒有擋下來";
+    if (r.cycles != npu::kNpuStartCycles) return "花了 " + std::to_string(r.cycles) + " 個週期，應該是 C_START";
+    if (!r.transfers.empty()) return "擋下來了，卻要求過 " + std::to_string(r.transfers.size()) + " 次搬運";
+    if (!r.untouched || !r.memory_error.empty()) return "外部記憶體被動過";
+    if (r.overflow) return "舉起了 overflow";
+    return "";
+}
+
+// 教學書第 54 章的波形：20 個位元組的 ReLU。先少放行輸出的最後一個位元組，再剛好貼齊。
+TEST(NpuCoreWindow, TwentyBytes) {
+    LayerDut dut("core_WindowTwenty");
+    npu::Layer L;
+    L.type = npu::LayerType::Relu;
+    const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, Tensor<int8_t>(Shape{1, 1, 1, 20})));
+    const bitexact::rtl_test::Places p{0x1000, 0x1000, 0x1100, 0x1200};
+    const std::vector<uint8_t> record(8, 0);
+    const std::vector<int8_t> input(20, 5);
+    EXPECT_EQ(refusal(dut.run(c, record, input, 1000, 0, p, {0x1000, 0x1212})), "");
+    const LayerRun fits = dut.run(c, record, input, 1000, 0, p, {0x1000, 0x1213});
+    EXPECT_TRUE(LayerDut::clean(fits));
+    EXPECT_EQ(fits.cycles, 62u);
+}
+
+// 小 CNN 的 7 層，三段資料輪流排在最前面與最後面：視窗剛好貼齊時，答案與週期和沒有視窗時相同；少一個位元組就擋下。
+TEST(NpuCoreWindow, ExactlyFitsOrIsRefused) {
+    const auto model = npu::Model::load(kModels + "/tiny_cnn.bin");
+    const auto images = npu::load_test_images(kModels + "/test_inputs.bin");
+    const auto recs = records();
+    LayerDut dut("core_Window");
+    Tensor<int8_t> input = images.images[0];
+    const auto golden = model.run(input);
+    for (size_t l = 0; l < 7; ++l) {
+        const npu::Layer& L = model.layers()[l];
+        const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, input));
+        npu::LayerStats st;
+        npu::run_layer_cycle(L, input, npu::NpuConfig{}, &st);
+        for (const auto& order : {std::array{0, 1, 2}, {2, 0, 1}, {0, 2, 1}, {1, 2, 0}}) {
+            const uint32_t size[] = {static_cast<uint32_t>(c.record_bytes), static_cast<uint32_t>(c.in_whole), static_cast<uint32_t>(c.out_bytes)};
+            const uint32_t first = 0x80001003u;
+            uint32_t at = first, addr[3] = {};
+            for (const int k : order) {
+                addr[k] = at;
+                at += size[k] + (k == 2 ? 8 : 0);  // 輸出後面有 8 個位元組的記號：不在視窗裡，也不該被碰
+            }
+            const uint32_t last = order[2] == 2 ? at - 9 : at - 1;
+            const bitexact::rtl_test::Places p{0x80000000u, addr[0], addr[1], addr[2]};
+            const LayerRun fits = dut.run(c, recs[l], input.data(), 10000, 0, p, {first, last});
+            ASSERT_TRUE(LayerDut::clean(fits)) << "第 " << l << " 層：" << fits.memory_error;
+            ASSERT_FALSE(fits.refused) << "第 " << l << " 層：剛好貼齊";
+            ASSERT_EQ(fits.out, golden[l].out.data()) << "第 " << l << " 層";
+            ASSERT_EQ(fits.cycles, st.total_cycles) << "第 " << l << " 層：檢查不花時間";
+            ASSERT_EQ(refusal(dut.run(c, recs[l], input.data(), 10000, 0, p, {first + 1, last})), "") << "第 " << l << " 層，頭少一個，第 " << order[0] << " 段";
+            ASSERT_EQ(refusal(dut.run(c, recs[l], input.data(), 10000, 0, p, {first, last - 1})), "") << "第 " << l << " 層，尾少一個，第 " << order[2] << " 段";
+        }
+        input = golden[l].out;
+    }
+}
+
+// 1 × 1 的池化、stride 3：8 列只用得到前 7 列，搬 56 個位元組。規格 7.2 說檢查的是整個輸入，不是搬的那幾列。
+TEST(NpuCoreWindow, ChecksTheWholeInputNotJustTheRowsItMoves) {
+    LayerDut dut("core_WindowRows");
+    npu::Layer L;
+    L.type = npu::LayerType::MaxPool;
+    L.pool.stride_h = L.pool.stride_w = 3;
+    L.pool.filter_h = L.pool.filter_w = 1;
+    Tensor<int8_t> input(Shape{1, 8, 8, 1});
+    npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, input));
+    ASSERT_EQ(c.in_bytes, 56);
+    ASSERT_EQ(c.in_whole, 64);
+    const std::vector<uint8_t> record(static_cast<size_t>(c.record_bytes), 0);
+    const bitexact::rtl_test::Places p{0, 0x100, 0x4000, 0x200};  // 輸入排在最後
+    EXPECT_FALSE(dut.run(c, record, input.data(), 1000, 0, p, {0x100, 0x4000 + 63}).refused);
+    EXPECT_EQ(refusal(dut.run(c, record, input.data(), 1000, 0, p, {0x100, 0x4000 + 62})), "");
+    EXPECT_EQ(refusal(dut.run(c, record, input.data(), 1000, 0, p, {0x100, 0x4000 + 55})), "");
+    // 換算設定的 C++ 就算把 in_whole 算小了，要搬的那一段電路還是另外查。
+    c.in_whole = 1;
+    EXPECT_FALSE(dut.run(c, record, input.data(), 1000, 0, p, {0x100, 0x4000 + 55}).refused);
+    EXPECT_EQ(refusal(dut.run(c, record, input.data(), 1000, 0, p, {0x100, 0x4000 + 54})), "");
+}
+
+// 只用得到第一列、整張卻有 4 MB 的輸入（規格的上限 2^22）：搬 4096 個位元組，檢查的是 4 MB。
+TEST(NpuCoreWindow, WholeInputUpToTheLimit) {
+    LayerDut dut("core_WindowHuge");
+    EXPECT_EQ(relu_layer(dut, 20), "");
+    for (const int side : {1024, 1023}) {
+        npu::Layer L;
+        L.type = npu::LayerType::MaxPool;
+        L.pool.filter_h = L.pool.filter_w = 1;
+        L.pool.stride_h = L.pool.stride_w = 1024;
+        const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, Tensor<int8_t>(Shape{1, side, side, 4})));
+        ASSERT_EQ(c.in_bytes, side * 4);
+        ASSERT_EQ(c.in_whole, side * side * 4);
+        const std::vector<uint8_t> record(static_cast<size_t>(c.record_bytes), 0);
+        const std::vector<int8_t> row(static_cast<size_t>(c.in_bytes), 7);
+        const bitexact::rtl_test::Places p{0x80000000u, 0x80000100u, 0x80004001u, 0x80000200u};
+        const uint32_t last = p.input + static_cast<uint32_t>(c.in_whole) - 1;
+        const LayerRun r = dut.run(c, record, row, 5000, 0, p, {p.base, last});
+        EXPECT_TRUE(LayerDut::clean(r)) << r.memory_error;
+        EXPECT_FALSE(r.refused);
+        EXPECT_EQ(r.out, std::vector<int8_t>(4, 7));
+        EXPECT_EQ(refusal(dut.run(c, record, row, 5000, 0, p, {p.base, last - 1})), "");
+    }
+    EXPECT_EQ(relu_layer(dut, 20), "");
+}
+
+// 尾巴繞回位址 0：視窗全開也不行。
+TEST(NpuCoreWindow, NeverWrapsAround) {
+    LayerDut dut("core_WindowWrap");
+    npu::Layer L;
+    L.type = npu::LayerType::Relu;
+    const std::vector<int8_t> input(16, 9);
+    const bitexact::rtl_test::Places p{0xFFFF0000u, 0xFFFF0100u, 0xFFFFFFF0u, 0xFFFF0200u};
+    for (const int n : {16, 17, 24}) {
+        const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, Tensor<int8_t>(Shape{1, 1, 1, n})));
+        const LayerRun r = dut.run(c, std::vector<uint8_t>(8, 0), input, 1000, 0, p);
+        if (n > 16) EXPECT_EQ(refusal(r), "") << n;
+        else EXPECT_TRUE(LayerDut::clean(r) && !r.refused && r.out == input) << "最後一個位元組剛好是 0xFFFFFFFF";
+    }
+}
+
+// 啟動之後任何一個週期才把位址、長度與視窗換掉：該擋的照擋，該做的照做，用的都是啟動時的那一份。
+TEST(NpuCoreWindow, ChangingThePinsAfterStartChangesNothing) {
+    LayerDut dut("core_WindowSwap");
+    npu::Layer L;
+    L.type = npu::LayerType::Relu;
+    const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, Tensor<int8_t>(Shape{1, 1, 1, 20})));
+    const bitexact::rtl_test::Places p{0x1000, 0x1000, 0x1100, 0x1200};
+    const std::vector<int8_t> input(20, 5);
+    for (uint64_t when = 0; when < 62; ++when) {
+        const LayerRun r = dut.run(c, std::vector<uint8_t>(8, 0), input, 1000, 0, p, {0x1000, 0x1213}, when);
+        ASSERT_TRUE(LayerDut::clean(r)) << "第 " << when << " 個週期換：" << r.memory_error;
+        ASSERT_FALSE(r.refused) << when;
+        ASSERT_EQ(r.out, input) << when;
+        ASSERT_EQ(r.cycles, 62u) << when;
+        if (when < 4) {
+            ASSERT_EQ(refusal(dut.run(c, std::vector<uint8_t>(8, 0), input, 1000, 0, p, {0x1000, 0x1212}, when)), "") << when;
+        }
+    }
+}
+
+// 擋下一層之後，狀態是乾淨的：上一層的溢位不會算到它頭上，下一層照常。
+TEST(NpuCoreWindow, NothingIsLeftBehind) {
+    LayerDut dut("core_WindowAfter");
+    npu::Layer L;
+    L.type = npu::LayerType::FullyConnected;
+    L.weights = Tensor<int8_t>(Shape{1, 1, 1, 1});
+    L.weights.data()[0] = 1;
+    L.bias = {2147483647};
+    L.conv.output_multiplier = {1 << 30};
+    L.conv.output_shift = {0};
+    const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, Tensor<int8_t>(Shape{1, 1, 1, 1})));
+    std::vector<uint8_t> record(static_cast<size_t>(c.header_bytes), 0);
+    for (uint8_t b : npu::weight_buffer(L)) record.push_back(b);
+    ASSERT_TRUE(dut.run(c, record, {1}, 1000).overflow);
+    EXPECT_EQ(refusal(dut.run(c, record, {1}, 1000, 0, {0, LayerDut::kRecord, LayerDut::kInput, LayerDut::kOutput}, {1, 0})), "") << "什麼都不能碰";
+    EXPECT_EQ(relu_layer(dut, 20), "") << "62 個週期，和沒有發生過一樣";
+    // 檢查到一半被重置：前面「伸出去」的記錄不能留到下一層。
+    for (uint64_t when = 0; when <= 4; ++when) {
+        dut.run(c, record, {1}, when, 0, {0, LayerDut::kRecord, LayerDut::kInput, LayerDut::kOutput}, {1, 0});
+        dut.reset();
+        EXPECT_EQ(relu_layer(dut, 20), "") << "第 " << when << " 個週期重置";
+    }
 }
 }  // namespace

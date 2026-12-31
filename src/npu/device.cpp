@@ -129,7 +129,10 @@ void NpuDevice::tick() {
         ++job_->remaining;
         if (!done) return;
         job_->cycles = static_cast<uint32_t>(std::min<uint64_t>(job_->remaining, std::numeric_limits<uint32_t>::max()));
-        if (engine_->memory_fault()) job_->err = NPU_ERR_ADDR;  // 啟動時試讀過，不該發生
+        if (engine_->refused()) {  // 電路自己擋下的（規格 7.5）：什麼都沒搬，OUT_* 也不動
+            job_->err = NPU_ERR_ADDR;
+            job_->write_out = false;
+        } else if (engine_->memory_fault()) job_->err = NPU_ERR_ADDR;  // 啟動時試讀過，不該發生
         else if (engine_->overflow()) job_->err = NPU_ERR_OVERFLOW;
     } else if (--job_->remaining > 0) {
         return;
@@ -181,11 +184,16 @@ void NpuDevice::start() {
     job_ = prepare();
 }
 
-bool NpuDevice::dma_allowed(uint64_t addr, uint64_t n) const {
-    const uint64_t base = regs_[NPU_DMA_BASE_OFFSET / 4], limit = regs_[NPU_DMA_LIMIT_OFFSET / 4];
-    return addr >= ram_base_ && addr + n <= uint64_t{ram_base_} + ram_size_ &&  // 在 RAM 裡
-           addr >= base && addr + n <= limit + 1;                               // 也在視窗裡（規格 7.5，limit 含在內）
+bool NpuDevice::in_ram(uint64_t addr, uint64_t n) const {
+    return addr >= ram_base_ && addr + n <= uint64_t{ram_base_} + ram_size_;
 }
+
+bool NpuDevice::in_window(uint64_t addr, uint64_t n) const {
+    const DmaWindow w = window();
+    return addr >= w.base && addr + n <= uint64_t{w.limit} + 1;  // limit 含在內（規格 7.5）
+}
+
+DmaWindow NpuDevice::window() const { return {regs_[NPU_DMA_BASE_OFFSET / 4], regs_[NPU_DMA_LIMIT_OFFSET / 4]}; }
 
 bool NpuDevice::dma_read(uint32_t addr, uint32_t n, std::vector<unsigned char>& out) {
     out.assign(n, 0);
@@ -209,12 +217,13 @@ NpuDevice::Job NpuDevice::prepare() {
     const uint32_t la = reg(NPU_LAYER_ADDR_OFFSET);
     // 1. 層紀錄對齊 4 位元組、標頭（8 位元組）碰得到。
     std::vector<unsigned char> hdr, body, raw, probe;
-    if (la % 4 != 0 || !dma_allowed(la, 8) || !dma_read(la, 8, hdr)) return fail(NPU_ERR_ADDR);
+    if (la % 4 != 0 || !in_ram(la, 8) || !in_window(la, 8) || !dma_read(la, 8, hdr)) return fail(NPU_ERR_ADDR);
     const uint32_t type = le32(hdr, 0), b = le32(hdr, 4);
     // 2. 種類。
     if (type < 1 || type > 6) return fail(NPU_ERR_LAYER_TYPE);
     // 3. 整筆紀錄碰得到；B 和依內容算出的大小相同。
-    if (!dma_allowed(uint64_t{la} + 8, b) || !dma_read(la + 8, b, body)) return fail(NPU_ERR_ADDR);
+    //    RTL 模式也在這裡查：標頭與內容是這段 C++ 讀的（解析層紀錄不在電路裡，決策 D82），誰去讀，誰就要先查。
+    if (!in_ram(uint64_t{la} + 8, b) || !in_window(uint64_t{la} + 8, b) || !dma_read(la + 8, b, body)) return fail(NPU_ERR_ADDR);
     const int h = static_cast<int>(reg(NPU_IN_H_OFFSET)), w = static_cast<int>(reg(NPU_IN_W_OFFSET)),
               c = static_cast<int>(reg(NPU_IN_C_OFFSET));
     const auto zp = static_cast<int32_t>(static_cast<int8_t>(reg(NPU_IN_ZP_OFFSET) & 0xFFu));  // int8 的二補數
@@ -240,8 +249,11 @@ NpuDevice::Job NpuDevice::prepare() {
     const uint32_t ia = reg(NPU_IN_ADDR_OFFSET), oa = reg(NPU_OUT_ADDR_OFFSET);
     const Shape os = L.output_shape;
     const auto in_n = static_cast<uint32_t>(in_shape.elements()), out_n = static_cast<uint32_t>(os.elements());
-    if (!dma_allowed(ia, in_n) || !dma_allowed(oa, out_n) || !dma_read(ia, in_n, raw) || !dma_read(oa, out_n, probe))
-        return fail(NPU_ERR_ADDR);
+    if (!in_ram(ia, in_n) || !in_ram(oa, out_n)) return fail(NPU_ERR_ADDR);
+    const bool visible = in_window(ia, in_n) && in_window(oa, out_n);
+    // RTL 模式：視窗由電路自己擋（rtl/npu_core.sv），這裡不攔；只是不去試讀視窗外的位元組。
+    if (!visible && mode_ != Mode::Rtl) return fail(NPU_ERR_ADDR);
+    if (visible && (!dma_read(ia, in_n, raw) || !dma_read(oa, out_n, probe))) return fail(NPU_ERR_ADDR);
     Tensor<int8_t> input(in_shape);
     for (size_t i = 0; i < raw.size(); ++i) input.data()[i] = static_cast<int8_t>(raw[i]);
 
@@ -250,7 +262,7 @@ NpuDevice::Job NpuDevice::prepare() {
     j.out_addr = oa;
     j.out_shape = os;
     if (mode_ == Mode::Rtl) {
-        engine_->start(layer_config(L, layer_geometry(L, input)), la, ia, oa);
+        engine_->start(layer_config(L, layer_geometry(L, input)), la, ia, oa, window());
         j.engine = true;
         return j;
     }

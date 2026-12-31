@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 54 — 把門做進電路：RTL 自己檢查 DMA 視窗 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step53.html">← Step 53：很多程式同時用，以及出事的時候</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 54</span>
+  <h1>把門做進電路：RTL 自己檢查 DMA 視窗</h1>
+  <p class="lede">第 50 章替 NPU 加了一道門，但那道門是用 C++ 寫的，裝在包住電路的外殼上。真的做成晶片時，外殼不會跟著去。
+這一章把檢查<strong class="key">做進電路</strong>：用啟動時本來就在等的 4 個週期，好的那一層一個週期都不多花。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-circuit">3</a></td><td class="new">rtl/dma_window.sv</td><td>一段在不在視窗裡：一個加法、兩個比較</td></tr>
+  <tr><td><a href="#sec-circuit">3</a></td><td class="mod">rtl/npu_core.sv</td><td>啟動的 4 個週期輪流查 4 段；不通過就回到閒著</td></tr>
+  <tr><td><a href="#sec-prove">5</a></td><td class="mod">rtl/sva/npu_core_sva.sv</td><td>斷言：送上匯流排的每一個位元組都在視窗裡</td></tr>
+  <tr><td><a href="#sec-who">6</a></td><td class="mod">src/npu/device.cpp</td><td>RTL 模式時，輸入與輸出的視窗不再由 C++ 攔</td></tr>
+  <tr><td><a href="#sec-prove">5</a></td><td class="mod">test/rtl/test_npu_core.cpp</td><td>沒有 C++ 外殼，直接測電路</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>保護要裝在做事的那個東西上，不是裝在包住它的程式上。</div>
+  <div><h4>這一章的互動雙方</h4>電路的啟動檢查 ⇄ 電路自己的 DMA。</div>
+  <div><h4>這一步不做</h4>暫存器、解析層紀錄還是 C++（第 6 節）；規格的版本仍然是 1.4，因為軟體看到的行為沒有變。</div>
+</div>
+
+<div class="legend"><span class="model">C++ 外殼</span><span class="npu">電路</span><span class="host">記憶體與資料</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-door">1　門裝錯地方</h2>
+<!--@@fig {"name": "door", "no": "54.1", "cap": "兩種在模擬器裡看起來一模一樣，所有測試也都是綠的。差別要到做成晶片那天才會出現。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-four">2　不多花時間：4 個週期剛好查 4 段</h2>
+<!--@@fig {"name": "four", "no": "54.2", "cap": "例子是第 25 章那個 20 個位元組的 ReLU，原本就是 62 個週期。"}@@-->
+<p>把同一層送兩次，把電路裡的訊號一個週期印一行：</p>
+<!--@@run {"file": "step54/refuse.txt", "cmd": "bash docs/examples/step54/refuse.sh", "marks": {"   2    啟動       0": 1, "   5    啟動       3": 2, "  10    啟動       3": 3, "  11  讀紀錄": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">第一次，視窗只到 4626。前三段都在裡面。</li>
+  <li data-m="②">輸出是 4608 到 4627，多出 1 個：當場擋下，<code>mem_req</code> 從頭到尾都是 0。</li>
+  <li data-m="③">第二次，視窗多放行 1 個位元組，四段都過。</li>
+  <li data-m="④">緊接著就開始要資料，和沒有這道門的時候同一個週期。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-circuit">3　電路長什麼樣子</h2>
+<!--@@fig {"name": "circuit", "no": "54.3", "cap": "第 4 段不必等到下一個週期：比較的結果直接用，所以剛好 4 個週期。"}@@-->
+<!--@@excerpt {"src": "rtl/dma_window.sv", "from": "  logic [32:0] last;", "to": "  assign ok", "hl": ["33'(bytes)"], "cap": "整個檢查就這三行。純組合邏輯：輸入一變，ok 跟著變，不用等時脈", "lang": "systemverilog"}@@-->
+<!--@@excerpt {"src": "rtl/npu_core.sv", "from": "  always_ff @(posedge clk) outside <=", "to": "  assign refused = state == START", "hl": ["(outside || !inside_window);"], "cap": "前三段的結果記在 outside；離開啟動那一段就自動清掉", "lang": "systemverilog"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-traps">4　三個容易漏掉的地方</h2>
+<h3>檢查完才被換掉</h3>
+<!--@@fig {"name": "latch", "no": "54.4", "cap": "第 50 章的老問題，換一個地方又出現：檢查的和使用的，一定要是同一份。"}@@-->
+<h3>尾巴會繞回 0</h3>
+<!--@@fig {"name": "wrap", "no": "54.5", "cap": "位址加長度，永遠要比位址多留一個位元。"}@@-->
+<h3>要搬的，和規格要查的，不是同一個長度</h3>
+<!--@@fig {"name": "rows", "no": "54.6", "cap": "C++ 的模型一次把整個輸入讀進來，RTL 只搬用得到的列。兩邊的答案一樣，碰到的位元組卻不同。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-prove">5　怎麼證明是電路擋的</h2>
+<p>這是這一章最重要的一節。整個裝置一起測時，C++ 可能先攔掉了，測試照樣是綠的。所以分三層：</p>
+<table>
+  <tr><th style="width:15rem">哪一層</th><th style="width:22rem">怎麼測</th><th>證明什麼</th></tr>
+  <tr><td>只有電路</td><td>測試直接撥 <code>npu_core</code> 的接腳，沒有 C++ 外殼。小 CNN 7 層 × 4 種排法 × 兩端各少 1 個位元組；1000 個隨機層各切一次；62 個週期裡每一個都試著把接腳換掉</td><td class="ok">擋下的只可能是電路；4 個週期結束，記憶體一次都沒有被要求</td></tr>
+  <tr><td>斷言</td><td>不看檢查的結果，只看匯流排上真的出現的位址</td><td class="ok">檢查寫錯時，另一雙眼睛會叫</td></tr>
+  <tr><td>整個裝置</td><td>第 50 章的測試原封不動再跑一次，裡面換成 RTL</td><td class="ok">軟體看到的和其他模型完全相同</td></tr>
+</table>
+<!--@@excerpt {"src": "rtl/sva/npu_core_sva.sv", "from": "  // DMA 視窗（規格 7.5）", "to": "      else $error", "hl": ["mem_req && mem_strb[i] |->"], "cap": "不管前面怎麼檢查的，只看送出去的每一個位元組", "lang": "systemverilog"}@@-->
+<p>再把電路弄壞六種，看是誰叫的：</p>
+<!--@@run {"file": "step54/mutate.txt", "cmd": "bash docs/examples/step54/mutate.sh", "marks": {"斷言：DMA 要碰視窗外的位元組：00001213": 1, "斷言：DMA 的位址繞回": 2, "== 搬的時候又去看": 3, "== 上一層的溢位": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">真的要碰視窗外面了，斷言說出是哪一個位址。</li>
+  <li data-m="②">第一版的斷言這裡沒有叫：繞回去的位址，在全開的視窗裡每一個都「合法」。所以再加一條：不能碰到這一段起點前面。</li>
+  <li data-m="③">檢查都對，搬的時候卻又看了一次接腳：中途換掉就跑出去了。</li>
+  <li data-m="④">沒有做的那一層，溢位的燈還亮著上一層的結果。擋下來也要把話說清楚。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-who">6　還有什麼留在 C++</h2>
+<!--@@fig {"name": "who", "no": "54.7", "cap": "說清楚哪些還沒有做，和說做了什麼一樣重要。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-same">7　舊的東西有沒有變</h2>
+<table>
+  <tr><th style="width:26rem">視窗全開（重置值）時</th><th>結果</th></tr>
+  <tr><td>小 CNN 一張影像</td><td class="ok">2453 個週期、4190 個位元組，和規格 9.1 的表相同</td></tr>
+  <tr><td>1000 個隨機層</td><td class="ok">1506779 個週期，和第 29 章量的一模一樣；答案和另外兩個模型逐位元相同</td></tr>
+  <tr><td>RTL 模式的韌體</td><td class="ok">輸出不變；韌體一個字都沒有改</td></tr>
+  <tr><td>RTL 的覆蓋率</td><td class="ok">行、翻轉、情況都沒有新的洞。一開始有 54 個：長度的高 9 個位元從來沒有動過，補了 4 MB 的輸入才動到</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "cmake -S . -B build/dev -G Ninja && cmake --build build/dev\n./build/dev/test/rtl/bitexact_rtl_tests --gtest_filter='DmaWindow.*:NpuCoreWindow.*'\nbash docs/examples/step54/refuse.sh"}@@-->
+<p>試試看：把 <code>npu_core.sv</code> 裡 <code>next = refused ? IDLE : RECORD</code> 改成一律 <code>RECORD</code>，猜猜有幾條斷言會叫，再跑一次。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>模擬全部通過，晶片回來卻擋不住</dd>
+  <dt>後果</dt><dd>檢查寫在測試環境或外殼裡，沒有合成進電路</dd>
+  <dt>正解</dt><dd>把外殼拿掉，直接測電路的接腳</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>檢查通過了，搬的卻是另一個位址</dd>
+  <dt>後果</dt><dd>檢查時看一次接腳，搬的時候又看一次</dd>
+  <dt>正解</dt><dd>啟動時記進正反器，兩邊都用這一份</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>擋下一次之後，下一層也被擋</dd>
+  <dt>後果</dt><dd>「有不對的」那個正反器沒有清掉</dd>
+  <dt>正解</dt><dd>離開啟動就清；測「擋下、再送一個好的」，還有查到一半被重置</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>邊搬邊查，發現不行時已經讀了一半</dd>
+  <dt>後果</dt><dd>規格說視窗外不讀，卻已經動過記憶體</dd>
+  <dt>正解</dt><dd>位址與長度啟動時就知道，先全部查完再開始</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>新訊號的高位元，覆蓋率說從來沒有動過</dd>
+  <dt>後果</dt><dd>大的輸入沒有測過，寬度宣告錯了也不知道</dd>
+  <dt>正解</dt><dd>照規格的上限直接寫一個測試，不要靠隨機碰運氣</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你怎麼確定保護是硬體做的，不是測試環境幫忙擋的？</p>
+  <p>結論：<strong>把測試環境的檢查拿掉，直接驅動電路的接腳，再把電路的檢查弄壞，確認測試會紅</strong>。理由：包了一層外殼的測試，只能證明「整體擋住了」。我的 NPU 原本由 C++ 外殼檢查 DMA 範圍，搬進 RTL 之後，單獨測 <code>npu_core</code>：每一段的兩端各少 1 個位元組都在 4 個週期內拒絕，而且沒有發出任何記憶體要求；另外用斷言盯著匯流排上的每一個位元組。邊界：層紀錄的長度仍然是外殼解析後交給電路的，所以我保證的是「電路不會搬到視窗外」，不是「整個前端都在硬體裡」。</p>
+  <p class="q">Q：加一個檢查，怎麼不影響效能？</p>
+  <p>結論：<strong>找本來就在等的週期</strong>。理由：這個 NPU 啟動固定花 4 個週期，要查的剛好 4 段，一個週期查一段，還只需要一個加法器。邊界：要是時脈很高，加法加比較在一個週期內算不完，就要再切一級，那時會多一個週期，規格也要跟著改。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結</h2>
+<ul>
+  <li>保護要裝在會留下來的那個東西上。</li>
+  <li>先全部查完再動手；被擋下時，外面看不到任何動作。</li>
+  <li>位址、長度、視窗在啟動時記下來，之後不再看接腳。</li>
+  <li>位址加長度要多留一個位元。</li>
+  <li>檢查和斷言分開寫：一個負責擋，一個負責看有沒有漏。</li>
+  <li><strong class="ok">結果：超出任何一端一個位元組，電路自己在 4 個週期內拒絕；視窗全開時，答案與週期數完全沒有變</strong>。</li>
+</ul>
+
+<h3>自我測驗</h3>
+<details><summary>1. 為什麼規格的版本沒有變成 1.5？</summary>
+<p>軟體看到的行為和 1.4 完全相同：同樣的錯誤碼、同樣的 4 個週期。變的只是誰來做這件事。</p></details>
+<details><summary>2. 為什麼 C++ 還要檢查層紀錄在不在視窗裡？</summary>
+<p>因為解析層紀錄的是 C++，它要先去讀。誰去讀，誰就要先查。電路之後搬層紀錄時，自己會再查一次。</p></details>
+<details><summary>3. 斷言已經盯著每一個位元組了，為什麼還要檢查的電路？</summary>
+<p>斷言只在模擬時存在，不會變成電路。它是考官，不是警衛。</p></details>
+<details><summary>4. 起點比終點大的視窗，電路需要特別處理嗎？</summary>
+<p>不用。沒有任何一段能同時「起點不小於 BASE」又「尾巴不大於 LIMIT」，自然什麼都過不了。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step53.html">← Step 53：很多程式同時用，以及出事的時候</a><span class="off">（最後一章）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

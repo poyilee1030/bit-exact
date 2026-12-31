@@ -326,7 +326,7 @@ test/test_npu_device.cpp  linux/driver/{npu_hw.c,npu_main.c,selftest.c}  tests/t
 
 ### 這一步不做
 
-- 不做位址轉換（真的 IOMMU）；RTL 的檢查照舊留在 C++（決策 D82）
+- 不做位址轉換（真的 IOMMU）；RTL 的檢查照舊留在 C++（決策 D82；Step 54 把它做進 RTL）
 <!-- STEP_DETAIL_END -->
 
 **驗收條件**
@@ -540,4 +540,72 @@ tests/test_linux_stress.sh  scripts/regress.sh  .github/workflows/ci.yml
 八支程式同時跑，答案都對
   ↓
 在任何時刻殺掉任何一支，系統與別人的答案都不受影響
+```
+
+### Step 54 — 把門做進電路：RTL 自己檢查 DMA 視窗
+
+**目標**
+
+Step 50 的檢查寫在包住 RTL 的 C++ 外殼裡，做成晶片時不會跟著去。讓電路自己擋住視窗外的讀寫（2026-12-31 追加）。
+
+**規模目標**
+
+```text
+預估新增 code：約 60 lines 的 RTL；實際約 90 行（含註解），斷言約 20 行，測試約 260 行
+```
+
+**實作範圍**
+
+- `rtl/dma_window.sv`：一段在不在視窗裡，純組合邏輯
+- `rtl/npu_core.sv`：啟動的 4 個週期輪流查 4 段；有一段不通過就結束，`refused` 亮起
+- 斷言：送上匯流排的每一個位元組都在視窗裡；功能覆蓋率加上「被擋下」
+- `NpuDevice` 的 RTL 模式：輸入與輸出的視窗交給電路，C++ 不先攔（決策 D275）
+
+<!-- STEP_DETAIL_START -->
+### 這一步到底要做什麼
+
+```text
+週期     0        1          2          3
+查      層紀錄 → 要搬的輸入 → 整個輸入 → 輸出 ─┬─ 都在裡面：週期 4 開始搬，和以前相同
+                                              └─ 有一段伸出去：做完了，refused = 1，記憶體一次都沒有要求過
+```
+
+先寫測試：
+
+```text
+test/rtl/test_dma_window.cpp:
+  - 兩端各差一個位元組、位址空間的兩端（加法會繞回 0）、20 萬組隨機值，和 64 位元的 C++ 相同
+test/rtl/test_npu_core.cpp（沒有 C++ 外殼）:
+  - 小 CNN 7 層 × 4 種排法：剛好貼齊時答案與週期都不變；任何一端少一個位元組就在 4 個週期內擋下，沒有要求過記憶體
+  - 整個輸入比要搬的大（最多 2^22 個位元組）；外殼把整個輸入的長度算小了也擋得住
+  - 擋下之後、檢查到一半被重置之後，下一層照常
+  - 啟動之後任何一個週期換掉位址、長度與視窗的接腳：結果不變
+test/rtl/test_npu_random.cpp:
+  - 1000 個隨機層：一半用剛好貼齊的視窗；每一層之前先切掉一截試一次
+```
+
+### 預期檔案
+
+```text
+rtl/{dma_window.sv,npu_core.sv,npu_pkg.sv}  rtl/sva/{npu_core_sva.sv,bind_npu.sv}  rtl/cov/npu_core_cov.sv
+src/npu/{device.cpp,rtl_engine.cpp,layer_config.cpp}  test/rtl/  spec/coverage_floor.toml
+```
+
+### 驗證
+
+- 檢查一律說「可以」時，新測試要紅
+- 視窗全開時，既有回歸的答案與週期數都不變
+- 突變：每一段各漏查一次、兩端各差一個、少一個位元、結果沒記住、沒清掉、擋下了卻照做
+
+### 這一步不做
+
+- 暫存器、層紀錄的解析、其他啟動檢查不搬進 RTL（決策 D82）
+<!-- STEP_DETAIL_END -->
+
+**驗收條件**
+
+```text
+沒有 C++ 幫忙時，電路自己擋下任何一端多一個位元組的讀寫
+  ↓
+視窗全開時，答案與週期數和以前完全相同
 ```

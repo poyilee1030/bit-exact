@@ -51,6 +51,7 @@ LayerConfig layer_config(const Layer& L, const LayerGeometry& g) {
     int iy0 = 0, iy1 = 0;
     input_rows(g, 0, g.oh, &iy0, &iy1);  // 只有一塊時 iy0 一定是 0
     c.in_bytes = iy1 * g.w * g.cin;
+    c.in_whole = g.h * g.w * g.cin;
     c.out_bytes = g.oh * g.ow * g.cout;
     c.header_bytes = static_cast<int>(8 + record_header_bytes(g.type));
     c.record_bytes = c.header_bytes + static_cast<int>(group_param_bytes(g, g.cout));

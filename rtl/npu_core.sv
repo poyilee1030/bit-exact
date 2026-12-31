@@ -4,6 +4,7 @@
 //                    └▶ IBUF ─┼─▶ npu_compute 或 ppu ─▶ OBUF ─▶ dma ─▶ 外部記憶體
 //
 // 一層依序走：啟動 4 個週期 → 搬層紀錄 → 搬輸入 → 計算 → 搬輸出。彼此不重疊，中間不空週期。
+// 啟動的 4 個週期同時檢查 DMA 視窗，一個週期一段；有一段伸出去就到此為止，外部記憶體一次都沒有要求過（規格 7.5）。
 // 層紀錄不在這裡解析：設定由 C++ 換算好送進來（Step 26 由 NPU 裝置做）；整層要放得進緩衝區。
 module npu_core #(
     parameter  int unsigned N     = npu_pkg::ARRAY_N,
@@ -14,7 +15,8 @@ module npu_core #(
     localparam int unsigned M_W   = npu_pkg::M_W,
     localparam int unsigned P_W   = npu_pkg::P_W,
     localparam int unsigned CO_W  = npu_pkg::COORD_W,
-    localparam int unsigned LEN_W = npu_pkg::LEN_W
+    localparam int unsigned LEN_W = npu_pkg::LEN_W,
+    localparam int unsigned SPAN_W = npu_pkg::SPAN_W
 ) (
     input  logic clk,
     input  logic rst_n,
@@ -22,8 +24,9 @@ module npu_core #(
     output logic ready,
     output logic done,      // 最後一個週期
     output logic overflow,  // done 時：這一層有累加值超出 int32
+    output logic refused,   // done 時：有一段在 DMA 視窗外，這一層沒有做
 
-    // 層的設定（include/bitexact/npu/layer_config.h 換算）；忙的時候不能變
+    // 層的設定（include/bitexact/npu/layer_config.h 換算）；忙的時候不能變（位址與長度例外：start 的時候就記下來了）
     input logic                   use_ppu,       // 池化、ReLU
     input logic                   average,
     input logic        [ D_W-1:0] filter_h,
@@ -33,7 +36,8 @@ module npu_core #(
     input logic        [    31:0] out_addr,
     input logic        [LEN_W-1:0] record_bytes,  // 整筆層紀錄，8 + B
     input logic        [LEN_W-1:0] header_bytes,  // 其中參數之前的部分：搬了但不存
-    input logic        [LEN_W-1:0] in_bytes,
+    input logic        [LEN_W-1:0] in_bytes,      // 要搬的：只有用得到的列
+    input logic        [SPAN_W-1:0] in_whole,     // 整個輸入張量；視窗檢查的是它（規格 7.2）
     input logic        [LEN_W-1:0] out_bytes,
     input logic        [ P_W-1:0] dim_p,        // OH × OW
     input logic        [ K_W-1:0] dim_k,
@@ -62,6 +66,10 @@ module npu_core #(
     input logic signed [     7:0] act_min,
     input logic signed [     7:0] act_max,
 
+    // DMA 視窗：DMA_BASE、DMA_LIMIT 暫存器的值，兩端都算在內
+    input logic        [    31:0] dma_base,
+    input logic        [    31:0] dma_limit,
+
     // 外部記憶體（rtl/dma.sv）
     output logic             mem_req,
     output logic             mem_write,
@@ -81,16 +89,16 @@ module npu_core #(
   // ---- 一層的五段 ----
   typedef enum logic [2:0] {IDLE, START, RECORD, INPUT, COMPUTE, OUTPUT} stage_t;
   stage_t state, next;
-  logic [1:0] start_cnt;  // 啟動的固定成本 C_START = 4
+  logic [1:0] start_cnt;  // 啟動的固定成本 C_START = 4；也是正在檢查第幾段
   logic last_beat, compute_done;
   assign stage = state;
-  assign done  = state == OUTPUT && last_beat;
+  assign done  = (state == OUTPUT && last_beat) || refused;
   assign ready = state == IDLE;
   always_comb begin
     next = state;
     case (state)
       IDLE:    if (start) next = START;
-      START:   if (start_cnt == 2'd3) next = RECORD;
+      START:   if (start_cnt == 2'd3) next = refused ? IDLE : RECORD;
       RECORD:  if (last_beat) next = INPUT;
       INPUT:   if (last_beat) next = COMPUTE;
       COMPUTE: if (compute_done) next = OUTPUT;
@@ -108,6 +116,53 @@ module npu_core #(
     end
   end
 
+  // ---- 啟動時記下來：之後檢查的和搬的都是這一份。外面在檢查完之後才換掉接腳，也騙不過電路 ----
+  logic [31:0] record_from, in_from, out_from, window_base, window_limit;
+  logic [LEN_W-1:0] record_len, in_len, out_len;
+  logic [SPAN_W-1:0] in_span;
+  always_ff @(posedge clk) begin
+    if (ready && start) begin
+      record_from  <= record_addr;
+      record_len   <= record_bytes;
+      in_from      <= in_addr;
+      in_len       <= in_bytes;
+      in_span      <= in_whole;
+      out_from     <= out_addr;
+      out_len      <= out_bytes;
+      window_base  <= dma_base;
+      window_limit <= dma_limit;
+    end
+  end
+
+  // ---- DMA 視窗：4 個週期看 4 段，前 3 次的結果記在 outside，第 4 次當場決定 ----
+  logic [31:0] check_addr;
+  logic [SPAN_W-1:0] check_bytes;
+  logic inside_window, outside;
+  always_comb begin
+    case (start_cnt)
+      2'd0: begin
+        check_addr  = record_from;
+        check_bytes = SPAN_W'(record_len);
+      end
+      2'd1: begin
+        check_addr  = in_from;
+        check_bytes = SPAN_W'(in_len);  // 真的要搬的。in_whole 不會比它小，但是擋不擋得住不靠這個前提
+      end
+      2'd2: begin
+        check_addr  = in_from;
+        check_bytes = in_span;
+      end
+      default: begin
+        check_addr  = out_from;
+        check_bytes = SPAN_W'(out_len);
+      end
+    endcase
+  end
+  dma_window u_window (
+      .base(window_base), .limit(window_limit), .addr(check_addr), .bytes(check_bytes), .ok(inside_window));
+  always_ff @(posedge clk) outside <= state == START && (outside || !inside_window);
+  assign refused = state == START && start_cnt == 2'd3 && (outside || !inside_window);
+
   // ---- DMA：三段共用一個 ----
   logic [A_W-1:0] dma_addr;
   logic dma_we[BUS];
@@ -117,17 +172,17 @@ module npu_core #(
     seg_skip = '0;
     case (state)
       RECORD: begin
-        seg_addr  = record_addr;
-        seg_bytes = record_bytes;
+        seg_addr  = record_from;
+        seg_bytes = record_len;
         seg_skip  = header_bytes;
       end
       INPUT: begin
-        seg_addr  = in_addr;
-        seg_bytes = in_bytes;
+        seg_addr  = in_from;
+        seg_bytes = in_len;
       end
       default: begin
-        seg_addr  = out_addr;
-        seg_bytes = out_bytes;
+        seg_addr  = out_from;
+        seg_bytes = out_len;
       end
     endcase
   end
@@ -158,7 +213,7 @@ module npu_core #(
   logic go, mac_done, ppu_done, mac_over;
   assign go           = state == INPUT && last_beat;
   assign compute_done = use_ppu ? ppu_done : mac_done;
-  assign overflow     = mac_over && !use_ppu;
+  assign overflow     = mac_over && !use_ppu && !refused;  // 沒有做的那一層，mac_over 還是上一層的
 
   logic [A_W-1:0] mac_ibuf_addr[N], ppu_ibuf_addr[N], ppu_obuf_addr;
   logic [7:0] mac_obuf_data[N], ppu_obuf_data[N];

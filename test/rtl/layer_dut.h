@@ -101,10 +101,17 @@ class ExternalMemory {
     std::mt19937 rng_;
 };
 
+// DMA 視窗，兩端都算在內。
+struct Window {
+    uint32_t base = 0, limit = 0xFFFFFFFFu;
+};
+
 struct LayerRun {
     uint64_t cycles = 0, compute = 0;  // 一層的總週期；其中的計算週期
     bool finished = false;  // 在期限內看到 done
     bool overflow = false;
+    bool refused = false;   // 被 DMA 視窗擋下
+    bool untouched = true;  // 外部記憶體跑完之後一個位元組都沒變
     std::vector<Transfer> transfers;
     std::string memory_error;
     std::vector<int64_t> acc;  // 照 OBUF 的位址排；和輸出一樣是 NHWC（池化、ReLU 沒有，都是 0）
@@ -140,14 +147,18 @@ class LayerDut {
     // 做完了，而且輸出區後面的記號還在。
     static bool clean(const LayerRun& r) { return r.finished && r.memory_error.empty() && r.guard == std::vector<uint8_t>(8, 0xCC); }
     // record：整筆層紀錄。limit：超過這麼多週期還沒 done 就停，不讓壞掉的 RTL 卡住測試。
+    // swap_at：第幾個週期換掉位址、長度與視窗的接腳（模仿檢查完才被改掉）。
     LayerRun run(const npu::LayerConfig& c, const std::vector<uint8_t>& record, const std::vector<int8_t>& input, uint64_t limit,
-                 uint32_t stall_seed = 0, const Places& at_addr = {0, kRecord, kInput, kOutput}) {
+                 uint32_t stall_seed = 0, const Places& at_addr = {0, kRecord, kInput, kOutput}, const Window& window = {}, uint64_t swap_at = UINT64_MAX) {
         ExternalMemory mem(0x10000, stall_seed, at_addr.base);
         mem.put(at_addr.record, record);
         mem.put(at_addr.input, {input.begin(), input.end()});
         const auto out_bytes = static_cast<size_t>(c.out_bytes);
         mem.put(at_addr.output, std::vector<uint8_t>(out_bytes + 8, 0xCC));
+        const std::vector<uint8_t> before = mem.bytes;
         configure(c);
+        dut_->dma_base = window.base;
+        dut_->dma_limit = window.limit;
         dut_->record_addr = at_addr.record;
         dut_->in_addr = at_addr.input;
         dut_->out_addr = at_addr.output;
@@ -158,6 +169,13 @@ class LayerDut {
         dut_.tick();
         dut_->start = 0;
         for (; !r.finished && r.cycles < limit; ++r.cycles) {
+            if (r.cycles == swap_at) {  // 啟動之後才換掉位址、長度與視窗的接腳：電路要照啟動時的那一份走
+                dut_->record_addr = dut_->in_addr = dut_->out_addr = 0x66666660u;
+                dut_->record_bytes = dut_->in_bytes = dut_->out_bytes = 0x1FFF;
+                dut_->in_whole = 1;
+                dut_->dma_base = 0;
+                dut_->dma_limit = 0xFFFFFFFFu;
+            }
             dut_.settle();  // 先看它要什麼，再回應（同一個週期）
             mem.respond(*dut_);
             dut_.settle();
@@ -173,10 +191,12 @@ class LayerDut {
             }
             r.compute += dut_->stage == 4;  // COMPUTE
             r.overflow = dut_->overflow;
+            r.refused = dut_->refused;
             r.finished = dut_->done;
             dut_.tick();
         }
         dut_->mem_ack = 0;
+        r.untouched = mem.bytes == before;
         const auto from = mem.bytes.begin() + (at_addr.output - at_addr.base);
         r.out.assign(from, from + static_cast<std::ptrdiff_t>(out_bytes));
         r.guard.assign(from + static_cast<std::ptrdiff_t>(out_bytes), from + static_cast<std::ptrdiff_t>(out_bytes) + 8);
@@ -210,6 +230,7 @@ class LayerDut {
         dut_->record_bytes = static_cast<uint16_t>(c.record_bytes);
         dut_->header_bytes = static_cast<uint16_t>(c.header_bytes);
         dut_->in_bytes = static_cast<uint16_t>(c.in_bytes);
+        dut_->in_whole = to_bits<23>(c.in_whole);
         dut_->out_bytes = static_cast<uint16_t>(c.out_bytes);
     }
     ClockedDut<Vnpu_core> dut_;

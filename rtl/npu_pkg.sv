@@ -31,5 +31,7 @@ package npu_pkg;
   localparam int unsigned BUS_BYTES = 8;
   // 一次搬運的位元組數：最多是層紀錄 8 + 44 + 8192，14 位元。
   localparam int unsigned LEN_W = 14;
+  // 檢查 DMA 視窗時一段的長度：整個輸入張量，最多 2^22 個位元組（要搬的只是用得到的那幾列），23 位元。
+  localparam int unsigned SPAN_W = 23;
 endpackage
 /* verilator lint_on UNUSEDPARAM */

@@ -428,7 +428,7 @@ details summary { cursor: pointer; color: var(--head); }
 <h2 id="sec-repro">7　自己重現這一章</h2>
 <div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/regress.sh --group linux --only linux-selftest
 bash docs/examples/step50/window.sh</code></pre></div>
-<p>試試看：把 <code>dma_allowed()</code> 裡的 <code>uint64_t</code> 都改成 <code>uint32_t</code>，猜猜哪一個測試會紅，再跑一次。</p>
+<p>試試看：把 <code>dma_allowed()</code>（第 54 章之後叫 <code>in_window()</code>）裡的 <code>uint64_t</code> 都改成 <code>uint32_t</code>，猜猜哪一個測試會紅，再跑一次。</p>
 
 <!-- ============================================================ -->
 <h2 id="sec-pitfalls">8　常見錯誤</h2>
