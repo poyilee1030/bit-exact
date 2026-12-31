@@ -1,0 +1,140 @@
+在 virt 板子上接一個 NPU（Step 48）：-M virt,npu-lib=PATH。沒給 npu-lib 時，這塊板子和原本的完全相同。
+位址和 -M bitexact 相同（0x10010000，這塊板子原本沒有用），中斷接到 PLIC 的第 13 號，裝置樹多一個節點。
+這兩個檔案的授權照 QEMU 原本的（GPL-2.0-or-later）。
+
+diff --git a/hw/riscv/virt.c b/hw/riscv/virt.c
+index dceb3ff..acdfdd2 100644
+--- a/hw/riscv/virt.c
++++ b/hw/riscv/virt.c
+@@ -106,6 +106,7 @@ static const MemMapEntry virt_memmap[] = {
+     [VIRT_VIRTIO] =       { 0x10001000,        0x1000 },
+     /* UART1 supports page isolation from UART0 */
+     [VIRT_UART1] =        { 0x1000a000,         0x100 },
++    [VIRT_NPU] =          { 0x10010000,        0x1000 },
+     [VIRT_FW_CFG] =       { 0x10100000,          0x18 },
+     [VIRT_FLASH] =        { 0x20000000,     0x4000000 },
+     [VIRT_IMSIC_M] =      { 0x24000000, VIRT_IMSIC_MAX_SIZE },
+@@ -409,6 +410,41 @@ static void create_fdt_uarts(RISCVVirtState *s, uint32_t irq_mmio_phandle)
+     qemu_fdt_setprop_string(ms->fdt, "/aliases", "serial0", name);
+ }
+ 
++/* bit-exact: the node that tells Linux where the NPU is. */
++static void create_fdt_npu(RISCVVirtState *s, uint32_t irq_mmio_phandle)
++{
++    void *fdt = MACHINE(s)->fdt;
++    const MemMapEntry *mem = &s->memmap[VIRT_NPU];
++    g_autofree char *name = g_strdup_printf("/soc/npu@%"HWADDR_PRIx, mem->base);
++
++    qemu_fdt_add_subnode(fdt, name);
++    qemu_fdt_setprop_string(fdt, name, "compatible", "bitexact,npu");
++    qemu_fdt_setprop_sized_cells(fdt, name, "reg", 2, mem->base, 2, mem->size);
++    qemu_fdt_setprop(fdt, name, "dma-coherent", NULL, 0);
++    qemu_fdt_setprop_cell(fdt, name, "interrupt-parent", irq_mmio_phandle);
++    if (s->aia_type == VIRT_AIA_TYPE_NONE) {
++        qemu_fdt_setprop_cell(fdt, name, "interrupts", NPU_IRQ);
++    } else {
++        qemu_fdt_setprop_cells(fdt, name, "interrupts", NPU_IRQ, 0x4);
++    }
++}
++
++/* bit-exact: the same device as on -M bitexact, but interrupting through the PLIC. */
++static void create_npu(RISCVVirtState *s, DeviceState *irqchip)
++{
++    DeviceState *dev = qdev_new("bitexact-npu");
++    hwaddr dram = s->memmap[VIRT_DRAM].base;
++
++    object_property_add_child(OBJECT(s), "npu", OBJECT(dev));
++    qdev_prop_set_string(dev, "lib", s->npu_lib);
++    qdev_prop_set_uint32(dev, "ram-base", dram);
++    /* Its addresses are 32 bits wide: RAM above 4 GiB is out of reach. */
++    qdev_prop_set_uint32(dev, "ram-size", MIN(MACHINE(s)->ram_size, 4 * GiB - dram));
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, s->memmap[VIRT_NPU].base);
++    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, qdev_get_gpio_in(irqchip, NPU_IRQ));
++}
++
+ static void create_fdt_fw_cfg(RISCVVirtState *s)
+ {
+     MachineState *ms = MACHINE(s);
+@@ -518,6 +554,10 @@ static void finalize_fdt(RISCVVirtState *s)
+ 
+     riscv_create_fdt_rtc(MACHINE(s)->fdt, &s->memmap[VIRT_RTC], RTC_IRQ,
+                          s->aia_type, irq_mmio_phandle);
++
++    if (s->npu_lib) {
++        create_fdt_npu(s, irq_mmio_phandle);
++    }
+ }
+ 
+ static void create_fdt(RISCVVirtState *s)
+@@ -942,6 +982,10 @@ static void virt_machine_init(MachineState *machine)
+     sysbus_create_simple("goldfish_rtc", s->memmap[VIRT_RTC].base,
+         qdev_get_gpio_in(mmio_irqchip, RTC_IRQ));
+ 
++    if (s->npu_lib) {
++        create_npu(s, mmio_irqchip);
++    }
++
+     for (i = 0; i < ARRAY_SIZE(s->flash); i++) {
+         /* Map legacy -drive if=pflash to machine properties */
+         pflash_cfi01_legacy_drive(s->flash[i],
+@@ -995,6 +1039,19 @@ static void virt_machine_instance_init(Object *obj)
+     s->num_sources = VIRT_IRQCHIP_NUM_SOURCES;
+ }
+ 
++static char *virt_get_npu_lib(Object *obj, Error **errp)
++{
++    return g_strdup(RISCV_VIRT_MACHINE(obj)->npu_lib);
++}
++
++static void virt_set_npu_lib(Object *obj, const char *val, Error **errp)
++{
++    RISCVVirtState *s = RISCV_VIRT_MACHINE(obj);
++
++    g_free(s->npu_lib);
++    s->npu_lib = g_strdup(val);
++}
++
+ static char *virt_get_aia_guests(Object *obj, Error **errp)
+ {
+     RISCVVirtState *s = RISCV_VIRT_MACHINE(obj);
+@@ -1171,6 +1228,12 @@ static void virt_machine_class_init(ObjectClass *oc, const void *data)
+                                           "enable/disable emulating "
+                                           "ACLINT devices");
+ 
++    object_class_property_add_str(oc, "npu-lib", virt_get_npu_lib,
++                                  virt_set_npu_lib);
++    object_class_property_set_description(oc, "npu-lib",
++                                          "Path of libbitexact_npu.so "
++                                          "(default: no NPU)");
++
+     object_class_property_add_str(oc, "aia", virt_get_aia,
+                                   virt_set_aia);
+     object_class_property_set_description(oc, "aia",
+diff --git a/include/hw/riscv/virt.h b/include/hw/riscv/virt.h
+index 6e4fbf4..3cf08a8 100644
+--- a/include/hw/riscv/virt.h
++++ b/include/hw/riscv/virt.h
+@@ -66,6 +66,7 @@ struct RISCVVirtState {
+     OnOffAuto iommu_sys;
+     uint16_t pci_iommu_bdf;
+     uint16_t num_sources;
++    char *npu_lib;  /* bit-exact: model library of the NPU, NULL if there is none */
+ };
+ 
+ enum {
+@@ -91,12 +92,14 @@ enum {
+     VIRT_PLATFORM_BUS,
+     VIRT_PCIE_ECAM,
+     VIRT_IOMMU_SYS,
++    VIRT_NPU,
+ };
+ 
+ enum {
+     UART0_IRQ = 10,
+     RTC_IRQ = 11,
+     UART1_IRQ = 12,
++    NPU_IRQ = 13,
+     VIRTIO_IRQ = 1, /* 1 to 8 */
+     VIRTIO_COUNT = 8,
+     PCIE_IRQ = 0x20, /* 32 to 35 */

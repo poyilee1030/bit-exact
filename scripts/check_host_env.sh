@@ -250,14 +250,23 @@ if have riscv64-linux-gnu-gcc; then
 else
     warn "riscv64-linux-gnu-gcc" "找不到（Phase 12 才要用）；安裝：sudo apt install gcc-riscv64-linux-gnu"
 fi
-linux_dir="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
-if [[ ! -f "$linux_dir/Image" ]]; then
-    warn "riscv-linux" "$linux_dir 沒有（Phase 12 才要用）；跑 scripts/build_linux.sh（docs/setup.md 的「RISC-V Linux」一節）"
-elif [[ "$(cat "$linux_dir/.linux-stamp" 2>/dev/null)" != "$(bash "$ROOT/scripts/build_linux.sh" --stamp)" ]]; then
-    warn "riscv-linux" "$linux_dir 不是現在的設定建的；重跑 scripts/build_linux.sh"
+if have sparse; then
+    pass "sparse" "$(version_of sparse --version)"
 else
-    pass "riscv-linux" "$(cut -c 1-10 "$linux_dir/.linux-stamp")（$linux_dir）"
+    warn "sparse" "找不到（核心模組的靜態檢查，Phase 12 才要用）；安裝：sudo apt install sparse"
 fi
+# check_linux <這一列的名字> <裝在哪裡> [--debug]
+check_linux() {
+    if [[ ! -f "$2/Image" ]]; then
+        warn "$1" "$2 沒有（Phase 12 才要用）；跑 scripts/build_linux.sh${3:+ $3}（docs/setup.md 的「RISC-V Linux」一節）"
+    elif [[ "$(cat "$2/.linux-stamp" 2>/dev/null)" != "$(bash "$ROOT/scripts/build_linux.sh" ${3:+"$3"} --stamp)" ]]; then
+        warn "$1" "$2 不是現在的設定建的；重跑 scripts/build_linux.sh${3:+ $3}"
+    else
+        pass "$1" "$(cut -c 1-10 "$2/.linux-stamp")（$2）"
+    fi
+}
+check_linux riscv-linux "${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
+check_linux riscv-linux-debug "${BITEXACT_LINUX_DEBUG:-$HOME/.local/riscv-linux-debug}" --debug
 
 # --- Python、NumPy、scikit-learn -------------------------------------------------------
 check_version "python3" python3 "$MIN_PYTHON" "sudo apt install python3"

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 48 — 第一個核心模組：讓驅動找到 NPU · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step47.html">← Step 47：在 QEMU 裡開一個最小的 Linux</a><span class="off">Step 49：驅動的記憶體與中斷（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 48</span>
+  <h1>第一個核心模組：讓驅動找到 NPU</h1>
+  <p class="lede">上一章的 Linux 不知道 NPU 存在。這一章把 NPU 接上那塊板子，寫一個最小的<strong class="key">驅動程式</strong>：核心自己找到它，讀出 ID。
+驅動跑在核心裡，寫錯一個位元組就可能弄壞整台機器，所以同時準備一份<strong class="key">會抓錯的核心</strong>。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-find">2</a></td><td class="new">qemu/patches/0002-hw-riscv-virt-npu.patch</td><td><code>virt</code> 板子多一個 NPU，裝置樹多一個節點</td></tr>
+  <tr><td><a href="#sec-probe">3</a></td><td class="new">linux/driver/bitexact_npu.c</td><td>驅動：找到裝置，讀 ID 與版本</td></tr>
+  <tr><td><a href="#sec-module">4</a></td><td class="new">scripts/build_driver.sh、linux/driver/Kbuild</td><td>把驅動編成核心模組</td></tr>
+  <tr><td><a href="#sec-debug">5</a></td><td class="new">linux/configs/debug.config</td><td>會抓錯的那一份核心多開的功能</td></tr>
+  <tr><td><a href="#sec-debug">5</a></td><td class="mod">scripts/run_linux.sh</td><td>核心有抱怨就算沒過，並指出是哪一行</td></tr>
+  <tr><td><a href="#sec-tools">6</a></td><td class="new">tests/test_linux_probe.sh</td><td>兩份核心各跑一遍，加上故意寫錯的</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>裝置樹說「這裡有一個 NPU」，模組說「我認得 NPU」，核心替它們牽線。</div>
+  <div><h4>這一章的互動雙方</h4>核心（牽線的人） ⇄ 我們的模組（<code>probe</code>）。</div>
+  <div><h4>這一步不做</h4>還不會叫 NPU 做事：DMA 與中斷是第 49 步；一般程式能用的介面是第 51 步。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">現成的：QEMU 的板子、Linux 核心</span><span class="host">一般程式、使用者的資料</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：載入、找到、拿掉</h2>
+<!--@@run {"file": "step48/demo.txt", "cmd": "bash docs/examples/step48/demo.sh", "marks": {"unbound": 1, "bit-exact NPU, version": 2, "10010000-10010fff": 3, "# unload": 4}}@@-->
+<ol class="marks">
+  <li data-m="①">載入之前：裝置在，沒有人認得它。</li>
+  <li data-m="②">載入模組，核心馬上叫它的 <code>probe</code>。這一行是驅動印的，8 x 8 是從 NPU 的暫存器讀來的。</li>
+  <li data-m="③">這一段位址現在記在我們名下，別的驅動不能再拿。</li>
+  <li data-m="④">卸載之後就沒有了：拿的東西都還回去。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-find">2　核心怎麼知道有一個 NPU</h2>
+<!--@@fig {"name": "match", "no": "48.1", "cap": "compatible 的格式是「廠商,裝置」。這個名字是自己取的，兩邊一樣就好。"}@@-->
+<!--@@fig {"name": "where", "no": "48.2", "cap": "同一份 Linux 能開在幾千種板子上，靠的就是把板子的長相寫成資料。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-probe">3　probe：確認是它，才接手</h2>
+<!--@@excerpt {"src": "linux/driver/bitexact_npu.c", "from": "static int bitexact_npu_probe", "to": "id, NPU_ID_RESET);", "hl": ["devm_kzalloc", "devm_platform_ioremap_resource", "readl(npu->regs", "id != NPU_ID_RESET"], "cap": "NPU_ID_OFFSET 和模擬器、韌體用的是同一份產生的標頭", "lang": "c"}@@-->
+<!--@@fig {"name": "ioremap", "no": "48.3", "cap": "開了虛擬記憶體之後，連核心也不能直接用實體位址。"}@@-->
+<h3>失敗時，誰把拿到的東西還回去</h3>
+<!--@@fig {"name": "devm", "no": "48.4", "cap": "devm 是 device-managed。這一章的驅動因此沒有寫任何歸還的程式。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-module">4　模組不是一支程式</h2>
+<!--@@fig {"name": "module", "no": "48.5", "cap": ".ko 是 kernel object。"}@@-->
+<p>模組最後一行的 <code>MODULE_LICENSE("GPL")</code> 不是裝飾：<code>devm_platform_ioremap_resource</code> 等函式只給標成 GPL 的模組用，沒標就連結不起來。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-debug">5　寫錯一個位元組，誰會說</h2>
+<!--@@run {"file": "step48/broken.txt", "cmd": "bash docs/examples/step48/broken.sh", "marks": {"插進第": 1, "結束碼 0": 2, "BUG: KASAN": 3, "bitexact_npu_probe at": 4, "結束碼 1": 5}}@@-->
+<ol class="marks">
+  <li data-m="①">配 13 個位元組，寫第 14 個。</li>
+  <li data-m="②">平常的核心：照樣載入，一切正常。這就是可怕的地方。</li>
+  <li data-m="③">會抓錯的核心：寫的那一刻就說，連配了幾個都知道。</li>
+  <li data-m="④">腳本把「函式加位移」換算成哪一行。</li>
+  <li data-m="⑤">程式自己的結果是 0，腳本仍然算它沒過。</li>
+</ol>
+<!--@@fig {"name": "kasan", "no": "48.6", "cap": "KASAN 是 Kernel Address Sanitizer，和 C++ 的 -fsanitize=address 是同一個方法。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-tools">6　每種工具只看得到一種錯</h2>
+<!--@@fig {"name": "tools", "no": "48.7", "cap": "DMA 的除錯也在那一份核心裡，第 49 章才用得到。"}@@-->
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:26rem">改壞的地方</th><th>測試看到的</th></tr>
+  <tr><td>不檢查 ID</td><td class="ok">QEMU 假裝成別的裝置，驅動照樣接手</td></tr>
+  <tr><td>compatible 少一個字</td><td class="ok">模組載入成功，但 probe 沒有被叫</td></tr>
+  <tr><td>直接用指標讀暫存器</td><td class="bad">在 QEMU 裡跑，答案全對。加上 sparse 才抓得到</td></tr>
+  <tr><td>devm 配的記憶體，尾端多寫一個位元組</td><td class="bad">KASAN 沒說話：後面還有湊滿一格的空位</td></tr>
+  <tr><td>run_linux.sh 不看核心的抱怨</td><td class="ok">多寫一個位元組的那一項變成通過</td></tr>
+  <tr><td>設定檔裡漏開 KASAN</td><td class="ok">建置腳本的測試發現少了一項</td></tr>
+  <tr><td>告訴 NPU 的 RAM 大小沒有截在 4 GiB</td><td class="ok">4 GiB 的板子上，模型以為的 RAM 大小不對</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<!--@@cmd {"cmd": "sudo apt-get install -y sparse\nscripts/regress.sh --group linux              # 會再建一份會抓錯的核心\nscripts/run_linux.sh --npu build/regress-linux/libbitexact_npu.so --module build/linux-driver/bitexact_npu.ko"}@@-->
+<p>試試看：把 <code>of_match</code> 的字串改掉一個字再編一次，看哪一行不見了。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>模組載入成功，卻什麼都沒印</dd>
+  <dt>後果</dt><dd>以為驅動當了，其實 probe 根本沒被叫</dd>
+  <dt>正解</dt><dd>載入成功只表示「我登記了」。查裝置樹有沒有那個節點、<code>compatible</code> 一不一樣</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>Exec format error</code></dd>
+  <dt>後果</dt><dd>檢查編譯器、檢查架構，都對</dd>
+  <dt>正解</dt><dd>模組是配另一份核心編的。設定不同，核心裡的結構大小就不同</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試全過，核心的訊息裡有一大段 WARNING</dd>
+  <dt>後果</dt><dd>一般程式看不到核心的抱怨，測試也就看不到</dd>
+  <dt>正解</dt><dd>讓測試去讀核心的訊息，有抱怨就算沒過</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>在 QEMU 裡都對，換到真的晶片才壞</dd>
+  <dt>後果</dt><dd>用普通的指標讀暫存器，編譯器可能合併、對調讀寫</dd>
+  <dt>正解</dt><dd>一律用 <code>readl</code>、<code>writel</code>，並且用 sparse 檢查</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：Linux 的平台驅動是怎麼和裝置配對的？</p>
+  <p>結論：<strong>裝置樹的節點有 <code>compatible</code> 字串，驅動帶一張認得的字串表，核心比對成功就呼叫 <code>probe</code></strong>。理由：SoC 裡的裝置不會自己報到，把位址與中斷寫成資料，同一份核心才開得了不同的板子。<code>probe</code> 裡我先對應暫存器、讀 ID，不對就回 <code>-ENODEV</code>，因為裝置樹也可能寫錯。邊界：PCI、USB 這種會自己報到的匯流排不靠裝置樹。</p>
+  <p class="q">Q：核心模組的記憶體錯誤怎麼抓？</p>
+  <p>結論：<strong>用開了 KASAN 的核心跑同一套測試，並且讓測試讀核心的訊息</strong>。KASAN 替每 8 個位元組記一個影子，編譯器在每次讀寫前檢查。我故意多寫一個位元組：平常的核心一聲不吭，KASAN 當場指出哪一行。邊界：它只看得到越界與還了還在用；漏還用 kmemleak，<code>__iomem</code> 用錯要靠 sparse，而且 <code>devm_</code> 配的記憶體尾端有空位，寫過頭一點它看不出來。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>裝置樹描述硬體，驅動說自己認得誰，核心負責配對。</li>
+  <li>核心裡也是虛擬位址：暫存器要先 <code>ioremap</code>，再用 <code>readl</code>。</li>
+  <li><code>devm_</code> 就是核心裡的 RAII。</li>
+  <li>測試全過不代表沒有錯：要有工具看，也要有人讀它說的話。</li>
+  <li><strong class="ok">結果：載入、卸載 100 次，沒有漏掉記憶體；故意寫錯，指得出是哪一行</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：讀得到暫存器了，但 NPU 還沒有做事。第 49 步替它準備一塊它搆得到的記憶體，啟動它，然後睡著等中斷。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 模組裡沒有 <code>main</code>，那程式從哪裡開始？</summary>
+<p>載入時執行一次登記；之後等核心來叫。裝置配對成功時叫 <code>probe</code>，這一章的事都在那裡做。</p></details>
+<details><summary>2. 為什麼不把 0x10010000 寫在驅動裡？</summary>
+<p>換一塊板子就要改程式重編。寫在裝置樹，驅動不用改。</p></details>
+<details><summary>3. ID 不對時，<code>probe</code> 直接 return，拿到的位址範圍誰還？</summary>
+<p>核心。它替這個裝置記了一張清單，失敗時照相反的順序還。</p></details>
+<details><summary>4. <code>readl</code> 和 <code>*ptr</code> 在 QEMU 裡結果一樣，為什麼還要用？</summary>
+<p>編譯器可以把普通的讀寫合併、省略或對調；真的 CPU 也會對調。<code>readl</code> 不准它們這樣做。</p></details>
+<details><summary>5. 為什麼不平常就用會抓錯的那一份核心？</summary>
+<p>慢，而且記憶體用得多。產品上不會用它，所以平常的那一份也要測。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step47.html">← Step 47：在 QEMU 裡開一個最小的 Linux</a><span class="off">Step 49：驅動的記憶體與中斷（還沒寫）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

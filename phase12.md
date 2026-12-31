@@ -123,12 +123,12 @@ tests/{test_linux_boot.sh,test_build_linux.sh}
 **規模目標**
 
 ```text
-預估新增 code：約 200 lines
+預估新增 code：約 200 lines；實際約 150 行（驅動 50、QEMU 的 patch 56、其餘是外殼、init 與 CMake），另有測試與腳本
 ```
 
 **實作範圍**
 
-- `qemu/patches/0003-*.patch`：`virt` 板子多一個 NPU：同樣在 `0x1001_0000`，中斷接到 PLIC，裝置樹多一個節點；NPU 看得到的 RAM 最多到 4 GiB 的位址為止（從 `0x8000_0000` 起 2 GiB），再大也只告訴模型這麼多
+- `qemu/patches/0002-*.patch`：`virt` 板子多一個 NPU：同樣在 `0x1001_0000`，中斷接到 PLIC，裝置樹多一個節點；NPU 看得到的 RAM 最多到 4 GiB 的位址為止（從 `0x8000_0000` 起 2 GiB），再大也只告訴模型這麼多
 - `linux/driver/`：核心模組 `bitexact_npu.ko`；暫存器位址用同一份產生的 `regs.h`
 - 除錯用的第二份核心設定 `debug.config`：KASAN、lockdep、DMA 除錯、在不能睡的地方睡覺會叫
 
@@ -166,14 +166,16 @@ tests/test_qemu_npu_regs.py（加上 virt 板子）:
 ### 預期檔案
 
 ```text
-qemu/patches/0003-*.patch  linux/driver/{Kbuild,bitexact_npu.c}  linux/configs/debug.config
-tests/test_linux_probe.sh
+qemu/patches/0002-*.patch  linux/driver/{Kbuild,bitexact_npu.c}  linux/configs/debug.config
+scripts/{build_driver.sh,build_linux.sh,run_linux.sh}  linux/tests/module_tool.c
+tests/{test_linux_probe.sh,linux_lib.sh}
 ```
 
 ### 驗證
 
 - `0x1001_0000` 在 `virt` 上是空的（QEMU 11.2 的位址表查過），開工當天對釘住的版本再查一次
-- 突變：故意在模組裡多寫一個位元組，KASAN 指得出哪一行
+- 突變：故意在模組裡多寫一個位元組，KASAN 指得出哪一行（做到了；但是 `devm_` 配的記憶體尾端有湊滿整格的空位，寫過頭一點它看不出來）
+- 開工時加的：直接用指標讀暫存器，在 QEMU 裡跑答案全對，要靠 `sparse` 才抓得到，所以放進回歸
 
 ### 這一步不做
 

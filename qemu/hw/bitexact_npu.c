@@ -42,6 +42,8 @@ struct NpuState {
     char *lib;
     uint32_t ram_base, ram_size;
     uint32_t ns_per_cycle;  /* NPU 的一個週期是幾奈秒；預設 10，也就是 100 MHz */
+    /* 只給測試用，經 -global bitexact-npu.x-test-…= 設定；平常不必管 */
+    uint32_t test_id;       /* 不是 0 就拿它當 ID：看驅動認不認得出「這不是我的裝置」（Step 48） */
 };
 
 /* 模型自己壞了（C++ 丟了例外）：結果不能再相信，說出原因、馬上結束。
@@ -84,6 +86,9 @@ static MemTxResult npu_read(void *opaque, hwaddr offset, uint64_t *data, unsigne
     int result = s->api->read(s->model, offset, size, &value);
 
     npu_check(s, result);
+    if (offset == 0 && s->test_id) {
+        value = s->test_id;
+    }
     *data = value;
     return result == BX_NPU_OK ? MEMTX_OK : MEMTX_ERROR;
 }
@@ -182,6 +187,7 @@ static const Property npu_properties[] = {
     DEFINE_PROP_UINT32("ram-base", NpuState, ram_base, 0x80000000),
     DEFINE_PROP_UINT32("ram-size", NpuState, ram_size, 0),
     DEFINE_PROP_UINT32("ns-per-cycle", NpuState, ns_per_cycle, 10),
+    DEFINE_PROP_UINT32("x-test-id", NpuState, test_id, 0),
 };
 
 /* 模型的狀態在 C++ 那一側，沒有存檔的格式。明說不能存，savevm 與遷移才會拒絕；

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """tests/test_qemu_npu_regs.py — Step 45：NPU 在 QEMU 裡的暫存器、重設與中斷線，和 C 介面逐次相同。
+兩塊板子都測（Step 48）：自己的 -M bitexact，和給 Linux 用的 -M virt。
 
 同一串隨機的讀寫做兩遍：一遍經 qtest 送進 QEMU，一遍用 ctypes 直接叫同一個 libbitexact_npu.so。
 C 介面本身對不對，由 test/test_npu_c_api.cpp 和 NpuDevice 比過。
@@ -82,6 +83,11 @@ def machine(*args):
     return Qtest("-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={escaped(LIB)}", *args, prefix=PREFIX)
 
 
+def virt(*args, npu=True):
+    """QEMU 內建的 virt 板子（64 位元），多接一個 NPU（qemu/patches/0002）。"""
+    return Qtest("-M", "virt" + (f",npu-lib={escaped(LIB)}" if npu else ""), "-bios", "none", *args, prefix=PREFIX, target="riscv64")
+
+
 class NpuRegisters(unittest.TestCase):
     def test_reset_values(self):
         self.assertGreater(len(REGS), 15)
@@ -93,6 +99,11 @@ class NpuRegisters(unittest.TestCase):
                 self.assertEqual(q.read(NPU + off), reset, name)
 
     def test_random_traffic_matches_the_model(self):
+        for name, board in (("bitexact", machine), ("virt", virt)):
+            with self.subTest(board=name):
+                self.random_traffic(board("-m", "16M"))
+
+    def random_traffic(self, qemu):
         """2 萬次讀寫、重設、撥時鐘。RAM 裡都是 0（不是合法的層），所以每次啟動都會在 C_START 個週期之後出錯。
         真的算完一層的，在 tests/test_qemu_npu_random.py。"""
         rng = random.Random(45)
@@ -103,7 +114,7 @@ class NpuRegisters(unittest.TestCase):
         model = Model(empty_ram)
         now, finish = 0, None  # 奈秒；finish 是模型這一層做完的時刻
         raised = 0
-        with machine() as q:
+        with qemu as q:
             q.watch_irq("/machine/npu", "sysbus-irq")
             for step in range(20000):
                 off = rng.choice(list(REGS)) if rng.random() < 0.95 else rng.randrange(0x400) * 4
@@ -142,6 +153,24 @@ class NpuRegisters(unittest.TestCase):
         with machine() as q:
             reply = q.qmp("migrate", uri=f"file:{q.tmp.name}/snapshot")
             self.assertIn("bitexact-npu", reply.get("error", {}).get("desc", f"沒有拒絕：{reply}"))
+
+    def test_virt_without_an_npu(self):
+        """沒給 npu-lib 的 virt 和原本的一樣：那個位址沒有東西，讀到 0（qtest 不會有 access fault）。"""
+        with virt(npu=False) as q:
+            self.assertEqual(q.read(NPU), 0)
+            self.assertIn("error", q.qmp("qom-list", path="/machine/npu"))
+
+    def test_virt_npu_reaches_only_4_gib(self):
+        """RAM 從 2 GiB 開始；NPU 的位址是 32 位元，再大的 RAM 也只看得到前 2 GiB。"""
+        for ram, seen in (("128M", 128 << 20), ("2G", 2 << 30), ("4G", 2 << 30)):
+            with virt("-m", ram) as q:
+                self.assertEqual(q.qmp("qom-get", path="/machine/npu", property="ram-size"), {"return": seen}, ram)
+
+    def test_id_can_be_faked(self):
+        """只給測試驅動用的參數：ID 換成別的值，其他暫存器不變。"""
+        with virt("-global", "bitexact-npu.x-test-id=0x12345678") as q:
+            self.assertEqual(q.read(NPU), 0x12345678)
+            self.assertEqual(q.read(NPU + 4), REGS[4][1])
 
     def boot_fails(self, lib, why):
         p = subprocess.run([str(PREFIX / "bin/qemu-system-riscv32"), "-M", f"bitexact,tohost={RAM + 0x1000:#x},npu-lib={escaped(lib)}",

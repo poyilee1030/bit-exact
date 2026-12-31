@@ -3,7 +3,7 @@
 #
 # 用法：scripts/regress.sh [--group core|qemu|linux|all] [--quick] [--only 項目,項目,…]
 #   --group  跑哪一組（Step 43）。core（預設）是模擬器、NPU、RTL、TLM；qemu 是 Phase 11，不需要 Spike 與 Verilator，
-#            但第一次要從原始碼建 QEMU（約 2 分鐘）；linux 是 Phase 12，另外要建一個核心（約 1 分半）。
+#            但第一次要從原始碼建 QEMU（約 2 分鐘）；linux 是 Phase 12，另外要建兩份核心（平常的與會抓錯的，約 3 分鐘）。
 #            CI 把三組放在三個同時跑的 job（planning-review 的 D218）。
 #   --quick  開 PR 時用的快速版：只用 GCC 建一次，略過三項很慢的：「回歸腳本本身的測試」
 #            （regress-self-test、regress-locate-tests）與 RTL 的覆蓋率（rtl-coverage，要另外建一份）。CI 每晚與手動觸發時跑完整版。
@@ -58,7 +58,7 @@ fw-apps-tests fw-apps bench-tests npu-run-tests e2e-cnn cycle-vs-functional e2e-
 SLOW="rtl-coverage regress-self-test regress-locate-tests"  # --quick 略過
 CORE_ITEMS=" $(echo $ALL_ITEMS $AFTER_BUILD $SLOW) "
 QEMU_ITEMS=" qemu-build-tests qemu-build qemu-unit qemu-host-build qemu-board qemu-npu-regs qemu-npu-random qemu-fw "
-LINUX_ITEMS=" qemu-build linux-build-tests linux-build linux-boot "  # 要用同一個 QEMU，所以 qemu-build 兩組都有
+LINUX_ITEMS=" qemu-build linux-build-tests linux-build linux-host-build linux-boot linux-probe "  # 要用同一個 QEMU，所以 qemu-build 兩組都有
 # --only 沒給 --group 時，看項目在哪一組：不能因為忘了寫 --group 就說不認得。沒有一組全部都有，就是 all。
 all_in() { for name in ${ONLY//,/ }; do [[ "$1" == *" $name "* ]] || return 1; done; }
 any_in() { for name in ${ONLY//,/ }; do [[ "$1" != *" $name "* ]] || return 0; done; return 1; }
@@ -98,7 +98,7 @@ if [[ -n "$ONLY" ]]; then
         fi
         # 後面的項目用這兩個建出來的東西，不拿舊的來測。
         need=""
-        case "$name" in qemu-unit) need="qemu-build" ;; linux-boot) need="qemu-build linux-build" ;; qemu-board | qemu-npu-* | qemu-fw) need="qemu-build qemu-host-build" ;; esac
+        case "$name" in qemu-unit) need="qemu-build" ;; linux-boot) need="qemu-build linux-build" ;; linux-probe) need="qemu-build linux-build linux-host-build" ;; qemu-board | qemu-npu-* | qemu-fw) need="qemu-build qemu-host-build" ;; esac
         for dep in $need; do
             [[ "$ONLY" != *",$dep,"* ]] || continue
             echo "（--only 列了 $name：自動補上 $dep）"
@@ -113,6 +113,7 @@ NEED_FOR="$GROUP"
 if [[ "$GROUP" == all && -n "$ONLY" ]] && ! any_in "$CORE_ITEMS"; then NEED_FOR=qemu; fi
 if [[ "$NEED_FOR" == linux ]]; then
     NEED=(git python3 timeout)  # 建 QEMU 與核心要的，由那兩支腳本的 --check 檢查
+    if [[ -z "$ONLY" || "$ONLY" == *",linux-host-build,"* ]]; then NEED+=("$CMAKE" ninja g++); fi
 elif [[ "$NEED_FOR" == qemu ]]; then
     NEED=(git ninja cc pkg-config python3 timeout)
     # 模擬器與韌體要的工具，跑到它們才檢查：只改裝置、只跑 qemu-unit 的時候用不到。
@@ -186,7 +187,9 @@ if want qemu-build && ! "$ROOT/scripts/build_qemu.sh" --check "${BITEXACT_QEMU:-
     echo "無法量測：建不了 QEMU（原因在上一行）" >&2
     exit 2
 fi
-if want linux-build && ! "$ROOT/scripts/build_linux.sh" --check "${BITEXACT_LINUX:-$HOME/.local/riscv-linux}" >/dev/null; then
+LINUX_PREFIX="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
+LINUX_DEBUG_PREFIX="${BITEXACT_LINUX_DEBUG:-$HOME/.local/riscv-linux-debug}"
+if want linux-build && ! { "$ROOT/scripts/build_linux.sh" --check "$LINUX_PREFIX" && "$ROOT/scripts/build_linux.sh" --debug --check "$LINUX_DEBUG_PREFIX"; } >/dev/null; then
     echo "無法量測：建不了 Linux 核心（原因在上一行）" >&2
     exit 2
 fi
@@ -453,14 +456,31 @@ qemu_item qemu-npu-random "qemu-build qemu-host-build" qemu_npu_random
 qemu_item qemu-fw "qemu-build qemu-host-build" bash "$ROOT/tests/test_qemu_npu_fw.sh" "$QBUILD/bitexact" "$QBUILD/fw" "$QBUILD/libbitexact_npu.so"
 
 # --- Phase 12：Linux（--group linux） -----------------------------------------
-LINUX_PREFIX="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
 # 建置腳本本身（Step 47）：假的核心 repo，一秒跑完整個流程。
 item linux-build-tests bash "$ROOT/tests/test_build_linux.sh"
-# 真的那一份：設定或版本沒變就馬上結束。
-item linux-build bash "$ROOT/scripts/build_linux.sh" "$LINUX_PREFIX"
+# 真的兩份：平常的，與會抓錯的（Step 48）。設定或版本沒變就馬上結束；要建的時候，原始碼只抓一次。
+linux_build() {
+    local work rc=0
+    work="$(mktemp -d)"
+    "$ROOT/scripts/build_linux.sh" --work "$work" "$LINUX_PREFIX" &&
+        "$ROOT/scripts/build_linux.sh" --debug --work "$work" "$LINUX_DEBUG_PREFIX" || rc=$?
+    rm -rf "$work"
+    return "$rc"
+}
+item linux-build linux_build
+# 這台機器上的部分（Step 48）：QEMU 要載入的 NPU 模型。不編韌體與單元測試，這一組就不需要裸機的編譯器。
+LBUILD="$ROOT/build/regress-linux"
+linux_host_build() {
+    "$CMAKE" -S "$ROOT" -B "$LBUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBITEXACT_RTL=OFF -DBITEXACT_TLM=OFF -DBITEXACT_TESTS=OFF &&
+        "$CMAKE" --build "$LBUILD" --target bitexact_npu
+}
+item linux-host-build linux_host_build
 # 在 virt 板子上開機、跑 init、關機；開不起來時說得出停在哪裡（Step 47）。
 linux_boot() { BITEXACT_LINUX="$LINUX_PREFIX" bash "$ROOT/tests/test_linux_boot.sh"; }
 qemu_item linux-boot "qemu-build linux-build" linux_boot
+# 驅動（Step 48 起）：兩份核心都跑。核心照裝置樹找到 NPU、讀出 ID；故意寫錯時，檢查工具說得出是哪一行。
+linux_driver() { BITEXACT_LINUX="$LINUX_PREFIX" BITEXACT_LINUX_DEBUG="$LINUX_DEBUG_PREFIX" bash "$ROOT/tests/$1" "$LBUILD/libbitexact_npu.so"; }
+qemu_item linux-probe "qemu-build linux-build linux-host-build" linux_driver test_linux_probe.sh
 
 # 總表：每一項一列（略過的也列出來），失敗的附上定位。
 echo

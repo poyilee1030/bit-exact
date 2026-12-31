@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# linux/driver/Kbuild — 核心的建置系統讀這個檔案，就像 CMake 讀 CMakeLists.txt。由 scripts/build_driver.sh 呼叫，
+# 它也告訴編譯器去哪裡找 regs.h：暫存器位址和模擬器、韌體、RTL 的測試用同一份產生的標頭。
+obj-m := bitexact_npu.o
+
+# 行號：出錯時才說得出是哪一行（只多在 .ko 檔裡，載入時不會進記憶體）
+ccflags-y += -g

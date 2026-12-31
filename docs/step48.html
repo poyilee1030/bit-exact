@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 48 — 第一個核心模組：讓驅動找到 NPU · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step47.html">← Step 47：在 QEMU 裡開一個最小的 Linux</a><span class="off">Step 49：驅動的記憶體與中斷（還沒寫）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 48</span>
+  <h1>第一個核心模組：讓驅動找到 NPU</h1>
+  <p class="lede">上一章的 Linux 不知道 NPU 存在。這一章把 NPU 接上那塊板子，寫一個最小的<strong class="key">驅動程式</strong>：核心自己找到它，讀出 ID。
+驅動跑在核心裡，寫錯一個位元組就可能弄壞整台機器，所以同時準備一份<strong class="key">會抓錯的核心</strong>。</p>
+</header>
+
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:24rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-find">2</a></td><td class="new">qemu/patches/0002-hw-riscv-virt-npu.patch</td><td><code>virt</code> 板子多一個 NPU，裝置樹多一個節點</td></tr>
+  <tr><td><a href="#sec-probe">3</a></td><td class="new">linux/driver/bitexact_npu.c</td><td>驅動：找到裝置，讀 ID 與版本</td></tr>
+  <tr><td><a href="#sec-module">4</a></td><td class="new">scripts/build_driver.sh、linux/driver/Kbuild</td><td>把驅動編成核心模組</td></tr>
+  <tr><td><a href="#sec-debug">5</a></td><td class="new">linux/configs/debug.config</td><td>會抓錯的那一份核心多開的功能</td></tr>
+  <tr><td><a href="#sec-debug">5</a></td><td class="mod">scripts/run_linux.sh</td><td>核心有抱怨就算沒過，並指出是哪一行</td></tr>
+  <tr><td><a href="#sec-tools">6</a></td><td class="new">tests/test_linux_probe.sh</td><td>兩份核心各跑一遍，加上故意寫錯的</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>裝置樹說「這裡有一個 NPU」，模組說「我認得 NPU」，核心替它們牽線。</div>
+  <div><h4>這一章的互動雙方</h4>核心（牽線的人） ⇄ 我們的模組（<code>probe</code>）。</div>
+  <div><h4>這一步不做</h4>還不會叫 NPU 做事：DMA 與中斷是第 49 步；一般程式能用的介面是第 51 步。</div>
+</div>
+
+<div class="legend"><span class="model">自己寫的</span><span class="guest">現成的：QEMU 的板子、Linux 核心</span><span class="host">一般程式、使用者的資料</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-run">1　先跑一次：載入、找到、拿掉</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step48/demo.sh</code></pre></div>
+<div class="out" data-run="step48/demo.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">$ scripts/run_linux.sh --npu libbitexact_npu.so --file /bitexact_npu.ko=bitexact_npu.ko ./tool \</span><span class="ol">      unbound load bound cat=/proc/iomem unload cat=/proc/iomem      （RAM 的那十幾行省略）<span class="mark">①</span></span><span class="ol">init: Linux 6.18.71 riscv64</span><span class="ol"># unbound</span><span class="ol"># load</span><span class="ol">bitexact-npu 10010000.npu: bit-exact NPU, version 1.2, 8 x 8 MACs<span class="mark">②</span></span><span class="ol"># bound</span><span class="ol"># cat=/proc/iomem</span><span class="ol">10000000-100000ff : serial</span><span class="ol">10010000-10010fff : 10010000.npu npu@10010000<span class="mark">③</span></span><span class="ol"># unload<span class="mark">④</span></span><span class="ol"># cat=/proc/iomem</span><span class="ol">10000000-100000ff : serial</span><span class="ol">init: result 0</span><span class="ol">reboot: Power down</span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">載入之前：裝置在，沒有人認得它。</li>
+  <li data-m="②">載入模組，核心馬上叫它的 <code>probe</code>。這一行是驅動印的，8 x 8 是從 NPU 的暫存器讀來的。</li>
+  <li data-m="③">這一段位址現在記在我們名下，別的驅動不能再拿。</li>
+  <li data-m="④">卸載之後就沒有了：拿的東西都還回去。</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="sec-find">2　核心怎麼知道有一個 NPU</h2>
+<figure class="fig" id="fig-48-1">
+<svg viewBox="0 0 1040 350" role="img" aria-label="QEMU 產生的裝置樹裡有一個節點，compatible 是 bitexact,npu；模組帶著一張表說自己認得這個字串；核心發現兩邊相同，就呼叫模組的 probe">
+  <defs><marker id="step48-match" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <rect class="s-box guest" x="20" y="40" width="300" height="170" rx="6"/>
+  <text class="s-lbl" x="34" y="82.5">裝置樹（QEMU 產生）</text>
+  <text class="s-mono" x="34" y="101.5">npu@10010000 {</text>
+  <text class="s-mono" x="34" y="120.5">  compatible = "bitexact,npu";</text>
+  <text class="s-mono" x="34" y="139.5">  reg = &lt;… 0x10010000 … 0x1000&gt;;</text>
+  <text class="s-mono" x="34" y="158.5">  interrupts = &lt;13&gt;;</text>
+  <text class="s-mono" x="34" y="177.5">};</text>
+  <rect class="s-box model" x="700" y="40" width="320" height="170" rx="6"/>
+  <text class="s-lbl" x="714" y="92">我們的模組</text>
+  <text class="s-mono" x="714" y="111">of_match[] = {</text>
+  <text class="s-mono" x="714" y="130">  { .compatible = "bitexact,npu" },</text>
+  <text class="s-mono" x="714" y="149">};</text>
+  <text class="s-mono" x="714" y="168">.probe = bitexact_npu_probe</text>
+  <rect class="s-box guest" x="400" y="80" width="220" height="80" rx="6"/>
+  <text class="s-lbl" x="510" y="115.5" text-anchor="middle">核心</text>
+  <text class="s-sm" x="510" y="134.5" text-anchor="middle">兩邊的字串相同嗎？</text>
+  <path class="s-arrow" d="M322 120 L398 120" marker-end="url(#step48-match)"/>
+  <path class="s-arrow" d="M698 120 L622 120" marker-end="url(#step48-match)"/>
+  <text class="s-sm" x="360" y="108" text-anchor="middle">開機時</text>
+  <text class="s-sm" x="660" y="108" text-anchor="middle">載入時</text>
+  <path class="s-arrow" d="M510 162 L510 244" marker-end="url(#step48-match)"/>
+  <text class="s-key" x="525" y="208">相同 → 呼叫 probe</text>
+  <rect class="s-box model" x="400" y="246" width="220" height="44" rx="6"/>
+  <text class="s-mono" x="510" y="271.5" text-anchor="middle">probe(pdev)</text>
+  <text class="s-key" x="20" y="326">誰先來都可以：先有裝置再載入模組，或反過來，核心都會再對一次。兩邊互相不知道對方存在。</text>
+</svg>
+<figcaption>圖 48.1　compatible 的格式是「廠商,裝置」。這個名字是自己取的，兩邊一樣就好。</figcaption>
+</figure>
+<figure class="fig" id="fig-48-2">
+<svg viewBox="0 0 1040 300" role="img" aria-label="同樣一個位址 0x10010000 寫在哪裡：韌體寫死在程式裡，換一塊板子要重編；Linux 寫在裝置樹裡，換板子只換裝置樹，核心與驅動都不變">
+  <defs><marker id="step48-where" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="30">韌體（第 18 章）</text>
+  <text class="s-lbl" x="20" y="170">Linux</text>
+  <rect class="s-box host" x="20" y="44" width="300" height="56" rx="6"/>
+  <text class="s-mono" x="170" y="66" text-anchor="middle">#define NPU_BASE_ADDR 0x10010000</text>
+  <text class="s-sm" x="170" y="85" text-anchor="middle">位址編進程式裡</text>
+  <rect class="s-box guest" x="420" y="44" width="200" height="56" rx="6"/>
+  <text class="s-lbl" x="520" y="77" text-anchor="middle">板子 A</text>
+  <path class="s-arrow" d="M322 72 L418 72" marker-end="url(#step48-where)"/>
+  <rect class="s-box guest" x="760" y="44" width="200" height="56" rx="6"/>
+  <text class="s-lbl" x="860" y="67.5" text-anchor="middle">板子 B</text>
+  <text class="s-sm" x="860" y="86.5" text-anchor="middle">NPU 在別的位址</text>
+  <text class="s-bad" x="690" y="77" text-anchor="middle">✗ 要重編</text>
+  <rect class="s-box model" x="20" y="186" width="300" height="56" rx="6"/>
+  <text class="s-lbl" x="170" y="209.5" text-anchor="middle">同一份核心、同一個 .ko</text>
+  <text class="s-sm" x="170" y="228.5" text-anchor="middle">裡面沒有位址</text>
+  <rect class="s-box" x="420" y="186" width="200" height="56" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="520" y="209.5" text-anchor="middle">板子 A 的裝置樹</text>
+  <text class="s-sm" x="520" y="228.5" text-anchor="middle">reg = &lt;…&gt;</text>
+  <rect class="s-box" x="760" y="186" width="200" height="56" rx="6" style="stroke:var(--key)"/>
+  <text class="s-lbl" x="860" y="209.5" text-anchor="middle">板子 B 的裝置樹</text>
+  <text class="s-sm" x="860" y="228.5" text-anchor="middle">reg = &lt;…&gt;</text>
+  <path class="s-arrow" d="M322 214 L418 214" marker-end="url(#step48-where)"/>
+  <path class="s-arrow" d="M370 214 L370 260 L860 260"/>
+  <path class="s-arrow" d="M860 260 L860 244" marker-end="url(#step48-where)"/>
+  <text class="s-key" x="20" y="290">PC 的 PCI 裝置會自己報到，不用寫。SoC 裡的裝置沒有這個本事，所以要有一張表。</text>
+</svg>
+<figcaption>圖 48.2　同一份 Linux 能開在幾千種板子上，靠的就是把板子的長相寫成資料。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-probe">3　probe：確認是它，才接手</h2>
+<figure class="code" data-src="linux/driver/bitexact_npu.c" data-start="24" data-end="43" data-rev="WORKTREE"><figcaption><span class="src">linux/driver/bitexact_npu.c:24–43</span> — NPU_ID_OFFSET 和模擬器、韌體用的是同一份產生的標頭<span class="lang">c</span></figcaption><pre><code><span class="ln" data-n="24">static int bitexact_npu_probe(struct platform_device *pdev)</span><span class="ln" data-n="25">{</span><span class="ln" data-n="26">	struct device *dev = &amp;pdev-&gt;dev;</span><span class="ln" data-n="27">	struct bitexact_npu *npu;</span><span class="ln" data-n="28">	u32 id, version, config;</span><span class="ln" data-n="29"></span><span class="ln hl" data-n="30">	npu = devm_kzalloc(dev, sizeof(*npu), GFP_KERNEL);</span><span class="ln" data-n="31">	if (!npu)</span><span class="ln" data-n="32">		return -ENOMEM;</span><span class="ln" data-n="33">	npu-&gt;dev = dev;</span><span class="ln" data-n="34"></span><span class="ln hl" data-n="35">	npu-&gt;regs = devm_platform_ioremap_resource(pdev, 0);</span><span class="ln" data-n="36">	if (IS_ERR(npu-&gt;regs))</span><span class="ln" data-n="37">		return PTR_ERR(npu-&gt;regs);</span><span class="ln" data-n="38"></span><span class="ln" data-n="39">	/* 裝置樹是人寫的，可能寫錯。ID 不對就什麼都不碰：那可能是別人的暫存器。 */</span><span class="ln hl" data-n="40">	id = readl(npu-&gt;regs + NPU_ID_OFFSET);</span><span class="ln hl" data-n="41">	if (id != NPU_ID_RESET)</span><span class="ln" data-n="42">		return dev_err_probe(dev, -ENODEV, &quot;not a bit-exact NPU: ID is %#010x, expected %#010x\n&quot;,</span><span class="ln" data-n="43">				     id, NPU_ID_RESET);</span></code></pre></figure>
+<figure class="fig" id="fig-48-3">
+<svg viewBox="0 0 1040 330" role="img" aria-label="核心也活在虛擬位址裡：probe 請核心把實體位址 0x10010000 那一頁對應到一個虛擬位址，之後用 readl 讀；讀到的東西會走到 QEMU 的 NPU 裝置">
+  <defs><marker id="step48-ioremap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="130" y="26" text-anchor="middle">核心的虛擬位址</text>
+  <text class="s-lbl" x="500" y="26" text-anchor="middle">實體位址</text>
+  <rect x="20.0" y="40" width="220.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.25" stroke="var(--c-guest)"/>
+  <text class="s-sm" x="130" y="65" text-anchor="middle">核心的程式</text>
+  <rect x="20.0" y="90" width="220.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.25" stroke="var(--c-guest)"/>
+  <text class="s-sm" x="130" y="115" text-anchor="middle">核心的資料</text>
+  <rect x="20.0" y="170" width="220.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-mono" x="130" y="195" text-anchor="middle">npu-&gt;regs</text>
+  <rect x="390.0" y="40" width="220.0" height="90" rx="4" fill="var(--c-guest)" fill-opacity="0.25" stroke="var(--c-guest)"/>
+  <text class="s-sm" x="500" y="90" text-anchor="middle">RAM（0x80200000 起）</text>
+  <rect x="390.0" y="170" width="220.0" height="40" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-mono" x="500" y="195" text-anchor="middle">0x10010000</text>
+  <rect x="390.0" y="230" width="220.0" height="40" rx="4" fill="var(--c-guest)" fill-opacity="0.15" stroke="var(--c-guest)"/>
+  <text class="s-mono" x="500" y="255" text-anchor="middle">0x10000000 UART</text>
+  <path class="s-arrow" d="M242 60 L388 70" marker-end="url(#step48-ioremap)"/>
+  <path class="s-arrow" d="M242 110 L388 100" marker-end="url(#step48-ioremap)"/>
+  <path class="s-arrow" d="M242 190 L388 190" marker-end="url(#step48-ioremap)"/>
+  <text class="s-mono" x="315" y="180" text-anchor="middle">ioremap</text>
+  <rect class="s-box model" x="720" y="162" width="280" height="56" rx="6"/>
+  <text class="s-lbl" x="860" y="185.5" text-anchor="middle">QEMU 的 NPU 裝置</text>
+  <text class="s-sm" x="860" y="204.5" text-anchor="middle">第 45 章的外殼 → C++ 模型</text>
+  <path class="s-arrow" d="M612 190 L718 190" marker-end="url(#step48-ioremap)"/>
+  <text class="s-key" x="20" y="300">readl(npu-&gt;regs + 0) → 0x4E505530，就是「NPU0」。</text>
+  <text class="s-sm" x="20" y="322">npu-&gt;regs 不是一般的指標：要用 readl，它保證剛好讀 4 個位元組、讀一次、不和前後的讀寫對調。</text>
+</svg>
+<figcaption>圖 48.3　開了虛擬記憶體之後，連核心也不能直接用實體位址。</figcaption>
+</figure>
+<h3>失敗時，誰把拿到的東西還回去</h3>
+<figure class="fig" id="fig-48-4">
+<svg viewBox="0 0 1040 310" role="img" aria-label="probe 依序拿到記憶體、位址範圍、虛擬位址的對應；中途失敗或裝置拿掉時，核心照相反的順序歸還，和 C++ 的解構相同">
+  <defs><marker id="step48-devm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="180" y="26" text-anchor="middle">probe 拿到的東西</text>
+  <text class="s-lbl" x="640" y="26" text-anchor="middle">核心替這個裝置記的清單</text>
+  <rect class="s-box model" x="20" y="44" width="320" height="40" rx="6"/>
+  <text class="s-sm" x="34" y="67.5">1　npu 這塊記憶體</text>
+  <path class="s-arrow" d="M342 64 L478 64" marker-end="url(#step48-devm)"/>
+  <rect class="s-box guest" x="480" y="44" width="320" height="40" rx="6"/>
+  <text class="s-sm" x="494" y="67.5">1　要還的：npu 這塊記憶體</text>
+  <rect class="s-box model" x="20" y="96" width="320" height="40" rx="6"/>
+  <text class="s-sm" x="34" y="119.5">2　0x10010000 這一段歸我</text>
+  <path class="s-arrow" d="M342 116 L478 116" marker-end="url(#step48-devm)"/>
+  <rect class="s-box guest" x="480" y="96" width="320" height="40" rx="6"/>
+  <text class="s-sm" x="494" y="119.5">2　要還的：0x10010000 這一段歸我</text>
+  <rect class="s-box model" x="20" y="148" width="320" height="40" rx="6"/>
+  <text class="s-sm" x="34" y="171.5">3　虛擬位址的對應</text>
+  <path class="s-arrow" d="M342 168 L478 168" marker-end="url(#step48-devm)"/>
+  <rect class="s-box guest" x="480" y="148" width="320" height="40" rx="6"/>
+  <text class="s-sm" x="494" y="171.5">3　要還的：虛擬位址的對應</text>
+  <rect class="s-box host" x="20" y="202" width="320" height="40" rx="6"/>
+  <text class="s-lbl" x="180" y="227" text-anchor="middle">ID 不對 → return -ENODEV</text>
+  <path class="s-arrow" d="M342 222 L478 222" marker-end="url(#step48-devm)"/>
+  <text class="s-key" x="490" y="227">return 就好，不用自己還</text>
+  <path class="s-arrow" d="M820 168 L850 168 L850 64"/>
+  <path class="s-arrow" d="M850 64 L820 64" marker-end="url(#step48-devm)"/>
+  <text class="s-key" x="862" y="100">照 3、2、1</text>
+  <text class="s-key" x="862" y="122">還回去</text>
+  <text class="s-key" x="20" y="276">devm_ 開頭的函式都這樣。C++ 是離開 { } 時解構；這裡是裝置拿掉、或 probe 失敗時。</text>
+  <text class="s-sm" x="20" y="300">以前要在每一個失敗的地方自己還，順序錯了、漏了一個，平常完全看不出來。</text>
+</svg>
+<figcaption>圖 48.4　devm 是 device-managed。這一章的驅動因此沒有寫任何歸還的程式。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-module">4　模組不是一支程式</h2>
+<figure class="fig" id="fig-48-5">
+<svg viewBox="0 0 1040 300" role="img" aria-label="一般程式是完整的執行檔，有 main，出錯只死它自己；核心模組是還沒連結完的目的檔，載入時才在核心裡補上位址，從此就是核心的一部分，出錯是整台機器出錯">
+  <defs><marker id="step48-module" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">一般程式</text>
+  <text class="s-lbl" x="540" y="26">核心模組</text>
+  <rect class="s-box host" x="20" y="40" width="130" height="50" rx="6"/>
+  <text class="s-mono" x="85" y="68.5" text-anchor="middle">hello.c</text>
+  <path class="s-arrow" d="M152 65 L208 65" marker-end="url(#step48-module)"/>
+  <rect class="s-box host" x="210" y="40" width="250" height="50" rx="6"/>
+  <text class="s-lbl" x="335" y="60.5" text-anchor="middle">hello</text>
+  <text class="s-sm" x="335" y="79.5" text-anchor="middle">連結完了，自己就能跑</text>
+  <rect class="s-box model" x="540" y="40" width="150" height="50" rx="6"/>
+  <text class="s-mono" x="615" y="68.5" text-anchor="middle">bitexact_npu.c</text>
+  <path class="s-arrow" d="M692 65 L748 65" marker-end="url(#step48-module)"/>
+  <rect class="s-box model" x="750" y="40" width="270" height="50" rx="6"/>
+  <text class="s-lbl" x="885" y="60.5" text-anchor="middle">bitexact_npu.ko</text>
+  <text class="s-sm" x="885" y="79.5" text-anchor="middle">還缺 devm_kzalloc 等的位址</text>
+  <path class="s-arrow" d="M335 92 L335 128" marker-end="url(#step48-module)"/>
+  <path class="s-arrow" d="M885 92 L885 128" marker-end="url(#step48-module)"/>
+  <rect x="210.0" y="130" width="250.0" height="60" rx="4" fill="var(--c-host)" fill-opacity="0.3" stroke="var(--c-host)"/>
+  <text class="s-sm" x="335" y="165" text-anchor="middle">自己的位址空間</text>
+  <rect x="540.0" y="130" width="480.0" height="60" rx="4" fill="var(--c-guest)" fill-opacity="0.2" stroke="var(--c-guest)"/>
+  <text class="s-lbl" x="560" y="165">核心</text>
+  <rect x="750.0" y="138" width="260.0" height="44" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-sm" x="880" y="165" text-anchor="middle">載入時在這裡連結完</text>
+  <text class="s-sm" x="20" y="222">從 main 開始，做完就結束</text>
+  <text class="s-sm" x="540" y="222">沒有 main：核心需要時才來叫它</text>
+  <text class="s-sm" x="20" y="246">寫錯：只有它被殺掉</text>
+  <text class="s-bad" x="540" y="246">寫錯：整台機器一起壞</text>
+  <text class="s-sm" x="20" y="270">有 C 函式庫</text>
+  <text class="s-sm" x="540" y="270">沒有。用核心自己的函式</text>
+  <text class="s-key" x="20" y="294">所以模組要配「它要載進去的那一份核心」編。給錯的話，核心拒絕載入（Exec format error）。</text>
+</svg>
+<figcaption>圖 48.5　.ko 是 kernel object。</figcaption>
+</figure>
+<p>模組最後一行的 <code>MODULE_LICENSE("GPL")</code> 不是裝飾：<code>devm_platform_ioremap_resource</code> 等函式只給標成 GPL 的模組用，沒標就連結不起來。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-debug">5　寫錯一個位元組，誰會說</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>bash docs/examples/step48/broken.sh</code></pre></div>
+<div class="out" data-run="step48/broken.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">插進第 34 行：{ u8 *p = kmalloc(13, GFP_KERNEL); p[13] = 1; kfree(p); }<span class="mark">①</span></span><span class="ol"></span><span class="ol">$ scripts/run_linux.sh  … ./tool load</span><span class="ol">bitexact-npu 10010000.npu: bit-exact NPU, version 1.2, 8 x 8 MACs</span><span class="ol">init: result 0</span><span class="ol">結束碼 0<span class="mark">②</span></span><span class="ol"></span><span class="ol">$ scripts/run_linux.sh --debug … ./tool load</span><span class="ol">BUG: KASAN: slab-out-of-bounds in bitexact_npu_probe+0xb2/0x19c [bitexact_npu]<span class="mark">③</span></span><span class="ol">Write of size 1 at addr ff6000000343eaed by task tool/20</span><span class="ol"> allocated 13-byte region [ff6000000343eae0, ff6000000343eaed)</span><span class="ol">bitexact-npu 10010000.npu: bit-exact NPU, version 1.2, 8 x 8 MACs</span><span class="ol">init: result 0</span><span class="ol">run_linux：核心說有問題：BUG: KASAN: slab-out-of-bounds in bitexact_npu_probe+0xb2/0x19c [bitexact_npu</span><span class="ol">    bitexact_npu_probe at bitexact_npu.c:34<span class="mark">④</span></span><span class="ol">結束碼 1<span class="mark">⑤</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">配 13 個位元組，寫第 14 個。</li>
+  <li data-m="②">平常的核心：照樣載入，一切正常。這就是可怕的地方。</li>
+  <li data-m="③">會抓錯的核心：寫的那一刻就說，連配了幾個都知道。</li>
+  <li data-m="④">腳本把「函式加位移」換算成哪一行。</li>
+  <li data-m="⑤">程式自己的結果是 0，腳本仍然算它沒過。</li>
+</ol>
+<figure class="fig" id="fig-48-6">
+<svg viewBox="0 0 1040 320" role="img" aria-label="KASAN 替每 8 個位元組記一個影子位元組。配 13 個位元組：影子是 00 05，後面是 fc。寫第 14 個位元組時，編譯器加的檢查看到第二格只有前 5 個能碰，當場報告">
+  <text class="s-lbl" x="20" y="28">kmalloc(13)：配置器給的那一格其實有 16 個位元組，後面緊接著別人的</text>
+  <rect x="20.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="38.5" y="66" text-anchor="middle">0</text>
+  <rect x="61.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="79.5" y="66" text-anchor="middle">1</text>
+  <rect x="102.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="120.5" y="66" text-anchor="middle">2</text>
+  <rect x="143.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="161.5" y="66" text-anchor="middle">3</text>
+  <rect x="184.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="202.5" y="66" text-anchor="middle">4</text>
+  <rect x="225.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="243.5" y="66" text-anchor="middle">5</text>
+  <rect x="266.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="284.5" y="66" text-anchor="middle">6</text>
+  <rect x="307.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="325.5" y="66" text-anchor="middle">7</text>
+  <rect x="354.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="372.5" y="66" text-anchor="middle">8</text>
+  <rect x="395.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="413.5" y="66" text-anchor="middle">9</text>
+  <rect x="436.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="454.5" y="66" text-anchor="middle">10</text>
+  <rect x="477.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="495.5" y="66" text-anchor="middle">11</text>
+  <rect x="518.0" y="44" width="37.0" height="34" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="536.5" y="66" text-anchor="middle">12</text>
+  <rect x="559.0" y="44" width="37.0" height="34" rx="4" fill="var(--bad)" fill-opacity="0.55" stroke="var(--bad)"/>
+  <text class="s-sm" x="577.5" y="66" text-anchor="middle">13</text>
+  <rect x="600.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="618.5" y="66" text-anchor="middle">14</text>
+  <rect x="641.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="659.5" y="66" text-anchor="middle">15</text>
+  <rect x="688.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="706.5" y="66" text-anchor="middle">16</text>
+  <rect x="729.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="747.5" y="66" text-anchor="middle">17</text>
+  <rect x="770.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="788.5" y="66" text-anchor="middle">18</text>
+  <rect x="811.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="829.5" y="66" text-anchor="middle">19</text>
+  <rect x="852.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="870.5" y="66" text-anchor="middle">20</text>
+  <rect x="893.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="911.5" y="66" text-anchor="middle">21</text>
+  <rect x="934.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="952.5" y="66" text-anchor="middle">22</text>
+  <rect x="975.0" y="44" width="37.0" height="34" rx="4" fill="var(--muted)" fill-opacity="0.15" stroke="var(--muted)"/>
+  <text class="s-sm" x="993.5" y="66" text-anchor="middle">23</text>
+  <text class="s-bad" x="577.5" y="98" text-anchor="middle">p[13] = 1</text>
+  <text class="s-lbl" x="20" y="136">影子：每 8 個位元組配 1 個</text>
+  <rect x="20.0" y="150" width="322.0" height="40" rx="4" fill="var(--muted)" fill-opacity="0.25" stroke="var(--muted)"/>
+  <text class="s-mono" x="40" y="175">00</text>
+  <text class="s-sm" x="90" y="175">8 個都能碰</text>
+  <rect x="354.0" y="150" width="322.0" height="40" rx="4" fill="var(--key)" fill-opacity="0.25" stroke="var(--key)"/>
+  <text class="s-mono" x="374" y="175">05</text>
+  <text class="s-sm" x="424" y="175">只有前 5 個能碰</text>
+  <rect x="688.0" y="150" width="322.0" height="40" rx="4" fill="var(--muted)" fill-opacity="0.25" stroke="var(--muted)"/>
+  <text class="s-mono" x="708" y="175">fc</text>
+  <text class="s-sm" x="758" y="175">都不能碰</text>
+  <text class="s-key" x="20" y="226">編譯器在每一次讀寫前面加：查影子 → p[13] 是第 2 格的第 6 個，只有前 5 個能碰 → 報告。</text>
+  <text class="s-bad" x="20" y="262">平常的核心：寫得進去，沒有人說話。這一次剛好落在空位裡；再多寫 3 個，改到的就是別人的資料。</text>
+  <text class="s-sm" x="20" y="288">不在這張圖裡的一種：devm_kzalloc 會先把大小湊滿整格才去配，尾端多寫幾個位元組，KASAN 看不出來（真的試過）。</text>
+</svg>
+<figcaption>圖 48.6　KASAN 是 Kernel Address Sanitizer，和 C++ 的 -fsanitize=address 是同一個方法。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-tools">6　每種工具只看得到一種錯</h2>
+<figure class="fig" id="fig-48-7">
+<svg viewBox="0 0 1040 300" role="img" aria-label="五種錯誤各由哪個工具抓到：編譯器、sparse、KASAN、kmemleak、lockdep。每種工具只看得到一種錯，所以要一起開">
+  <text class="s-sm" x="385" y="24" text-anchor="middle">編譯</text>
+  <text class="s-lbl" x="385" y="44" text-anchor="middle">編譯器</text>
+  <text class="s-sm" x="525" y="24" text-anchor="middle">靜態檢查</text>
+  <text class="s-lbl" x="525" y="44" text-anchor="middle">sparse</text>
+  <text class="s-sm" x="665" y="24" text-anchor="middle">執行時</text>
+  <text class="s-lbl" x="665" y="44" text-anchor="middle">KASAN</text>
+  <text class="s-sm" x="805" y="24" text-anchor="middle">執行時</text>
+  <text class="s-lbl" x="805" y="44" text-anchor="middle">kmemleak</text>
+  <text class="s-sm" x="945" y="24" text-anchor="middle">執行時</text>
+  <text class="s-lbl" x="945" y="44" text-anchor="middle">lockdep</text>
+  <text class="s-lbl" x="20" y="79">型別、沒用到的變數</text>
+  <text class="s-sm" x="230" y="79">第 48 章</text>
+  <rect x="330.0" y="58" width="110.0" height="30" rx="4" fill="var(--ok)" fill-opacity="0.4" stroke="var(--ok)"/>
+  <text class="s-ok" x="385" y="78" text-anchor="middle">抓到</text>
+  <rect x="470.0" y="58" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="610.0" y="58" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="750.0" y="58" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="890.0" y="58" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <text class="s-lbl" x="20" y="117">直接用指標讀暫存器</text>
+  <text class="s-sm" x="230" y="117">第 48 章</text>
+  <rect x="330.0" y="96" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="470.0" y="96" width="110.0" height="30" rx="4" fill="var(--ok)" fill-opacity="0.4" stroke="var(--ok)"/>
+  <text class="s-ok" x="525" y="116" text-anchor="middle">抓到</text>
+  <rect x="610.0" y="96" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="750.0" y="96" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="890.0" y="96" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <text class="s-lbl" x="20" y="155">多寫一個位元組</text>
+  <text class="s-sm" x="230" y="155">第 48 章</text>
+  <rect x="330.0" y="134" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="470.0" y="134" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="610.0" y="134" width="110.0" height="30" rx="4" fill="var(--ok)" fill-opacity="0.4" stroke="var(--ok)"/>
+  <text class="s-ok" x="665" y="154" text-anchor="middle">抓到</text>
+  <rect x="750.0" y="134" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="890.0" y="134" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <text class="s-lbl" x="20" y="193">配了沒有還</text>
+  <text class="s-sm" x="230" y="193">第 48 章</text>
+  <rect x="330.0" y="172" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="470.0" y="172" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="610.0" y="172" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="750.0" y="172" width="110.0" height="30" rx="4" fill="var(--ok)" fill-opacity="0.4" stroke="var(--ok)"/>
+  <text class="s-ok" x="805" y="192" text-anchor="middle">抓到</text>
+  <rect x="890.0" y="172" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <text class="s-lbl" x="20" y="231">鎖的順序會卡住</text>
+  <text class="s-sm" x="230" y="231">第 53 章</text>
+  <rect x="330.0" y="210" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="470.0" y="210" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="610.0" y="210" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="750.0" y="210" width="110.0" height="30" rx="4" fill="var(--muted)" fill-opacity="0.06" stroke="var(--muted)"/>
+  <rect x="890.0" y="210" width="110.0" height="30" rx="4" fill="var(--ok)" fill-opacity="0.4" stroke="var(--ok)"/>
+  <text class="s-ok" x="945" y="230" text-anchor="middle">抓到</text>
+  <text class="s-key" x="20" y="280">右邊三個在 build_linux.sh --debug 的那一份核心裡。開機從 0.5 秒變 4 秒，所以和平常用的分開。</text>
+</svg>
+<figcaption>圖 48.7　DMA 的除錯也在那一份核心裡，第 49 章才用得到。</figcaption>
+</figure>
+<h3>故意改壞，看測試抓不抓得到</h3>
+<table>
+  <tr><th style="width:26rem">改壞的地方</th><th>測試看到的</th></tr>
+  <tr><td>不檢查 ID</td><td class="ok">QEMU 假裝成別的裝置，驅動照樣接手</td></tr>
+  <tr><td>compatible 少一個字</td><td class="ok">模組載入成功，但 probe 沒有被叫</td></tr>
+  <tr><td>直接用指標讀暫存器</td><td class="bad">在 QEMU 裡跑，答案全對。加上 sparse 才抓得到</td></tr>
+  <tr><td>devm 配的記憶體，尾端多寫一個位元組</td><td class="bad">KASAN 沒說話：後面還有湊滿一格的空位</td></tr>
+  <tr><td>run_linux.sh 不看核心的抱怨</td><td class="ok">多寫一個位元組的那一項變成通過</td></tr>
+  <tr><td>設定檔裡漏開 KASAN</td><td class="ok">建置腳本的測試發現少了一項</td></tr>
+  <tr><td>告訴 NPU 的 RAM 大小沒有截在 4 GiB</td><td class="ok">4 GiB 的板子上，模型以為的 RAM 大小不對</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">7　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>sudo apt-get install -y sparse
+scripts/regress.sh --group linux              # 會再建一份會抓錯的核心
+scripts/run_linux.sh --npu build/regress-linux/libbitexact_npu.so --module build/linux-driver/bitexact_npu.ko</code></pre></div>
+<p>試試看：把 <code>of_match</code> 的字串改掉一個字再編一次，看哪一行不見了。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">8　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>模組載入成功，卻什麼都沒印</dd>
+  <dt>後果</dt><dd>以為驅動當了，其實 probe 根本沒被叫</dd>
+  <dt>正解</dt><dd>載入成功只表示「我登記了」。查裝置樹有沒有那個節點、<code>compatible</code> 一不一樣</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd><code>Exec format error</code></dd>
+  <dt>後果</dt><dd>檢查編譯器、檢查架構，都對</dd>
+  <dt>正解</dt><dd>模組是配另一份核心編的。設定不同，核心裡的結構大小就不同</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>測試全過，核心的訊息裡有一大段 WARNING</dd>
+  <dt>後果</dt><dd>一般程式看不到核心的抱怨，測試也就看不到</dd>
+  <dt>正解</dt><dd>讓測試去讀核心的訊息，有抱怨就算沒過</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>在 QEMU 裡都對，換到真的晶片才壞</dd>
+  <dt>後果</dt><dd>用普通的指標讀暫存器，編譯器可能合併、對調讀寫</dd>
+  <dt>正解</dt><dd>一律用 <code>readl</code>、<code>writel</code>，並且用 sparse 檢查</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：Linux 的平台驅動是怎麼和裝置配對的？</p>
+  <p>結論：<strong>裝置樹的節點有 <code>compatible</code> 字串，驅動帶一張認得的字串表，核心比對成功就呼叫 <code>probe</code></strong>。理由：SoC 裡的裝置不會自己報到，把位址與中斷寫成資料，同一份核心才開得了不同的板子。<code>probe</code> 裡我先對應暫存器、讀 ID，不對就回 <code>-ENODEV</code>，因為裝置樹也可能寫錯。邊界：PCI、USB 這種會自己報到的匯流排不靠裝置樹。</p>
+  <p class="q">Q：核心模組的記憶體錯誤怎麼抓？</p>
+  <p>結論：<strong>用開了 KASAN 的核心跑同一套測試，並且讓測試讀核心的訊息</strong>。KASAN 替每 8 個位元組記一個影子，編譯器在每次讀寫前檢查。我故意多寫一個位元組：平常的核心一聲不吭，KASAN 當場指出哪一行。邊界：它只看得到越界與還了還在用；漏還用 kmemleak，<code>__iomem</code> 用錯要靠 sparse，而且 <code>devm_</code> 配的記憶體尾端有空位，寫過頭一點它看不出來。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">9　小結與下一步</h2>
+<ul>
+  <li>裝置樹描述硬體，驅動說自己認得誰，核心負責配對。</li>
+  <li>核心裡也是虛擬位址：暫存器要先 <code>ioremap</code>，再用 <code>readl</code>。</li>
+  <li><code>devm_</code> 就是核心裡的 RAII。</li>
+  <li>測試全過不代表沒有錯：要有工具看，也要有人讀它說的話。</li>
+  <li><strong class="ok">結果：載入、卸載 100 次，沒有漏掉記憶體；故意寫錯，指得出是哪一行</strong>。</li>
+</ul>
+<p><strong>下一步</strong>：讀得到暫存器了，但 NPU 還沒有做事。第 49 步替它準備一塊它搆得到的記憶體，啟動它，然後睡著等中斷。</p>
+
+<h3>自我測驗</h3>
+<details><summary>1. 模組裡沒有 <code>main</code>，那程式從哪裡開始？</summary>
+<p>載入時執行一次登記；之後等核心來叫。裝置配對成功時叫 <code>probe</code>，這一章的事都在那裡做。</p></details>
+<details><summary>2. 為什麼不把 0x10010000 寫在驅動裡？</summary>
+<p>換一塊板子就要改程式重編。寫在裝置樹，驅動不用改。</p></details>
+<details><summary>3. ID 不對時，<code>probe</code> 直接 return，拿到的位址範圍誰還？</summary>
+<p>核心。它替這個裝置記了一張清單，失敗時照相反的順序還。</p></details>
+<details><summary>4. <code>readl</code> 和 <code>*ptr</code> 在 QEMU 裡結果一樣，為什麼還要用？</summary>
+<p>編譯器可以把普通的讀寫合併、省略或對調；真的 CPU 也會對調。<code>readl</code> 不准它們這樣做。</p></details>
+<details><summary>5. 為什麼不平常就用會抓錯的那一份核心？</summary>
+<p>慢，而且記憶體用得多。產品上不會用它，所以平常的那一份也要測。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step47.html">← Step 47：在 QEMU 裡開一個最小的 Linux</a><span class="off">Step 49：驅動的記憶體與中斷（還沒寫）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

@@ -1,38 +1,59 @@
 #!/usr/bin/env bash
 # scripts/run_linux.sh — 在 QEMU 的 virt 板子上開 Linux，跑一支 riscv64 的程式，關機（Step 47）。
 #
-# 用法：scripts/run_linux.sh [--timeout 秒] [--verbose] [--append "核心參數"] [程式 [參數…]]
+# 用法：scripts/run_linux.sh [選項…] [程式 [參數…]]
 #   程式是這台機器上的檔案，靜態連結的 riscv64 執行檔；會放進 initramfs 的 /bin。沒給就只開機、關機。
-#   印出 init 開始之後的輸出；--verbose 從 OpenSBI 開始全部都印。
+#   --timeout 秒            超過就殺掉（預設 60）
+#   --verbose               從 OpenSBI 開始全部都印；平常只印 init 開始之後的
+#   --append "核心參數"     接在核心命令列上
+#   --npu 函式庫            板子上接一個 NPU（libbitexact_npu.so，Step 48）
+#   --module 檔案.ko        init 先載入它，再跑程式（Step 48）
+#   --file 客體的路徑=檔案  多帶一個檔案進去，可以給好幾次（Step 48）
+#   --debug                 用會抓錯的那一份核心（build_linux.sh --debug），記憶體給 256 MiB（Step 48）
+#   --qemu "QEMU 的參數"    直接交給 QEMU，用空白切開，可以給好幾次（Step 48）
 #   例：riscv64-linux-gnu-gcc -static hello.c -o hello && scripts/run_linux.sh ./hello
-# 用哪一份 QEMU、哪一份核心：$BITEXACT_QEMU、$BITEXACT_LINUX，沒設就是 ~/.local/qemu、~/.local/riscv-linux。
+# 用哪一份 QEMU、哪一份核心：$BITEXACT_QEMU、$BITEXACT_LINUX、$BITEXACT_LINUX_DEBUG，
+# 沒設就是 ~/.local/qemu、~/.local/riscv-linux、~/.local/riscv-linux-debug。
 #
-# 結束碼：0 = 開機、程式結束碼 0、關機；1 = 程式沒過，或者中途停住（會說停在哪裡）；2 = 用法錯誤、缺工具或核心。
+# 核心自己說有問題（WARNING、BUG、Oops）就算沒過，不管程式的結束碼：程式看不到這些，看到的人是我們。
+# 出事的地方在 --module 給的模組裡時，換算成原始碼的哪一行。
+#
+# 結束碼：0 = 開機、程式結束碼 0、關機、核心沒有抱怨；1 = 程式沒過、核心抱怨，或者中途停住（會說停在哪裡）；2 = 用法錯誤、缺工具或核心。
 set -euo pipefail
 
-usage() { echo "用法：scripts/run_linux.sh [--timeout 秒] [--verbose] [--append \"核心參數\"] [程式 [參數…]]" >&2; exit 2; }
+usage() { echo "用法：scripts/run_linux.sh [--timeout 秒] [--verbose] [--append \"核心參數\"] [--npu 函式庫] [--module 檔案.ko] [--file 客體的路徑=檔案] [--debug] [--qemu \"QEMU 的參數\"] [程式 [參數…]]" >&2; exit 2; }
 die() { echo "run_linux：$1" >&2; exit 2; }
-LIMIT=60 VERBOSE=0 APPEND=""
+LIMIT=60 VERBOSE=0 APPEND="" NPU="" MODULE="" MEMORY=128M KIND=""
+KERNEL="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}"
+EXTRA_FILES=() QEMU_ARGS=()
 while [[ "${1:-}" == --* ]]; do
     case "$1" in
         --timeout) [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || usage; LIMIT="$2"; shift 2 ;;
         --verbose) VERBOSE=1; shift ;;
         --append) [[ $# -ge 2 ]] || usage; APPEND=" $2"; shift 2 ;;
+        --npu) [[ $# -ge 2 ]] || usage; [[ -f "$2" ]] || die "找不到 $2"; NPU="$(realpath "$2")"; shift 2 ;;
+        --module) [[ $# -ge 2 ]] || usage; [[ -f "$2" ]] || die "找不到 $2"; MODULE="$2"; shift 2 ;;
+        --file) [[ $# -ge 2 && "$2" == /*=* ]] || usage; [[ -f "${2#*=}" ]] || die "找不到 ${2#*=}"; EXTRA_FILES+=("$2"); shift 2 ;;
+        --debug) KIND=" --debug"; KERNEL="${BITEXACT_LINUX_DEBUG:-$HOME/.local/riscv-linux-debug}"; MEMORY=256M; shift ;;
+        --qemu) [[ $# -ge 2 ]] || usage; read -ra words <<<"$2"; QEMU_ARGS+=(${words[@]+"${words[@]}"}); shift 2 ;;
         *) usage ;;
     esac
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 QEMU="${BITEXACT_QEMU:-$HOME/.local/qemu}/bin/qemu-system-riscv64"
-IMAGE="${BITEXACT_LINUX:-$HOME/.local/riscv-linux}/Image"
+IMAGE="$KERNEL/Image"
 CC=riscv64-linux-gnu-gcc
 [[ -x "$QEMU" ]] || die "找不到 $QEMU；先跑 scripts/build_qemu.sh"
-[[ -f "$IMAGE" ]] || die "找不到 $IMAGE；先跑 scripts/build_linux.sh"
+[[ -f "$IMAGE" ]] || die "找不到 $IMAGE；先跑 scripts/build_linux.sh$KIND"
 command -v "$CC" > /dev/null || die "找不到 $CC；安裝：sudo apt install gcc-riscv64-linux-gnu"
 
 WORK="$(mktemp -d -t bitexact-linux.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
-FILES=("/init=$WORK/init")
+FILES=("/init=$WORK/init" ${EXTRA_FILES[@]+"${EXTRA_FILES[@]}"})
+if [[ -n "$MODULE" ]]; then FILES+=("/lib/modules/$(basename "$MODULE")=$MODULE"); fi
+MACHINE=virt
+if [[ -n "$NPU" ]]; then MACHINE+=",npu-lib=${NPU//,/,,}"; fi  # QEMU 用逗號隔開選項，路徑裡的逗號要寫兩個
 INIT_ARGS=""
 if [[ $# -gt 0 ]]; then
     [[ -r "$1" && -f "$1" ]] || die "讀不到 $1"
@@ -59,8 +80,8 @@ SHOW='/^init: /,$p'
 if [[ "$VERBOSE" == 1 ]]; then SHOW=p; fi
 rc=0
 # -no-reboot：核心 panic 之後會重開，這裡變成結束。--foreground 的理由同 scripts/run_qemu.sh。
-{ timeout --foreground -k 5 "$LIMIT" "$QEMU" -M virt -m 128M -nodefaults -display none -serial stdio -no-reboot \
-    -kernel "$IMAGE" -initrd "$WORK/initramfs" -append "$CMDLINE" < /dev/null 2> "$WORK/qemu.err" || echo "$?" > "$WORK/rc"; } |
+{ timeout --foreground -k 5 "$LIMIT" "$QEMU" -M "$MACHINE" -m "$MEMORY" -nodefaults -display none -serial stdio -no-reboot \
+    -kernel "$IMAGE" -initrd "$WORK/initramfs" -append "$CMDLINE" ${QEMU_ARGS[@]+"${QEMU_ARGS[@]}"} < /dev/null 2> "$WORK/qemu.err" || echo "$?" > "$WORK/rc"; } |
     sed -u 's/\r//g' | tee "$WORK/log" | sed -u -n "$SHOW"
 if [[ -f "$WORK/rc" ]]; then rc="$(cat "$WORK/rc")"; fi
 
@@ -68,9 +89,25 @@ if [[ -f "$WORK/rc" ]]; then rc="$(cat "$WORK/rc")"; fi
 result="$(sed -n 's/^init: result \([0-9]*\)$/\1/p' "$WORK/log" | tail -n 1)"
 # 說了 result 之後才 panic 也不算過：那一行只說程式跑完了，沒說核心還好好的。
 panic="$(sed -n 's/.*Kernel panic - not syncing: //p' "$WORK/log" | head -n 1)"
-if [[ "$rc" == 0 && "$result" == 0 && -z "$panic" ]]; then exit 0; fi
+# 核心的抱怨：WARN()、BUG()、KASAN、lockdep、DMA 除錯的第一行都是這兩個字開頭；Oops 是碰了不該碰的位址。
+complaint="$(grep -m 1 -oE '((WARNING|BUG): |Oops|Unable to handle kernel).*' "$WORK/log" || true)"
+if [[ "$rc" == 0 && "$result" == 0 && -z "$panic" && -z "$complaint" ]]; then exit 0; fi
 {
+    if [[ -n "$complaint" ]]; then
+        echo "run_linux：核心說有問題：$complaint"
+        # 印出來的位置是「函式+位移」。--module 給的 .ko 裡有行號，換算成原始碼的哪一行（工具是核心附的）。
+        ko="$MODULE"
+        for f in ${EXTRA_FILES[@]+"${EXTRA_FILES[@]}"}; do if [[ "$f" == *.ko ]]; then ko="${f#*=}"; fi; done
+        if [[ -n "$ko" ]]; then
+            grep -oE "[A-Za-z0-9_.]+\+0x[0-9a-f]+/0x[0-9a-f]+ \[$(basename "$ko" .ko)\]" "$WORK/log" | awk '!seen[$1]++ {print $1}' | head -n 8 |
+                while read -r at; do
+                    line="$(CROSS_COMPILE=riscv64-linux-gnu- "$KERNEL/dev/scripts/faddr2line" "$ko" "$at" 2> /dev/null | sed -n '2,$p' | sed '/^$/d; s/^ *(inlined by) *//; s/ (discriminator.*//' | tail -n 1)"
+                    if [[ -n "$line" ]]; then echo "    ${line//"$ROOT/"/}"; fi
+                done | awk '!seen[$0]++'
+        fi
+    fi
     if [[ -n "$result" && "$rc" == 0 && -z "$panic" ]]; then
+        if [[ "$result" == 0 ]]; then exit 1; fi
         if [[ "$result" -gt 128 && "$result" -le 192 ]]; then echo "run_linux：程式被訊號 $((result - 128)) 殺掉"; else echo "run_linux：程式的結束碼 $result"; fi
         exit 1
     fi

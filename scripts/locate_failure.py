@@ -16,8 +16,8 @@ scripts/regress.sh 在一項失敗之後呼叫它；也可以自己跑。印出�
   cycle-vs-functional、e2e-cycle
                           架構模型 vs 功能模型（預設與縮小的緩衝區）：第一個不同的地方，附上逐步計算
   rtl-e2e                 RTL vs 功能模型：第一個不同的影像、層、座標；累加器相同 → 錯在再量化，不同 → 錯在乘加或搬運
-  qemu-build、qemu-host-build、linux-build  編譯的第一個 error（核心另外看設定有沒有被拿掉）
-  qemu-board、qemu-fw、linux-boot  第一個沒過的情境與它的細節
+  qemu-build、qemu-host-build、linux-build、linux-host-build  編譯的第一個 error（核心另外看設定有沒有被拿掉）
+  qemu-board、qemu-fw、linux-boot、linux-probe  第一個沒過的情境與它的細節
   qemu-unit、qemu-npu-*   QEMU 裝置的測試：第一個沒過的測試與原因（隨機層也看題目與答案那兩步）
   npu-fw、rtl-fw          韌體收到的 NPU 錯誤碼與第幾張、第幾層；或第一個和功能模型不同的層；或中斷版逾時
 
@@ -380,7 +380,9 @@ def locate_rtl_fw(bitexact, root, fw_dir, **_):
 HANDLERS = {
     "qemu-build": locate_build,
     "linux-build": locate_linux_build,
+    "linux-host-build": locate_build,
     "linux-boot": locate_scenarios,
+    "linux-probe": locate_scenarios,
     "qemu-host-build": locate_build,
     "qemu-board": locate_scenarios,
     "qemu-unit": locate_unittest,
