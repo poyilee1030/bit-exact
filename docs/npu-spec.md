@@ -173,7 +173,7 @@ relu 的計算週期              = H × W × ceil(C / N)
 | 位址 | 名字 | 欄位（位元：屬性） | 重置值 |
 |---|---|---|---|
 | 0x000 | ID | VALUE 31:0 ro | 0x4E505530（"NPU0"） |
-| 0x004 | VERSION | MINOR 7:0 ro、MAJOR 15:8 ro | 0x00000102（1.2） |
+| 0x004 | VERSION | MINOR 7:0 ro、MAJOR 15:8 ro | 0x00000104（1.4） |
 | 0x008 | CONFIG | ARRAY_N 7:0、IBUF_KIB 15:8、WBUF_KIB 23:16、OBUF_KIB 31:24，都是 ro | 0x08080808 |
 | 0x00C | ACC_ROWS | ROWS 15:0 ro | 256 |
 | 0x010 | CTRL | START 0 w1p、IRQ_EN 1 rw、SOFT_RESET 31 w1p | 0 |
@@ -190,6 +190,8 @@ relu 的計算週期              = H × W × ceil(C / N)
 | 0x040 | OUT_H | VALUE 10:0 ro | 0 |
 | 0x044 | OUT_W | VALUE 10:0 ro | 0 |
 | 0x048 | OUT_C | VALUE 10:0 ro | 0 |
+| 0x050 | DMA_BASE | ADDR 31:0 rw（視窗的第一個位元組，第 7.5 節） | 0 |
+| 0x054 | DMA_LIMIT | ADDR 31:0 rw（視窗的最後一個位元組，含） | 0xFFFFFFFF |
 
 讀寫屬性：
 
@@ -221,19 +223,21 @@ relu 的計算週期              = H × W × ceil(C / N)
 - 層的輸出形狀照 `docs/quant-spec.md` 計算；DONE 時寫進 `OUT_H`、`OUT_W`、`OUT_C`。
 - 不在 BUSY 時寫 `CTRL.START`：先把 `DONE`、`ERROR` 清成 0（`ERR_CODE` 不清），再照 7.2 檢查；韌體輪詢 `DONE` 時不會看到上一層留下的值。
 - 同一次寫入裡 `SOFT_RESET` 與 `START` 都是 1：只做 `SOFT_RESET`。
-- `BUSY` 期間寫設定暫存器（0x020–0x03C）沒有作用；寫 `CTRL.START` 是錯誤：在那個週期 `ERROR` 設起、`ERR_CODE` = `ERR_BUSY`，但正在算的這一層繼續、不受影響，算完時照樣設 `DONE`、寫 `CYCLES` 與 `OUT_*`。所以這時 `DONE` 與 `ERROR` 可能同時是 1。
+- `BUSY` 期間寫設定暫存器（0x020–0x03C、0x050–0x054）沒有作用；寫 `CTRL.START` 是錯誤：在那個週期 `ERROR` 設起、`ERR_CODE` = `ERR_BUSY`，但正在算的這一層繼續、不受影響，算完時照樣設 `DONE`、寫 `CYCLES` 與 `OUT_*`。所以這時 `DONE` 與 `ERROR` 可能同時是 1。
 - `CTRL.SOFT_RESET`：所有暫存器回到重置值（包括 `IRQ_EN`），正在算的層中止，RAM 裡的輸出內容不保證。
 
 ### 7.2 啟動時的檢查
 
 照下列順序檢查，第一個不合的就是錯誤碼。出錯時不讀也不寫 RAM 的張量，`BUSY` 在 C_START 個週期之後清除、`ERROR` 設起、`CYCLES` = C_START，`OUT_H`、`OUT_W`、`OUT_C` 保持原來的值：
 
-1. `LAYER_ADDR` 4 位元組對齊，層紀錄的標頭（8 位元組）在 RAM 裡 → 否則 `ERR_ADDR`
+1. `LAYER_ADDR` 4 位元組對齊，層紀錄的標頭（8 位元組）碰得到 → 否則 `ERR_ADDR`
 2. 種類是 1–6 → 否則 `ERR_LAYER_TYPE`
-3. 整筆紀錄（8 + B 位元組）在 RAM 裡 → 否則 `ERR_ADDR`；B 和依內容算出的大小相同 → 否則 `ERR_LAYER_SIZE`
+3. 整筆紀錄（8 + B 位元組）碰得到 → 否則 `ERR_ADDR`；B 和依內容算出的大小相同 → 否則 `ERR_LAYER_SIZE`
 4. `IN_H`、`IN_W`、`IN_C` 都在 1–1024；層的參數合乎 `docs/quant-spec.md`（同功能模型的檢查）；卷積的 C_in、全連接的 K 和輸入相符 → 否則 `ERR_SHAPE`
 5. 切到最小的塊仍放不進緩衝區（第 8.2 節）→ `ERR_TOO_LARGE`
-6. 輸入（IN_H × IN_W × IN_C 位元組）與輸出的範圍都在 RAM 裡 → 否則 `ERR_ADDR`
+6. 輸入（IN_H × IN_W × IN_C 位元組）與輸出的範圍都碰得到 → 否則 `ERR_ADDR`
+
+「碰得到」：整段都在 RAM 裡（第 10 節），而且都在 DMA 視窗裡（第 7.5 節）。
 
 計算中累加器超出 int32 → `ERR_OVERFLOW`。為了讓兩個模型的時間一樣，溢位不提早結束：照常走完第 9 節的總週期數，那時 `BUSY` 清除、`ERROR` 設起（不設 `DONE`），`CYCLES` 與 `OUT_*` 照常寫好；輸出區的內容不保證。
 
@@ -246,7 +250,7 @@ relu 的計算週期              = H × W × ceil(C / N)
 | 2 | LAYER_TYPE | 層的種類不認得 |
 | 3 | LAYER_SIZE | 層紀錄的長度和內容對不上 |
 | 4 | SHAPE | 形狀或參數不合規格 |
-| 5 | ADDR | 位址不在 RAM 裡、或沒對齊 |
+| 5 | ADDR | 位址不在 RAM 裡、在 DMA 視窗外、或沒對齊 |
 | 6 | OVERFLOW | 累加器超出 int32 |
 | 7 | TOO_LARGE | 切到最小的塊仍放不進緩衝區（第 8.2 節） |
 
@@ -271,6 +275,17 @@ NPU 只有一條中斷線，接到核心的機器模式外部中斷（`mip.MEIP`
 - `wfi` 真的停住（Step 35 起；之前當成 nop）：`mie & mip` 是 0 就停在這條指令，不退休；停住的每一步照第 10 節仍算一步，NPU 照走。`mie & mip` 不是 0 的那一步 `wfi` 才退休，不看 `mstatus.MIE`。
 - 所以等中斷要「關中斷 → 查旗標 → `wfi` → 開中斷」。開著中斷查旗標，中斷剛好落在查完與 `wfi` 之間時，處理程式已經放開中斷線，`wfi` 就等不到人。
 - 沒有中斷控制器（PLIC）：NPU 是唯一的外部中斷來源。
+
+### 7.5 DMA 視窗（規格 1.4）
+
+NPU 的 DMA 只碰得到 `DMA_BASE` 到 `DMA_LIMIT` 之間的位元組，**兩端都算在內**。
+
+- 一段從 a 開始的 n 個位元組在視窗裡：`a ≥ DMA_BASE`，而且 `a + n − 1 ≤ DMA_LIMIT`（不能繞過 2^32）。`DMA_BASE` 比 `DMA_LIMIT` 大時，什麼都碰不到。
+- 檢查在啟動時做，和「在 RAM 裡」同一步（7.2 的第 1、3、6 步），錯誤碼也相同。視窗外的位元組不寫，也不讀：標頭不在視窗裡，就不會去讀它說了什麼。
+- 長度用 NPU 自己讀進來的那一份層紀錄算，所以啟動之後再改 RAM 裡的層紀錄，騙不過這個檢查。RTL 模式在搬運的週期才讀內容，但搬的位址與長度在啟動時就決定了。
+- 視窗的邊界可以是任何位元組，不必對齊。檢查不花時間，週期數不變。
+- 重置值是全部都可以（0 到 0xFFFFFFFF）：不知道有視窗的韌體不受影響。`SOFT_RESET` 也會回到這個值，所以要靠視窗擋東西的軟體，每次啟動前都要設。
+- 視窗擋的是寫錯的層紀錄與位址，擋不住能寫暫存器的程式：那樣的程式可以自己把視窗打開。所以暫存器只能交給信得過的那一方（Linux 裡是驅動）。
 
 ## 8. 上限與切塊
 
@@ -418,5 +433,6 @@ DMA 從 3 次變 5 次。拆開：計算 280、搬運 28 + 5 + 5 + 32 + 32 = 102
 | 1.1（Step 16） | 切塊（第 8 節）、切塊時的總週期與流量（第 9 節）、手算例子 D；整層放得進時和 1.0 完全相同 |
 | 1.2（Step 17） | 寫成裝置時補上的細節：DMA 讀寫的時刻、一步的定義（第 10 節）；START 先清 DONE／ERROR、SOFT_RESET 優先（7.1）；CONFIG 的捨去（第 2 節） |
 | 1.3（Step 24–26） | 寫 RTL 時補上的細節：三塊緩衝區每個週期各有幾個讀寫埠（第 2 節）；DMA 的起點不必對齊、最後一筆只寫有效的位元組（第 9 節）；RTL 模式的 DMA 時刻與「BUSY 時不可以碰這一層的記憶體」（第 10 節）；時序、數值與軟體看得到的行為都不變，所以 `VERSION` 暫存器仍是 1.2 |
+| 1.4（Step 50） | DMA 視窗：`DMA_BASE`、`DMA_LIMIT`（第 7.5 節）；`VERSION` 是 1.4。重置值是不限制，其他行為都不變 |
 
 Step 18 只補了 7.4 核心那一側的說明（何時進 trap、`wfi`），NPU 本身的行為沒有變，所以當時版本維持 1.2。Step 35 也一樣：改的是核心的 `wfi`，NPU 的行為與 `VERSION` 都不變。

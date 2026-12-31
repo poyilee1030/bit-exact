@@ -25,7 +25,7 @@ static int bitexact_npu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct bitexact_npu *npu;
-	u32 id, version, config;
+	u32 id, version, major, minor, config;
 	int ret;
 
 	npu = devm_kzalloc(dev, sizeof(*npu), GFP_KERNEL);
@@ -43,15 +43,20 @@ static int bitexact_npu_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -ENODEV, "not a bit-exact NPU: ID is %#010x, expected %#010x\n",
 				     id, NPU_ID_RESET);
 
+	/* 靠 NPU 的 DMA 視窗擋住寫錯的層（規格 1.4）；更早的 NPU 沒有，寫進那兩個暫存器也不會有人說。 */
+	version = readl(npu->regs + NPU_VERSION_OFFSET);
+	major = (version & NPU_VERSION_MAJOR_MASK) >> NPU_VERSION_MAJOR_SHIFT;
+	minor = (version & NPU_VERSION_MINOR_MASK) >> NPU_VERSION_MINOR_SHIFT;
+	if (major != 1 || minor < 4)
+		return dev_err_probe(dev, -ENODEV, "NPU version %u.%u is not supported, need 1.4 or a later 1.x\n",
+				     major, minor);
+
 	ret = bitexact_npu_hw_init(npu, pdev);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot set up memory and interrupt\n");
 
-	version = readl(npu->regs + NPU_VERSION_OFFSET);
 	config = readl(npu->regs + NPU_CONFIG_OFFSET);
-	dev_info(dev, "bit-exact NPU, version %u.%u, %u x %u MACs\n",
-		 (version & NPU_VERSION_MAJOR_MASK) >> NPU_VERSION_MAJOR_SHIFT,
-		 (version & NPU_VERSION_MINOR_MASK) >> NPU_VERSION_MINOR_SHIFT,
+	dev_info(dev, "bit-exact NPU, version %u.%u, %u x %u MACs\n", major, minor,
 		 config & NPU_CONFIG_ARRAY_N_MASK, config & NPU_CONFIG_ARRAY_N_MASK);
 	dev_info(dev, "buffer of %u KiB, the NPU sees it at %pad\n", BITEXACT_NPU_BUF_SIZE / SZ_1K,
 		 &npu->buf_dma);

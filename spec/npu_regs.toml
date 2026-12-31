@@ -29,7 +29,7 @@ name = "VERSION"
 offset = 0x004
 desc = "規格版本"
 fields = [
-  { name = "MINOR", lsb = 0, width = 8, access = "ro", reset = 2, desc = "次版本" },
+  { name = "MINOR", lsb = 0, width = 8, access = "ro", reset = 4, desc = "次版本" },
   { name = "MAJOR", lsb = 8, width = 8, access = "ro", reset = 1, desc = "主版本" },
 ]
 
@@ -168,6 +168,22 @@ fields = [
   { name = "VALUE", lsb = 0, width = 11, access = "ro", reset = 0, desc = "輸出的通道數" },
 ]
 
+[[registers]]
+name = "DMA_BASE"
+offset = 0x050
+desc = "DMA 視窗的第一個位元組（第 7.5 節）：NPU 只碰得到 DMA_BASE 到 DMA_LIMIT，兩端都算"
+fields = [
+  { name = "ADDR", lsb = 0, width = 32, access = "rw", reset = 0, desc = "位元組位址" },
+]
+
+[[registers]]
+name = "DMA_LIMIT"
+offset = 0x054
+desc = "DMA 視窗的最後一個位元組（含）：重置值是最大的位址，也就是不限制"
+fields = [
+  { name = "ADDR", lsb = 0, width = 32, access = "rw", reset = 0xFFFFFFFF, desc = "位元組位址" },
+]
+
 [[enums]]
 name = "ERR"
 desc = "ERR_CODE 的值（第 7.3 節）"
@@ -177,7 +193,7 @@ values = [
   { name = "LAYER_TYPE", value = 2, desc = "層的種類不認得" },
   { name = "LAYER_SIZE", value = 3, desc = "層紀錄的長度和內容對不上" },
   { name = "SHAPE", value = 4, desc = "形狀或參數不合規格（含 C_in 和 IN_C 不同）" },
-  { name = "ADDR", value = 5, desc = "位址不在 RAM 裡、或沒對齊" },
+  { name = "ADDR", value = 5, desc = "位址不在 RAM 裡、在 DMA 視窗外、或沒對齊" },
   { name = "OVERFLOW", value = 6, desc = "累加器超出 int32（規格 7.4）" },
   { name = "TOO_LARGE", value = 7, desc = "切到最小的塊仍放不進緩衝區（第 8.2 節）" },
 ]

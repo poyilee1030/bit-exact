@@ -134,6 +134,8 @@ class NpuRegisters(unittest.TestCase):
                     model.reset()
                 elif rng.random() < 0.5:
                     value = rng.getrandbits(32)
+                    if off in (0x050, 0x054) and rng.random() < 0.9:  # DMA 視窗大多打開，不然每一層都被它擋下來
+                        value = 0 if off == 0x050 else 0xFFFFFFFF
                     if off == CTRL:  # 全部都是隨機的話，一半的寫入是重設，走不到後面的狀態
                         value = rng.choice((START, IRQ_EN, START | IRQ_EN, 0, IRQ_EN, SOFT_RESET | START))
                     q.write(NPU + off, value)

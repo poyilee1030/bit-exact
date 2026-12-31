@@ -6,7 +6,7 @@
 2. **NPU 的 C-Model**：逐位元正確的 int8 卷積與量化（功能模型），以及 MAC 陣列的週期近似模型（架構模型）。
 3. **系統整合**：RISC-V 韌體經記憶體映射暫存器驅動 NPU，跑完一個小 CNN。
 
-完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–49 完成；Phase 12 剩下的 Step 50–53 已規劃。
+完整計畫見 [ROADMAP.md](ROADMAP.md)，每一步的教學章在 [docs/](docs/)。Step 1–50 完成；Phase 12 剩下的 Step 51–53 已規劃。
 
 ## 目前進度（照實寫）
 
@@ -23,7 +23,7 @@
 | CPU 五級管線（週期模型） | 完成（Phase 8，[phase08.md](phase08.md)）：時序規格 1.1（[docs/cpu-timing-spec.md](docs/cpu-timing-spec.md)），19 個手畫的例子每一格都和公式相同（Step 31、34）。`bitexact run <elf> --cpu-model=pipeline [--no-forwarding] [--branch-predictor=none\|bht\|btb] [--pipeline-view A:B]` 印週期數、CPI、停頓的原因、猜錯幾次與管線圖（Step 32–34）；6 支 C 程式與 100 支隨機程式，C++ 逐週期的模型和 `scripts/golden/pipeline.py` 的公式每一個數字都相同。三支 -O2 程式的 CPI：沒有 forwarding 1.74–2.20、有 1.33–1.52、加上 BHT 與 BTB 1.15–1.25（`scripts/report_cpi.py`）。只有 C++ 的時序模型，沒有 CPU 的 RTL |
 | 計時器中斷、FreeRTOS | 完成（Phase 9，[phase09.md](phase09.md)）：CLINT 完成（Step 35）——`mtime`、`mtimecmp`、`msip`（位址和 Spike 相同）、三種中斷與優先序、`time`／`timeh`；`wfi` 真的停住，停住的步不退休、裝置照走。NPU 的驅動改成不會睡死的等法。最小的工作切換完成（Step 36，`fw/minirtos/`）：固定時間片、兩個工作輪流；FreeRTOS V11.3.3 移植完成（Step 37，`fw/rtos/`），核心不修改；NPU 的推論是其中一個工作（Step 38），等的時候讓出 CPU，結果與三種 NPU 模型都相同 |
 | SystemC／TLM | 完成（Phase 10，[phase10.md](phase10.md)）：SystemC 接進建置（Step 39，`tlm/`，執行檔 `bitexact-tlm`）：延遲線和 RTL 逐週期相同；照事件走的計時器。TLM 平台（Step 40，`bitexact-tlm run`）：核心、匯流排、RAM、console、tohost 用 TLM-2.0 接起來，73 支程式的逐指令紀錄和 `bitexact run` 相同，速度約七分之一。NPU、CLINT、中斷也接上了（Step 41），10 支韌體的逐指令紀錄相同；`--quantum Q` 讓核心先跑 Q 步再對時，Q = 100 時快 4 倍、答案不變。`--bus=at`（Step 42，[docs/bus-spec.md](docs/bus-spec.md)）模擬核心與 NPU 的 DMA 搶匯流排，手算的時間軸逐筆相同 |
-| QEMU 裡的 NPU、RISC-V Linux 驅動 | Phase 11 完成、Phase 12 做到 Step 49（[phase11.md](phase11.md)、[phase12.md](phase12.md)）：從原始碼建 QEMU 11.2.0，裡面有第一個自己寫的裝置 `tohost`（Step 43）。板子 `-M bitexact` 的位址和模擬器相同，沒用到 NPU 的韌體不改就能跑（Step 44，`scripts/run_qemu.sh <elf>`）：官方測試 67 支有 66 支結果相同，C 程式、`two_tasks`、FreeRTOS 的輸出與結束碼都相同。NPU 的外殼（Step 45）：同一份 C++ 模型編成 `libbitexact_npu.so`，經一層 C 介面（[c_api.h](include/bitexact/npu/c_api.h)）裝進板子，暫存器、存取錯誤、重設、中斷線和模型逐次相同。Step 46 接上 DMA、時間與中斷：100 張影像的答案和 NumPy 相同、NPU 245300 個週期和模擬器相同（`scripts/run_qemu.sh build/dev/fw/npu_demo_irq.elf`）。Step 47：在 QEMU 的 `virt` 板子上開一個自己建的最小 Linux（6.18.71，17 項設定），跑自己寫的 init，約半秒開機到關機（`scripts/run_linux.sh`）。Step 48：`virt` 板子接上同一個 NPU（`-M virt,npu-lib=…`），核心模組 `bitexact_npu.ko` 照裝置樹找到它、讀出 ID 與版本；另外建一份開了 KASAN、kmemleak、lockdep 的核心，故意寫錯一個位元組，腳本指得出是哪一行。Step 49：驅動自己配 NPU 搆得到的記憶體、睡著等中斷；載入時加 `selftest=1000`，小 CNN 的七層輪流跑 1000 次，輸出和 NumPy 逐位元相同、中斷剛好 1000 次；NPU 不回應時會放棄、重設，下一層照常。還沒有給一般程式用的介面 |
+| QEMU 裡的 NPU、RISC-V Linux 驅動 | Phase 11 完成、Phase 12 做到 Step 50（[phase11.md](phase11.md)、[phase12.md](phase12.md)）：從原始碼建 QEMU 11.2.0，裡面有第一個自己寫的裝置 `tohost`（Step 43）。板子 `-M bitexact` 的位址和模擬器相同，沒用到 NPU 的韌體不改就能跑（Step 44，`scripts/run_qemu.sh <elf>`）：官方測試 67 支有 66 支結果相同，C 程式、`two_tasks`、FreeRTOS 的輸出與結束碼都相同。NPU 的外殼（Step 45）：同一份 C++ 模型編成 `libbitexact_npu.so`，經一層 C 介面（[c_api.h](include/bitexact/npu/c_api.h)）裝進板子，暫存器、存取錯誤、重設、中斷線和模型逐次相同。Step 46 接上 DMA、時間與中斷：100 張影像的答案和 NumPy 相同、NPU 245300 個週期和模擬器相同（`scripts/run_qemu.sh build/dev/fw/npu_demo_irq.elf`）。Step 47：在 QEMU 的 `virt` 板子上開一個自己建的最小 Linux（6.18.71，17 項設定），跑自己寫的 init，約半秒開機到關機（`scripts/run_linux.sh`）。Step 48：`virt` 板子接上同一個 NPU（`-M virt,npu-lib=…`），核心模組 `bitexact_npu.ko` 照裝置樹找到它、讀出 ID 與版本；另外建一份開了 KASAN、kmemleak、lockdep 的核心，故意寫錯一個位元組，腳本指得出是哪一行。Step 49：驅動自己配 NPU 搆得到的記憶體、睡著等中斷；載入時加 `selftest=1000`，小 CNN 的七層輪流跑 1000 次，輸出和 NumPy 逐位元相同、中斷剛好 1000 次；NPU 不回應時會放棄、重設，下一層照常。還沒有給一般程式用的介面 |
 
 `bitexact run <elf> [--max-insns N]` 載入 ELF、跑到程式寫 `tohost` 為止：結束碼 0 = 通過，1 = 失敗或逾時（印出第幾項，以及第一次與最後一次 trap），2 = 載不進來或用法錯誤。`scripts/run_riscv_tests.sh --bitexact build/dev/bitexact` 建出並跑完整套官方測試。加上 `--trace FILE` 會每條退休的指令寫一行紀錄（格式和 Spike 的 `--log-commits` 相同）；`scripts/diff_spike.sh --bitexact build/dev/bitexact <elf>...` 讓兩邊各跑一次、逐指令比對，指出第一個不同的地方。`scripts/run_random.sh --bitexact build/dev/bitexact --count C --seed S` 產生 C 支隨機程式、每一支都這樣比；有不同時印出種子與重現的指令，程式和兩邊的紀錄留在 `build/random-fail/`。`scripts/run_isa_coverage.sh --bitexact build/dev/bitexact` 列出規格的哪些情況發生過、還缺哪些；`scripts/code_coverage.sh` 量程式碼覆蓋率（要 `gcovr`）。
 
@@ -84,7 +84,7 @@ CI（`.github/workflows/ci.yml`）跑的是同一支腳本：push 與 PR 跑 `--
 | linux-host-build | 給 QEMU 載入的 NPU 模型；不需要裸機的 RISC-V 編譯器 |
 | linux-boot | 在 `virt` 板子上開機、跑 init 與一般程式、關機；程式沒過、核心 panic、卡住、映像壞掉時，結束碼是 1 而且說得出停在哪裡 |
 | linux-probe | 兩份核心各跑一遍：找到 NPU、讀出 ID，重複載入 100 次沒有漏掉記憶體，ID 不對就不接手；故意寫錯的驅動，KASAN、kmemleak、sparse 各自抓得到 |
-| linux-selftest | 驅動載入時自己跑：六種層的輸出、形狀、週期和 NumPy 與規格的公式相同，1000 層剛好 1000 次中斷；NPU 不回應、4 GiB 的記憶體、規格允許的最慢一層、在中斷裡睡覺、忘了還緩衝區 |
+| linux-selftest | 驅動載入時自己跑：六種層的輸出、形狀、週期和 NumPy 與規格的公式相同，1000 層剛好 1000 次中斷；NPU 不回應、4 GiB 的記憶體、規格允許的最慢一層、在中斷裡睡覺、忘了還緩衝區；輸出超出緩衝區任何一端一個位元組都被 NPU 拒絕 |
 
 只想手動建置：
 

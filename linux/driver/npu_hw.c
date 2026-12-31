@@ -102,6 +102,13 @@ int bitexact_npu_run(struct bitexact_npu *npu, const struct bitexact_npu_job *jo
 	/* 要在 START 之前：做完的中斷可能馬上就來。 */
 	reinit_completion(&npu->done);
 
+	/*
+	 * NPU 只准碰這塊緩衝區（規格 7.5）。一層要讀多長、寫多長，由緩衝區裡的層紀錄決定，驅動不去解析它：
+	 * 解析完到啟動之前，內容還可能被改掉；NPU 檢查的是它自己讀進來的那一份。
+	 * 重設會把視窗打開，所以每次啟動前都要設。
+	 */
+	npu_write(npu, NPU_DMA_BASE_OFFSET, base);
+	npu_write(npu, NPU_DMA_LIMIT_OFFSET, base + BITEXACT_NPU_BUF_SIZE - 1);
 	npu_write(npu, NPU_LAYER_ADDR_OFFSET, base + job->layer);
 	npu_write(npu, NPU_IN_ADDR_OFFSET, base + job->input);
 	npu_write(npu, NPU_OUT_ADDR_OFFSET, base + job->output);

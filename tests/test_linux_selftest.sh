@@ -25,7 +25,8 @@ for kernel in normal debug; do
     with "$WORK/cnn.bin" "${debug[@]}"
     expect "六種層各跑一次：輸出、形狀、週期都對" 0 'selftest: 7 of 7 layers correct, 7 interrupts' "${OPTS[@]}" "$WORK/tool" load=selftest=7
     expect "連跑 1000 次，中斷剛好 1000 次" 0 'selftest: 1000 of 1000 layers correct, 1000 interrupts' "${OPTS[@]}" "$WORK/tool" load=selftest=1000 cat=/proc/interrupts
-    has "/proc/interrupts 也是 1000" ' 1000 +SiFive PLIC +13 .*10010000\.npu'
+    has "輸出超出緩衝區的任何一端：NPU 拒絕，外面一個位元組都沒變" 'selftest: DMA window: one byte past either end is refused, nothing outside changed'
+    has "/proc/interrupts 是 1004：一千層，加上試視窗的四次" ' 1004 +SiFive PLIC +13 .*10010000\.npu'
     with "$WORK/cnn.bin" "${debug[@]}" --qemu "-global bitexact-npu.x-test-hang=3"
     expect "第 3 層不回應：放棄、重設，後面的照樣對" 0 'selftest: 6 of 7 layers correct, 6 interrupts' "${OPTS[@]}" "$WORK/tool" load=selftest=7,timeout_ms=500 unload load=selftest=7
     has "說出等了多久、NPU 還在忙" 'no answer after 500 ms, status 0x1: resetting'
@@ -71,4 +72,13 @@ expect "在中斷處理函式裡睡覺：除錯的核心當場說" 1 'BUG: sched
 has "指得出是哪個函式" 'bitexact_npu_irq at .*/npu_hw\.c:[0-9]+$'
 broken npu_hw.c 'dmam_alloc_coherent' 'dma_alloc_coherent'
 expect "緩衝區忘了還：DMA 除錯的清單上還有它" 1 'dmaleft: .*10010000\.npu coherent' --debug --npu "$LIB" --file "/bitexact_npu.ko=$BAD" "$WORK/tool" load unload dmaleft
+window() {  # <說明> <改哪一行> <改成什麼> <selftest 說的話>
+    broken npu_hw.c "$2" "$3"
+    expect "$1" 0 "selftest: DMA window: $4" --debug --npu "$LIB" --file "/bitexact_npu.ko=$BAD" --file "/lib/firmware/bitexact/selftest.bin=$WORK/cnn.bin" "$WORK/tool" load=selftest=7
+}
+window "視窗的尾端多算一個位元組" 'BITEXACT_NPU_BUF_SIZE - 1);' 'BITEXACT_NPU_BUF_SIZE);' 'output at offset 261633: NPU error code 0, expected 5; 1 bytes outside changed'
+window "忘了設視窗的開頭" '	npu_write(npu, NPU_DMA_BASE_OFFSET, base);' '' 'output at offset -1: NPU error code 0, expected 5; 1 bytes outside changed'
+# 寫出去的是 256 個；有 3 個答案剛好等於原本填的 0xa5，看不出來。
+window "忘了設視窗的尾端：緩衝區外面 253 個位元組變了" '	npu_write(npu, NPU_DMA_LIMIT_OFFSET, base + BITEXACT_NPU_BUF_SIZE - 1);' '' 'output at offset 261888: NPU error code 0, expected 5; 253 bytes outside changed'
+has "七層的答案照樣都對：不特地去試，看不出來" 'selftest: 7 of 7 layers correct'
 finish
