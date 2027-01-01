@@ -16,6 +16,7 @@ module gemm_sva #(
     input logic signed [npu_pkg::INT8_W-1:0] load_w[N],
     input logic signed [npu_pkg::XOFF_W-1:0] in_x[N],
     input logic                              psum_valid[N],
+    input logic                              acc_valid[N],
     input logic                              out_valid[N]
 );
   default clocking @(posedge clk); endclocking
@@ -25,8 +26,13 @@ module gemm_sva #(
     else $error("這一塊的起點已經超出 K 或 M");
 
   for (genvar i = 0; i < N; i++) begin : g
-    column_beyond_m_not_written : assert property (out_valid[i] |-> requant && 32'(m_base) + i < 32'(dim_m))
-      else $error("超出 M 的行（第 %0d 行）寫了輸出", i);
+    column_beyond_m_not_written : assert property (acc_valid[i] |-> requant && 32'(m_base) + i < 32'(dim_m))
+      else $error("超出 M 的行（第 %0d 行）送進了再量化", i);
+    // 「有效」要和值一起走過管線：早一個或晚一個週期，寫進 OBUF 的就是別的位置的值。
+    valid_travels_with_data : assert property (acc_valid[i] |-> ##(npu_pkg::RQ_STAGES) out_valid[i])
+      else $error("第 %0d 行送進再量化的值，RQ_STAGES 個週期之後沒有寫出去", i);
+    nothing_else_is_written : assert property (out_valid[i] |-> $past(acc_valid[i], npu_pkg::RQ_STAGES))
+      else $error("第 %0d 行寫了輸出，但 RQ_STAGES 個週期之前沒有送值進再量化", i);
     column_beyond_m_is_zero : assert property (loading && 32'(m_base) + i >= 32'(dim_m) |-> load_w[i] == 0)
       else $error("超出 M 的行（第 %0d 行）載入的權重不是 0", i);
     row_beyond_k_is_zero : assert property (streaming && 32'(k_base) + i >= 32'(dim_k) |-> in_x[i] == 0)

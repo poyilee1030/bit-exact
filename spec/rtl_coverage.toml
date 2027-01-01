@@ -56,12 +56,6 @@ why = "從 0 數到 1023"
 
 [[never]]
 kind = "toggle"
-name = "g_lane.half"
-bits = "13-21"
-why = "格數的一半，最多 4096；和 22 位元的總和相加，寬度跟著它"
-
-[[never]]
-kind = "toggle"
 name = "mask|remainder|threshold"
 file = "requant\\.sv"
 bits = "31"

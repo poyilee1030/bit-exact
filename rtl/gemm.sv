@@ -27,7 +27,7 @@ module gemm #(
     // 現在做到哪裡：外面照這幾個值把資料放上來
     output logic                              loading,
     output logic                              streaming,
-    output logic                              requant,
+    output logic                              requant,     // 第 cnt 個位置的累加值讀出來，送進再量化
     output logic        [            P_W-1:0] cnt,
     output logic        [            K_W-1:0] k_base,
     output logic        [            M_W-1:0] m_base,
@@ -41,9 +41,10 @@ module gemm #(
     input  logic signed [npu_pkg::INT8_W-1:0] act_min,
     input  logic signed [npu_pkg::INT8_W-1:0] act_max,
 
-    output logic                              out_valid[N], // requant：第 cnt 個位置、第 m_base + c 個通道
-    output logic signed [npu_pkg::INT8_W-1:0] out_data[N],
+    output logic                              acc_valid[N], // requant：讀的是第 m_base + c 個通道（超出 M 的是 0）
     output logic signed [ npu_pkg::ACC_W-1:0] out_acc[N],   // 再量化之前的累加值：除錯與測試用
+    output logic                              out_valid[N], // RQ_STAGES 個週期之後：同一個位置的 int8 出來了
+    output logic signed [npu_pkg::INT8_W-1:0] out_data[N],
     output logic                              overflow      // 這個週期有一個有效的累加值超出 int32
 );
   // 下面有幾個輸出腳故意不接（只給各模組自己的測試看）：寫成 .mac() 明說不接，並關掉「空的接腳」這一條警告。
@@ -85,12 +86,20 @@ module gemm #(
   logic over[N];
   for (genvar c = 0; c < N; c++) begin : g_requant
     requant u_requant (
+        .clk,
         .acc(out_acc[c][31:0]), .mult(mult[c]), .shift(shift[c]), .zp, .act_min, .act_max,
         .shifted(), .high(), .scaled(), .result(out_data[c])
     );
-    assign out_valid[c] = requant && col_on[c];
+    assign acc_valid[c] = requant && col_on[c];
+    // 「這個值有效」跟著值一起走過三排正反器：值到哪裡，它就到哪裡。
+    logic [npu_pkg::RQ_STAGES-1:0] valid_q;
+    always_ff @(posedge clk) begin
+      if (!rst_n) valid_q <= '0;
+      else valid_q <= {valid_q[npu_pkg::RQ_STAGES-2:0], acc_valid[c]};
+    end
+    assign out_valid[c] = valid_q[npu_pkg::RQ_STAGES-1];
     // 33 位元放得進 int32：最高兩個位元相同（多出來的那個只是符號的重複）。
-    assign over[c] = out_valid[c] && out_acc[c][32] != out_acc[c][31];
+    assign over[c] = acc_valid[c] && out_acc[c][32] != out_acc[c][31];
   end
   always_comb begin
     overflow = 1'b0;

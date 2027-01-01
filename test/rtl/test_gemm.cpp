@@ -109,11 +109,12 @@ class Gemm {
         return yes ? what + std::to_string(i) + unit : std::string("沒有");
     }
     std::string compare(const Problem& a, const std::vector<int64_t>& acc, const std::vector<ArrayEvent>& events, bool last) {
-        int load_row = -1, stream_p = -1, requant_p = -1;
+        int load_row = -1, stream_p = -1, requant_p = -1, write_p = -1;
         for (const ArrayEvent& e : events) {
             if (e.kind == ArrayEvent::LoadRow) load_row = e.row;
             if (e.kind == ArrayEvent::Mac && e.row == 0 && e.col == 0) stream_p = e.p;  // 向量進陣列的那個週期
             if (e.kind == ArrayEvent::Requant) requant_p = e.p;
+            if (e.kind == ArrayEvent::Write) write_p = e.p;
         }
         if (dut_->loading != (load_row >= 0) || (load_row >= 0 && dut_->cnt != load_row))
             return "RTL " + doing(dut_->loading, "載入第 ", dut_->cnt, " 列") + "，模型 " + doing(load_row >= 0, "載入第 ", load_row, " 列");
@@ -124,23 +125,32 @@ class Gemm {
             return "RTL " + doing(dut_->requant, "再量化第 ", dut_->cnt, " 個位置") + "，模型 " +
                    doing(requant_p >= 0, "再量化第 ", requant_p, " 個位置");
         if (dut_->done != last || dut_->ready != last) return "done／ready 只能在最後一個週期是 1";
+        // 寫出去的 int8：比讀累加值晚 3 個週期（再量化的管線），所以和讀累加值分開比。
+        for (int c = 0; c < N; ++c) {
+            const int m = dut_->m_base + c;
+            if (dut_->out_valid[u(c)] != (write_p >= 0 && m < a.M))
+                return "第 " + std::to_string(m) + " 個通道的 out_valid 不對（模型：" + doing(write_p >= 0, "寫第 ", write_p, " 個位置") + "）";
+            if (write_p < 0 || m >= a.M) continue;
+            const int64_t v = acc[u(write_p * a.M + m)];
+            if (v < kMin || v > kMax) continue;  // 溢位的那一格：答案沒有意義
+            const int out = npu::requantize(static_cast<int32_t>(v), a.mult[u(m)], a.shift[u(m)], a.zp, a.act_min, a.act_max);
+            if (from_bits<8>(dut_->out_data[u(c)]) != out)
+                return "輸出 (p, m) = (" + std::to_string(write_p) + ", " + std::to_string(m) + ")：int8 是 " +
+                       std::to_string(from_bits<8>(dut_->out_data[u(c)])) + "，模型 " + std::to_string(out);
+        }
+        for (int c = 0; c < N; ++c)
+            if (dut_->acc_valid[u(c)] != (requant_p >= 0 && dut_->m_base + c < a.M))
+                return "第 " + std::to_string(dut_->m_base + c) + " 個通道的 acc_valid 不對";
         if (requant_p < 0) return dut_->overflow ? "不在再量化，卻舉起 overflow" : "";
         bool over = false;  // 這個週期該不該舉起 overflow
         for (int c = 0; c < N; ++c) {
             const int m = dut_->m_base + c;
-            if (dut_->out_valid[u(c)] != (m < a.M)) return "第 " + std::to_string(m) + " 個通道的 out_valid 不對";
             if (m >= a.M) continue;
             const std::string at = "輸出 (p, m) = (" + std::to_string(requant_p) + ", " + std::to_string(m) + ")：";
             const int64_t want = acc[u(requant_p * a.M + m)];
             const int64_t got = static_cast<int64_t>(dut_->out_acc[u(c)] << 31) >> 31;  // 33 位元有號數
             if (got != want) return at + "RTL 的累加值 " + std::to_string(got) + "，模型 " + std::to_string(want);
-            if (want < kMin || want > kMax) {
-                over = true;
-                continue;
-            }
-            const int out = npu::requantize(static_cast<int32_t>(want), a.mult[u(m)], a.shift[u(m)], a.zp, a.act_min, a.act_max);
-            if (from_bits<8>(dut_->out_data[u(c)]) != out)
-                return at + "累加值相同，int8 是 " + std::to_string(from_bits<8>(dut_->out_data[u(c)])) + "，模型 " + std::to_string(out);
+            over = over || want < kMin || want > kMax;
         }
         if (dut_->overflow != over)
             return "再量化第 " + std::to_string(requant_p) + " 個位置：overflow 是 " + std::to_string(dut_->overflow) +
@@ -153,7 +163,7 @@ class Gemm {
 
 uint64_t formula(int n, int P, int K, int M) {  // 規格 4.2 的 G，另外寫一次
     const int tk = (K + n - 1) / n, tm = (M + n - 1) / n;
-    return static_cast<uint64_t>(tm * (tk * (3 * n + P - 2) + P));
+    return static_cast<uint64_t>(tm * (tk * (3 * n + P - 2) + P + 3));
 }
 
 Problem random_problem(std::mt19937_64& rng, int P, int K, int M) {
@@ -172,9 +182,9 @@ Problem random_problem(std::mt19937_64& rng, int P, int K, int M) {
     return a;
 }
 
-// 規格 4.4 的例子 B：N = 2、P = 2、K = 3、M = 3，28 個週期；補 0 的列與行花週期，但不寫進輸出。
+// 規格 4.4 的例子 B：N = 2、P = 2、K = 3、M = 3，34 個週期；補 0 的列與行花週期，但不寫進輸出。
 TEST(GemmRtl, ExampleB) {
-    ASSERT_EQ(formula(2, 2, 3, 3), 28u);
+    ASSERT_EQ(formula(2, 2, 3, 3), 34u);
     Gemm<Vgemm_n2, 2> g("gemm_ExampleB");
     EXPECT_TRUE(g.matches({2, 3, 3, {1, -2, 3, 4, 5, -6}, {1, 2, 3, -4, 5, -6, 7, 8, -9}, {10, 20, 30},
                            {1 << 30, 1 << 30, 1 << 30}, {0, 0, 0}}));

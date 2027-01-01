@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 56 — 切開最長的兩條路：除法與再量化 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step55.html">← Step 55：量面積與時脈</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 56</span>
+  <h1>切開最長的兩條路：除法與再量化</h1>
+  <p class="lede">上一章量出來，時脈被兩條長路卡在 14 MHz：平均池化的除法，和再量化。
+這一章把它們<strong class="key">切成好幾個週期</strong>。週期數多 4%，時脈快四倍多，答案一個位元都沒有變。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-pipe">2</a></td><td>rtl/requant.sv</td><td>中間放三排正反器，切成四段</td></tr>
+  <tr><td><a href="#sec-travel">3</a></td><td>rtl/gemm.sv、gemm_ctrl.sv、npu_compute.sv</td><td>有效與位址跟著值走；多一個「等清空」的狀態</td></tr>
+  <tr><td><a href="#sec-div">4</a></td><td class="new">rtl/avg_div.sv</td><td>一個週期算商的一個位元</td></tr>
+  <tr><td><a href="#sec-div">4</a></td><td>rtl/ppu.sv</td><td>窗口走完之後停 8 個週期</td></tr>
+  <tr><td><a href="#sec-cost">5</a></td><td>docs/npu-spec.md、src/npu/mac_array.cpp、scripts/report_npu.py</td><td>規格 1.5 的公式，模型照著數</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>一個週期做不完的事，就分成好幾個週期做。</div>
+  <div><h4>這一章的互動雙方</h4>長路 ⇄ 中間的正反器。</div>
+  <div><h4>這一步不做</h4>池化比最大值、讀緩衝區那些路不動。它們是新的瓶頸，留到以後決定。</div>
+</div>
+
+<div class="legend"><span class="npu">運算</span><span class="model">空著、沒有變</span><span class="host">搬運與其他</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-cut">1　切一刀，時脈就變快</h2>
+<figure class="fig" id="fig-56-1">
+<svg viewBox="0 0 1040 300" role="img" aria-label="一條長路中間放進正反器，變成好幾條短路；時脈的一格只要裝得下最長的那一段">
+  <defs><marker id="step56-cut" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">改之前：一條長路，要在一個週期裡走完</text>
+  <rect x="20.0" y="40" width="34.0" height="60.0" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <text class="s-lbl" x="37" y="75" text-anchor="middle"></text>
+  <rect x="62.0" y="40" width="868.0" height="60.0" rx="4" fill="var(--bad)" fill-opacity="0.3" stroke="var(--bad)"/>
+  <text class="s-lbl" x="496" y="75" text-anchor="middle">左移　→　乘　→　捨入　→　右移、加 zero point、夾值</text>
+  <rect x="938.0" y="40" width="34.0" height="60.0" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <text class="s-lbl" x="955" y="75" text-anchor="middle"></text>
+  <path class="s-arrow" d="M62 118 L930 118" marker-end="url(#step56-cut)"/>
+  <text class="s-bad" x="496" y="138" text-anchor="middle">時脈的一格至少要這麼長</text>
+  <text class="s-lbl" x="20" y="176">改之後：中間放三排正反器，每一段各走一個週期</text>
+  <rect x="20.0" y="190" width="34.0" height="60.0" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <text class="s-lbl" x="37" y="225" text-anchor="middle"></text>
+  <rect x="62.0" y="190" width="180.0" height="60.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="152" y="225" text-anchor="middle">左移</text>
+  <rect x="250.0" y="190" width="34.0" height="60.0" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <text class="s-lbl" x="267" y="225" text-anchor="middle"></text>
+  <rect x="292.0" y="190" width="180.0" height="60.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="382" y="225" text-anchor="middle">乘</text>
+  <rect x="480.0" y="190" width="34.0" height="60.0" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <text class="s-lbl" x="497" y="225" text-anchor="middle"></text>
+  <rect x="522.0" y="190" width="180.0" height="60.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="612" y="225" text-anchor="middle">捨入</text>
+  <rect x="710.0" y="190" width="34.0" height="60.0" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <text class="s-lbl" x="727" y="225" text-anchor="middle"></text>
+  <rect x="752.0" y="190" width="180.0" height="60.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="842" y="225" text-anchor="middle">右移、加、夾</text>
+  <rect x="940.0" y="190" width="34.0" height="60.0" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <text class="s-lbl" x="957" y="225" text-anchor="middle"></text>
+  <path class="s-arrow" d="M752 268 L932 268" marker-end="url(#step56-cut)"/>
+  <text class="s-ok" x="842" y="288" text-anchor="middle">只要裝得下最長的這一段</text>
+  <text class="s-key" x="1020" y="26" text-anchor="end">■ 正反器</text>
+</svg>
+<figcaption>圖 56.1　正反器像接力賽的交棒點：每個上升緣，每一段把做到一半的東西交給下一段。</figcaption>
+</figure>
+<figure class="fig" id="fig-56-2">
+<svg viewBox="0 0 1040 372" role="img" aria-label="兩種切法。管線：四段電路各做各的，每個週期都收一個新的值。多週期：同一份電路重複用八次，做完才收下一個">
+  <text class="s-lbl" x="20" y="26">管線（再量化）：像輸送帶</text>
+  <text class="s-sm" x="20" y="48">四段電路都在，每個週期都放一個新的上去</text>
+  <text class="s-lbl" x="540" y="26">多週期（除法）：像 for 迴圈</text>
+  <text class="s-sm" x="540" y="48">電路只有一份，同一個值繞 8 圈</text>
+  <text class="s-sm" x="20" y="104">週期 0</text>
+  <rect x="90.0" y="84" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="135" y="103" text-anchor="middle">第 0 個</text>
+  <rect x="188.0" y="84" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="233" y="103" text-anchor="middle"></text>
+  <rect x="286.0" y="84" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="331" y="103" text-anchor="middle"></text>
+  <rect x="384.0" y="84" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="429" y="103" text-anchor="middle"></text>
+  <text class="s-sm" x="20" y="138">週期 1</text>
+  <rect x="90.0" y="118" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="135" y="137" text-anchor="middle">第 1 個</text>
+  <rect x="188.0" y="118" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="233" y="137" text-anchor="middle">第 0 個</text>
+  <rect x="286.0" y="118" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="331" y="137" text-anchor="middle"></text>
+  <rect x="384.0" y="118" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="429" y="137" text-anchor="middle"></text>
+  <text class="s-sm" x="20" y="172">週期 2</text>
+  <rect x="90.0" y="152" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="135" y="171" text-anchor="middle">第 2 個</text>
+  <rect x="188.0" y="152" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="233" y="171" text-anchor="middle">第 1 個</text>
+  <rect x="286.0" y="152" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="331" y="171" text-anchor="middle">第 0 個</text>
+  <rect x="384.0" y="152" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="429" y="171" text-anchor="middle"></text>
+  <text class="s-sm" x="20" y="206">週期 3</text>
+  <rect x="90.0" y="186" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="135" y="205" text-anchor="middle"></text>
+  <rect x="188.0" y="186" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="233" y="205" text-anchor="middle">第 2 個</text>
+  <rect x="286.0" y="186" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="331" y="205" text-anchor="middle">第 1 個</text>
+  <rect x="384.0" y="186" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="429" y="205" text-anchor="middle">第 0 個</text>
+  <text class="s-sm" x="20" y="240">週期 4</text>
+  <rect x="90.0" y="220" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="135" y="239" text-anchor="middle"></text>
+  <rect x="188.0" y="220" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="233" y="239" text-anchor="middle"></text>
+  <rect x="286.0" y="220" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="331" y="239" text-anchor="middle">第 2 個</text>
+  <rect x="384.0" y="220" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="429" y="239" text-anchor="middle">第 1 個</text>
+  <text class="s-sm" x="20" y="274">週期 5</text>
+  <rect x="90.0" y="254" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="135" y="273" text-anchor="middle"></text>
+  <rect x="188.0" y="254" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="233" y="273" text-anchor="middle"></text>
+  <rect x="286.0" y="254" width="90.0" height="28.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="331" y="273" text-anchor="middle"></text>
+  <rect x="384.0" y="254" width="90.0" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="429" y="273" text-anchor="middle">第 2 個</text>
+  <text class="s-sm" x="135" y="76" text-anchor="middle">左移</text>
+  <text class="s-sm" x="233" y="76" text-anchor="middle">乘</text>
+  <text class="s-sm" x="331" y="76" text-anchor="middle">捨入</text>
+  <text class="s-sm" x="429" y="76" text-anchor="middle">夾值</text>
+  <text class="s-sm" x="540" y="100">週期 0</text>
+  <rect x="620.0" y="84" width="190.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="715" y="99" text-anchor="middle">第 0 個：商的位元 7</text>
+  <text class="s-sm" x="540" y="125">週期 1</text>
+  <rect x="620.0" y="109" width="190.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="715" y="124" text-anchor="middle">第 0 個：商的位元 6</text>
+  <text class="s-sm" x="540" y="150">週期 2</text>
+  <rect x="620.0" y="134" width="190.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="715" y="149" text-anchor="middle">第 0 個：商的位元 5</text>
+  <text class="s-sm" x="540" y="175">週期 3</text>
+  <rect x="620.0" y="159" width="190.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="715" y="174" text-anchor="middle">第 0 個：商的位元 4</text>
+  <text class="s-sm" x="540" y="200">週期 4</text>
+  <rect x="620.0" y="184" width="190.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="715" y="199" text-anchor="middle">第 0 個：商的位元 3</text>
+  <text class="s-sm" x="540" y="225">週期 5</text>
+  <rect x="620.0" y="209" width="190.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="715" y="224" text-anchor="middle">第 0 個：商的位元 2</text>
+  <text class="s-sm" x="540" y="250">週期 6</text>
+  <rect x="620.0" y="234" width="190.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="715" y="249" text-anchor="middle">第 0 個：商的位元 1</text>
+  <text class="s-sm" x="540" y="275">週期 7</text>
+  <rect x="620.0" y="259" width="190.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="715" y="274" text-anchor="middle">第 0 個：商的位元 0</text>
+  <text class="s-sm" x="830" y="180">下一個值</text>
+  <text class="s-sm" x="830" y="200">等 8 圈做完才進得來</text>
+  <text class="s-ok" x="20" y="318">3 個值，第 3 個週期起每個週期出來一個</text>
+  <text class="s-key" x="540" y="318">1 個值要 8 個週期，但只要一個減法器</text>
+  <text class="s-sm" x="20" y="352">怎麼選：再量化每個輸出都要用，所以花面積買速度；平均池化的除法一張圖只有 8 次，所以慢慢算、省面積。</text>
+</svg>
+<figcaption>圖 56.2　左邊花面積買速度，右邊花時間省面積。C++ 裡兩種寫起來都只是呼叫一個函式，硬體要自己選。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-pipe">2　再量化：四段的管線</h2>
+<figure class="fig" id="fig-56-3">
+<svg viewBox="0 0 1040 268" role="img" aria-label="再量化的四段，段與段之間是正反器。每一段各做什麼，值在第幾個週期到">
+  <defs><marker id="step56-stages" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="70">累加值</text>
+  <text class="s-sm" x="20" y="90">33 位元</text>
+  <path class="s-arrow" d="M84 74 L108 74" marker-end="url(#step56-stages)"/>
+  <rect x="112.0" y="44" width="150.0" height="62.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="187" y="80" text-anchor="middle">左移並夾值</text>
+  <text class="s-sm" x="187" y="34" text-anchor="middle">第 1 段</text>
+  <path class="s-arrow" d="M264 74 L280 74" marker-end="url(#step56-stages)"/>
+  <rect x="282.0" y="38" width="20.0" height="74.0" rx="4" fill="var(--key)" fill-opacity="0.7" stroke="var(--key)"/>
+  <text class="s-lbl" x="292" y="80" text-anchor="middle"></text>
+  <text class="s-mono" x="292" y="134" text-anchor="middle">shifted</text>
+  <text class="s-sm" x="292" y="154" text-anchor="middle">32 位元</text>
+  <path class="s-arrow" d="M304 74 L334 74" marker-end="url(#step56-stages)"/>
+  <rect x="338.0" y="44" width="150.0" height="62.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="413" y="80" text-anchor="middle">乘以 m</text>
+  <text class="s-sm" x="413" y="34" text-anchor="middle">第 2 段</text>
+  <path class="s-arrow" d="M490 74 L506 74" marker-end="url(#step56-stages)"/>
+  <rect x="508.0" y="38" width="20.0" height="74.0" rx="4" fill="var(--key)" fill-opacity="0.7" stroke="var(--key)"/>
+  <text class="s-lbl" x="518" y="80" text-anchor="middle"></text>
+  <text class="s-mono" x="518" y="134" text-anchor="middle">product</text>
+  <text class="s-sm" x="518" y="154" text-anchor="middle">64 位元</text>
+  <path class="s-arrow" d="M530 74 L560 74" marker-end="url(#step56-stages)"/>
+  <rect x="564.0" y="44" width="150.0" height="62.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="639" y="80" text-anchor="middle">捨入、取高 32 位</text>
+  <text class="s-sm" x="639" y="34" text-anchor="middle">第 3 段</text>
+  <path class="s-arrow" d="M716 74 L732 74" marker-end="url(#step56-stages)"/>
+  <rect x="734.0" y="38" width="20.0" height="74.0" rx="4" fill="var(--key)" fill-opacity="0.7" stroke="var(--key)"/>
+  <text class="s-lbl" x="744" y="80" text-anchor="middle"></text>
+  <text class="s-mono" x="744" y="134" text-anchor="middle">high</text>
+  <text class="s-sm" x="744" y="154" text-anchor="middle">32 位元</text>
+  <path class="s-arrow" d="M756 74 L786 74" marker-end="url(#step56-stages)"/>
+  <rect x="790.0" y="44" width="150.0" height="62.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="865" y="80" text-anchor="middle">右移、＋zp、夾值</text>
+  <text class="s-sm" x="865" y="34" text-anchor="middle">第 4 段</text>
+  <text class="s-mono" x="1000" y="134" text-anchor="end">result</text>
+  <text class="s-sm" x="1000" y="154" text-anchor="end">寫進 OBUF</text>
+  <text class="s-key" x="187" y="190" text-anchor="middle">第 j 個週期</text>
+  <text class="s-key" x="413" y="190" text-anchor="middle">第 j ＋ 1 個週期</text>
+  <text class="s-key" x="639" y="190" text-anchor="middle">第 j ＋ 2 個週期</text>
+  <text class="s-key" x="865" y="190" text-anchor="middle">第 j ＋ 3 個週期</text>
+  <text class="s-sm" x="20" y="226">整段裡最貴的是 32 × 32 的乘法，所以它自己佔一個週期；捨入是一個 64 位元的加法，也自己一段。</text>
+  <text class="s-sm" x="20" y="252">m、s、zero point 不跟著走：同一批值做完之前它們不會變，少存好幾百個正反器。</text>
+</svg>
+<figcaption>圖 56.3　運算的式子和第 21 章一模一樣，只是中間多了三個「先記下來」。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/requant.sv" data-start="54" data-end="60" data-rev="WORKTREE"><figcaption><span class="src">rtl/requant.sv:54–60</span> — 全部的改動就是這一塊：本來直接接過去的三條線，改成每個上升緣才換<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="54">  // 管線的三排正反器。不重置：還沒有值走到的時候是什麼都沒關係，寫不寫由外面的 valid 決定。</span><span class="ln" data-n="55">  always_ff @(posedge clk) begin</span><span class="ln" data-n="56">    shifted &lt;= shifted_d;</span><span class="ln" data-n="57">    // 兩個 32 位元有號數的積要 64 位元。先各自延伸成 64 位元再乘：寫 shifted * mult 只會留下低 32 位元。</span><span class="ln hl" data-n="58">    product &lt;= 64&#x27;(shifted) * 64&#x27;(mult);</span><span class="ln" data-n="59">    high    &lt;= high_d;</span><span class="ln" data-n="60">  end</span></code></pre></figure>
+<figure class="fig" id="fig-56-4">
+<svg viewBox="0 0 1040 292" role="img" aria-label="規格 4.3 的例子 A，週期 6 到 12：三個位置依序讀出來，各自晚三個週期寫出去；最後三個週期是等管線清空">
+  <text class="s-sm" x="273" y="26" text-anchor="middle">週期 6</text>
+  <text class="s-sm" x="387" y="26" text-anchor="middle">週期 7</text>
+  <text class="s-sm" x="501" y="26" text-anchor="middle">週期 8</text>
+  <text class="s-sm" x="615" y="26" text-anchor="middle">週期 9</text>
+  <text class="s-sm" x="729" y="26" text-anchor="middle">週期 10</text>
+  <text class="s-sm" x="843" y="26" text-anchor="middle">週期 11</text>
+  <text class="s-sm" x="957" y="26" text-anchor="middle">週期 12</text>
+  <text class="s-sm" x="20" y="61">讀累加值（第 1 段）</text>
+  <rect x="220.0" y="40" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="273" y="61" text-anchor="middle"></text>
+  <rect x="334.0" y="40" width="106.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="387" y="61" text-anchor="middle">位置 0</text>
+  <rect x="448.0" y="40" width="106.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="501" y="61" text-anchor="middle">位置 1</text>
+  <rect x="562.0" y="40" width="106.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="615" y="61" text-anchor="middle">位置 2</text>
+  <rect x="676.0" y="40" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="729" y="61" text-anchor="middle"></text>
+  <rect x="790.0" y="40" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="843" y="61" text-anchor="middle"></text>
+  <rect x="904.0" y="40" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="957" y="61" text-anchor="middle"></text>
+  <text class="s-sm" x="20" y="101">第 2 段</text>
+  <rect x="220.0" y="80" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="273" y="101" text-anchor="middle"></text>
+  <rect x="334.0" y="80" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="387" y="101" text-anchor="middle"></text>
+  <rect x="448.0" y="80" width="106.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="501" y="101" text-anchor="middle">位置 0</text>
+  <rect x="562.0" y="80" width="106.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="615" y="101" text-anchor="middle">位置 1</text>
+  <rect x="676.0" y="80" width="106.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="729" y="101" text-anchor="middle">位置 2</text>
+  <rect x="790.0" y="80" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="843" y="101" text-anchor="middle"></text>
+  <rect x="904.0" y="80" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="957" y="101" text-anchor="middle"></text>
+  <text class="s-sm" x="20" y="141">第 3 段</text>
+  <rect x="220.0" y="120" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="273" y="141" text-anchor="middle"></text>
+  <rect x="334.0" y="120" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="387" y="141" text-anchor="middle"></text>
+  <rect x="448.0" y="120" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="501" y="141" text-anchor="middle"></text>
+  <rect x="562.0" y="120" width="106.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="615" y="141" text-anchor="middle">位置 0</text>
+  <rect x="676.0" y="120" width="106.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="729" y="141" text-anchor="middle">位置 1</text>
+  <rect x="790.0" y="120" width="106.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="843" y="141" text-anchor="middle">位置 2</text>
+  <rect x="904.0" y="120" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="957" y="141" text-anchor="middle"></text>
+  <text class="s-sm" x="20" y="181">第 4 段，寫進 OBUF</text>
+  <rect x="220.0" y="160" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="273" y="181" text-anchor="middle"></text>
+  <rect x="334.0" y="160" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="387" y="181" text-anchor="middle"></text>
+  <rect x="448.0" y="160" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="501" y="181" text-anchor="middle"></text>
+  <rect x="562.0" y="160" width="106.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.06" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="615" y="181" text-anchor="middle"></text>
+  <rect x="676.0" y="160" width="106.0" height="32.0" rx="4" fill="var(--ok)" fill-opacity="0.5" stroke="var(--ok)"/>
+  <text class="s-lbl" x="729" y="181" text-anchor="middle">位置 0</text>
+  <rect x="790.0" y="160" width="106.0" height="32.0" rx="4" fill="var(--ok)" fill-opacity="0.5" stroke="var(--ok)"/>
+  <text class="s-lbl" x="843" y="181" text-anchor="middle">位置 1</text>
+  <rect x="904.0" y="160" width="106.0" height="32.0" rx="4" fill="var(--ok)" fill-opacity="0.5" stroke="var(--ok)"/>
+  <text class="s-lbl" x="957" y="181" text-anchor="middle">位置 2</text>
+  <path class="s-dash" d="M672 34 L672 206"/>
+  <text class="s-sm" x="505" y="226" text-anchor="middle">P = 3 個週期：每個週期送一個</text>
+  <text class="s-key" x="847" y="226" text-anchor="middle">多出來的 3 個週期</text>
+  <text class="s-lbl" x="20" y="258">P 個位置要 P ＋ 3 個週期，不是 4 × P。P 越大，多的 3 個週期越不明顯。</text>
+  <text class="s-sm" x="20" y="282">週期 13 下一塊才開始載入權重。讓它和這 3 個週期重疊會更快，但控制變複雜，這一步不做。</text>
+</svg>
+<figcaption>圖 56.4　橫著看是一段電路，斜著看是一個位置的旅程。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-travel">3　值走多遠，它的標籤就要走多遠</h2>
+<figure class="fig" id="fig-56-5">
+<svg viewBox="0 0 1040 326" role="img" aria-label="值、有效、位址要走過一樣多排的正反器。少一排，寫進去的就是別人的值">
+  <text class="s-ok" x="20" y="30">對的：三樣東西都走 3 排</text>
+  <text class="s-sm" x="20" y="66">從管線出來的值</text>
+  <text class="s-sm" x="20" y="106">同一個週期的位址</text>
+  <rect x="210.0" y="46" width="168.0" height="30.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="294" y="66" text-anchor="middle">位置 0 的 int8</text>
+  <rect x="210.0" y="86" width="168.0" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.35" stroke="var(--ok)"/>
+  <text class="s-lbl" x="294" y="106" text-anchor="middle">寫到位置 0</text>
+  <rect x="390.0" y="46" width="168.0" height="30.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="474" y="66" text-anchor="middle">位置 1 的 int8</text>
+  <rect x="390.0" y="86" width="168.0" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.35" stroke="var(--ok)"/>
+  <text class="s-lbl" x="474" y="106" text-anchor="middle">寫到位置 1</text>
+  <rect x="570.0" y="46" width="168.0" height="30.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="654" y="66" text-anchor="middle">位置 2 的 int8</text>
+  <rect x="570.0" y="86" width="168.0" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.35" stroke="var(--ok)"/>
+  <text class="s-lbl" x="654" y="106" text-anchor="middle">寫到位置 2</text>
+  <rect x="750.0" y="46" width="168.0" height="30.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="834" y="66" text-anchor="middle">位置 3 的 int8</text>
+  <rect x="750.0" y="86" width="168.0" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.35" stroke="var(--ok)"/>
+  <text class="s-lbl" x="834" y="106" text-anchor="middle">寫到位置 3</text>
+  <text class="s-ok" x="940" y="86">每一格都對</text>
+  <text class="s-bad" x="20" y="176">錯的：位址只走 2 排</text>
+  <text class="s-sm" x="20" y="212">從管線出來的值</text>
+  <text class="s-sm" x="20" y="252">同一個週期的位址</text>
+  <rect x="210.0" y="192" width="168.0" height="30.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="294" y="212" text-anchor="middle">位置 0 的 int8</text>
+  <rect x="210.0" y="232" width="168.0" height="30.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="294" y="252" text-anchor="middle">寫到位置 1</text>
+  <rect x="390.0" y="192" width="168.0" height="30.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="474" y="212" text-anchor="middle">位置 1 的 int8</text>
+  <rect x="390.0" y="232" width="168.0" height="30.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="474" y="252" text-anchor="middle">寫到位置 2</text>
+  <rect x="570.0" y="192" width="168.0" height="30.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="654" y="212" text-anchor="middle">位置 2 的 int8</text>
+  <rect x="570.0" y="232" width="168.0" height="30.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-lbl" x="654" y="252" text-anchor="middle">寫到位置 3</text>
+  <rect x="750.0" y="192" width="168.0" height="30.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="834" y="212" text-anchor="middle">位置 3 的 int8</text>
+  <rect x="750.0" y="232" width="168.0" height="30.0" rx="4" fill="var(--c-model)" fill-opacity="0.35" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="834" y="252" text-anchor="middle">？</text>
+  <text class="s-bad" x="940" y="232">每一格都錯一位</text>
+  <text class="s-key" x="20" y="312">值是對的、寫的次數也對，只有放錯地方。所以測試要比「哪個週期、寫到哪裡、寫什麼」，只比總數看不出來。</text>
+</svg>
+<figcaption>圖 56.5　管線最常見的錯：值晚了三個週期，陪它的東西忘了一起晚。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/gemm.sv" data-start="94" data-end="100" data-rev="WORKTREE"><figcaption><span class="src">rtl/gemm.sv:94–100</span> — 三個位元的移位暫存器：每個週期往左推一格，推到最左邊就輪到它寫<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="94">    // 「這個值有效」跟著值一起走過三排正反器：值到哪裡，它就到哪裡。</span><span class="ln" data-n="95">    logic [npu_pkg::RQ_STAGES-1:0] valid_q;</span><span class="ln" data-n="96">    always_ff @(posedge clk) begin</span><span class="ln" data-n="97">      if (!rst_n) valid_q &lt;= &#x27;0;</span><span class="ln hl" data-n="98">      else valid_q &lt;= {valid_q[npu_pkg::RQ_STAGES-2:0], acc_valid[c]};</span><span class="ln" data-n="99">    end</span><span class="ln" data-n="100">    assign out_valid[c] = valid_q[npu_pkg::RQ_STAGES-1];</span></code></pre></figure>
+<p>這條規矩寫成斷言，每一次模擬都盯著：</p>
+<figure class="code" data-src="rtl/sva/gemm_sva.sv" data-start="32" data-end="35" data-rev="WORKTREE"><figcaption><span class="src">rtl/sva/gemm_sva.sv:32–35</span> — ##3 是「三個週期之後」，$past(x, 3) 是「三個週期之前的 x」：兩條合起來就是「剛好三個週期」<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln hl" data-n="32">    valid_travels_with_data : assert property (acc_valid[i] |-&gt; ##(npu_pkg::RQ_STAGES) out_valid[i])</span><span class="ln" data-n="33">      else $error(&quot;第 %0d 行送進再量化的值，RQ_STAGES 個週期之後沒有寫出去&quot;, i);</span><span class="ln" data-n="34">    nothing_else_is_written : assert property (out_valid[i] |-&gt; $past(acc_valid[i], npu_pkg::RQ_STAGES))</span><span class="ln" data-n="35">      else $error(&quot;第 %0d 行寫了輸出，但 RQ_STAGES 個週期之前沒有送值進再量化&quot;, i);</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-div">4　除法：直式，一個週期算一位</h2>
+<figure class="fig" id="fig-56-6">
+<svg viewBox="0 0 1040 454" role="img" aria-label="直式除法一步一步：350 加上半個除數是 352，除以 4，從商的最高位元開始，每個週期減減看，八個週期之後商是 0101 1000，就是 88">
+  <text class="s-lbl" x="20" y="26">4 格的總和是 −350，平均是多少？</text>
+  <text class="s-sm" x="20" y="50">先不管正負號：（350 ＋ 半個除數 2）÷ 4 ＝ 352 ÷ 4</text>
+  <text class="s-key" x="20" y="84">週期</text>
+  <text class="s-key" x="100" y="84">剩下的</text>
+  <text class="s-key" x="250" y="84">減得了嗎？</text>
+  <text class="s-key" x="560" y="84">商的這一位</text>
+  <text class="s-key" x="720" y="84">到目前為止的商</text>
+  <rect x="14.0" y="94" width="1006.0" height="30.0" rx="4" fill="var(--c-model)" fill-opacity="0.07" stroke="var(--c-model)"/>
+  <text class="s-mono" x="20" y="114">0</text>
+  <text class="s-mono" x="100" y="114">352</text>
+  <text class="s-sm" x="250" y="114">4 × 128 ＝ 512，不夠</text>
+  <text class="s-lbl" x="600" y="114">0</text>
+  <text class="s-mono" x="720" y="114">0·······</text>
+  <rect x="14.0" y="130" width="1006.0" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.25" stroke="var(--ok)"/>
+  <text class="s-mono" x="20" y="150">1</text>
+  <text class="s-mono" x="100" y="150">352</text>
+  <text class="s-lbl" x="250" y="150">4 × 64 ＝ 256，夠，剩 96</text>
+  <text class="s-lbl" x="600" y="150">1</text>
+  <text class="s-mono" x="720" y="150">01······</text>
+  <rect x="14.0" y="166" width="1006.0" height="30.0" rx="4" fill="var(--c-model)" fill-opacity="0.07" stroke="var(--c-model)"/>
+  <text class="s-mono" x="20" y="186">2</text>
+  <text class="s-mono" x="100" y="186">96</text>
+  <text class="s-sm" x="250" y="186">4 × 32 ＝ 128，不夠</text>
+  <text class="s-lbl" x="600" y="186">0</text>
+  <text class="s-mono" x="720" y="186">010·····</text>
+  <rect x="14.0" y="202" width="1006.0" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.25" stroke="var(--ok)"/>
+  <text class="s-mono" x="20" y="222">3</text>
+  <text class="s-mono" x="100" y="222">96</text>
+  <text class="s-lbl" x="250" y="222">4 × 16 ＝ 64，夠，剩 32</text>
+  <text class="s-lbl" x="600" y="222">1</text>
+  <text class="s-mono" x="720" y="222">0101····</text>
+  <rect x="14.0" y="238" width="1006.0" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.25" stroke="var(--ok)"/>
+  <text class="s-mono" x="20" y="258">4</text>
+  <text class="s-mono" x="100" y="258">32</text>
+  <text class="s-lbl" x="250" y="258">4 × 8 ＝ 32，夠，剩 0</text>
+  <text class="s-lbl" x="600" y="258">1</text>
+  <text class="s-mono" x="720" y="258">01011···</text>
+  <rect x="14.0" y="274" width="1006.0" height="30.0" rx="4" fill="var(--c-model)" fill-opacity="0.07" stroke="var(--c-model)"/>
+  <text class="s-mono" x="20" y="294">5</text>
+  <text class="s-mono" x="100" y="294">0</text>
+  <text class="s-sm" x="250" y="294">4 × 4 ＝ 16，不夠</text>
+  <text class="s-lbl" x="600" y="294">0</text>
+  <text class="s-mono" x="720" y="294">010110··</text>
+  <rect x="14.0" y="310" width="1006.0" height="30.0" rx="4" fill="var(--c-model)" fill-opacity="0.07" stroke="var(--c-model)"/>
+  <text class="s-mono" x="20" y="330">6</text>
+  <text class="s-mono" x="100" y="330">0</text>
+  <text class="s-sm" x="250" y="330">4 × 2 ＝ 8，不夠</text>
+  <text class="s-lbl" x="600" y="330">0</text>
+  <text class="s-mono" x="720" y="330">0101100·</text>
+  <rect x="14.0" y="346" width="1006.0" height="30.0" rx="4" fill="var(--c-model)" fill-opacity="0.07" stroke="var(--c-model)"/>
+  <text class="s-mono" x="20" y="366">7</text>
+  <text class="s-mono" x="100" y="366">0</text>
+  <text class="s-sm" x="250" y="366">4 × 1 ＝ 4，不夠</text>
+  <text class="s-lbl" x="600" y="366">0</text>
+  <text class="s-mono" x="720" y="366">01011000</text>
+  <text class="s-lbl" x="20" y="412">商 ＝ 0101 1000 ＝ 88，再把負號放回去：−88（−87.5 往離 0 遠的方向進位）。</text>
+  <text class="s-sm" x="20" y="440">為什麼 8 個就夠：int8 的平均最多 −128，絕對值 128 ＝ 1000 0000，剛好 8 個位元。</text>
+</svg>
+<figcaption>圖 56.6　和小學的直式除法一樣，只是每一位只有 0 和 1，所以「試商」變成「減得了嗎」。</figcaption>
+</figure>
+<p>用 C++ 寫同一件事，一圈迴圈就是一個週期：</p>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>g++ -O2 docs/examples/step56/divide.cpp -o /tmp/divide &amp;&amp; /tmp/divide -350 4</code></pre></div>
+<div class="out" data-run="step56/divide.txt"><div class="out-label">實跑輸出</div><pre><code><span class="ol">週期 0：剩下的   2 &lt; 4 → 商的這一位 0</span><span class="ol">週期 1：剩下的   5 ≥ 4 → 商的這一位 1<span class="mark">①</span></span><span class="ol">週期 2：剩下的   3 &lt; 4 → 商的這一位 0</span><span class="ol">週期 3：剩下的   6 ≥ 4 → 商的這一位 1</span><span class="ol">週期 4：剩下的   4 ≥ 4 → 商的這一位 1</span><span class="ol">週期 5：剩下的   0 &lt; 4 → 商的這一位 0</span><span class="ol">週期 6：剩下的   0 &lt; 4 → 商的這一位 0</span><span class="ol">週期 7：剩下的   0 &lt; 4 → 商的這一位 0</span><span class="ol">商 88，放回正負號：-88<span class="mark">②</span></span></code></pre></div>
+<ol class="marks">
+  <li data-m="①">硬體不真的去算 4 × 64。它把被除數往左推，永遠減同一個 4，所以只要一個減法器。</li>
+  <li data-m="②">正負號一開始拿掉、最後放回去。這樣「.5 遠離 0」正負兩邊是同一套電路。</li>
+</ol>
+<figure class="code" data-src="rtl/avg_div.sv" data-start="27" data-end="35" data-rev="WORKTREE"><figcaption><span class="src">rtl/avg_div.sv:27–35</span> — work_q 一個暫存器兩用：左邊是還沒除完的，右邊空出來的位置放商<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="27">  always_comb begin</span><span class="ln" data-n="28">    work      = step == 0 ? WORK_W&#x27;(sum &lt; 0 ? -sum : sum) + WORK_W&#x27;(count &gt;&gt; 1) : work_q;</span><span class="ln" data-n="29">    top       = work[WORK_W-1:7];</span><span class="ln hl" data-n="30">    fits      = top &gt;= count;</span><span class="ln" data-n="31">    rest      = (CNT_W - 1)&#x27;(fits ? top - count : top);</span><span class="ln hl" data-n="32">    next_work = {rest, work[6:0], fits};</span><span class="ln" data-n="33">    quotient  = sum &lt; 0 ? -$signed({1&#x27;b0, next_work[7:0]}) : $signed({1&#x27;b0, next_work[7:0]});</span><span class="ln" data-n="34">  end</span><span class="ln" data-n="35">  always_ff @(posedge clk) work_q &lt;= next_work;</span></code></pre></figure>
+<figure class="fig" id="fig-56-7">
+<svg viewBox="0 0 1040 236" role="img" aria-label="2 乘 2 的平均池化，一個窗口的週期：改之前四格就寫出去，改之後再停八個週期做除法">
+  <text class="s-lbl" x="20" y="26">改之前：4 個週期，最後一格又讀、又加、又除、又寫</text>
+  <rect x="20.0" y="38" width="60.0" height="40.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="50" y="63" text-anchor="middle">格 0</text>
+  <rect x="86.0" y="38" width="60.0" height="40.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="116" y="63" text-anchor="middle">格 1</text>
+  <rect x="152.0" y="38" width="60.0" height="40.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="182" y="63" text-anchor="middle">格 2</text>
+  <rect x="218.0" y="38" width="60.0" height="40.0" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <text class="s-lbl" x="248" y="63" text-anchor="middle">格 3÷</text>
+  <text class="s-bad" x="292" y="64">一格 70 ns</text>
+  <text class="s-lbl" x="20" y="116">改之後：4 ＋ 8 個週期</text>
+  <rect x="20.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="50" y="153" text-anchor="middle">格 0</text>
+  <rect x="86.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="116" y="153" text-anchor="middle">格 1</text>
+  <rect x="152.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="182" y="153" text-anchor="middle">格 2</text>
+  <rect x="218.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="248" y="153" text-anchor="middle">格 3</text>
+  <rect x="284.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-lbl" x="314" y="153" text-anchor="middle">位 7</text>
+  <rect x="350.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-lbl" x="380" y="153" text-anchor="middle">位 6</text>
+  <rect x="416.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-lbl" x="446" y="153" text-anchor="middle">位 5</text>
+  <rect x="482.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-lbl" x="512" y="153" text-anchor="middle">位 4</text>
+  <rect x="548.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-lbl" x="578" y="153" text-anchor="middle">位 3</text>
+  <rect x="614.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-lbl" x="644" y="153" text-anchor="middle">位 2</text>
+  <rect x="680.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-lbl" x="710" y="153" text-anchor="middle">位 1</text>
+  <rect x="746.0" y="128" width="60.0" height="40.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-lbl" x="776" y="153" text-anchor="middle">位 0</text>
+  <text class="s-ok" x="820" y="154">一格 16 ns</text>
+  <text class="s-sm" x="284" y="190">迴圈的計數器停住；總和與個數留在正反器裡不動</text>
+  <text class="s-sm" x="806" y="210" text-anchor="end">↑ 這個週期寫進 OBUF</text>
+  <text class="s-ok" x="20" y="230">281 ns → 188 ns：週期變 3 倍，時間反而變短。</text>
+</svg>
+<figcaption>圖 56.7　停下來的是迴圈的計數器，時脈照走。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-cost">5　多花多少週期</h2>
+<figure class="fig" id="fig-56-8">
+<svg viewBox="0 0 1040 370" role="img" aria-label="每一層的總週期，改之前與改之後：平均池化多最多，最大池化與 ReLU 沒有變">
+  <text class="s-lbl" x="20" y="26">一張影像，每一層的總週期</text>
+  <text class="s-sm" x="1020" y="26" text-anchor="end">多幾個</text>
+  <text class="s-sm" x="20" y="62">conv2d 3×3</text>
+  <rect x="170.0" y="42" width="302.6" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <rect x="472.6" y="42" width="2.3" height="28.0" rx="4" fill="var(--key)" fill-opacity="0.85" stroke="var(--key)"/>
+  <text class="s-mono" x="484.98" y="62">388 → 391</text>
+  <text class="s-key" x="1020" y="62" text-anchor="end">＋3</text>
+  <text class="s-sm" x="20" y="100">max_pool</text>
+  <rect x="170.0" y="80" width="156.8" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="336.78" y="100">201</text>
+  <text class="s-sm" x="1020" y="100" text-anchor="end">0</text>
+  <text class="s-sm" x="20" y="138">depthwise</text>
+  <rect x="170.0" y="118" width="661.4" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <rect x="831.4" y="118" width="18.7" height="28.0" rx="4" fill="var(--key)" fill-opacity="0.85" stroke="var(--key)"/>
+  <text class="s-mono" x="860.16" y="138">848 → 872</text>
+  <text class="s-key" x="1020" y="138" text-anchor="end">＋24</text>
+  <text class="s-sm" x="20" y="176">relu</text>
+  <rect x="170.0" y="156" width="78.8" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="258.78" y="176">101</text>
+  <text class="s-sm" x="1020" y="176" text-anchor="end">0</text>
+  <text class="s-sm" x="20" y="214">conv2d 1×1</text>
+  <rect x="170.0" y="194" width="198.9" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <rect x="368.9" y="194" width="4.7" height="28.0" rx="4" fill="var(--key)" fill-opacity="0.85" stroke="var(--key)"/>
+  <text class="s-mono" x="383.58" y="214">255 → 261</text>
+  <text class="s-key" x="1020" y="214" text-anchor="end">＋6</text>
+  <text class="s-sm" x="20" y="252">avg_pool</text>
+  <rect x="170.0" y="232" width="100.6" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <rect x="270.6" y="232" width="49.9" height="28.0" rx="4" fill="var(--key)" fill-opacity="0.85" stroke="var(--key)"/>
+  <text class="s-mono" x="330.54" y="252">129 → 193</text>
+  <text class="s-key" x="1020" y="252" text-anchor="end">＋64</text>
+  <text class="s-sm" x="20" y="290">fully_connected</text>
+  <rect x="170.0" y="270" width="414.2" height="28.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <rect x="584.2" y="270" width="4.7" height="28.0" rx="4" fill="var(--key)" fill-opacity="0.85" stroke="var(--key)"/>
+  <text class="s-mono" x="598.86" y="290">531 → 537</text>
+  <text class="s-key" x="1020" y="290" text-anchor="end">＋6</text>
+  <text class="s-key" x="20" y="338">合計 2453 → 2556，多 103 個週期（4.2%）：再量化 13 塊 × 3 ＝ 39，除法 8 次 × 8 ＝ 64。</text>
+</svg>
+<figcaption>圖 56.8　週期數會變，就要先改規格：公式、手算例子、版本號一起改，模型與 RTL 再照著做。</figcaption>
+</figure>
+<p>軟體看得到 <code>CYCLES</code>，所以規格從 1.4 升到 1.5。驅動只要求「1.4 以上的 1.x」，一行都不用改。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-result">6　結果：週期變多，時間變少</h2>
+<figure class="fig" id="fig-56-9">
+<svg viewBox="0 0 1040 286" role="img" aria-label="三件事：時脈快了四倍多，週期數多百分之四，所以一張影像的時間剩下不到四分之一">
+  <text class="s-lbl" x="20" y="40">週期的長度</text>
+  <rect x="150.0" y="20" width="600.0" height="26.0" rx="4" fill="var(--bad)" fill-opacity="0.3" stroke="var(--bad)"/>
+  <text class="s-sm" x="770" y="39">70.1 ns（14.3 MHz）</text>
+  <rect x="150.0" y="50" width="134.0" height="26.0" rx="4" fill="var(--ok)" fill-opacity="0.5" stroke="var(--ok)"/>
+  <text class="s-ok" x="770" y="69">15.7 ns（63.8 MHz）</text>
+  <text class="s-lbl" x="20" y="118">週期數</text>
+  <text class="s-key" x="20" y="144">×</text>
+  <rect x="150.0" y="98" width="600.0" height="26.0" rx="4" fill="var(--c-npu)" fill-opacity="0.3" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="770" y="117">2453</text>
+  <rect x="150.0" y="128" width="625.2" height="26.0" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <text class="s-key" x="785.194" y="147">2556</text>
+  <text class="s-lbl" x="20" y="196">一張影像</text>
+  <text class="s-key" x="20" y="222">＝</text>
+  <rect x="150.0" y="176" width="600.0" height="26.0" rx="4" fill="var(--bad)" fill-opacity="0.3" stroke="var(--bad)"/>
+  <text class="s-sm" x="770" y="195">172 µs</text>
+  <rect x="150.0" y="206" width="139.7" height="26.0" rx="4" fill="var(--ok)" fill-opacity="0.5" stroke="var(--ok)"/>
+  <text class="s-ok" x="770" y="225">40.1 µs</text>
+  <text class="s-sm" x="20" y="276">典型條件（25 °C、1.8 V）。最慢的條件是 6.8 MHz → 31.3 MHz，359 → 82 µs，一樣是 4 倍多。</text>
+</svg>
+<figcaption>圖 56.9　時間 ＝ 週期的長度 × 週期數。只看其中一個，會做出相反的決定。</figcaption>
+</figure>
+<figure class="fig" id="fig-56-10">
+<svg viewBox="0 0 1040 250" role="img" aria-label="運算邏輯的面積，改之前與改之後：除法小了很多，再量化多了正反器，整體變小">
+  <text class="s-sm" x="20" y="26">運算邏輯的面積（mm²；青色是池化的其他部分）</text>
+  <text class="s-lbl" x="20" y="78">改之前</text>
+  <rect x="100.0" y="44" width="296.5" height="54.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="249.247" y="68" text-anchor="middle">再量化與夾值</text>
+  <text class="s-mono" x="249.247" y="88" text-anchor="middle">0.310</text>
+  <rect x="398.5" y="44" width="240.5" height="54.0" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="519.743" y="68" text-anchor="middle">乘加</text>
+  <text class="s-mono" x="519.743" y="88" text-anchor="middle">0.252</text>
+  <rect x="641.0" y="44" width="72.7" height="54.0" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <text class="s-lbl" x="678.333" y="68" text-anchor="middle">除法</text>
+  <text class="s-mono" x="678.333" y="88" text-anchor="middle">0.078</text>
+  <rect x="715.7" y="44" width="39.2" height="54.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <rect x="756.9" y="44" width="103.1" height="54.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="808.445" y="78" text-anchor="middle">其他</text>
+  <text class="s-lbl" x="1020" y="78" text-anchor="end">0.789 mm²</text>
+  <text class="s-lbl" x="20" y="162">改之後</text>
+  <rect x="100.0" y="128" width="309.3" height="54.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="255.627" y="152" text-anchor="middle">再量化與夾值</text>
+  <text class="s-mono" x="255.627" y="172" text-anchor="middle">0.323</text>
+  <rect x="411.3" y="128" width="240.5" height="54.0" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="532.502" y="152" text-anchor="middle">乘加</text>
+  <text class="s-mono" x="532.502" y="172" text-anchor="middle">0.252</text>
+  <rect x="653.8" y="128" width="15.3" height="54.0" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <rect x="671.1" y="128" width="34.4" height="54.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <rect x="707.5" y="128" width="104.5" height="54.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="759.713" y="162" text-anchor="middle">其他</text>
+  <text class="s-lbl" x="1020" y="162" text-anchor="end">0.739 mm²</text>
+  <text class="s-ok" x="20" y="216">除法 77,511 → 17,957 µm²（剩 23%）：從「一長串減法器」變成「一個減法器用 8 次」。</text>
+  <text class="s-sm" x="20" y="240">再量化多了三排正反器（8 個單元、每個 128 位元），量起來只多 0.013 mm²。</text>
+</svg>
+<figcaption>圖 56.10　多了正反器，面積反而變小：除法少掉的比再量化多出來的多。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-next">7　下一個瓶頸</h2>
+<figure class="fig" id="fig-56-11">
+<svg viewBox="0 0 1040 394" role="img" aria-label="各段最長的路，改之前與改之後：除法從七十奈秒降到十奈秒，再量化從三十三降到十四，現在最長的是池化">
+  <text class="s-lbl" x="20" y="26">每一種路，最長的那一條（典型條件）</text>
+  <text class="s-sm" x="1020" y="26" text-anchor="end">淡：改之前　實：改之後</text>
+  <text class="s-sm" x="20" y="66">平均池化的除法</text>
+  <rect x="250.0" y="42" width="600.0" height="16.0" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="250.0" y="60" width="89.6" height="16.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-sm" x="862" y="55">70.1</text>
+  <text class="s-mono" x="351.649" y="74">10.5 ns</text>
+  <text class="s-sm" x="20" y="112">再量化</text>
+  <rect x="250.0" y="88" width="280.5" height="16.0" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="250.0" y="106" width="118.1" height="16.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-sm" x="542.496" y="101">32.8</text>
+  <text class="s-mono" x="380.135" y="120">13.8 ns</text>
+  <text class="s-sm" x="20" y="158">池化，不含除法</text>
+  <rect x="250.0" y="134" width="142.7" height="16.0" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="250.0" y="152" width="134.0" height="16.0" rx="4" fill="var(--bad)" fill-opacity="0.55" stroke="var(--bad)"/>
+  <text class="s-sm" x="404.686" y="147">16.7</text>
+  <text class="s-bad" x="396.046" y="166">15.7 ns　← 現在最長</text>
+  <text class="s-sm" x="20" y="204">位址 → IBUF → 乘加</text>
+  <rect x="250.0" y="180" width="123.0" height="16.0" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="250.0" y="198" width="125.7" height="16.0" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="385.011" y="193">14.4</text>
+  <text class="s-mono" x="387.749" y="212">14.7 ns</text>
+  <text class="s-sm" x="20" y="250">位址 → WBUF → 權重暫存器</text>
+  <rect x="250.0" y="226" width="94.3" height="16.0" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="250.0" y="244" width="93.6" height="16.0" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="356.269" y="239">11.0</text>
+  <text class="s-mono" x="355.584" y="258">10.9 ns</text>
+  <text class="s-sm" x="20" y="296">乘加 → 累加</text>
+  <rect x="250.0" y="272" width="78.9" height="16.0" rx="4" fill="var(--c-model)" fill-opacity="0.2" stroke="var(--c-model)"/>
+  <rect x="250.0" y="290" width="78.9" height="16.0" rx="4" fill="var(--c-npu)" fill-opacity="0.55" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="340.871" y="285">9.2</text>
+  <text class="s-mono" x="340.871" y="304">9.2 ns</text>
+  <text class="s-key" x="20" y="342">新的第一名是池化：算位址 → 讀 IBUF → 比最大值 → 夾值 → 寫 OBUF，全部在一個週期。單獨看是 63.8 MHz。</text>
+  <text class="s-sm" x="20" y="366">後面幾名擠在一起（14 到 16 ns），再修一個好處就不大了：要一次修好幾條，時脈才會再明顯變快。</text>
+</svg>
+<figcaption>圖 56.11　上一章預估修好之後是 60 MHz，實際 64。估計可以用來決定要不要做，做完一定要重新量。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-proof">8　怎麼知道沒有改壞</h2>
+<p>「答案不變、只有時間變」要兩邊都證明。答案和從來沒改過的功能模型比，時間和規格的新公式比：</p>
+<table>
+  <tr><th style="width:19rem">比什麼</th><th>結果</th></tr>
+  <tr><td>除法器，個數 1–40 的每一個總和</td><td class="ok">和 C++ 的整數除法相同；大的個數另外試了十幾萬組</td></tr>
+  <tr><td>小 CNN 300 張 × 7 層</td><td class="ok">答案和改之前逐位元相同，每張 2556 個週期</td></tr>
+  <tr><td>1000 個隨機層</td><td class="ok">RTL、架構模型、功能模型、NumPy 都相同</td></tr>
+  <tr><td>合成出來的網表，跑原本給 RTL 的測試</td><td class="ok">18 項全過，週期也相同</td></tr>
+</table>
+<p>再反過來，故意改壞，看測試會不會紅：</p>
+<table>
+  <tr><th style="width:19rem">改壞哪裡</th><th>誰抓到</th></tr>
+  <tr><td>位址只走兩排正反器</td><td>整層的測試：int8 寫到隔壁</td></tr>
+  <tr><td>有效晚一個週期</td><td>逐週期比對，以及「剛好三個週期」的斷言</td></tr>
+  <tr><td>不等管線清空就開始下一塊</td><td>逐週期比對</td></tr>
+  <tr><td>除法少做一步</td><td>池化的測試：答案只有一半</td></tr>
+  <tr><td>除的時候總和沒有留著</td><td>池化的測試</td></tr>
+  <tr><td>剛好相等的時候不減</td><td>除法器的測試：整除的時候少 1</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/regress.sh --quick --group core   # 模型、RTL 與測試
+scripts/synth.py                # 面積與時脈，約 1 分鐘（先跑過第 55 章的 scripts/build_synth.sh）
+scripts/check_netlist.sh        # 網表跑 RTL 的測試，約 6 分鐘</code></pre></div>
+<p>試試看：把 <code>rtl/npu_pkg.sv</code> 的 <code>DIV_CYCLES</code> 改成 7，猜猜哪一個測試先紅，訊息會說什麼？</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>答案全對，只是整張圖往旁邊移了一格</dd>
+  <dt>後果</dt><dd>值進了管線，位址或有效沒有跟著晚</dd>
+  <dt>正解</dt><dd>一起進去的東西，走一樣多排正反器再一起出來</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>單獨跑一塊都對，連著跑第二塊就錯</dd>
+  <dt>後果</dt><dd>上一塊的值還在管線裡，乘數已經換成下一塊的</dd>
+  <dt>正解</dt><dd>等管線清空，或讓乘數也跟著值走</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>切了管線，時脈沒有變快</dd>
+  <dt>後果</dt><dd>切的地方不在最長的那一段中間，或前面還有更長的路</dd>
+  <dt>正解</dt><dd>重新量一次，看現在最長的是誰</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>RTL 改完，測試說週期不對，就把測試的數字改成 RTL 的</dd>
+  <dt>後果</dt><dd>測試變成在抄答案，真的多停一個週期也看不出來</dd>
+  <dt>正解</dt><dd>先改規格的公式、手算新的數字，再讓模型與 RTL 去符合</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：時脈不夠快，你會怎麼做？</p>
+  <p>結論：<strong>先量出最長的路，常用的切成管線，少用的改成多週期</strong>。理由：我的 NPU 原本 14 MHz。再量化每個輸出都要用，我切成四段管線，每塊只多 3 個週期；平均池化的除法一張圖只有 8 次，我改成一個週期算一位，面積剩四分之一。時脈變成 64 MHz，週期多 4%，一張影像從 172 µs 變成 40 µs。邊界：這是合成後的估計，沒有算拉線；而且後面還有兩條路在 14 到 16 ns，再往上要一次修好幾條。</p>
+  <p class="q">Q：改了時序，怎麼證明功能沒有變？</p>
+  <p>結論：<strong>答案和時間分開比，各有各的標準答案</strong>。理由：答案比的是沒有動過的功能模型與 NumPy，逐位元；時間比的是規格裡先改好的公式，逐週期。另外加斷言盯住「有效位元剛好晚三個週期」，再故意改壞十幾個地方，確認每一個都有測試會紅。邊界：模擬只證明跑過的情況；除法器小的個數是全部試過，大的個數是抽樣。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結</h2>
+<ul>
+  <li>長路中間放正反器，時脈的一格就只要裝得下最長的那一段。</li>
+  <li>管線：每個週期都收新的值，電路多幾份。多週期：同一份電路重複用，做完才收下一個。</li>
+  <li>值走幾排正反器，它的有效與位址就要走幾排。</li>
+  <li>先改規格，再改模型，最後改電路；標準答案不能從電路抄。</li>
+  <li><strong class="ok">結果：時脈 14.3 → 63.8 MHz，運算 0.789 → 0.739 mm²，小 CNN 2453 → 2556 個週期，一張 172 → 40 µs；新的瓶頸是池化比最大值的那條路</strong>。</li>
+</ul>
+
+<h3>自我測驗</h3>
+<details><summary>1. 一塊有 64 個位置，四段管線要幾個週期？要是改成「一個做完才做下一個」呢？</summary>
+<p>管線是 64 ＋ 3 ＝ 67 個週期。一個一個做是 64 × 4 ＝ 256 個。</p></details>
+<details><summary>2. 為什麼除法不也做成管線？</summary>
+<p>管線要八份減法器和八排正反器，乘以八條通道。一張影像只除 8 次，花這麼多面積，最多只省下幾十個週期。</p></details>
+<details><summary>3. 平均的答案要 9 個位元才裝得下，為什麼商只算 8 個位元？</summary>
+<p>商算的是絕對值，最多 128，8 個位元剛好。第 9 個位元是最後放回去的正負號。</p></details>
+<details><summary>4. 要是只做再量化、不做除法，時脈會變成多少？</summary>
+<p>還是 14.3 MHz。最長的那一條沒有動，其他的路再短也沒有用。</p></details>
+<details><summary>5. 再量化切成八段，時脈會再快一倍嗎？</summary>
+<p>不會。現在最長的是池化（15.7 ns），再量化已經排第三。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step55.html">← Step 55：量面積與時脈</a><span class="off">（最後一章）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

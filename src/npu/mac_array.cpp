@@ -1,6 +1,7 @@
 #include "bitexact/npu/mac_array.h"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -94,8 +95,19 @@ uint64_t MacArray::gemm(int P, int K, int M, const std::vector<int32_t>& X, cons
                 tag_reg.swap(tag_new);
             }
         }
-        // 3. 再量化：P 個週期，週期 j 處理輸出位置 p = j 的這 N 行（數值由呼叫者用 requantize 算）。
-        for (int p = 0; p < P; ++p, ++t) emit({ArrayEvent::Requant, t, -1, -1, p});
+        // 3. 再量化：週期 j 把輸出位置 p = j 的這 N 行送進管線，kRequantStages 個週期之後 int8 才出來、寫進 OBUF
+        //    （數值由呼叫者用 requantize 算）。最後一個值走完管線，下一塊才開始載入。pipe[i] = 第 i 排正反器裡是第幾個位置。
+        int pipe[kRequantStages];
+        std::fill(std::begin(pipe), std::end(pipe), -1);
+        for (int p = 0, written = 0; written < P; ++p, ++t) {
+            if (p < P) emit({ArrayEvent::Requant, t, -1, -1, p});
+            if (pipe[kRequantStages - 1] >= 0) {
+                emit({ArrayEvent::Write, t, -1, -1, pipe[kRequantStages - 1]});
+                ++written;
+            }
+            std::copy_backward(std::begin(pipe), std::end(pipe) - 1, std::end(pipe));
+            pipe[0] = p < P ? p : -1;
+        }
     }
     return t;
 }
@@ -327,12 +339,13 @@ class TiledLayer {
                         int32_t v;
                         if (kMax) {
                             v = best[static_cast<size_t>(l)];
-                        } else {  // docs/quant-spec.md 第 8.1 節：.5 遠離 0
+                        } else {  // docs/quant-spec.md 第 8.1 節：.5 遠離 0（花的週期在下面加）
                             const int32_t s = sum[static_cast<size_t>(l)];
                             v = s > 0 ? (s + count / 2) / count : (s - count / 2) / count;
                         }
                         out_.at(0, oy, ox, c0 + l) = static_cast<int8_t>(std::clamp(v, p.act_min, p.act_max));
                     }
+                    if (!kMax) compute_ += kDivCycles;  // 一個週期算商的一個位元；這段時間不看下一格
                 }
     }
 

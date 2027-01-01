@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 56 — 切開最長的兩條路：除法與再量化 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step55.html">← Step 55：量面積與時脈</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 56</span>
+  <h1>切開最長的兩條路：除法與再量化</h1>
+  <p class="lede">上一章量出來，時脈被兩條長路卡在 14 MHz：平均池化的除法，和再量化。
+這一章把它們<strong class="key">切成好幾個週期</strong>。週期數多 4%，時脈快四倍多，答案一個位元都沒有變。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-pipe">2</a></td><td>rtl/requant.sv</td><td>中間放三排正反器，切成四段</td></tr>
+  <tr><td><a href="#sec-travel">3</a></td><td>rtl/gemm.sv、gemm_ctrl.sv、npu_compute.sv</td><td>有效與位址跟著值走；多一個「等清空」的狀態</td></tr>
+  <tr><td><a href="#sec-div">4</a></td><td class="new">rtl/avg_div.sv</td><td>一個週期算商的一個位元</td></tr>
+  <tr><td><a href="#sec-div">4</a></td><td>rtl/ppu.sv</td><td>窗口走完之後停 8 個週期</td></tr>
+  <tr><td><a href="#sec-cost">5</a></td><td>docs/npu-spec.md、src/npu/mac_array.cpp、scripts/report_npu.py</td><td>規格 1.5 的公式，模型照著數</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>一個週期做不完的事，就分成好幾個週期做。</div>
+  <div><h4>這一章的互動雙方</h4>長路 ⇄ 中間的正反器。</div>
+  <div><h4>這一步不做</h4>池化比最大值、讀緩衝區那些路不動。它們是新的瓶頸，留到以後決定。</div>
+</div>
+
+<div class="legend"><span class="npu">運算</span><span class="model">空著、沒有變</span><span class="host">搬運與其他</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-cut">1　切一刀，時脈就變快</h2>
+<!--@@fig {"name": "cut", "no": "56.1", "cap": "正反器像接力賽的交棒點：每個上升緣，每一段把做到一半的東西交給下一段。"}@@-->
+<!--@@fig {"name": "two_ways", "no": "56.2", "cap": "左邊花面積買速度，右邊花時間省面積。C++ 裡兩種寫起來都只是呼叫一個函式，硬體要自己選。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pipe">2　再量化：四段的管線</h2>
+<!--@@fig {"name": "stages", "no": "56.3", "cap": "運算的式子和第 21 章一模一樣，只是中間多了三個「先記下來」。"}@@-->
+<!--@@excerpt {"src": "rtl/requant.sv", "from": "  // 管線的三排正反器", "to": "  end", "hl": ["    product <= "], "cap": "全部的改動就是這一塊：本來直接接過去的三條線，改成每個上升緣才換", "lang": "systemverilog"}@@-->
+<!--@@fig {"name": "timeline", "no": "56.4", "cap": "橫著看是一段電路，斜著看是一個位置的旅程。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-travel">3　值走多遠，它的標籤就要走多遠</h2>
+<!--@@fig {"name": "travel", "no": "56.5", "cap": "管線最常見的錯：值晚了三個週期，陪它的東西忘了一起晚。"}@@-->
+<!--@@excerpt {"src": "rtl/gemm.sv", "from": "    // 「這個值有效」跟著值一起走過", "to": "    assign out_valid[c] =", "hl": ["{valid_q[npu_pkg::RQ_STAGES-2:0], acc_valid[c]}"], "cap": "三個位元的移位暫存器：每個週期往左推一格，推到最左邊就輪到它寫", "lang": "systemverilog"}@@-->
+<p>這條規矩寫成斷言，每一次模擬都盯著：</p>
+<!--@@excerpt {"src": "rtl/sva/gemm_sva.sv", "from": "    valid_travels_with_data", "to": "行寫了輸出", "hl": ["##(npu_pkg::RQ_STAGES) out_valid[i]"], "cap": "##3 是「三個週期之後」，$past(x, 3) 是「三個週期之前的 x」：兩條合起來就是「剛好三個週期」", "lang": "systemverilog"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-div">4　除法：直式，一個週期算一位</h2>
+<!--@@fig {"name": "longdiv", "no": "56.6", "cap": "和小學的直式除法一樣，只是每一位只有 0 和 1，所以「試商」變成「減得了嗎」。"}@@-->
+<p>用 C++ 寫同一件事，一圈迴圈就是一個週期：</p>
+<!--@@run {"file": "step56/divide.txt", "cmd": "g++ -O2 docs/examples/step56/divide.cpp -o /tmp/divide && /tmp/divide -350 4", "marks": {"週期 1：": 1, "商 88": 2}}@@-->
+<ol class="marks">
+  <li data-m="①">硬體不真的去算 4 × 64。它把被除數往左推，永遠減同一個 4，所以只要一個減法器。</li>
+  <li data-m="②">正負號一開始拿掉、最後放回去。這樣「.5 遠離 0」正負兩邊是同一套電路。</li>
+</ol>
+<!--@@excerpt {"src": "rtl/avg_div.sv", "from": "  always_comb begin", "to": "  always_ff", "hl": ["fits      = top >= count;", "next_work = "], "cap": "work_q 一個暫存器兩用：左邊是還沒除完的，右邊空出來的位置放商", "lang": "systemverilog"}@@-->
+<!--@@fig {"name": "window", "no": "56.7", "cap": "停下來的是迴圈的計數器，時脈照走。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-cost">5　多花多少週期</h2>
+<!--@@fig {"name": "layers", "no": "56.8", "cap": "週期數會變，就要先改規格：公式、手算例子、版本號一起改，模型與 RTL 再照著做。"}@@-->
+<p>軟體看得到 <code>CYCLES</code>，所以規格從 1.4 升到 1.5。驅動只要求「1.4 以上的 1.x」，一行都不用改。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-result">6　結果：週期變多，時間變少</h2>
+<!--@@fig {"name": "result", "no": "56.9", "cap": "時間 ＝ 週期的長度 × 週期數。只看其中一個，會做出相反的決定。"}@@-->
+<!--@@fig {"name": "area", "no": "56.10", "cap": "多了正反器，面積反而變小：除法少掉的比再量化多出來的多。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-next">7　下一個瓶頸</h2>
+<!--@@fig {"name": "ladder", "no": "56.11", "cap": "上一章預估修好之後是 60 MHz，實際 64。估計可以用來決定要不要做，做完一定要重新量。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-proof">8　怎麼知道沒有改壞</h2>
+<p>「答案不變、只有時間變」要兩邊都證明。答案和從來沒改過的功能模型比，時間和規格的新公式比：</p>
+<table>
+  <tr><th style="width:19rem">比什麼</th><th>結果</th></tr>
+  <tr><td>除法器，個數 1–40 的每一個總和</td><td class="ok">和 C++ 的整數除法相同；大的個數另外試了十幾萬組</td></tr>
+  <tr><td>小 CNN 300 張 × 7 層</td><td class="ok">答案和改之前逐位元相同，每張 2556 個週期</td></tr>
+  <tr><td>1000 個隨機層</td><td class="ok">RTL、架構模型、功能模型、NumPy 都相同</td></tr>
+  <tr><td>合成出來的網表，跑原本給 RTL 的測試</td><td class="ok">18 項全過，週期也相同</td></tr>
+</table>
+<p>再反過來，故意改壞，看測試會不會紅：</p>
+<table>
+  <tr><th style="width:19rem">改壞哪裡</th><th>誰抓到</th></tr>
+  <tr><td>位址只走兩排正反器</td><td>整層的測試：int8 寫到隔壁</td></tr>
+  <tr><td>有效晚一個週期</td><td>逐週期比對，以及「剛好三個週期」的斷言</td></tr>
+  <tr><td>不等管線清空就開始下一塊</td><td>逐週期比對</td></tr>
+  <tr><td>除法少做一步</td><td>池化的測試：答案只有一半</td></tr>
+  <tr><td>除的時候總和沒有留著</td><td>池化的測試</td></tr>
+  <tr><td>剛好相等的時候不減</td><td>除法器的測試：整除的時候少 1</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --quick --group core   # 模型、RTL 與測試\nscripts/synth.py                # 面積與時脈，約 1 分鐘（先跑過第 55 章的 scripts/build_synth.sh）\nscripts/check_netlist.sh        # 網表跑 RTL 的測試，約 6 分鐘"}@@-->
+<p>試試看：把 <code>rtl/npu_pkg.sv</code> 的 <code>DIV_CYCLES</code> 改成 7，猜猜哪一個測試先紅，訊息會說什麼？</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>答案全對，只是整張圖往旁邊移了一格</dd>
+  <dt>後果</dt><dd>值進了管線，位址或有效沒有跟著晚</dd>
+  <dt>正解</dt><dd>一起進去的東西，走一樣多排正反器再一起出來</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>單獨跑一塊都對，連著跑第二塊就錯</dd>
+  <dt>後果</dt><dd>上一塊的值還在管線裡，乘數已經換成下一塊的</dd>
+  <dt>正解</dt><dd>等管線清空，或讓乘數也跟著值走</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>切了管線，時脈沒有變快</dd>
+  <dt>後果</dt><dd>切的地方不在最長的那一段中間，或前面還有更長的路</dd>
+  <dt>正解</dt><dd>重新量一次，看現在最長的是誰</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>RTL 改完，測試說週期不對，就把測試的數字改成 RTL 的</dd>
+  <dt>後果</dt><dd>測試變成在抄答案，真的多停一個週期也看不出來</dd>
+  <dt>正解</dt><dd>先改規格的公式、手算新的數字，再讓模型與 RTL 去符合</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：時脈不夠快，你會怎麼做？</p>
+  <p>結論：<strong>先量出最長的路，常用的切成管線，少用的改成多週期</strong>。理由：我的 NPU 原本 14 MHz。再量化每個輸出都要用，我切成四段管線，每塊只多 3 個週期；平均池化的除法一張圖只有 8 次，我改成一個週期算一位，面積剩四分之一。時脈變成 64 MHz，週期多 4%，一張影像從 172 µs 變成 40 µs。邊界：這是合成後的估計，沒有算拉線；而且後面還有兩條路在 14 到 16 ns，再往上要一次修好幾條。</p>
+  <p class="q">Q：改了時序，怎麼證明功能沒有變？</p>
+  <p>結論：<strong>答案和時間分開比，各有各的標準答案</strong>。理由：答案比的是沒有動過的功能模型與 NumPy，逐位元；時間比的是規格裡先改好的公式，逐週期。另外加斷言盯住「有效位元剛好晚三個週期」，再故意改壞十幾個地方，確認每一個都有測試會紅。邊界：模擬只證明跑過的情況；除法器小的個數是全部試過，大的個數是抽樣。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結</h2>
+<ul>
+  <li>長路中間放正反器，時脈的一格就只要裝得下最長的那一段。</li>
+  <li>管線：每個週期都收新的值，電路多幾份。多週期：同一份電路重複用，做完才收下一個。</li>
+  <li>值走幾排正反器，它的有效與位址就要走幾排。</li>
+  <li>先改規格，再改模型，最後改電路；標準答案不能從電路抄。</li>
+  <li><strong class="ok">結果：時脈 14.3 → 63.8 MHz，運算 0.789 → 0.739 mm²，小 CNN 2453 → 2556 個週期，一張 172 → 40 µs；新的瓶頸是池化比最大值的那條路</strong>。</li>
+</ul>
+
+<h3>自我測驗</h3>
+<details><summary>1. 一塊有 64 個位置，四段管線要幾個週期？要是改成「一個做完才做下一個」呢？</summary>
+<p>管線是 64 ＋ 3 ＝ 67 個週期。一個一個做是 64 × 4 ＝ 256 個。</p></details>
+<details><summary>2. 為什麼除法不也做成管線？</summary>
+<p>管線要八份減法器和八排正反器，乘以八條通道。一張影像只除 8 次，花這麼多面積，最多只省下幾十個週期。</p></details>
+<details><summary>3. 平均的答案要 9 個位元才裝得下，為什麼商只算 8 個位元？</summary>
+<p>商算的是絕對值，最多 128，8 個位元剛好。第 9 個位元是最後放回去的正負號。</p></details>
+<details><summary>4. 要是只做再量化、不做除法，時脈會變成多少？</summary>
+<p>還是 14.3 MHz。最長的那一條沒有動，其他的路再短也沒有用。</p></details>
+<details><summary>5. 再量化切成八段，時脈會再快一倍嗎？</summary>
+<p>不會。現在最長的是池化（15.7 ns），再量化已經排第三。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step55.html">← Step 55：量面積與時脈</a><span class="off">（最後一章）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

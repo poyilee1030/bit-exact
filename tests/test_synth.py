@@ -26,7 +26,7 @@ Startpoint: u_ppu/_7_ (rising edge-triggered flip-flop clocked by clk)
    0.000    0.000 ^ u_ppu/_7_/CLK (sky130_fd_sc_hd__dfxtp_1)
    0.400    0.400 v u_ppu/_7_/Q (sky130_fd_sc_hd__dfxtp_1)
    0.300    0.700 ^ u_ppu/_8_/Y (sky130_fd_sc_hd__inv_1)
-   2.000    2.700 ^ u_ppu/ppu_div/_9_/X (sky130_fd_sc_hd__and2_0)
+   2.000    2.700 ^ u_ppu/g_lane[0].u_div/_9_/X (sky130_fd_sc_hd__and2_0)
    0.100    2.800 v u_obuf/wr/i3 (buf_write8)
            2.800   data arrival time
 
@@ -72,7 +72,7 @@ class Paths(unittest.TestCase):
         self.assertEqual(synth.parse_path("   -44.66   slack (VIOLATED)\n")[0], 144.66)
 
     def test_segments(self):
-        self.assertEqual(synth.segments(self.got["除法"][1]), [("u_ppu", 0.7), ("u_ppu/ppu_div", 2.0), ("u_obuf", 0.1)])
+        self.assertEqual(synth.segments(self.got["除法"][1]), [("u_ppu", 0.7), ("u_ppu/g_lane[0].u_div", 2.0), ("u_obuf", 0.1)])
 
     def test_register_name(self):
         self.assertEqual(synth.register_name(NET, "u_ppu/_7_/CLK"), "u_ppu/fx[2]")

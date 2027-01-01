@@ -10,6 +10,7 @@ add_executable(bitexact_rtl_tests
     test_mac_array.cpp
     test_npu_core.cpp
     test_npu_random.cpp
+    test_avg_div.cpp
     test_ppu.cpp
     test_requant.cpp
     test_sat_clamp.cpp
