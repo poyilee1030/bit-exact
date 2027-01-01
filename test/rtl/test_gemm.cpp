@@ -99,7 +99,9 @@ class Gemm {
         for (int i = 0; i < N; ++i) {
             const int k = k_base + cnt, m = m_base + i, row = k_base + i;
             dut_->weight[u(i)] = static_cast<uint8_t>(k < a.K && m < a.M ? to_bits<8>(a.W[u(k * a.M + m)]) : 0x7F);
-            dut_->x[u(i)] = static_cast<uint16_t>(cnt < a.P && row < a.K ? to_bits<9>(a.X[u(cnt * a.K + row)]) : 0xFF);
+            // 第 0 列早一個週期讀：這個週期要的是下一個向量；不讀的週期放垃圾值。
+            const int p = i > 0 ? (dut_->streaming ? cnt : a.P) : !dut_->lead ? a.P : dut_->loading ? 0 : cnt + 1;
+            dut_->x[u(i)] = static_cast<uint16_t>(p < a.P && row < a.K ? to_bits<9>(a.X[u(p * a.K + row)]) : 0xFF);
             dut_->bias[u(i)] = m < a.M ? to_bits<32>(a.bias[u(m)]) : 0x7FFFFFFF;
             dut_->mult[u(i)] = m < a.M ? to_bits<32>(a.mult[u(m)]) : 0x7FFFFFFF;
             dut_->shift[u(i)] = static_cast<uint8_t>(m < a.M ? to_bits<6>(a.shift[u(m)]) : 5);
@@ -125,7 +127,7 @@ class Gemm {
             return "RTL " + doing(dut_->requant, "再量化第 ", dut_->cnt, " 個位置") + "，模型 " +
                    doing(requant_p >= 0, "再量化第 ", requant_p, " 個位置");
         if (dut_->done != last || dut_->ready != last) return "done／ready 只能在最後一個週期是 1";
-        // 寫出去的 int8：比讀累加值晚 3 個週期（再量化的管線），所以和讀累加值分開比。
+        // 寫出去的 int8：比讀累加值晚 4 個週期（再量化的管線），所以和讀累加值分開比。
         for (int c = 0; c < N; ++c) {
             const int m = dut_->m_base + c;
             if (dut_->out_valid[u(c)] != (write_p >= 0 && m < a.M))
@@ -163,7 +165,7 @@ class Gemm {
 
 uint64_t formula(int n, int P, int K, int M) {  // 規格 4.2 的 G，另外寫一次
     const int tk = (K + n - 1) / n, tm = (M + n - 1) / n;
-    return static_cast<uint64_t>(tm * (tk * (3 * n + P - 2) + P + 3));
+    return static_cast<uint64_t>(tm * (tk * (3 * n + P - 2) + P + 4));
 }
 
 Problem random_problem(std::mt19937_64& rng, int P, int K, int M) {
@@ -182,9 +184,9 @@ Problem random_problem(std::mt19937_64& rng, int P, int K, int M) {
     return a;
 }
 
-// 規格 4.4 的例子 B：N = 2、P = 2、K = 3、M = 3，34 個週期；補 0 的列與行花週期，但不寫進輸出。
+// 規格 4.4 的例子 B：N = 2、P = 2、K = 3、M = 3，36 個週期；補 0 的列與行花週期，但不寫進輸出。
 TEST(GemmRtl, ExampleB) {
-    ASSERT_EQ(formula(2, 2, 3, 3), 34u);
+    ASSERT_EQ(formula(2, 2, 3, 3), 36u);
     Gemm<Vgemm_n2, 2> g("gemm_ExampleB");
     EXPECT_TRUE(g.matches({2, 3, 3, {1, -2, 3, 4, 5, -6}, {1, 2, 3, -4, 5, -6, 7, 8, -9}, {10, 20, 30},
                            {1 << 30, 1 << 30, 1 << 30}, {0, 0, 0}}));

@@ -56,16 +56,16 @@ class Requant : public ::testing::Test {
         dut_.act_min = static_cast<uint8_t>(to_bits<8>(in.act_min));
         dut_.act_max = static_cast<uint8_t>(to_bits<8>(in.act_max));
     }
-    void tick() {  // 上升緣：三排正反器都換上新值
+    void tick() {  // 上升緣：四排正反器都換上新值
         dut_.clk = 0;
         dut_.eval();
         dut_.clk = 1;
         dut_.eval();
     }
-    // 給一組輸入，按著不動 3 個週期：管線走完，四段的值都是這一組的。
+    // 給一組輸入，按著不動 4 個週期：管線走完，四段的值都是這一組的。
     Stages rtl(const Input& in) {
         drive(in);
-        for (int i = 0; i < 3; ++i) tick();
+        for (int i = 0; i < 4; ++i) tick();
         return {from_bits<32>(dut_.shifted), from_bits<32>(dut_.high), from_bits<32>(dut_.scaled),
                 from_bits<8>(dut_.result)};
     }
@@ -105,20 +105,23 @@ TEST_F(Requant, HandExamplesStageByStage) {
     EXPECT_EQ(rtl({5, kHalf, -1, 10}).result, 12);
 }
 
-// 管線：每個週期給一個新的累加值，第 3 個週期之後一個一個出來，順序不變、一個都不少。中間那一排（shifted）只晚 1 個週期。
+// 管線：每個週期給一個新的累加值，第 4 個週期之後一個一個出來，順序不變、一個都不少。中間那一排（shifted）只晚 1 個週期。
 TEST_F(Requant, OneNewValueEveryCycle) {
     std::mt19937_64 rng(56);
     std::vector<Input> in;
     for (int i = 0; i < 1000; ++i) in.push_back({static_cast<int32_t>(rng()) >> (rng() % 24), 1518500250, -7, 3});
-    for (size_t t = 0; t < in.size() + 3; ++t) {
+    for (size_t t = 0; t < in.size() + 4; ++t) {
         drive(in[std::min(t, in.size() - 1)]);
         dut_.eval();
         if (t >= 1 && t <= in.size()) {
             ASSERT_EQ(from_bits<32>(dut_.shifted), model(in[t - 1]).shifted) << "週期 " << t;
         }
-        if (t >= 3) {
+        if (t >= 3 && t < in.size() + 3) {
             ASSERT_EQ(from_bits<32>(dut_.high), model(in[t - 3]).high) << "週期 " << t;
-            ASSERT_EQ(from_bits<8>(dut_.result), model(in[t - 3]).result) << "週期 " << t << "，第 " << t - 3 << " 個值";
+        }
+        if (t >= 4) {
+            ASSERT_EQ(from_bits<32>(dut_.scaled), model(in[t - 4]).scaled) << "週期 " << t;
+            ASSERT_EQ(from_bits<8>(dut_.result), model(in[t - 4]).result) << "週期 " << t << "，第 " << t - 4 << " 個值";
         }
         tick();
     }

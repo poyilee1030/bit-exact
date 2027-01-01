@@ -21,6 +21,7 @@ module gemm_ctrl #(
     output logic           done,      // 最後一個週期
     output logic           loading,   // 載入：把第 k_base + cnt 列的權重放進陣列第 cnt 列
     output logic           streaming, // 流過：送進第 cnt 個輸入向量
+    output logic           lead,      // 下一個週期要流過一個向量：第 0 列的輸入現在就讀
     output logic           requant,   // 再量化：把第 cnt 個輸出位置送進管線，RQ_STAGES 個週期之後才寫出去
     output logic [P_W-1:0] cnt,       // 這個狀態的第幾個週期
     output logic [K_W-1:0] k_base,    // 這一塊的第 0 列是第幾個 k（kt × N）
@@ -87,4 +88,5 @@ module gemm_ctrl #(
   assign loading   = state == LOAD;
   assign streaming = state == STREAM;
   assign requant   = state == REQUANT;
+  assign lead      = state == LOAD && last || state == STREAM && !last;
 endmodule

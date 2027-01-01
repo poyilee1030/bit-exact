@@ -1,10 +1,10 @@
 // 再量化單元：int32 的累加值 → int8（docs/quant-spec.md 第 3 節，雙次捨入）。
 //
-//            ┌ 正反器 ┐        ┌ 正反器 ┐               ┌ 正反器 ┐
-//   左移並夾值 ─▶ shifted ─▶ 乘 ─▶ product ─▶ 捨入到高位 ─▶ high ─▶ 右移、加 zero point、夾值 ─▶ result
+//   左移並夾值 ─▶ shifted ─▶ 乘 ─▶ product ─▶ 捨入到高位 ─▶ high ─▶ 右移並捨入 ─▶ scaled ─▶ 加 zero point、夾值 ─▶ result
+//                 正反器             正反器                  正反器                  正反器
 //
-// 切成四段、中間三排正反器（管線，docs/npu-spec.md 4.2）：第 j 個週期給 acc，第 j + 3 個週期看到 result。
-// 每個週期都可以給一個新的 acc，所以還是一個週期一個值，只是第一個晚 3 個週期出來；時脈的一格只要裝得下最長的那一段。
+// 切成五段、中間四排正反器（管線，docs/npu-spec.md 4.2）：第 j 個週期給 acc，第 j + 4 個週期看到 result。
+// 每個週期都可以給一個新的 acc，所以還是一個週期一個值，只是第一個晚 4 個週期出來；時脈的一格只要裝得下最長的那一段。
 // mult、shift、zp、act_* 不跟著走：同一批值做完之前不能變。
 //
 // 標準答案是 C++ 的 requantize（src/npu/quant.cpp）。每一段也拉成輸出腳：分歧時看得到錯在哪一段。
@@ -18,8 +18,8 @@ module requant (
     input  logic signed [7:0]  act_max,
     output logic signed [31:0] shifted,  // 第 1 段：左移並夾值（1 個週期之後）
     output logic signed [31:0] high,     // 第 2 段：SRDHM（3 個週期之後：乘一個週期，捨入一個週期）
-    output logic signed [31:0] scaled,   // 第 3 段：RDBPOT，也就是規格的 MBQM（同一個週期）
-    output logic signed [7:0]  result    // 第 4 段：加 zero point、夾到活化範圍（同一個週期）
+    output logic signed [31:0] scaled,   // 第 3 段：RDBPOT，也就是規格的 MBQM（4 個週期之後）
+    output logic signed [7:0]  result    // 第 4 段：加 zero point、夾到活化範圍（和 scaled 同一個週期）
 );
   localparam logic signed [31:0] INT32_MIN = 32'sh8000_0000;
   localparam logic signed [31:0] INT32_MAX = 32'sh7fff_ffff;
@@ -40,7 +40,7 @@ module requant (
   // 第 2 段 SRDHM（規格 3.1）：shifted × mult ÷ 2^31，四捨五入。
   logic signed [63:0] product, nudged;
   logic signed [32:0] floored;
-  logic signed [31:0] high_d;
+  logic signed [31:0] high_d, scaled_d;
   always_comb begin
     nudged  = product + (product >= 0 ? 64'sh4000_0000 : 64'sh1 - 64'sh4000_0000);
     // 算術右移 31 位是「向下取整」，規格的 ÷ 是「向 0 截斷」：負數而且除不盡時，兩者差 1，要補回來。
@@ -51,12 +51,13 @@ module requant (
     high_d = floored[32:31] == 2'b01 ? INT32_MAX : floored[31:0];
   end
 
-  // 管線的三排正反器。不重置：還沒有值走到的時候是什麼都沒關係，寫不寫由外面的 valid 決定。
+  // 管線的四排正反器。不重置：還沒有值走到的時候是什麼都沒關係，寫不寫由外面的 valid 決定。
   always_ff @(posedge clk) begin
     shifted <= shifted_d;
     // 兩個 32 位元有號數的積要 64 位元。先各自延伸成 64 位元再乘：寫 shifted * mult 只會留下低 32 位元。
     product <= 64'(shifted) * 64'(mult);
     high    <= high_d;
+    scaled  <= scaled_d;
   end
 
   // 第 3 段 RDBPOT（規格 3.2）：high ÷ 2^right，四捨五入，.5 遠離 0。
@@ -67,7 +68,7 @@ module requant (
     threshold = (mask >> 1) + 32'(high[31]);            // 負數的門檻多 1：剛好 .5 時不進位，結果就遠離 0
     // >>> 是算術右移（補符號位元），但只在整個運算式都是有號數時才算數：同一行只要加上一個無號數，
     // 連 >>> 都會變成補 0。所以比較的結果（無號）要先 $signed()。這件事 -Wall 不會提醒。
-    scaled = (high >>> right) + $signed(32'(remainder > threshold));
+    scaled_d = (high >>> right) + $signed(32'(remainder > threshold));
   end
 
   // 第 4 段（規格 3.4）：兩個有號數相加多留 1 位元，再夾到活化範圍。

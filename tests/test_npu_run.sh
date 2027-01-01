@@ -90,7 +90,7 @@ if [[ -f "$RELU_ELF" ]]; then
     check "run --npu-model=functional：NPU 固定 16 個週期" 0 "x13 0x00000010" \
         bash -c '"$0" run "$1" --npu-model=functional --trace "$2" > /dev/null 2>&1 && grep "mem 0x1001001c" "$2"' \
         "$BITEXACT" "$RELU_ELF" "$WORK/relu_f.log"
-    check "run 預設是架構模型：59 個週期" 0 "x13 0x0000003b" \
+    check "run 預設是架構模型：60 個週期" 0 "x13 0x0000003c" \
         bash -c '"$0" run "$1" --trace "$2" > /dev/null 2>&1 && grep "mem 0x1001001c" "$2"' \
         "$BITEXACT" "$RELU_ELF" "$WORK/relu_c.log"
     check "run --npu-model 只收 functional 或 cycle" 2 "用法" "$BITEXACT" run "$RELU_ELF" --npu-model=fast

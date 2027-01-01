@@ -24,7 +24,8 @@ if perl "$CHECKPATCH" --no-tree --strict --ignore LONG_LINE,LONG_LINE_COMMENT,LO
 if "$ROOT/scripts/build_driver.sh" --check "$WORK/check" > "$WORK/out" 2> "$WORK/err"; then
     pass "sparse：暫存器只經過 readl、writel"; else fail "sparse：暫存器只經過 readl、writel"; fi
 
-FOUND='bitexact-npu 10010000\.npu: bit-exact NPU, version 1\.5, 8 x 8 MACs'
+MINOR="$(($(sed -nE 's/^#define NPU_VERSION_RESET (0x[0-9a-f]+)u$/\1/p' "$ROOT/include/bitexact/npu/regs.h") & 0xff))"  # 現在的規格是 1.幾
+FOUND="bitexact-npu 10010000\.npu: bit-exact NPU, version 1\.$MINOR, 8 x 8 MACs"
 CLAIMED='^10010000-10010fff : 10010000\.npu'
 for kernel in normal debug; do
     opts=(--file "/bitexact_npu.ko=${KO[$kernel]}")
@@ -63,8 +64,8 @@ cp -r "$ROOT/linux/driver" "$WORK/raw"
 sed -i 's/readl(npu->regs + NPU_ID_OFFSET)/*(u32 *)npu->regs/' "$WORK/raw/npu_main.c"
 rc=0; "$ROOT/scripts/build_driver.sh" --check --src "$WORK/raw" "$WORK/raw/out" > "$WORK/out" 2> "$WORK/err" || rc=$?
 if [[ "$rc" == 1 ]] && grep -q "npu_main.c:[0-9]*:.*__iomem" "$WORK/err"; then pass "直接用指標讀暫存器：sparse 抓到"; else fail "直接用指標讀暫存器：sparse 抓到（結束碼 $rc）"; fi
-broken npu_main.c 'minor < 4' 'minor < 6'  # 把門檻提高，現在的 NPU 就成了「太舊的」
-expect "NPU 的版本太舊（沒有 DMA 視窗）：說出原因，不接手" 0 'NPU version 1\.5 is not supported' --debug --npu "$LIB" --file "/bitexact_npu.ko=$BAD" "$WORK/tool" load unbound cat=/proc/iomem unload
+broken npu_main.c 'minor < 4' "minor < $((MINOR + 1))"  # 把門檻提高，現在的 NPU 就成了「太舊的」
+expect "NPU 的版本太舊（沒有 DMA 視窗）：說出原因，不接手" 0 "NPU version 1\.$MINOR is not supported" --debug --npu "$LIB" --file "/bitexact_npu.ko=$BAD" "$WORK/tool" load unbound cat=/proc/iomem unload
 hasnt "拿到的位址還回去了" "$CLAIMED"
 mutate '{ u8 *p = kmalloc(13, GFP_KERNEL); if (p) p[13] = 1; kfree(p); }'
 expect "多寫一個位元組：KASAN 當場抓到" 1 'KASAN: slab-out-of-bounds in bitexact_npu_probe' --debug --npu "$LIB" --file "/bitexact_npu.ko=$BAD" "$WORK/tool" load

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 57 — 三條一起切：池化、讀輸入、再量化 · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step56.html">← Step 56：切開最長的兩條路</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 57</span>
+  <h1>三條一起切：池化、讀輸入、再量化</h1>
+  <p class="lede">上一章之後，最長的三條路擠在一起：池化、讀輸入、再量化，都在 14 到 16 奈秒。只修一條，時脈幾乎不動。
+這一章把它們<strong class="key">一起切短</strong>：週期只多 0.6%，一張影像的時間再少三成，答案一個位元都沒有變。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-pool">2</a></td><td>rtl/ppu.sv</td><td>分成「讀」與「比較、寫」兩段；位址先算好</td></tr>
+  <tr><td><a href="#sec-lead">3</a></td><td>rtl/gemm_ctrl.sv、gemm.sv、addr_gen.sv</td><td>陣列的第 0 列提早一個週期讀輸入</td></tr>
+  <tr><td><a href="#sec-requant">4</a></td><td>rtl/requant.sv、npu_pkg.sv</td><td>四段變五段</td></tr>
+  <tr><td><a href="#sec-proof">7</a></td><td>docs/npu-spec.md、src/npu/mac_array.cpp、scripts/report_npu.py</td><td>規格 1.6 的公式，模型照著數</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>排在一起的瓶頸要一起修，而且修到下一個天花板就停。</div>
+  <div><h4>這一章的互動雙方</h4>時脈的一格 ⇄ 多花的週期。</div>
+  <div><h4>這一步不做</h4>讀權重的路與緩衝區的寫法不動。它們就是這一次的天花板。</div>
+</div>
+
+<div class="legend"><span class="npu">運算</span><span class="host">讀寫緩衝區</span><span class="model">位址、空著</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">1　為什麼要三條一起</h2>
+<!--@@fig {"name": "why", "no": "57.1", "cap": "第 55 章說「修好第一名，第二名就變成瓶頸」。現在第一、二、三名幾乎一樣長，所以要一次修三個。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-pool">2　池化：讀一個週期，算一個週期</h2>
+<!--@@fig {"name": "pool", "no": "57.2", "cap": "切在中間最划算：兩半差不多長。"}@@-->
+<!--@@fig {"name": "overlap", "no": "57.3", "cap": "和上一章的再量化是同一招：管線。"}@@-->
+<!--@@excerpt {"src": "rtl/ppu.sv", "from": "  // ---- 前半段到後半段的正反器", "to": "  end", "hl": ["    first_cell_q <= first_cell;", "    window_end_q <="], "cap": "值有一份，說明它是什麼的訊號也要各有一份", "lang": "systemverilog"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-lead">3　讀輸入：只有第 0 列要改</h2>
+<!--@@fig {"name": "skew", "no": "57.4", "cap": "先看清楚是哪一列長，再決定要不要改全部。"}@@-->
+<!--@@fig {"name": "lead", "no": "57.5", "cap": "lead 是新的訊號：「下一個週期要流過一個向量，第 0 列現在就讀」。"}@@-->
+<!--@@excerpt {"src": "rtl/gemm_ctrl.sv", "from": "  assign lead ", "to": "  assign lead ", "cap": "載入的最後一個週期，和流過的每一個週期（最後一個除外）", "lang": "systemverilog"}@@-->
+<p>兩個訊號一定要差剛好一個週期，所以寫成兩條斷言，互相盯著：</p>
+<!--@@excerpt {"src": "rtl/sva/gemm_ctrl_sva.sv", "from": "  lead_then_stream :", "to": "沒有讀", "hl": ["lead |=> streaming", "$past(lead)"], "cap": "讀了就要送；要送的一定讀過。少一條，多讀或漏讀就有一種抓不到", "lang": "systemverilog"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-requant">4　再量化：再切一刀</h2>
+<!--@@fig {"name": "requant", "no": "57.6", "cap": "有效位元與位址也要多走一排。上一章把「幾排」寫成一個常數，所以這次改一個數字就跟著動。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-tried">5　有兩種聰明的改法沒有用</h2>
+<!--@@fig {"name": "tried", "no": "57.7", "cap": "每一種都真的合成一次。少了幾個運算不等於變短，要看最長的那一條少了沒有。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-result">6　結果</h2>
+<!--@@fig {"name": "history", "no": "57.8", "cap": "週期數一路變多，時間一路變少。"}@@-->
+<!--@@fig {"name": "ladder", "no": "57.9", "cap": "和圖 57.1 比：最前面三名都下來了，原本的第四名變成天花板。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-proof">7　怎麼知道沒有改壞</h2>
+<p>答案和沒有動過的功能模型比，時間和規格的新公式比：</p>
+<table>
+  <tr><th style="width:19rem">比什麼</th><th>結果</th></tr>
+  <tr><td>小 CNN 300 張 × 7 層</td><td class="ok">答案和改之前逐位元相同，每張 2572 個週期</td></tr>
+  <tr><td>1000 個隨機層</td><td class="ok">RTL、架構模型、功能模型三邊相同，每一層的週期也相同</td></tr>
+  <tr><td>合成出來的網表，跑原本給 RTL 的測試</td><td class="ok">18 項全過，週期也相同</td></tr>
+</table>
+<p>再故意改壞，看誰抓到：</p>
+<table>
+  <tr><th style="width:24rem">改壞哪裡</th><th>誰抓到</th></tr>
+  <tr><td>「第一格」的訊號沒有晚一個週期</td><td>池化的測試：舊窗口的最大值被清掉</td></tr>
+  <tr><td>最後一筆還沒寫就說做完</td><td>池化的測試：少寫一筆</td></tr>
+  <tr><td>第 0 列讀的窗口慢了一步</td><td>位址的測試</td></tr>
+  <tr><td>第 0 列忘了先存進正反器</td><td>矩陣乘法的逐週期比對</td></tr>
+  <tr><td>換下一組通道時，位址少加 8</td><td>池化的測試</td></tr>
+</table>
+<p>改時序還會碰到想不到的地方。這一次是兩支組語程式：它們數「寫 START 之後第 59 條指令看得到完成」，現在是第 60 條。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">8　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --quick --group core   # 模型、RTL 與測試\nscripts/synth.py                # 面積與時脈，約 1 分鐘（先跑過第 55 章的 scripts/build_synth.sh）\nscripts/check_netlist.sh        # 網表跑 RTL 的測試，約 6 分鐘"}@@-->
+<p>試試看：把 <code>rtl/ppu.sv</code> 裡的 <code>first_cell_q &lt;= first_cell;</code> 改成不晚（後半段直接用 <code>first_cell</code>），先猜哪一種窗口的答案會錯，再跑測試。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">9　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>修好最長的路，時脈只快了 7%</dd>
+  <dt>後果</dt><dd>第二名幾乎一樣長，馬上接手</dd>
+  <dt>正解</dt><dd>先看前幾名差多少；擠在一起就一次修好幾條</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>每個窗口的第一個答案怪怪的，其他都對</dd>
+  <dt>後果</dt><dd>值晚了一個週期，「這是第一格」沒有跟著晚</dd>
+  <dt>正解</dt><dd>切一刀的時候，把跨過那一刀的每一條線都列出來，一條都不能漏</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>八列都多放一排正反器，週期數多了一截</dd>
+  <dt>後果</dt><dd>七列沒有問題，也陪著多等</dd>
+  <dt>正解</dt><dd>看最長的路從哪裡到哪裡，只改那一條</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>少了一個運算，合成出來反而更慢</dd>
+  <dt>後果</dt><dd>少掉的不在最長的那一條上，還把兩個加法接在一起</dd>
+  <dt>正解</dt><dd>先做原型合成，用數字決定；沒有用的也記下來，免得下次再試</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：管線要切到什麼程度才停？</p>
+  <p>結論：<strong>切到和不能動的那一條一樣長就停，用一件工作的總時間判斷，不看時脈</strong>。理由：我的 NPU 前三名是 14 到 16 ns，第四名讀權重是 10.8 ns，這次不能動。三條切到 11 ns 以下之後，時脈從 64 變成 91 MHz，週期多 0.6%，一張影像從 40 變成 28 µs。再切下去時脈不會動，只會多花週期。邊界：這是合成後的估計，沒有算拉線；拉線長的路會重新排名，擺放之後要再看一次。</p>
+  <p class="q">Q：插一排正反器，一定要多花一個週期嗎？</p>
+  <p>結論：<strong>不一定，前面有空檔就可以提早做</strong>。理由：我的陣列第 0 列讀完輸入直接進乘加，是最長的路。但是前一個週期在載入權重，輸入緩衝區閒著，所以我讓第 0 列提早一個週期讀，先存起來，進乘加的時間不變，週期數一個都沒有多。邊界：要先確認提早讀的時候資料已經在了，而且沒有別人在用那個埠；我加了兩條斷言盯住「讀」和「送」剛好差一個週期。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">10　小結</h2>
+<ul>
+  <li>瓶頸擠在一起的時候要一起修；目標是下一個不能動的那一條。</li>
+  <li>切一刀，跨過那一刀的值和說明它的訊號都要存，一條都不能漏。</li>
+  <li>有空檔就提早做：多一排正反器，不一定多一個週期。</li>
+  <li>先做原型再決定；看起來聰明的改法，兩種都沒有用。</li>
+  <li><strong class="ok">結果：時脈 63.8 → 91.0 MHz，小 CNN 2556 → 2572 個週期，一張 40.1 → 28.3 µs，運算 0.739 → 0.746 mm²；現在四條路擠在 10 到 11 ns，沒有單獨的瓶頸</strong>。</li>
+</ul>
+
+<h3>自我測驗</h3>
+<details><summary>1. 一層最大池化有 1000 格要看，多一排正反器之後要幾個週期？</summary>
+<p>1001 個。每個週期還是看一格，只有最後一格要多等一個週期。</p></details>
+<details><summary>2. 為什麼第 1 到 7 列不用提早讀？</summary>
+<p>它們讀出來之後本來就先進斜切的延遲線，中間已經有正反器，讀和乘加不在同一個週期。</p></details>
+<details><summary>3. 第 0 列最早能提早幾個週期讀？</summary>
+<p>載入權重有 8 個週期，輸入緩衝區都閒著；第 0 列要看哪一格，在載入的第 0 個週期就記好了。所以可以提早更多，但是提早幾個週期就要存幾份，一個就夠了。</p></details>
+<details><summary>4. 下一步把再量化的乘法切成兩段，時脈會變快嗎？</summary>
+<p>不會。它是 10.0 ns，前面還有讀輸入、讀權重、除法三條比它長。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step56.html">← Step 56：切開最長的兩條路</a><span class="off">（最後一章）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

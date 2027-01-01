@@ -168,6 +168,14 @@ constant = true
 why = "K、M 至少是 1：第 0 列、第 0 行一定有用到"
 
 [[never]]
+kind = "toggle"
+name = "g_lane.lane_on"
+file = "ppu\\.sv"
+item = "0"
+constant = true
+why = "一組至少有 1 個通道：第 0 條通道一定有東西要寫"
+
+[[never]]
 kind = "line"
 file = "npu_core\\.sv"
 name = ".*（case）：default: next = IDLE;"

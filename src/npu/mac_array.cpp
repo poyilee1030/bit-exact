@@ -215,6 +215,7 @@ class TiledLayer {
             case LayerType::AvgPool: compute_pool<false>(t); break;
             case LayerType::Relu: compute_relu(t); break;
         }
+        if (!mac()) compute_ += kPoolStages;  // 最後一格讀進來之後，還要一個週期才寫完
     }
 
     // 一次矩陣乘法（規格第 3 節）：輸出位置 = 這段的列 × OW；X 由輸入偏移單元從 IBUF 讀（圖外送 0）。

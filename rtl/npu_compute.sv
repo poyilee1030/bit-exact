@@ -66,7 +66,7 @@ module npu_compute #(
 );
   // ---- 矩陣乘法引擎（第 23 章） ----
   logic gemm_start, gemm_ready, gemm_done, gemm_over;
-  logic loading, streaming, requant;
+  logic loading, lead, requant;
   logic [P_W-1:0] cnt;
   logic [K_W-1:0] k_base;
   logic [M_W-1:0] m_base;
@@ -75,12 +75,14 @@ module npu_compute #(
   logic signed [31:0] bias[N], mult[N];
   logic signed [5:0] shift[N];
   logic signed [npu_pkg::INT8_W-1:0] out_data[N];
+  /* verilator lint_off PINCONNECTEMPTY */
   gemm #(.N(N)) u_gemm (
       .clk, .rst_n, .start(gemm_start), .dim_p, .dim_k, .dim_m, .ready(gemm_ready), .done(gemm_done),
-      .loading, .streaming, .requant, .cnt, .k_base, .m_base,
+      .loading, .streaming(), .lead, .requant, .cnt, .k_base, .m_base,
       .weight, .x, .bias, .mult, .shift, .zp(out_zp), .act_min, .act_max,
       .acc_valid, .out_acc(acc), .out_valid(obuf_we), .out_data, .overflow(gemm_over)
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   // ---- 第幾次矩陣乘法（depthwise 的輸入通道） ----
   logic [M_W-1:0] group;      // 0 … groups − 1；同時是 IBUF 裡輸入通道的位移
@@ -110,7 +112,7 @@ module npu_compute #(
   assign k_rewind = requant || gemm_ready;  // 每一塊 M 都從 k = 0 重新走
   logic in_image[N];
   addr_gen #(.N(N)) u_addr (
-      .clk, .rst_n, .rewind(k_rewind), .loading, .lane(cnt[ROW_W-1:0]), .streaming,
+      .clk, .rst_n, .rewind(k_rewind), .loading, .lane(cnt[ROW_W-1:0]), .lead,
       .in_h, .in_w, .out_w, .filter_w, .filter_c, .stride_h, .stride_w, .first_iy, .first_ix,
       .first_org(first_org + A_W'(group)), .pixel_step, .row_step, .org_dx, .org_dy, .addr(ibuf_addr), .in_image
   );

@@ -148,7 +148,7 @@ TEST(System, RejectsImagesItCannotPlace) {
 }
 
 // Step 17：NPU 接在 0x1001_0000，核心每走一步 NPU 前進一個週期（規格第 10 節）。
-// 程式寫完暫存器、寫 START，store 之後第 58 條指令讀到 BUSY、第 59 條讀到 DONE（這一層 59 週期）。
+// 程式寫完暫存器、寫 START，store 之後第 59 條指令讀到 BUSY、第 60 條讀到 DONE（這一層 60 週期）。
 TEST(System, NpuOnTheBusCountsOneCyclePerStep) {
     System sys;
     const ElfImage img = bitexact::load_elf_file(std::string(BITEXACT_ASM_DIR) + "/npu_relu.elf");
@@ -158,7 +158,7 @@ TEST(System, NpuOnTheBusCountsOneCyclePerStep) {
     EXPECT_FALSE(r.first_trap.has_value());
     EXPECT_EQ(sys.hart().reg(11), NPU_STATUS_BUSY_MASK);  // a1
     EXPECT_EQ(sys.hart().reg(12), NPU_STATUS_DONE_MASK);  // a2
-    EXPECT_EQ(sys.hart().reg(13), 59u);                   // a3 = CYCLES
+    EXPECT_EQ(sys.hart().reg(13), 60u);                   // a3 = CYCLES
     // 輸出 = max(x, −5)。output 緊接在 input（4 位元組）後面；input 在 layer（8 位元組）後面。
     uint32_t base = 0;
     ASSERT_EQ(sys.bus().read(NPU_BASE_ADDR + NPU_OUT_ADDR_OFFSET, 4, base), MemResult::Ok);
@@ -168,7 +168,7 @@ TEST(System, NpuOnTheBusCountsOneCyclePerStep) {
 }
 
 // Step 18：NPU 完成時拉起中斷線（規格 7.4），核心在下一條指令之前進 trap（特權規格）。
-// 第 59 步走完時 DONE 設起，所以 START 之後的第 59 個 addi 被打斷：mepc 指向它、那時 a4 = 58。
+// 第 60 步走完時 DONE 設起，所以 START 之後的第 60 個 addi 被打斷：mepc 指向它、那時 a4 = 59。
 TEST(System, NpuInterruptIsTakenBeforeTheNextInstruction) {
     System sys;
     const ElfImage img = bitexact::load_elf_file(std::string(BITEXACT_ASM_DIR) + "/npu_irq.elf");
@@ -178,11 +178,11 @@ TEST(System, NpuInterruptIsTakenBeforeTheNextInstruction) {
     EXPECT_EQ(r.interrupts, 1u) << "只進一次 trap：處理程式清了 DONE";
     EXPECT_FALSE(r.first_trap.has_value()) << "first_trap／last_trap 只記例外：中斷是正常的事，不該蓋掉真正出錯的那一次";
     const uint32_t start_store = sys.hart().reg(10);  // a0
-    EXPECT_EQ(sys.hart().reg(15), start_store + 4 * 59) << "mepc = 第 59 個 addi";
+    EXPECT_EQ(sys.hart().reg(15), start_store + 4 * 60) << "mepc = 第 60 個 addi";
     EXPECT_EQ(sys.hart().reg(16), 0x8000000Bu);       // a6 = mcause
-    EXPECT_EQ(sys.hart().reg(17), 58u) << "進 trap 時做完了 58 個 addi";
+    EXPECT_EQ(sys.hart().reg(17), 59u) << "進 trap 時做完了 59 個 addi";
     EXPECT_EQ(sys.hart().reg(14), 100u) << "mret 回去把剩下的做完";
-    EXPECT_EQ(sys.hart().reg(13), 59u);  // CYCLES
+    EXPECT_EQ(sys.hart().reg(13), 60u);  // CYCLES
     EXPECT_FALSE(sys.npu().irq());
 }
 

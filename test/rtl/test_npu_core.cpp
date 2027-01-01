@@ -70,13 +70,13 @@ std::string diff(const LayerRun& r, const npu::LayerConfig& c, const Tensor<int8
     return "";
 }
 
-// 小 CNN 的 7 層，規格 9.1 的表：每張 2556 個週期、4190 個位元組。
+// 小 CNN 的 7 層，規格 9.1 的表：每張 2572 個週期、4190 個位元組。
 TEST(NpuCore, TinyCnn) {
     const auto model = npu::Model::load(kModels + "/tiny_cnn.bin");
     const auto images = npu::load_test_images(kModels + "/test_inputs.bin");
     const auto recs = records();
     ASSERT_EQ(recs.size(), 7u);
-    const uint64_t table[7] = {391, 201, 872, 101, 261, 193, 537};
+    const uint64_t table[7] = {392, 202, 880, 102, 263, 194, 539};
     LayerDut dut("core_TinyCnn");
     for (size_t n = 0; n < 5; ++n) {
         Tensor<int8_t> input = images.images[n];
@@ -99,13 +99,13 @@ TEST(NpuCore, TinyCnn) {
                           << r.transfers[0].bytes << " + " << r.transfers[1].bytes << " + " << r.transfers[2].bytes << " 位元組\n";
             input = golden[l].out;
         }
-        EXPECT_EQ(cycles, 2556u);
+        EXPECT_EQ(cycles, 2572u);
         EXPECT_EQ(bytes, 4190u);
         if (n == 0) std::cout << "合計：" << cycles << " 週期、" << bytes << " 位元組\n";
     }
 }
 
-// 教學書第 25 章的例子：20 個位元組的 ReLU。4 ＋ dma(8) ＋ dma(20) ＋ 3 ＋ dma(20) ＝ 62 個週期。
+// 教學書第 25 章的例子：20 個位元組的 ReLU。4 ＋ dma(8) ＋ dma(20) ＋ 4 ＋ dma(20) ＝ 63 個週期。
 std::string relu_layer(LayerDut& dut, int n) {
     npu::Layer L;
     L.type = npu::LayerType::Relu;
@@ -213,7 +213,7 @@ TEST(NpuCoreWindow, TwentyBytes) {
     EXPECT_EQ(refusal(dut.run(c, record, input, 1000, 0, p, {0x1000, 0x1212})), "");
     const LayerRun fits = dut.run(c, record, input, 1000, 0, p, {0x1000, 0x1213});
     EXPECT_TRUE(LayerDut::clean(fits));
-    EXPECT_EQ(fits.cycles, 62u);
+    EXPECT_EQ(fits.cycles, 63u);
 }
 
 // 小 CNN 的 7 層，三段資料輪流排在最前面與最後面：視窗剛好貼齊時，答案與週期和沒有視窗時相同；少一個位元組就擋下。
@@ -321,12 +321,12 @@ TEST(NpuCoreWindow, ChangingThePinsAfterStartChangesNothing) {
     const npu::LayerConfig c = npu::layer_config(L, npu::layer_geometry(L, Tensor<int8_t>(Shape{1, 1, 1, 20})));
     const bitexact::rtl_test::Places p{0x1000, 0x1000, 0x1100, 0x1200};
     const std::vector<int8_t> input(20, 5);
-    for (uint64_t when = 0; when < 62; ++when) {
+    for (uint64_t when = 0; when < 63; ++when) {
         const LayerRun r = dut.run(c, std::vector<uint8_t>(8, 0), input, 1000, 0, p, {0x1000, 0x1213}, when);
         ASSERT_TRUE(LayerDut::clean(r)) << "第 " << when << " 個週期換：" << r.memory_error;
         ASSERT_FALSE(r.refused) << when;
         ASSERT_EQ(r.out, input) << when;
-        ASSERT_EQ(r.cycles, 62u) << when;
+        ASSERT_EQ(r.cycles, 63u) << when;
         if (when < 4) {
             ASSERT_EQ(refusal(dut.run(c, std::vector<uint8_t>(8, 0), input, 1000, 0, p, {0x1000, 0x1212}, when)), "") << when;
         }
@@ -348,7 +348,7 @@ TEST(NpuCoreWindow, NothingIsLeftBehind) {
     for (uint8_t b : npu::weight_buffer(L)) record.push_back(b);
     ASSERT_TRUE(dut.run(c, record, {1}, 1000).overflow);
     EXPECT_EQ(refusal(dut.run(c, record, {1}, 1000, 0, {0, LayerDut::kRecord, LayerDut::kInput, LayerDut::kOutput}, {1, 0})), "") << "什麼都不能碰";
-    EXPECT_EQ(relu_layer(dut, 20), "") << "62 個週期，和沒有發生過一樣";
+    EXPECT_EQ(relu_layer(dut, 20), "") << "63 個週期，和沒有發生過一樣";
     // 檢查到一半被重置：前面「伸出去」的記錄不能留到下一層。
     for (uint64_t when = 0; when <= 4; ++when) {
         dut.run(c, record, {1}, when, 0, {0, LayerDut::kRecord, LayerDut::kInput, LayerDut::kOutput}, {1, 0});

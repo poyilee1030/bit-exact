@@ -28,7 +28,7 @@ using npu::Tensor;
 
 uint64_t gemm_cycles(int P, int K, int M) {  // 規格 4.2 的 G，N = 8，另外寫一次
     const int tk = (K + 7) / 8, tm = (M + 7) / 8;
-    return static_cast<uint64_t>(tm * (tk * (3 * 8 + P - 2) + P + 3));
+    return static_cast<uint64_t>(tm * (tk * (3 * 8 + P - 2) + P + 4));
 }
 uint64_t compute_cycles(const npu::LayerGeometry& g) {
     const int P = g.oh * g.ow;
@@ -203,7 +203,7 @@ TEST(LayerCompute, TinyCnn) {
     const auto model = npu::Model::load(std::string(BITEXACT_MODEL_DIR) + "/tiny_cnn.bin");
     const auto images = npu::load_test_images(std::string(BITEXACT_MODEL_DIR) + "/test_inputs.bin");
     LayerDut dut("layer_TinyCnn");
-    const uint64_t want[7] = {239, 0, 760, 0, 114, 0, 376};
+    const uint64_t want[7] = {240, 0, 768, 0, 116, 0, 378};
     for (size_t n = 0; n < 5; ++n) {
         Tensor<int8_t> input = images.images[n];
         const auto golden = model.run(input);

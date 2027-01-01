@@ -1,9 +1,9 @@
 # test/asm/npu_relu.S — Step 17：核心經 MMIO 啟動 NPU 跑一層 ReLU（2×2×1，zero point −5），
 # 量出「寫 START 之後的第幾條指令看得到 DONE」（docs/npu-spec.md 第 10 節）。
 #
-# 這一層的總週期（規格第 9 節）：C_START 4 + dma(8) 17 + dma(4) 17 + 計算 2×2×1 = 4 + dma(4) 17 = 59。
-# 寫 START 的 store 那一步是第 1 個週期，所以 store 之後的第 58 條指令還看到 BUSY、第 59 條看到 DONE：
-# 中間放 57 個 nop，接著連讀兩次 STATUS。
+# 這一層的總週期（規格第 9 節）：C_START 4 + dma(8) 17 + dma(4) 17 + 計算 2×2×1 + 1 = 5 + dma(4) 17 = 60。
+# 寫 START 的 store 那一步是第 1 個週期，所以 store 之後的第 59 條指令還看到 BUSY、第 60 條看到 DONE：
+# 中間放 58 個 nop，接著連讀兩次 STATUS。
     .equ NPU, 0x10010000
     .text
     .globl _start
@@ -24,11 +24,11 @@ _start:
     sw    t1, 0x3C(t0)      # IN_ZP（只留低 8 位元）
     li    t1, 1
     sw    t1, 0x10(t0)      # CTRL.START：這一步是 NPU 的第 1 個週期
-    .rept 57
+    .rept 58
     nop
     .endr
-    lw    a1, 0x14(t0)      # store 之後第 58 條：還在忙（STATUS = 1）
-    lw    a2, 0x14(t0)      # 第 59 條：完成（STATUS = 2）
+    lw    a1, 0x14(t0)      # store 之後第 59 條：還在忙（STATUS = 1）
+    lw    a2, 0x14(t0)      # 第 60 條：完成（STATUS = 2）
     lw    a3, 0x1C(t0)      # CYCLES
     li    t2, 1
     la    t3, tohost
