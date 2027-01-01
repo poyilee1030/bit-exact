@@ -221,7 +221,7 @@ TEST(NpuDevice, ConfigReportsTheBuiltHardware) {
 
 // ---------- 一層（規格 7.1、第 10 節） ----------
 
-// 小 CNN 的第 0 層經暫存器啟動：第 392 個週期走完時完成（規格 9.1），輸出和功能模型相同。
+// 小 CNN 的第 0 層經暫存器啟動：第 396 個週期走完時完成（規格 9.1），輸出和功能模型相同。
 TEST(NpuDevice, RunsALayerThroughRegisters) {
     const auto model = npu::Model::load(kModel);
     const auto recs = records(kModel);
@@ -231,14 +231,14 @@ TEST(NpuDevice, RunsALayerThroughRegisters) {
     f.setup(recs[0], img.shape(), model.input_zero_point());
     f.start();
     EXPECT_EQ(f.status(), NPU_STATUS_BUSY_MASK);
-    f.ticks(391);
-    EXPECT_EQ(f.status(), NPU_STATUS_BUSY_MASK) << "第 391 個週期還沒完成";
+    f.ticks(395);
+    EXPECT_EQ(f.status(), NPU_STATUS_BUSY_MASK) << "第 395 個週期還沒完成";
     if (kMode == NpuDevice::Mode::Cycle) {  // RTL 在最後 64 個週期一筆一筆寫
         EXPECT_EQ(f.get(kOut, 512), std::vector<int8_t>(512, 0)) << "完成之前不寫輸出";
     }
     f.ticks(1);
     EXPECT_EQ(f.status(), NPU_STATUS_DONE_MASK);
-    EXPECT_EQ(f.rd(NPU_CYCLES_OFFSET), 392u);
+    EXPECT_EQ(f.rd(NPU_CYCLES_OFFSET), 396u);
     EXPECT_EQ(f.rd(NPU_OUT_H_OFFSET), 8u);
     EXPECT_EQ(f.rd(NPU_OUT_W_OFFSET), 8u);
     EXPECT_EQ(f.rd(NPU_OUT_C_OFFSET), 8u);
@@ -251,7 +251,7 @@ TEST(NpuDevice, RunsALayerThroughRegisters) {
 }
 
 // 整個小 CNN 一層一層經暫存器跑（輸出接下一層的輸入，zero point 照模型傳下去）：
-// 最後一層和功能模型相同，CYCLES 加起來是 2572（規格 9.1）。
+// 最後一層和功能模型相同，CYCLES 加起來是 2609（規格 9.1）。
 TEST(NpuDevice, WholeTinyCnnLayerByLayer) {
     const auto model = npu::Model::load(kModel);
     const auto recs = records(kModel);
@@ -284,7 +284,7 @@ TEST(NpuDevice, WholeTinyCnnLayerByLayer) {
                 zp = L.conv.output_zero_point;
             f.put(kIn, out);  // 下一層的輸入
         }
-        EXPECT_EQ(total, 2572u);
+        EXPECT_EQ(total, 2609u);
     }
 }
 
@@ -300,7 +300,7 @@ TEST(NpuDevice, ReadsAtStartAndWritesAtCompletion) {
     f.start();
     f.put(kIn, std::vector<int8_t>(64, 5));                     // 啟動之後改輸入……
     f.put(kRec, std::vector<uint8_t>(recs[0].size(), 0xEE));   // ……也改層紀錄
-    f.ticks(392);
+    f.ticks(396);
     ASSERT_EQ(f.status(), NPU_STATUS_DONE_MASK);
     const auto& L = model.layers()[0];
     EXPECT_EQ(f.get(kOut, 512), npu::conv2d(img, L.weights, L.bias, L.conv).data());
@@ -324,14 +324,14 @@ TEST(NpuDevice, DmaReadsInTheTransferCycles) {
         f.start();
         f.ticks(before ? 64 : 72);  // 第一筆輸入在週期 64 搬，最後一筆在週期 71
         f.put(kIn, other.data());
-        f.ticks(392 - (before ? 64 : 72));
+        f.ticks(396 - (before ? 64 : 72));
         ASSERT_EQ(f.status(), NPU_STATUS_DONE_MASK);
         EXPECT_EQ(f.get(kOut, 512), npu::conv2d(before ? other : img, L.weights, L.bias, L.conv).data())
             << (before ? "搬之前改：用新的輸入" : "搬完才改：用原本的輸入");
     }
 }
 
-// 寫輸出也是一筆一筆：週期 328（等完 16 個週期）寫出第一筆 8 個位元組。
+// 寫輸出也是一筆一筆：週期 332（等完 16 個週期）寫出第一筆 8 個位元組。
 TEST(NpuDevice, DmaWritesInTheTransferCycles) {
     const auto model = npu::Model::load(kModel);
     const auto recs = records(kModel);
@@ -342,7 +342,7 @@ TEST(NpuDevice, DmaWritesInTheTransferCycles) {
     f.setup(recs[0], img.shape(), model.input_zero_point());
     f.put(kOut, std::vector<int8_t>(512, 0x55));
     f.start();
-    f.ticks(328);
+    f.ticks(332);
     EXPECT_EQ(f.get(kOut, 512), std::vector<int8_t>(512, 0x55));
     f.ticks(1);
     const auto got = f.get(kOut, 16);
@@ -381,7 +381,7 @@ TEST(NpuDevice, SoftResetAnywhereThenRunAgain) {
         f.put(kOut, std::vector<int8_t>(512, 0));
         f.setup(recs[0], img.shape(), model.input_zero_point());
         f.start();
-        f.ticks(392);
+        f.ticks(396);
         ASSERT_EQ(f.status(), NPU_STATUS_DONE_MASK) << "在週期 " << at << " 中止之後";
         ASSERT_EQ(f.get(kOut, 512), want) << "在週期 " << at << " 中止之後";
     }
@@ -527,7 +527,7 @@ TEST(NpuDevice, OverflowReportsAfterTheFullTime) {
     f.setup(rec, Shape{1, 1, 1, 4}, -128);
     f.start();
     // 時間只看形狀：1 + 4 + 計算 G(1, 4, 1) + 寫 1 位元組。
-    const uint32_t T = 4 + (16 + (8 + 40 + 7) / 8) + (16 + 1) + (1 * (1 * (3 * 8 + 1 - 2) + 1 + 4)) + (16 + 1);
+    const uint32_t T = 4 + (16 + (8 + 40 + 7) / 8) + (16 + 1) + (2 + 1 * (1 * (3 * 8 + 1 - 2) + 1 + 6)) + (16 + 1);
     f.ticks(T - 1);
     EXPECT_EQ(f.status(), NPU_STATUS_BUSY_MASK);
     f.ticks(1);
@@ -553,9 +553,9 @@ TEST(NpuDevice, StartWhileBusyIsAnErrorButTheLayerFinishes) {
     f.start();  // BUSY 時又寫 START：當下就是錯誤
     EXPECT_EQ(f.status(), NPU_STATUS_BUSY_MASK | NPU_STATUS_ERROR_MASK);
     EXPECT_EQ(f.rd(NPU_ERR_CODE_OFFSET), NPU_ERR_BUSY);
-    f.ticks(392 - 10);
+    f.ticks(396 - 10);
     EXPECT_EQ(f.status(), NPU_STATUS_DONE_MASK | NPU_STATUS_ERROR_MASK) << "正在算的層照樣完成";
-    EXPECT_EQ(f.rd(NPU_CYCLES_OFFSET), 392u);
+    EXPECT_EQ(f.rd(NPU_CYCLES_OFFSET), 396u);
     const auto& L = model.layers()[0];
     EXPECT_EQ(f.get(kOut, 512), npu::conv2d(img, L.weights, L.bias, L.conv).data());
     // 不在 BUSY 時 START：先清 DONE 與 ERROR（ERR_CODE 不清）。
@@ -730,7 +730,7 @@ TEST(NpuDmaWindow, ExactlyFitsOrIsRefused) {
             W f(order);
             EXPECT_EQ(f.run(f.first, f.last), NPU_STATUS_DONE_MASK) << "剛好貼齊";
             EXPECT_EQ(f.output(), f.want);
-            EXPECT_EQ(f.rd(NPU_CYCLES_OFFSET), 392u) << "視窗不花時間";
+            EXPECT_EQ(f.rd(NPU_CYCLES_OFFSET), 396u) << "視窗不花時間";
             EXPECT_EQ(f.dma.lowest, f.first) << "DMA 碰到的，剛好就是這三樣東西";
             EXPECT_EQ(f.dma.highest, f.last);
             EXPECT_EQ(f.rd(NPU_DMA_BASE_OFFSET), f.first) << "做完之後視窗還在";

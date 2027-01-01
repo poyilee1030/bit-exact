@@ -40,7 +40,7 @@ uint64_t MacArray::gemm(int P, int K, int M, const std::vector<int32_t>& X, cons
     uint64_t t = 0;                                     // 這次矩陣乘法的週期
     for (int mt = 0; mt < tm; ++mt) {
         for (int kt = 0; kt < tk; ++kt) {
-            // 1. 載入權重：週期 i 載第 i 列；超出 K 或 M 的位置是 0。
+            // 1. 載入權重：週期 i 載第 i 列（卷積與全連接的電路是一次一行，一塊載完的週期數與結果相同）；超出 K 或 M 的位置是 0。
             for (int i = 0; i < n; ++i, ++t) {
                 const int k = kt * n + i;
                 for (int c = 0; c < n; ++c) {
@@ -95,14 +95,15 @@ uint64_t MacArray::gemm(int P, int K, int M, const std::vector<int32_t>& X, cons
                 tag_reg.swap(tag_new);
             }
         }
-        // 3. 再量化：週期 j 把輸出位置 p = j 的這 N 行送進管線，kRequantStages 個週期之後 int8 才出來、寫進 OBUF
+        // 3. 再量化：週期 j 給累加器位址、讀輸出位置 p = j 的這 N 行，kReadStages + kRequantStages 個週期之後 int8 才出來、寫進 OBUF
         //    （數值由呼叫者用 requantize 算）。最後一個值走完管線，下一塊才開始載入。pipe[i] = 第 i 排正反器裡是第幾個位置。
-        int pipe[kRequantStages];
+        constexpr int kStages = kReadStages + kRequantStages;
+        int pipe[kStages];
         std::fill(std::begin(pipe), std::end(pipe), -1);
         for (int p = 0, written = 0; written < P; ++p, ++t) {
             if (p < P) emit({ArrayEvent::Requant, t, -1, -1, p});
-            if (pipe[kRequantStages - 1] >= 0) {
-                emit({ArrayEvent::Write, t, -1, -1, pipe[kRequantStages - 1]});
+            if (pipe[kStages - 1] >= 0) {
+                emit({ArrayEvent::Write, t, -1, -1, pipe[kStages - 1]});
                 ++written;
             }
             std::copy_backward(std::begin(pipe), std::end(pipe) - 1, std::end(pipe));
@@ -185,10 +186,6 @@ class TiledLayer {
         return std::min(most, cfg_.ibuf);
     }
 
-    bool mac() const {
-        return L_.type == LayerType::Conv2d || L_.type == LayerType::Depthwise || L_.type == LayerType::FullyConnected;
-    }
-
     // DMA：把這塊要的輸入列（只有這組的輸入通道）搬進 IBUF 的開頭，排成 [列][x][通道]。
     void load(const Tile& t) {
         const bool fc = L_.type == LayerType::FullyConnected;  // 全連接：輸入攤平成 1 × 1 × K（NHWC 的順序）
@@ -215,7 +212,7 @@ class TiledLayer {
             case LayerType::AvgPool: compute_pool<false>(t); break;
             case LayerType::Relu: compute_relu(t); break;
         }
-        if (!mac()) compute_ += kPoolStages;  // 最後一格讀進來之後，還要一個週期才寫完
+        compute_ += kReadStages;  // 第一個位址給出去，要等這麼久值才到；之後每個週期都有值，所以一塊只等一次
     }
 
     // 一次矩陣乘法（規格第 3 節）：輸出位置 = 這段的列 × OW；X 由輸入偏移單元從 IBUF 讀（圖外送 0）。

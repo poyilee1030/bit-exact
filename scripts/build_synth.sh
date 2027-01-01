@@ -6,6 +6,7 @@
 #   PREFIX/bin/sta     靜態時序分析：最長的路徑有多長（OpenSTA，GPL-3；只拿來執行，不放進這個 repo）
 #   PREFIX/lib/*.lib   SkyWater 130 奈米的標準元件 sky130_fd_sc_hd（Apache-2.0）的兩個條件：
 #                      tt_025C_1v80 是典型的晶片、25 °C、1.8 V；ss_100C_1v60 是慢的晶片、100 °C、1.6 V
+#                      另外兩份是現成的 SRAM（OpenRAM 產生，Apache-2.0）：2 KB 與 1 KB 各一種，只有典型條件（Step 58）
 #
 # 元件庫一個檔 12 MB，授權允許放進來，但是不放：官方有完整的來源，這裡釘住 commit、組出來再核對雜湊。
 #
@@ -19,6 +20,11 @@ STA_COMMIT="a8e96b3dc34607c9bfaec1c408d101d4412278c5"   # 3.2.0，2026-12-31；�
 CUDD_TAG="cudd-3.0.0";        CUDD_COMMIT="f54f533303640afd5dbe47a05ebeabb3066f2a25"
 CELLS_COMMIT="ac7fb61f06e6470b94e8afdf7c25268f62fbd7b1" # google/skywater-pdk-libs-sky130_fd_sc_hd
 PDK_COMMIT="7198cf647113f56041e02abf3eb623692820c5e1"   # google/skywater-pdk：把 JSON 組成 .lib 的腳本
+SRAM_COMMIT="ebfbf5775c8cd433ad38a4d825e46c2275231511"  # efabless/sky130_sram_macros
+declare -A SRAM_SHA=(
+    [sky130_sram_2kbyte_1rw1r_32x512_8]="8656384775f5e10b44bed97b7193dd3188ce8cd60b7c8e02a5a4ad9e35ed03ba"
+    [sky130_sram_1kbyte_1rw1r_32x256_8]="f36f91f35700d936c1c82aeaffed0084b938aceed60551588ae9a02cbd706f56"
+)
 declare -A LIB_SHA=(
     [tt_025C_1v80]="e064286ab5bbfe7bd6de13c4271205ee43305e56169387324da1c1e09f2fedde"
     [ss_100C_1v60]="5cf7ead9fe9eac51ce20618831f837e1904dbdb6f122d8f5805fa23275534eb2"
@@ -32,26 +38,20 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="$(realpath -m "${1:-$HOME/.local/synth}")"
 STAMP="$PREFIX/.stamp"
 WANT="$YOSYS_COMMIT $STA_COMMIT $CUDD_COMMIT $CELLS_COMMIT $PDK_COMMIT"
-# 兩份 .lib 都在、內容也對。壞掉的元件庫不會報錯，只會讓數字不對，所以每次都核對。
-libs_ok() {
+# 每一份 .lib 都在、內容也對。壞掉的元件庫不會報錯，只會讓數字不對，所以每次都核對。
+cells_ok() {
     local c
     for c in "${!LIB_SHA[@]}"; do
         echo "${LIB_SHA[$c]}  $PREFIX/lib/sky130_fd_sc_hd__$c.lib" | sha256sum -c --quiet - > /dev/null 2>&1 || return 1
     done
 }
-
-if [[ -x "$PREFIX/bin/yosys" && -x "$PREFIX/bin/sta" && -f "$STAMP" && "$(cat "$STAMP")" == "$WANT" ]] && libs_ok; then
-    echo "合成工具已備好：$PREFIX（Yosys $YOSYS_TAG、OpenSTA ${STA_COMMIT:0:8}、sky130_fd_sc_hd）"
-    exit 0
-fi
-
-for t in git cmake make g++ bison flex swig tclsh python3; do
-    command -v "$t" > /dev/null 2>&1 || { echo "缺少 $t；先照 docs/setup.md 的合成那一節裝好 apt 套件" >&2; exit 2; }
-done
-for h in tcl8.6/tcl.h:tcl-dev eigen3/Eigen/Core:libeigen3-dev ffi.h:libffi-dev readline/readline.h:libreadline-dev FlexLexer.h:libfl-dev; do
-    echo "#include <${h%%:*}>" | g++ -std=c++17 -include cstdio -x c++ -fsyntax-only - 2> /dev/null ||
-        { echo "缺少 ${h%%:*}（apt 套件 ${h##*:}）；先照 docs/setup.md 的合成那一節裝好" >&2; exit 2; }
-done
+srams_ok() {
+    local c
+    for c in "${!SRAM_SHA[@]}"; do
+        echo "${SRAM_SHA[$c]}  $PREFIX/lib/${c}_TT_1p8V_25C.lib" | sha256sum -c --quiet - > /dev/null 2>&1 || return 1
+    done
+}
+mismatch() { echo ".lib 和釘住的不同：$(cd "$PREFIX/lib" && sha256sum ./*.lib)" >&2; exit 1; }
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -74,6 +74,29 @@ clone() {
     [[ "$(git -C "$dir" rev-parse HEAD)" == "$commit" ]]
 }
 
+# SRAM 的兩份 .lib 和工具無關：缺了只抓它們。
+if ! srams_ok; then
+    command -v git > /dev/null 2>&1 || { echo "缺少 git" >&2; exit 2; }
+    echo "SRAM：抓兩份 .lib（整個 repo 有幾百 MB 的版圖，只拿要的檔案）"
+    clone https://github.com/efabless/sky130_sram_macros.git "$SRAM_COMMIT" "$WORK/sram" '/*/*_TT_1p8V_25C.lib' > "$LOG" 2>&1 || fail "抓 SRAM "
+    mkdir -p "$PREFIX/lib"
+    for c in "${!SRAM_SHA[@]}"; do cp "$WORK/sram/$c/${c}_TT_1p8V_25C.lib" "$PREFIX/lib/"; done
+    srams_ok || mismatch
+fi
+
+if [[ -x "$PREFIX/bin/yosys" && -x "$PREFIX/bin/sta" && -f "$STAMP" && "$(cat "$STAMP")" == "$WANT" ]] && cells_ok; then
+    echo "合成工具已備好：$PREFIX（Yosys $YOSYS_TAG、OpenSTA ${STA_COMMIT:0:8}、sky130_fd_sc_hd）"
+    exit 0
+fi
+
+for t in git cmake make g++ bison flex swig tclsh python3; do
+    command -v "$t" > /dev/null 2>&1 || { echo "缺少 $t；先照 docs/setup.md 的合成那一節裝好 apt 套件" >&2; exit 2; }
+done
+for h in tcl8.6/tcl.h:tcl-dev eigen3/Eigen/Core:libeigen3-dev ffi.h:libffi-dev readline/readline.h:libreadline-dev FlexLexer.h:libfl-dev; do
+    echo "#include <${h%%:*}>" | g++ -std=c++17 -include cstdio -x c++ -fsyntax-only - 2> /dev/null ||
+        { echo "缺少 ${h%%:*}（apt 套件 ${h##*:}）；先照 docs/setup.md 的合成那一節裝好" >&2; exit 2; }
+done
+
 echo "元件庫：抓官方的時序資料，組成兩個條件的 .lib"
 clone https://github.com/google/skywater-pdk-libs-sky130_fd_sc_hd.git "$CELLS_COMMIT" "$WORK/cells" \
     '/timing/*' '/cells/**/*common.lib.json' '/cells/**/definition.json' \
@@ -83,7 +106,7 @@ mkdir -p "$PREFIX/bin" "$PREFIX/lib"
 for c in "${!LIB_SHA[@]}"; do
     PYTHONPATH="$WORK/pdk/scripts/python-skywater-pdk" python3 "$ROOT/syn/liberty.py" "$WORK/cells" "$c" -o "$PREFIX/lib" > "$LOG" 2>&1 || fail "組 $c 的 .lib "
 done
-libs_ok || { echo ".lib 和釘住的不同：$(cd "$PREFIX/lib" && sha256sum ./*.lib)" >&2; exit 1; }
+cells_ok || mismatch
 if [[ -x "$PREFIX/bin/yosys" && -x "$PREFIX/bin/sta" && -f "$STAMP" && "$(cat "$STAMP")" == "$WANT" ]]; then
     echo "工具原本就是釘住的版本，只重新組了元件庫"
     exit 0

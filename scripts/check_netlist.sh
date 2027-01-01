@@ -6,7 +6,7 @@
 #
 # 面積和時脈是從網表量的。讀錯一行 SystemVerilog 的話，量到的就是另一個電路。所以把網表（10 萬個元件）交給
 # Verilator，跑 test/rtl/ 裡原本給 RTL 的整層測試：小 CNN、DMA 視窗、隨機層。答案、週期、每一次搬運都要相同。
-# 緩衝區與累加器用行為描述（它們在網表裡是黑盒子）。斷言看的是 RTL 內部的名字，網表裡沒有，不掛。
+# SRAM 用 rtl/sram_1rw1r.sv 的行為描述（它們在網表裡是黑盒子）。斷言看的是 RTL 內部的名字，網表裡沒有，不掛。
 #
 # 結束碼：0 = 全部通過、1 = 有不同或編譯失敗、2 = 缺東西。
 set -euo pipefail
@@ -29,7 +29,7 @@ mkdir -p "$OUT/objects"
 echo "Verilator 讀網表（2–3 分鐘）"
 # 一個元件一個模組，Verilator 會說組合邏輯繞圈（同一個模組的不同位元）；它自己多算幾次就對，不是錯。
 verilator --cc --prefix Vnpu_core --top-module npu_core --trace-fst --Mdir "$OUT/verilated" -O3 -Wno-fatal -Wno-lint -Wno-style -Wno-UNOPTFLAT \
-    --timescale 1ns/1ps "$ROOT/rtl/npu_pkg.sv" "$OUT"/{npu_core.sv,net.v,cells.v,u_ibuf.v,u_wbuf.v,u_obuf.v} "$ROOT/syn/acc_ram.sv" > "$OUT/verilator.log" 2>&1 ||
+    --timescale 1ns/1ps "$ROOT/rtl/npu_pkg.sv" "$OUT"/{npu_core.sv,net.v,cells.v,srams.sv} "$ROOT/rtl/sram_1rw1r.sv" > "$OUT/verilator.log" 2>&1 ||
     { tail -n 20 "$OUT/verilator.log" >&2; exit 1; }
 echo "編譯（2–3 分鐘）"
 make -s -C "$OUT/verilated" -f Vnpu_core.mk OPT_FAST=-O1 OPT_SLOW=-O0 OPT_GLOBAL=-O1 -j"$JOBS" > "$OUT/make.log" 2>&1 || { tail -n 20 "$OUT/make.log" >&2; exit 1; }

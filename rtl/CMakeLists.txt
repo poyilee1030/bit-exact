@@ -48,7 +48,7 @@ add_library(bitexact_rtl STATIC)
 
 # 斷言（Step 29）：rtl/sva/ 用 bind 掛上去，和設計一起編；--assert 讓它們每個週期都檢查。違規時印出是哪一條，
 # 模擬器裡的 RTL（--npu-model=rtl）會直接停下來，測試則記成失敗（test/rtl/dut.h）。
-set(sva_gemm sva/gemm_ctrl_sva.sv sva/gemm_sva.sv sva/bind_gemm.sv)
+set(sva_gemm sva/sram_sva.sv sva/gemm_ctrl_sva.sv sva/gemm_sva.sv sva/bind_gemm.sv)
 set(sva_npu_core ${sva_gemm} sva/dma_sva.sv sva/npu_core_sva.sv sva/bind_npu.sv)
 
 # RTL 的覆蓋率（Step 29，scripts/rtl_coverage.sh）：行、翻轉、covergroup（rtl/cov/）。多出很多計數器，慢好幾倍，平常不開。
@@ -62,7 +62,7 @@ endif()
 # 每個頂層模組一次 verilate()：-Wall 把可疑的寫法（寬度不合、該用 <= 卻用 =）都當錯誤；
 # -y：頂層用到的其他模組（例如 requant 用 sat_clamp）到這個目錄找同名的檔案；
 # TRACE_FST 讓測試可以錄波形（預設不錄，見 test/rtl/dut.h）。
-foreach(top dma_window sat_clamp skew_delay requant mac_array gemm addr_gen avg_div ppu npu_core)
+foreach(top lane_buffer line_buffer read_ahead dma_window sat_clamp skew_delay requant mac_array gemm addr_gen avg_div ppu npu_core)
     verilate(bitexact_rtl
         PREFIX V${top}
         TOP_MODULE ${top}
@@ -84,8 +84,16 @@ foreach(variant mac_array:2 mac_array:4 gemm:2)
         SOURCES npu_pkg.sv ${top}.sv ${sva_${top}}
         VERILATOR_ARGS -Wall --assert -y ${CMAKE_CURRENT_SOURCE_DIR} -GN=${n})
 endforeach()
+# line_buffer 預設是 OBUF 的樣子；WBUF 的埠 0 還要讀 12 個位元組。
+verilate(bitexact_rtl
+    PREFIX Vline_buffer_wbuf
+    TOP_MODULE line_buffer
+    TRACE_FST
+    ${rtl_opt}
+    SOURCES npu_pkg.sv line_buffer.sv
+    VERILATOR_ARGS -Wall --assert -y ${CMAKE_CURRENT_SOURCE_DIR} -GRD0=12)
 # 檢查模組自己也各編一份，當成頂層：測試直接撥它的輸入，故意違規，確認每一條斷言真的會叫（test/rtl/test_sva.cpp）。
-foreach(top dma_sva gemm_ctrl_sva gemm_sva npu_core_sva)
+foreach(top sram_sva dma_sva gemm_ctrl_sva gemm_sva npu_core_sva)
     verilate(bitexact_rtl
         PREFIX V${top}
         TOP_MODULE ${top}

@@ -1,8 +1,8 @@
 # test/asm/npu_irq.S — Step 18：NPU 做完一層時拉起中斷線，核心在下一條指令之前進 trap。
 #
-# 同一層 ReLU（60 週期，見 npu_relu.S）。這次寫 START 時一起寫 IRQ_EN，接著跑 100 個 addi a4 += 1。
-# 寫 START 的 store 那一步是第 1 個週期，第 60 步走完時 DONE 設起、中斷線拉起，
-# 所以 store 之後的第 59 個 addi 做完、第 60 個 addi 還沒做時進 trap：mepc 是第 60 個 addi，a4 = 59。
+# 同一層 ReLU（61 週期，見 npu_relu.S）。這次寫 START 時一起寫 IRQ_EN，接著跑 100 個 addi a4 += 1。
+# 寫 START 的 store 那一步是第 1 個週期，第 61 步走完時 DONE 設起、中斷線拉起，
+# 所以 store 之後的第 60 個 addi 做完、第 61 個 addi 還沒做時進 trap：mepc 是第 61 個 addi，a4 = 60。
 # 處理程式記下 mepc、mcause、a4，寫 1 清 DONE（放開中斷線），mret 回去把剩下的 addi 做完：最後 a4 = 100。
     .equ NPU, 0x10010000
     .text
@@ -34,7 +34,7 @@ start_store:
     .rept 100
     addi  a4, a4, 1
     .endr
-    la    a0, start_store   # 給測試算「第 60 個 addi」的位址
+    la    a0, start_store   # 給測試算「第 61 個 addi」的位址
     li    t2, 1
     la    t3, tohost
     sw    t2, 0(t3)

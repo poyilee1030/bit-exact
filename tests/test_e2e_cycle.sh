@@ -45,7 +45,7 @@ for size in 256 128; do
     check "（上一項）100 張 × 7 層 == NumPy" 0 "100 張 × 7 層全部相同" \
         python3 "$ROOT/scripts/e2e_compare.py" "$MODEL" "$IMAGES" "$WORK/dump_$size.bin" --count 100
 done
-check "三種緩衝區大小：每一層的週期與流量 == 規格的公式" 0 "C\+\+ 每一層都和公式相同|128／128／128 . 30 . 3783 . 562 . 1132 . 5477 . 4350" \
+check "三種緩衝區大小：每一層的週期與流量 == 規格的公式" 0 "C\+\+ 每一層都和公式相同|128／128／128 . 30 . 3894 . 562 . 1132 . 5588 . 4350" \
     python3 "$ROOT/scripts/report_npu.py" "$MODEL" --bitexact "$BITEXACT" --images "$IMAGES"
 check "緩衝區各 64 位元組：第 6 層連最小的塊都放不下" 2 "第 6 層|放不進|NPU 錯誤碼 7" \
     "$BITEXACT" npu-run "$MODEL" "$IMAGES" --count 1 --npu-model=cycle --npu-buffers=64,64,64

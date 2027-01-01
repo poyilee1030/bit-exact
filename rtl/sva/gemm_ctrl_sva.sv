@@ -47,14 +47,14 @@ module gemm_ctrl_sva #(
   requant_not_longer : assert property (requant && cnt == dim_p - 1'b1 |=> !requant)
     else $error("送完 P 個位置還在再量化");
 
-  // 最後一個位置送進再量化之後，還要 RQ_STAGES 個週期才走得完管線；然後是下一塊，或做完（ready，但不是 done 的那個週期）。
+  // 最後一個位置送進再量化之後，還要 RD_STAGES + RQ_STAGES 個週期才走得完管線（先讀累加器，再算）；然後是下一塊，或做完（ready，但不是 done 的那個週期）。
   flush_cycles : assert property (requant ##1 !requant
-                                  |-> (!loading && !streaming && !requant)[*npu_pkg::RQ_STAGES] ##1 loading || ready && !done)
-    else $error("等管線走完應該剛好 RQ_STAGES 個週期");
+                                  |-> (!loading && !streaming && !requant)[*npu_pkg::RD_STAGES+npu_pkg::RQ_STAGES] ##1 loading || ready && !done)
+    else $error("等管線走完應該剛好 RD_STAGES + RQ_STAGES 個週期");
 
   one_thing_at_a_time : assert property ($onehot0({loading, streaming, requant}))
     else $error("載入、送輸入、再量化同時發生了兩件以上");
 
-  done_is_last_write : assert property (done |-> $past(requant && cnt == dim_p - 1'b1, npu_pkg::RQ_STAGES))
+  done_is_last_write : assert property (done |-> $past(requant && cnt == dim_p - 1'b1, npu_pkg::RD_STAGES + npu_pkg::RQ_STAGES))
     else $error("done 應該只在最後一個位置走完管線、寫出去的那個週期");
 endmodule

@@ -56,11 +56,14 @@ class Array {
         uint64_t t = 0;
         for (int mt = 0; mt * N < a.M; ++mt) {
             for (int kt = 0; kt * N < a.K; ++kt) {
-                for (int i = 0; i < N; ++i) {  // 載入：週期 i 載第 i 列
+                for (int i = 0; i < N; ++i) {  // 載入：週期 i 載第 i 列，或第 i 行
                     idle();
                     dut_->load = 1;
-                    dut_->load_row = static_cast<uint8_t>(i);
-                    for (int c = 0; c < N; ++c) dut_->load_w[u(c)] = static_cast<uint8_t>(to_bits<8>(a.w(kt * N + i, mt * N + c)));
+                    dut_->load_at = static_cast<uint8_t>(i);
+                    dut_->load_column = (kt + mt) % 2 == 1;  // 隔一塊換成一次一行：載完之後陣列裡的權重一樣
+                    for (int c = 0; c < N; ++c)
+                        dut_->load_w[u(c)] = static_cast<uint8_t>(
+                            to_bits<8>(dut_->load_column ? a.w(kt * N + c, mt * N + i) : a.w(kt * N + i, mt * N + c)));
                     if (!cycle(t++, events)) return false;
                 }
                 for (int step = 0; step < a.P + 2 * N - 2; ++step) {  // 流過與排空：一個週期送進一整個向量
@@ -71,7 +74,7 @@ class Array {
                     if (!cycle(t++, events)) return false;
                 }
             }
-            for (int p = 0; p < a.P + npu::kRequantStages; ++p) {  // 再量化，加上等管線走完的 4 個週期：陣列閒著
+            for (int p = 0; p < a.P + npu::kReadStages + npu::kRequantStages; ++p) {  // 再量化，加上等管線走完的 6 個週期：陣列閒著
                 idle();
                 if (!cycle(t++, events)) return false;
             }

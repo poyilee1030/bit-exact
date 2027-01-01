@@ -3,7 +3,7 @@
 
 用法：syn/gate_sim.py <網表 net.v> <工具目錄> <輸出目錄>        （由 scripts/check_netlist.sh 呼叫）
 
-寫出：cells.v（元件庫裡每一種用到的元件在做什麼）、三塊緩衝區的行為（net.v 裡是黑盒子）、npu_core.sv（外殼）。
+寫出：cells.v（元件庫裡每一種用到的元件在做什麼）、srams.sv（net.v 裡的 SRAM 是黑盒子，接回 rtl/sram_1rw1r.sv）、npu_core.sv（外殼）。
 """
 import re
 import subprocess
@@ -36,11 +36,8 @@ def main():
     used = sorted(set(re.findall(rf"\b{synth.CELL}\w+", net)))
     (out / "cells.ys").write_text(f"read_liberty -ignore_miss_func {lib}\nselect -set used {' '.join(used)}\ndelete @used %n\nproc\n"
                                   f"write_verilog -noattr {out}/cells.v\n")
-    (out / "buffers.ys").write_text("".join(
-        f"read_slang -j 1 --top byte_buffer -G RD={rd} -G WR=8 {ROOT}/rtl/npu_pkg.sv {ROOT}/rtl/byte_buffer.sv\nproc; opt\n"
-        f"rename byte_buffer byte_buffer$npu_core.{name}\nwrite_verilog -noattr {out}/{name}.v\ndesign -reset\n" for name, rd in synth.BUFFERS.items()))
-    for script in ("cells.ys", "buffers.ys"):
-        subprocess.run([str(tools / "bin/yosys"), "-q", str(out / script)], check=True)
+    subprocess.run([str(tools / "bin/yosys"), "-q", str(out / "cells.ys")], check=True)
+    (out / "srams.sv").write_text(synth.sram_wrappers(synth.sram_boxes(net), lambda rows: f"  sram_1rw1r #(.ROWS({rows})) ram (.*);"))
     (out / "net.v").write_text(re.sub(r"^module npu_core\(", "module npu_core_net(", net, flags=re.M))
     (out / "npu_core.sv").write_text(wrapper((ROOT / "rtl/npu_core.sv").read_text()))
     return 0

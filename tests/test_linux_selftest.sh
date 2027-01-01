@@ -13,7 +13,7 @@ LIB="${1:-}"
 guest tool "$ROOT/linux/tests/module_tool.c"
 # 小 CNN 的七層（六種都有），題目與答案由 NumPy 算。
 python3 "$ROOT/scripts/cnn_layers.py" "$WORK/cnn.bin" > "$WORK/cnn.txt" || cannot "scripts/cnn_layers.py 失敗（要 NumPy：apt 的 python3-numpy）"
-if grep -qx '7 層，2572 週期' "$WORK/cnn.txt"; then pass "題目：七層，合計 2572 週期（規格 9.1）"; else cp "$WORK/cnn.txt" "$WORK/out"; : > "$WORK/err"; fail "題目：七層，合計 2572 週期（規格 9.1）"; fi
+if grep -qx '7 層，2609 週期' "$WORK/cnn.txt"; then pass "題目：七層，合計 2609 週期（規格 9.1）"; else cp "$WORK/cnn.txt" "$WORK/out"; : > "$WORK/err"; fail "題目：七層，合計 2609 週期（規格 9.1）"; fi
 
 # with <題目檔> <run_linux.sh 的其他選項…>：設好 $OPTS
 with() { OPTS=(--npu "$LIB" --timeout 150 --file "/bitexact_npu.ko=$KO" --file "/lib/firmware/bitexact/selftest.bin=$1" "${@:2}"); }

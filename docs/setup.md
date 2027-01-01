@@ -117,11 +117,11 @@ scripts/run_linux.sh --npu build/regress-linux/libbitexact_npu.so --module build
 ```bash
 sudo apt-get install -y build-essential cmake git bison flex libfl-dev swig tcl-dev libeigen3-dev libffi-dev libreadline-dev zlib1g-dev python3
 scripts/build_synth.sh              # 裝到 ~/.local/synth
-scripts/synth.py                    # 約 2 分鐘：面積表、每一種最長的路、兩個條件的最高時脈
+scripts/synth.py                    # 約 1 分鐘：面積表、每一種最長的路、兩個條件的最高時脈
 scripts/check_netlist.sh            # 約 6 分鐘：合成出來的電路跑原本給 RTL 的整層測試（要 3b 的 Verilator）
 ```
 
-元件庫（`sky130_fd_sc_hd`）是 Apache 2.0 授權，兩個檔共 25 MB，不放進這個 repo，每次從官方的來源組出來再核對雜湊。
+元件庫（`sky130_fd_sc_hd`）是 Apache 2.0 授權，兩個檔共 25 MB，不放進這個 repo，每次從官方的來源組出來再核對雜湊。緩衝區與累加器用的 SRAM（efabless/sky130_sram_macros，OpenRAM 產生，也是 Apache 2.0）同樣只抓兩份 `.lib`，約 30 KB。
 
 ## 4. riscv-tests
 

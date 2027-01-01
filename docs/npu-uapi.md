@@ -61,7 +61,7 @@ if (run.error != 0) ...                               /* NPU 說不行：看規�
 | 欄位 | 意思 |
 |---|---|
 | `uapi_version` | 這份約定的版本，現在是 1 |
-| `npu_version` | 硬體規格的版本，1.6 是 `0x0106` |
+| `npu_version` | 硬體規格的版本，1.7 是 `0x0107` |
 | `array_n` | MAC 陣列是 N×N |
 | `buffer_size` | 緩衝區有幾個位元組 |
 | `reserved` | 0 |
