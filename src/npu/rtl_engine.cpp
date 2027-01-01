@@ -86,6 +86,7 @@ struct RtlEngine::Impl {
             --wait;
             return;
         }
+        if (dut->mem_write && !dut->mem_wvalid) return;  // 要寫的資料還沒從 SRAM 讀出來（規格第 9 節先等 16 個週期，不會遇到）
         dut->mem_ack = 1;
         ++beats;
         for (uint32_t i = 0; i < 8; ++i) {

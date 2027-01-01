@@ -11,13 +11,17 @@ module npu_core_sva #(
     input logic             refused,
     input logic [      2:0] stage,
     input logic             mem_req,
+    input logic             mem_ack,
     input logic             mem_write,
+    input logic             mem_wvalid,
     input logic [     31:0] mem_addr,
     input logic             mem_strb[npu_pkg::BUS_BYTES],
     input logic [     31:0] seg_addr,      // 這一段的起點
     input logic [     31:0] window_base,   // 啟動時記下來的 DMA_BASE、DMA_LIMIT
     input logic [     31:0] window_limit,
     input logic             obuf_we[N],
+    input logic             ibuf_we[npu_pkg::BUS_BYTES],
+    input logic [npu_pkg::BUF_AW-1:0] dma_addr,
     input logic [CFG_W-1:0] cfg          // 層的設定，全部接在一起
 );
   localparam logic [2:0] IDLE = 0, START = 1, RECORD = 2, INPUT = 3, COMPUTE = 4, OUTPUT = 5;
@@ -50,6 +54,10 @@ module npu_core_sva #(
   write_only_in_output : assert property (mem_req |-> mem_write == (stage == OUTPUT))
     else $error("只有寫輸出那一段可以往外部記憶體寫");
 
+  // 檢查的是外面的記憶體：要寫的資料還沒從 SRAM 讀出來，就不能說收到了。
+  ack_needs_data : assert property (mem_ack && mem_write |-> mem_wvalid)
+    else $error("要寫出去的資料還沒準備好，外部記憶體就回了 mem_ack");
+
   config_is_stable : assert property (!ready || start |=> ready || $stable(cfg))
     else $error("這一層還沒做完，層的設定就變了");
 
@@ -59,6 +67,11 @@ module npu_core_sva #(
       else $error("DMA 要碰視窗外的位元組：%08x", mem_addr + 32'(i));
     never_wraps : assert property (mem_req && mem_strb[i] |-> mem_addr + 32'(i) >= seg_addr)
       else $error("DMA 的位址繞回 0 了：從 %08x 起的一段，碰到 %08x", seg_addr, mem_addr + 32'(i));
+  end
+
+  for (genvar i = 0; i < npu_pkg::BUS_BYTES; i++) begin : g_ibuf
+    ibuf_written_aligned : assert property (ibuf_we[i] |-> dma_addr[2:0] == 0)
+      else $error("寫 IBUF 的位址要是 8 的倍數，現在是 %0d（rtl/lane_buffer.sv 沒有看低 3 位元）", dma_addr);
   end
 
   for (genvar i = 0; i < N; i++) begin : g

@@ -1,38 +1,51 @@
-// 累加器（docs/npu-spec.md 第 1、4 節）：N 行，每行 ROWS 個值，第 c 行的第 p 個值累加輸出 (p, m_base + c)。
+// 累加器（docs/npu-spec.md 第 1、4 節）：N 行，每行一塊 ROWS 列的 SRAM，第 c 行的第 p 列累加輸出 (p, m_base + c)。
 //
-// 每一行是自己的一塊小記憶體，因為 N 行在同一個週期寫的列都不一樣：陣列的出口也是斜的，第 c 行晚 c 個週期。
-// 讀是組合邏輯（給位址，同一個週期就有值），寫在上升緣。所以「讀出來、加上去、寫回去」一個週期做完。
+// 「讀出來、加上去、寫回去」要用到上一塊 K 存的值，SRAM 卻要先給位址、兩個週期之後才用得到。好在結果照 p 的順序出來，
+// 下一個要哪一列早就知道：in_valid 的兩個週期之前（early）就先讀。
+//
+//   early ─▶ 給位址 ─▶ SRAM 出值、存進 old ─▶ 加上 in_psum、寫回去（in_valid）
+//
+// 一行一個週期剛好一讀一寫，用掉兩個埠。再量化的時候沒有人在寫，讀的那個埠改聽 rd_row 的。
+// 存的是乘積和，不含 bias：|和| <= 8180 × 32640 < 2^28，32 位元一定放得下。bias 在讀出來之後才加（gemm.sv），那時才可能超出 int32。
 module acc_bank #(
     parameter int unsigned N      = npu_pkg::ARRAY_N,
     parameter int unsigned ROWS   = npu_pkg::ACC_ROWS,
     parameter int unsigned PSUM_W = 19,
     localparam int unsigned A_W   = $clog2(ROWS)
 ) (
-    input  logic                              clk,
-    input  logic                              rst_n,
-    input  logic                              rewind,       // 每一塊開始前：各行的寫入位址回到 0
-    input  logic                              first,        // 第一塊 K：以 bias 為初值，不讀舊的值
-    input  logic signed [               31:0] bias[N],
-    input  logic                              in_valid[N],
-    input  logic signed [         PSUM_W-1:0] in_psum[N],
-    input  logic        [            A_W-1:0] rd_row,       // 再量化時讀哪一列（一次讀 N 行）
-    output logic signed [npu_pkg::ACC_W-1:0]  rd_acc[N]
+    input  logic                     clk,
+    input  logic                     rst_n,
+    input  logic                     rd_rewind,    // 每一塊開始前：先讀的位址回到 0
+    input  logic                     wr_rewind,    // 每一塊開始前：寫的位址回到 0
+    input  logic                     first,        // 第一塊 K：從 0 開始加，不看舊的值
+    input  logic                     early[N],     // 兩個週期之後會有 in_valid
+    input  logic                     in_valid[N],
+    input  logic signed [PSUM_W-1:0] in_psum[N],
+    input  logic                     rd_en,        // 再量化：讀 N 行的第 rd_row 列
+    input  logic        [   A_W-1:0] rd_row,
+    output logic signed [      31:0] rd_sum[N]     // 兩個週期之後
 );
-  localparam int unsigned ACC_W = npu_pkg::ACC_W;
-
   for (genvar c = 0; c < N; c++) begin : g_col
-    logic signed [ACC_W-1:0] mem[ROWS];  // 記憶體陣列。不重置：第一塊 K 一定先寫過才會被讀
-    logic        [  A_W-1:0] wr_row;     // 這一行下一個結果是第幾列（結果照 p 的順序出來，數就好）
-    logic signed [ACC_W-1:0] base;
-
-    assign base = first ? ACC_W'(bias[c]) : mem[wr_row];
+    logic [A_W-1:0] rd_next, wr_row;  // 下一個要先讀的、下一個要寫的是第幾列
+    logic signed [31:0] old, sum;
+    logic [31:0] dout1;
+    assign sum = (first ? '0 : old) + 32'(in_psum[c]);
 
     always_ff @(posedge clk) begin
-      if (!rst_n || rewind) wr_row <= '0;
+      if (!rst_n || rd_rewind) rd_next <= '0;
+      else if (early[c]) rd_next <= rd_next + 1'b1;
+      if (!rst_n || wr_rewind) wr_row <= '0;
       else if (in_valid[c]) wr_row <= wr_row + 1'b1;
-      if (in_valid[c]) mem[wr_row] <= base + ACC_W'(in_psum[c]);
+      old <= dout1;
     end
 
-    assign rd_acc[c] = mem[rd_row];
+    /* verilator lint_off PINCONNECTEMPTY */
+    sram_1rw1r #(.ROWS(ROWS)) u_sram (
+        .clk,
+        .csb0(!in_valid[c]), .web0(1'b0), .wmask0(4'hF), .addr0(wr_row), .din0(sum), .dout0(),
+        .csb1(!(rd_en || early[c])), .addr1(rd_en ? rd_row : rd_next), .dout1
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+    assign rd_sum[c] = old;
   end
 endmodule

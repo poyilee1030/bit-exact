@@ -3,7 +3,7 @@
 #
 # 用法：tests/test_cycle_vs_functional.sh <bitexact_tests 執行檔> <bitexact 執行檔>
 #   1. Phase 3 的卷積向量（卷積、depthwise 各 1000 組）：架構模型 == NumPy
-#   2. 入庫的小 CNN、300 張：npu-run --npu-model=cycle 的每一層 == NumPy；每張 2572 週期（規格 9.1）
+#   2. 入庫的小 CNN、300 張：npu-run --npu-model=cycle 的每一層 == NumPy；每張 2609 週期（規格 9.1）
 # 結束碼：0 = 全過、1 = 有情境沒過、2 = 無法測試。
 set -euo pipefail
 
@@ -40,7 +40,7 @@ check() {
 
 check "卷積向量：架構模型 == NumPy（各 1000 組）" 0 "PASSED.*2 tests" \
     "$TESTS" --gtest_filter='CycleVectors.*' --gtest_brief=1
-check "小 CNN 300 張：架構模型跑完，每張 2572 週期" 0 "300 張，答對 287 張|每張 2572 週期（計算 1681）" \
+check "小 CNN 300 張：架構模型跑完，每張 2609 週期" 0 "300 張，答對 287 張|每張 2609 週期（計算 1718）" \
     "$BITEXACT" npu-run "$MODEL" "$IMAGES" --npu-model=cycle --dump "$WORK/dump.bin"
 check "小 CNN 300 張 × 7 層：架構模型 == NumPy" 0 "300 張 × 7 層全部相同" \
     python3 "$ROOT/scripts/e2e_compare.py" "$MODEL" "$IMAGES" "$WORK/dump.bin"

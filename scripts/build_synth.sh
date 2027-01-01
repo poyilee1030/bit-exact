@@ -6,6 +6,7 @@
 #   PREFIX/bin/sta     靜態時序分析：最長的路徑有多長（OpenSTA，GPL-3；只拿來執行，不放進這個 repo）
 #   PREFIX/lib/*.lib   SkyWater 130 奈米的標準元件 sky130_fd_sc_hd（Apache-2.0）的兩個條件：
 #                      tt_025C_1v80 是典型的晶片、25 °C、1.8 V；ss_100C_1v60 是慢的晶片、100 °C、1.6 V
+#                      另外兩份是現成的 SRAM（OpenRAM 產生，Apache-2.0）：2 KB 與 1 KB 各一種，只有典型條件（Step 58）
 #
 # 元件庫一個檔 12 MB，授權允許放進來，但是不放：官方有完整的來源，這裡釘住 commit、組出來再核對雜湊。
 #
@@ -19,6 +20,11 @@ STA_COMMIT="a8e96b3dc34607c9bfaec1c408d101d4412278c5"   # 3.2.0，2026-12-31；�
 CUDD_TAG="cudd-3.0.0";        CUDD_COMMIT="f54f533303640afd5dbe47a05ebeabb3066f2a25"
 CELLS_COMMIT="ac7fb61f06e6470b94e8afdf7c25268f62fbd7b1" # google/skywater-pdk-libs-sky130_fd_sc_hd
 PDK_COMMIT="7198cf647113f56041e02abf3eb623692820c5e1"   # google/skywater-pdk：把 JSON 組成 .lib 的腳本
+SRAM_COMMIT="ebfbf5775c8cd433ad38a4d825e46c2275231511"  # efabless/sky130_sram_macros
+declare -A SRAM_SHA=(
+    [sky130_sram_2kbyte_1rw1r_32x512_8]="8656384775f5e10b44bed97b7193dd3188ce8cd60b7c8e02a5a4ad9e35ed03ba"
+    [sky130_sram_1kbyte_1rw1r_32x256_8]="f36f91f35700d936c1c82aeaffed0084b938aceed60551588ae9a02cbd706f56"
+)
 declare -A LIB_SHA=(
     [tt_025C_1v80]="e064286ab5bbfe7bd6de13c4271205ee43305e56169387324da1c1e09f2fedde"
     [ss_100C_1v60]="5cf7ead9fe9eac51ce20618831f837e1904dbdb6f122d8f5805fa23275534eb2"
@@ -31,12 +37,15 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="$(realpath -m "${1:-$HOME/.local/synth}")"
 STAMP="$PREFIX/.stamp"
-WANT="$YOSYS_COMMIT $STA_COMMIT $CUDD_COMMIT $CELLS_COMMIT $PDK_COMMIT"
-# 兩份 .lib 都在、內容也對。壞掉的元件庫不會報錯，只會讓數字不對，所以每次都核對。
+WANT="$YOSYS_COMMIT $STA_COMMIT $CUDD_COMMIT $CELLS_COMMIT $PDK_COMMIT"   # SRAM 的兩份不在這裡：缺了只要重抓它們，不用重建工具
+# 每一份 .lib 都在、內容也對。壞掉的元件庫不會報錯，只會讓數字不對，所以每次都核對。
 libs_ok() {
     local c
     for c in "${!LIB_SHA[@]}"; do
         echo "${LIB_SHA[$c]}  $PREFIX/lib/sky130_fd_sc_hd__$c.lib" | sha256sum -c --quiet - > /dev/null 2>&1 || return 1
+    done
+    for c in "${!SRAM_SHA[@]}"; do
+        echo "${SRAM_SHA[$c]}  $PREFIX/lib/${c}_TT_1p8V_25C.lib" | sha256sum -c --quiet - > /dev/null 2>&1 || return 1
     done
 }
 
@@ -83,6 +92,9 @@ mkdir -p "$PREFIX/bin" "$PREFIX/lib"
 for c in "${!LIB_SHA[@]}"; do
     PYTHONPATH="$WORK/pdk/scripts/python-skywater-pdk" python3 "$ROOT/syn/liberty.py" "$WORK/cells" "$c" -o "$PREFIX/lib" > "$LOG" 2>&1 || fail "組 $c 的 .lib "
 done
+echo "SRAM：抓兩份 .lib（整個 repo 有幾百 MB 的版圖，只拿要的檔案）"
+clone https://github.com/efabless/sky130_sram_macros.git "$SRAM_COMMIT" "$WORK/sram" '/*/*_TT_1p8V_25C.lib' > "$LOG" 2>&1 || fail "抓 SRAM "
+for c in "${!SRAM_SHA[@]}"; do cp "$WORK/sram/$c/${c}_TT_1p8V_25C.lib" "$PREFIX/lib/"; done
 libs_ok || { echo ".lib 和釘住的不同：$(cd "$PREFIX/lib" && sha256sum ./*.lib)" >&2; exit 1; }
 if [[ -x "$PREFIX/bin/yosys" && -x "$PREFIX/bin/sta" && -f "$STAMP" && "$(cat "$STAMP")" == "$WANT" ]]; then
     echo "工具原本就是釘住的版本，只重新組了元件庫"

@@ -77,6 +77,7 @@ module npu_core #(
     output logic [LEN_W-1:0] mem_bytes,
     output logic             mem_strb[BUS],
     output logic [      7:0] mem_wdata[BUS],
+    output logic             mem_wvalid,  // 往外寫：mem_wdata 準備好了；0 的時候不能舉 mem_ack
     input  logic             mem_ack,
     input  logic [      7:0] mem_rdata[BUS],
 
@@ -192,21 +193,30 @@ module npu_core #(
       .mem_req, .mem_write, .mem_addr, .mem_bytes, .mem_strb, .mem_ack, .buf_addr(dma_addr), .buf_we(dma_we)
   );
 
-  // ---- 緩衝區 ----
-  logic ibuf_we[BUS], wbuf_we[BUS], obuf_we[N];
-  logic [A_W-1:0] ibuf_addr[N], wbuf_addr[N+12], obuf_addr, obuf_rd_addr[BUS];
-  logic [7:0] ibuf_data[N], wbuf_data[N+12], obuf_data[N];
+  // ---- 緩衝區：都是 SRAM，這個週期給位址，下一個週期值才出來 ----
+  logic ibuf_we[BUS], wbuf_we[BUS], obuf_we[N], weight_en, param_en, out_rd_en;
+  logic [A_W-1:0] ibuf_addr[N], weight_addr, param_addr, obuf_addr, out_rd_addr;
+  logic [7:0] ibuf_out[N], ibuf_data[N], weight_data[N], param_data[12], obuf_data[N], out_rd_data[BUS];
   for (genvar i = 0; i < BUS; i++) begin : g_bus
-    assign ibuf_we[i]      = dma_we[i] && state == INPUT;
-    assign wbuf_we[i]      = dma_we[i] && state == RECORD;
-    assign obuf_rd_addr[i] = dma_addr + A_W'(i);
+    assign ibuf_we[i] = dma_we[i] && state == INPUT;
+    assign wbuf_we[i] = dma_we[i] && state == RECORD;
   end
-  byte_buffer #(.RD(N), .WR(BUS)) u_ibuf (
-      .clk, .we(ibuf_we), .wr_addr(dma_addr), .wr_data(mem_rdata), .rd_addr(ibuf_addr), .rd_data(ibuf_data));
-  byte_buffer #(.RD(N + 12), .WR(BUS)) u_wbuf (
-      .clk, .we(wbuf_we), .wr_addr(dma_addr), .wr_data(mem_rdata), .rd_addr(wbuf_addr), .rd_data(wbuf_data));
-  byte_buffer #(.RD(BUS), .WR(N)) u_obuf (
-      .clk, .we(obuf_we), .wr_addr(obuf_addr), .wr_data(obuf_data), .rd_addr(obuf_rd_addr), .rd_data(mem_wdata));
+  lane_buffer #(.N(N)) u_ibuf (
+      .clk, .we(ibuf_we), .wr_addr(dma_addr), .wr_data(mem_rdata), .rd_addr(ibuf_addr), .rd_data(ibuf_out));
+  always_ff @(posedge clk) ibuf_data <= ibuf_out;  // SRAM 的值只停一個週期；乘加與池化共用這一排正反器
+  line_buffer #(.WR(BUS), .RD0(12), .RD1(N)) u_wbuf (
+      .clk, .we(wbuf_we), .wr_addr(dma_addr), .wr_data(mem_rdata),
+      .rd0_en(param_en), .rd0_addr(param_addr), .rd0_data(param_data),
+      .rd1_en(weight_en), .rd1_addr(weight_addr), .rd1_data(weight_data));
+  /* verilator lint_off PINCONNECTEMPTY */
+  line_buffer #(.WR(N), .RD1(BUS)) u_obuf (
+      .clk, .we(obuf_we), .wr_addr(obuf_addr), .wr_data(obuf_data),
+      .rd0_en(1'b0), .rd0_addr('0), .rd0_data(),
+      .rd1_en(out_rd_en), .rd1_addr(out_rd_addr), .rd1_data(out_rd_data));
+  /* verilator lint_on PINCONNECTEMPTY */
+  read_ahead u_ahead (
+      .clk, .rst_n, .run(state == OUTPUT), .pop(mem_ack && state == OUTPUT), .valid(mem_wvalid), .data(mem_wdata),
+      .rd_en(out_rd_en), .rd_addr(out_rd_addr), .rd_data(out_rd_data));
 
   // ---- 計算：兩個單元，一層只用其中一個。最後一筆輸入搬完的下一個週期就開始 ----
   /* verilator lint_off PINCONNECTEMPTY */

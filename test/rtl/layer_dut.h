@@ -74,6 +74,7 @@ class ExternalMemory {
             --wait_;
             return;
         }
+        if (d.mem_write && !d.mem_wvalid) return;  // 約定：要寫的資料還沒準備好，就不能 ack
         if (d.mem_addr != next_ || d.mem_write != transfers.back().write) return fail("搬到一半換了位址或方向");
         d.mem_ack = 1;
         for (uint32_t i = 0; i < 8; ++i) {

@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""scripts/synth.py — 把 rtl/ 合成成真的邏輯閘，量面積和最高時脈（Step 55）。
+"""scripts/synth.py — 把 rtl/ 合成成真的邏輯閘，量面積和最高時脈（Step 55；記憶體換成 SRAM 是 Step 58）。
 
-用法：scripts/synth.py [--rtl 目錄] [--out 目錄] [--tools 目錄] [--json 檔案] [--timing-only]
-      scripts/synth.py --memories [acc_ram] [buffer_rd8] [buffer_rd20] [--bytes N] [--jobs N]
-                                                   # 重量記憶體，寫回 syn/memories.json（8 KiB 的緩衝區很久，見 baseline）
+用法：scripts/synth.py [--rtl 目錄] [--out 目錄] [--tools 目錄] [--json 檔案] [--timing-only] [--access tt,ss]
 
-- 平常：合成運算邏輯（約 2 分鐘），記憶體的大小與延遲用 syn/memories.json 裡量好的；印面積表、
-  每一段的最長路徑、兩個條件（tt、ss）下的最高時脈。--json 另外寫一份給程式讀的。
-- --rtl 可以指到另一個版本的 rtl/，用來比較改之前和改之後。
+- 合成運算邏輯（約 1 分鐘）；緩衝區與累加器是現成的 SRAM（rtl/sram_1rw1r.sv 的每一份換成一塊），面積是那一塊版圖的大小。
+  印面積表、每一種路徑的最長一條、兩個條件（tt、ss）下的最高時脈。--json 另外寫一份給程式讀的。
+- --access：SRAM 在時脈的下降緣之後幾 ns 出值（tt 與 ss）。這是假設，不是量到的，見下面的 ACCESS。
+- --rtl 可以指到另一個版本的 rtl/，用來比較改之前和改之後；要是用 SRAM 的版本（Step 58 起）。
 - 工具與元件庫由 scripts/build_synth.sh 備好（預設在 ~/.local/synth）。
 
 量到的是「合成後的估計」：沒有擺放、沒有拉線、時脈同時到每一個正反器。假設寫在 phase13.md。
@@ -18,39 +17,41 @@ import json
 import re
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CORNERS = {"tt": "tt_025C_1v80", "ss": "ss_100C_1v60"}
 CELL = "sky130_fd_sc_hd__"
-MEMORIES = ROOT / "syn" / "memories.json"
 PERIOD = 100.0  # 分析時的時脈週期（ns）。夠長就好：路徑多長跟它無關，最短週期 = PERIOD − 餘裕
 LOAD_PF = 0.01  # 輸出接的負載：10 fF，約是三個閘的輸入
-BUFFER_TARGET = 5000  # 緩衝區合成的目標（皮秒）
-# 緩衝區有一百多萬個元件，ABC 平常的流程會先花很久找「功能相同的另一種接法」（&dch），對一大片選擇器沒有幫助。
-# 只留對應到元件、加緩衝、調整大小這三步；和完整流程的差別見 baseline。
-BUFFER_ABC = "+strash;&get,-n;&nf,{D};&put;buffer;upsize,{D};dnsize,{D};stime,-p"
-# 三塊緩衝區：讀取埠數。寫入埠都是 8（npu_core.sv）。
-BUFFERS = {"u_ibuf": 8, "u_wbuf": 20, "u_obuf": 8}
-REAL_BYTES = 8192  # 一塊緩衝區多大（npu_pkg.sv 的 BUF_BYTES）；別的大小只用來試
+# rtl/sram_1rw1r.sv 的兩種大小（列數）各換成哪一塊現成的 SRAM；寬都是 32 位元，埠都是一個讀寫、一個只讀。
+SRAMS = {512: "sky130_sram_2kbyte_1rw1r_32x512_8", 256: "sky130_sram_1kbyte_1rw1r_32x256_8"}
+SRAM_LIB = "{}_TT_1p8V_25C.lib"
+# 下降緣之後幾 ns 出值。隨附的 .lib 寫 0.4–0.5 ns，但那是公式估的（產生它的紀錄寫著 Analytical model enabled），沒有人信；
+# 同一包的 Verilog 模型用 3 ns。這裡 tt 用 3 ns；ss 沒有資料，照標準元件慢的倍數（約 2.1 倍）放大。
+ACCESS = {"tt": 3.0, "ss": 6.3}
+SS_SLOWER = {"tt": 1.0, "ss": 2.1}  # 位址、資料要提早多久準備好（.lib 的 setup）也照這個倍數
 
 # 每一段路徑：名字、report_checks 的條件（接腳的樣式）、先拿掉的接腳。
 # 樣式都寫到最底層的元件（實例/元件/接腳）：跨好幾層都只是一條線的階層接腳，OpenSTA 的 -through 會漏掉。
 GEMM = "u_compute/u_gemm"
 # 除法器：Step 56 起是 avg_div（u_ppu/g_lane[…].u_div）；之前寫成 /，由下面的 submod 拆成 u_ppu/ppu_div。兩種都對得到，才比得了改之前和改之後。
+IBUF, WBUF, OBUF, ACC = (f"{u}/*/ram" for u in ("u_ibuf", "u_wbuf", "u_obuf", GEMM + "/u_acc"))
+INPUTS = "{0}/csb* {0}/web* {0}/wmask* {0}/addr* {0}/din*"
 STAGES = [
     ("平均池化的除法", {"through": ["u_ppu/*div*/*/*"]}, []),
     ("再量化", {"through": [GEMM + "/g_requant*/*/*"]}, []),
-    ("池化：位址 → IBUF → 暫存器", {"from": "u_ppu/*/CLK", "through": ["u_ibuf/g_rd*/d*"], "to": "u_ppu/*/D"}, []),
-    ("池化的位址 → IBUF → 乘加", {"from": "u_ppu/*/CLK", "through": ["u_ibuf/g_rd*/d*"], "to": f"{GEMM}/u_array/*/*/D {GEMM}/*/D"}, []),
-    ("池化，不含除法", {"through": ["u_ppu/*/*"], "to": "u_obuf/wr/*"}, ["u_ppu/*div*/*/*"]),
-    ("輸入：位址 → IBUF → 乘加", {"from": "u_compute/*/*/CLK", "through": ["u_ibuf/g_rd*/d*"], "to": f"{GEMM}/u_array/*/*/D {GEMM}/*/D"}, []),
-    ("累加", {"to": GEMM + "/u_acc/g_col*mem/wr/*"}, []),
-    ("權重：位址 → WBUF → 暫存器", {"through": ["u_wbuf/g_rd*/d*"]}, []),
-    ("乘加陣列自己", {"from": GEMM + "/u_array/*/*/CLK", "to": GEMM + "/u_array/*/*/D"}, []),
+    ("池化：比較 → OBUF", {"from": "u_ppu/*/CLK", "to": INPUTS.format(OBUF)}, ["u_ppu/*div*/*/*"]),
+    ("IBUF → 池化 → OBUF", {"from": "*/CLK", "through": ["u_ppu/*/*"], "to": INPUTS.format(OBUF)}, ["u_ppu/*div*/*/*"]),
+    ("算 IBUF 的位址", {"to": INPUTS.format(IBUF)}, []),
+    ("算 WBUF 的位址", {"to": INPUTS.format(WBUF)}, []),
+    ("累加", {"to": INPUTS.format(ACC)}, []),
+    ("乘加陣列", {"to": GEMM + "/u_array/*/*/D"}, []),
     ("DMA 的窗口檢查", {"through": ["u_window/*/*"]}, []),
-    ("輸出：DMA → OBUF → 匯流排", {"through": ["u_obuf/g_rd*/d*"]}, []),
+    ("IBUF 出值 → 正反器", {"sram": IBUF}, []),
+    ("WBUF 出值 → 正反器", {"sram": WBUF}, []),
+    ("OBUF 出值 → 正反器", {"sram": OBUF}, []),
+    ("累加器出值 → 正反器", {"sram": ACC}, []),
 ]
 
 
@@ -93,7 +94,7 @@ def yosys(tools, out, script):
 
 
 def synth_logic(args, lib, constr):
-    """運算邏輯：緩衝區與累加器是黑盒子，寫成 / 的除法另外成一個模組（不然它的面積和池化混在一起）。"""
+    """運算邏輯。SRAM 是黑盒子；寫成 / 的除法另外成一個模組（不然它的面積和池化混在一起）。"""
     out = args.out / "logic"
     out.mkdir(parents=True, exist_ok=True)
     sources = [args.rtl / "npu_pkg.sv"] + sorted(p for p in args.rtl.glob("*.sv") if p.name != "npu_pkg.sv")
@@ -102,17 +103,8 @@ read_slang -j 1 --top npu_core --keep-hierarchy {' '.join(map(str, sources))}
 hierarchy -check -top npu_core
 proc; opt; memory_collect; opt_clean
 submod -name ppu_div ppu*/t:$div
-read_slang -j 1 --top acc_ram {ROOT}/syn/acc_ram.sv
-techmap -map {ROOT}/syn/acc_map.v acc_bank*
-blackbox byte_buffer* acc_ram
+blackbox sram_1rw1r*
 synth -top npu_core -booth -noabc""" + mapping(lib, constr, out))
-
-
-def synth_memory(args, lib, constr, name, top, source, target, script):
-    out = args.out / name
-    out.mkdir(parents=True, exist_ok=True)
-    return yosys(args.tools, out, f"read_slang -j 1 --top {top} {source}\nhierarchy -check\nproc; opt; memory_collect; opt_clean\n"
-                 f"rename -top memory\nsynth -top memory -noabc" + mapping(lib, constr, out, target, script))
 
 
 # ---- 時序 ----
@@ -140,15 +132,17 @@ def sta(args, out, corner, top, body, libs=(), extra=()):
     return text
 
 
-def parse_path(text):
-    """report_checks -format full 的一條路徑 → (要多久, [(這一步, 累計, 接腳)])。沒有路徑時回傳 None。
+def parse_path(text, half=False):
+    """report_checks -format full 的一條路徑 → (時脈最短幾 ns, [(這一步, 累計, 接腳)])。沒有路徑時回傳 None。
 
-    「要多久」= 週期 − 餘裕：資料到的時間，加上終點的正反器要提早多少準備好（setup）。"""
+    週期 − 餘裕 = 資料到的時間，加上終點的正反器要提早多少準備好（setup）。
+    half：從 SRAM 出來的路在下降緣才出發，只有半個週期可以用，所以週期至少要這一段的兩倍。"""
     slack = re.search(r"^\s*(-?[\d.]+)\s+slack", text, re.M)
     if not slack:
         return None
     steps = [(float(m[1]), float(m[2]), m[3]) for m in re.finditer(r"^\s*(-?[\d.]+)\s+(-?[\d.]+) [\^v] (\S+) \(", text, re.M)]
-    return round(PERIOD - float(slack[1]), 2), steps
+    need = PERIOD - float(slack[1])
+    return round(2 * (need - PERIOD / 2) if half else need, 2), steps
 
 
 def sections(text):
@@ -166,108 +160,79 @@ def found(patterns, body):
     return "if {" + " && ".join(f"[llength [get_pins -quiet {{{p}}}]]" for p in patterns) + "} {\n" + body + "}\n"
 
 
-def time_memory(args, name):
-    """讀：位址進來到資料出去。寫：位址（與寫入致能）、資料各要比時脈早多久到；位址要先解碼成「哪一格」，久得多。"""
-    result = {}
-    for corner in CORNERS:
-        body = report("read_ns", "-from [get_ports rd_addr*]", "-to [all_outputs]")
-        for key, ports in (("write_addr_ns", "wr_addr* we*"), ("write_data_ns", "wr_data*")):
-            body += report(key, f"-from [get_ports {{{ports}}}]", "-to [all_registers -data_pins]")
-        result[corner] = {k: parse_path(v)[0] for k, v in sections(sta(args, args.out / name, corner, "memory", body)).items()}
-    return result
+# ---- SRAM：網表裡的黑盒子換成現成的那一塊 ----
+def sram_boxes(net):
+    """網表用到的每一個 SRAM 模組 → 它有幾列。名字像 sram_1rw1r$npu_core.u_ibuf.g_copy[0].g_bank[0].u_sram。"""
+    boxes = {}
+    for name in re.findall(r"^\s*\\?(sram_1rw1r\$\S+)\s+\S", net, re.M):
+        boxes[name] = 256 if ".u_acc." in name else 512
+    return boxes
 
 
-def measure_memories(args, lib, constr):
-    """acc_ram 一種、緩衝區兩種（讀取埠 8 個與 20 個），同時跑；--memories 後面有名字時只跑那幾種。"""
-    jobs = {"acc_ram": ("acc_ram", ROOT / "syn/acc_ram.sv", 1, None)}
-    for rd in sorted(set(BUFFERS.values())):
-        jobs[f"buffer_rd{rd}"] = ("byte_buffer", f"-G BYTES={args.bytes} -G RD={rd} -G WR=8 {args.rtl}/npu_pkg.sv {args.rtl}/byte_buffer.sv", BUFFER_TARGET, BUFFER_ABC)
-
-    def one(name):
-        where = name if name == "acc_ram" else f"{name}_{args.bytes}"  # 大小寫進目錄名：--timing-only 才不會拿到別的大小
-        again = args.timing_only
-        area = (last_area(args.out / where) if again else synth_memory(args, lib, constr, where, *jobs[name]))["design"]
-        return name, {"area_um2": round(area["area"]), "flops_um2": round(area["sequential_area"]), "cells": area["num_cells"], **time_memory(args, where)}
-
-    unknown = set(args.memories) - set(jobs)
-    if unknown:
-        fail(f"沒有這種記憶體：{'、'.join(sorted(unknown))}（有 {'、'.join(jobs)}）", 2)
-    with ThreadPoolExecutor(args.jobs) as pool:
-        return dict(pool.map(one, args.memories or jobs))
+def macro(rows):
+    pins = [".clk0(clk)", ".clk1(clk)", *(f".{p}({p})" for p in ("csb0", "web0", "wmask0", "addr0", "din0", "dout0", "csb1", "addr1", "dout1"))]
+    return f"  {SRAMS[rows]} ram ({', '.join(pins)});"
 
 
-# ---- 記憶體的時序模型：一個讀取埠是一個「元件」，延遲用量到的 ----
-def memory_model(memories, corner, out):
-    """寫出 mem_<corner>.lib（讀取埠、寫入埠各一種元件）與 mem.v（用它們搭出緩衝區與 acc_ram）。"""
-    cells, verilog = [], []
-
-    def scalar(kind, value):
-        return f'{kind} (scalar) {{ values("{value}"); }}'
-
-    def read_cell(name, abits, dbits, delay):
-        pins = "".join(f'pin (a{i}) {{ direction : input; capacitance : 0.0021; }}\n' for i in range(abits))
-        related = " ".join(f"a{i}" for i in range(abits))
-        arc = f'timing () {{ related_pin : "{related}"; timing_sense : non_unate; ' + " ".join(
-            scalar(k, delay if k.startswith("cell") else 0.2) for k in ("cell_rise", "cell_fall", "rise_transition", "fall_transition")) + " }"
-        pins += "".join(f'pin (d{i}) {{ direction : output; function : "a0"; {arc} }}\n' for i in range(dbits))
-        cells.append(f"cell ({name}) {{ area : 0; dont_touch : true; {pins} }}")
-
-    def write_cell(name, abits, dbits, m):
-        """前 abits 個接腳是寫入致能與位址，後 dbits 個是資料。"""
-        def arc(setup):
-            return 'timing () { related_pin : "clk"; timing_type : setup_rising; ' + scalar("rise_constraint", setup) + scalar("fall_constraint", setup) + " }"
-        pins = "pin (clk) { direction : input; clock : true; capacitance : 0.0021; }\n"
-        pins += "".join(f"pin (i{i}) {{ direction : input; capacitance : 0.0021; {arc(m['write_addr_ns'] if i < abits else m['write_data_ns'])} }}\n"
-                        for i in range(abits + dbits))
-        cells.append(f"cell ({name}) {{ area : 0; dont_touch : true; {pins} }}")
-
-    def wire(prefix, bits, signal, offset=0):
-        return ", ".join(f".{prefix}{i}({signal}[{offset + i}])" for i in range(bits))
-
-    abits = 13
-    for rd in sorted(set(BUFFERS.values())):
-        m = memories[f"buffer_rd{rd}"][corner]
-        read_cell(f"buf_read{rd}", abits, 8, m["read_ns"])
-        write_cell(f"buf_write{rd}", 8 + abits, 64, m)
-    m = memories["acc_ram"][corner]
-    read_cell("acc_read", 8, 33, m["read_ns"])
-    write_cell("acc_write", 1 + 8, 33, m)
-    for name, rd in BUFFERS.items():
-        ports = "".join(f"  buf_read{rd} \\g_rd[{i}] ({wire('a', abits, 'rd_addr', i * abits)}, {wire('d', 8, 'rd_data', i * 8)});\n" for i in range(rd))
-        verilog.append(f"module \\byte_buffer$npu_core.{name} (clk, we, wr_addr, wr_data, rd_addr, rd_data);\n  input clk; input [7:0] we; input [{abits - 1}:0] wr_addr; "
-                       f"input [63:0] wr_data; input [{rd * abits - 1}:0] rd_addr; output [{rd * 8 - 1}:0] rd_data;\n{ports}"
-                       f"  buf_write{rd} wr (.clk(clk), {wire('i', 8, 'we')}, "
-                       + ", ".join(f".i{8 + i}(wr_addr[{i}])" for i in range(abits)) + ", " + ", ".join(f".i{8 + abits + i}(wr_data[{i}])" for i in range(64)) + ");\nendmodule\n")
-    verilog.append("module acc_ram(clk, we, wr_addr, wr_data, rd_addr0, rd_data0, rd_addr1, rd_data1);\n  input clk; input we; input [7:0] wr_addr, rd_addr0, rd_addr1; "
-                   "input [32:0] wr_data; output [32:0] rd_data0, rd_data1;\n" +
-                   "".join(f"  acc_read r{p} ({wire('a', 8, f'rd_addr{p}')}, {wire('d', 33, f'rd_data{p}')});\n" for p in (0, 1)) +
-                   "  acc_write wr (.clk(clk), .i0(we), " + ", ".join(f".i{1 + i}(wr_addr[{i}])" for i in range(8)) + ", " +
-                   ", ".join(f".i{9 + i}(wr_data[{i}])" for i in range(33)) + ");\nendmodule\n")
-    lib = out / f"mem_{corner}.lib"
-    lib.write_text(f'library (mem_{corner}) {{\ndelay_model : table_lookup; time_unit : "1ns"; voltage_unit : "1V"; current_unit : "1mA"; '
-                   'capacitive_load_unit (1, pf); pulling_resistance_unit : "1kohm"; leakage_power_unit : "1nW";\n'
-                   "input_threshold_pct_rise : 50; input_threshold_pct_fall : 50; output_threshold_pct_rise : 50; output_threshold_pct_fall : 50;\n"
-                   "slew_lower_threshold_pct_rise : 20; slew_lower_threshold_pct_fall : 20; slew_upper_threshold_pct_rise : 80; slew_upper_threshold_pct_fall : 80;\n"
-                   + "\n".join(cells) + "\n}\n")
-    (out / "mem.v").write_text("\n".join(verilog))
-    return lib, out / "mem.v"
+def sram_wrappers(boxes, inside=None):
+    """每一個 SRAM 模組的內容：裡面就是一塊現成的 SRAM，實例名 ram。兩個埠用同一個時脈。inside 可以換成別的內容（syn/gate_sim.py）。"""
+    text = []
+    for name, rows in sorted(boxes.items()):
+        a = rows.bit_length() - 2
+        text.append(f"module \\{name} (clk, csb0, web0, wmask0, addr0, din0, dout0, csb1, addr1, dout1);\n  input clk, csb0, web0, csb1; input [3:0] wmask0; "
+                    f"input [{a}:0] addr0, addr1; input [31:0] din0; output [31:0] dout0, dout1;\n"
+                    f"{inside(rows) if inside else macro(rows)}\nendmodule\n")
+    return "\n".join(text)
 
 
-def time_logic(args, memories):
+def sram_area(lib_text):
+    return float(re.search(r"^\s*area\s*:\s*([\d.]+)", lib_text, re.M)[1])
+
+
+def sram_lib(text, corner, access):
+    """現成的 .lib 改三件事，其他照舊：出值的延遲換成假設的 access、轉換時間 0.2 ns、setup 依條件放大。"""
+    def table(kind, value):
+        nonlocal text
+        pattern = rf"({kind}\s*\([A-Z_]+\)\s*\{{\s*values\()([^)]*)(\))"
+        text, n = re.subn(pattern, lambda m: m[1] + re.sub(r"-?\d+\.\d+", f"{value:g}", m[2]) + m[3], text)
+        assert n > 0, kind
+
+    for edge in ("rise", "fall"):
+        table(f"cell_{edge}", access)
+        table(f"{edge}_transition", 0.2)
+    def scale(m):
+        return re.sub(r"\d+\.\d+(?=[,\"])", lambda v: f"{float(v[0]) * SS_SLOWER[corner]:g}", m[0])
+    return re.sub(r"timing_type\s*:\s*setup_rising.*?\}\s*fall_constraint.*?\}", scale, text, flags=re.S)
+
+
+def time_logic(args):
     out = args.out / "logic"
-    body = report("全部")
-    for name, ends, cut in STAGES:
+    (out / "sram.v").write_text(sram_wrappers(sram_boxes((out / "net.v").read_text())))
+    outputs = [f"{ram}/dout*" for ram in (IBUF, WBUF, OBUF, ACC)]
+    cut = "".join(found([p], f"set_false_path -through [get_pins {{{p}}}]\n") for p in outputs)
+    uncut = "".join(found([p], f"unset_path_exceptions -through [get_pins {{{p}}}]\n") for p in outputs)
+    # SRAM 在下降緣之後才出值，只剩半個週期；別的路徑有一整個週期。先把 SRAM 出來的路拿掉，量其他的。
+    body = cut + report("全部")
+    for name, ends, more in STAGES:
+        if "sram" in ends:
+            continue
         through = ends.get("through", [])
         flags = [f"-{side} [get_pins {{{ends[side]}}}]" for side in ("from", "to") if side in ends]
-        body += "".join(found([p], f"set_false_path -through [get_pins {{{p}}}]\n") for p in cut)
+        body += "".join(found([p], f"set_false_path -through [get_pins {{{p}}}]\n") for p in more)
         body += found([*through, *(ends[k] for k in ("from", "to") if k in ends)],
                       report(name, *(f"-through [get_pins {{{p}}}]" for p in through), *flags))
-        body += "".join(found([p], f"unset_path_exceptions -through [get_pins {{{p}}}]\n") for p in cut)
+        body += "".join(found([p], f"unset_path_exceptions -through [get_pins {{{p}}}]\n") for p in more)
+    body += uncut + "".join(report(name, f"-through [get_pins {{{ends['sram']}/dout*}}]") for name, ends, _ in STAGES if "sram" in ends)
+    half = {name for name, ends, _ in STAGES if "sram" in ends}
     result = {}
     for corner in CORNERS:
-        lib, model = memory_model(memories, corner, out)
-        text = sta(args, out, corner, "npu_core", body, [lib], [model])
-        result[corner] = {k: parse_path(v) for k, v in sections(text).items()}
+        libs = []
+        for name in SRAMS.values():
+            libs.append(out / f"{name}_{corner}.lib")
+            libs[-1].write_text(sram_lib((args.tools / "lib" / SRAM_LIB.format(name)).read_text(), corner, args.access[corner]))
+        got = {k: parse_path(v, k in half) for k, v in sections(sta(args, out, corner, "npu_core", body, libs, [out / "sram.v"])).items()}
+        got["全部"] = max((v for v in got.values() if v), key=lambda v: v[0])
+        result[corner] = got
     return result
 
 
@@ -319,67 +284,64 @@ def main(argv=None):
     p.add_argument("--rtl", type=Path, default=ROOT / "rtl")
     p.add_argument("--out", type=Path, default=ROOT / "build/synth55")
     p.add_argument("--tools", type=Path, default=Path.home() / ".local/synth")
-    p.add_argument("--jobs", type=int, default=1, help="--memories 一次跑幾塊；8 KiB 的一塊要 5–8 GB 記憶體，16 GB 的電腦一次只能一塊")
     p.add_argument("--json", type=Path)
-    p.add_argument("--timing-only", action="store_true", help="用 --out 裡上次合成的結果，只重做時序分析（--memories 也可以）")
-    p.add_argument("--memories", nargs="*", metavar="名字", help="重量記憶體；後面可以接 acc_ram、buffer_rd8、buffer_rd20，沒接就全部")
-    p.add_argument("--bytes", type=int, default=REAL_BYTES)
+    p.add_argument("--timing-only", action="store_true", help="用 --out 裡上次合成的結果，只重做時序分析")
+    p.add_argument("--access", type=lambda t: dict(zip(CORNERS, map(float, t.split(",")), strict=True)), default=ACCESS,
+                   metavar="tt,ss", help="SRAM 在下降緣之後幾 ns 出值（預設 %(default)s）")
     args = p.parse_args(argv)
     args.rtl, args.out, args.tools = args.rtl.resolve(), args.out.resolve(), args.tools.resolve()
-    for f in ("bin/yosys", "bin/sta", *(f"lib/{CELL}{c}.lib" for c in CORNERS.values())):
+    needed = ("bin/yosys", "bin/sta", *(f"lib/{CELL}{c}.lib" for c in CORNERS.values()), *(f"lib/{SRAM_LIB.format(n)}" for n in SRAMS.values()))
+    for f in needed:
         if not (args.tools / f).is_file():
             fail(f"找不到 {args.tools / f}；先跑 scripts/build_synth.sh", 2)
-    if not (args.rtl / "npu_core.sv").is_file():
-        fail(f"{args.rtl} 裡沒有 npu_core.sv", 2)
+    if not (args.rtl / "sram_1rw1r.sv").is_file():
+        fail(f"{args.rtl} 裡沒有 sram_1rw1r.sv（Step 58 之前的版本要用當時的 scripts/synth.py）", 2)
     args.out.mkdir(parents=True, exist_ok=True)
     lib = args.tools / "lib" / f"{CELL}{CORNERS['tt']}.lib"
     constr = args.out / "abc.constr"
     constr.write_text(f"set_driving_cell {CELL}buf_1\nset_load {LOAD_PF * 1000:g} [all_outputs]\n")  # ABC 用 fF
 
-    if args.memories is not None:
-        result = measure_memories(args, lib, constr)
-        # 只有這個 repo 自己的 RTL、真的大小，才寫回入庫的那一份。
-        real = args.bytes == REAL_BYTES and args.rtl == ROOT / "rtl"
-        target = MEMORIES if real else args.out / f"memories_{args.bytes}.json"
-        old = json.loads(target.read_text()) if target.exists() else {}
-        merged = {**(old if old.get("bytes") == args.bytes else {}), "bytes": args.bytes, **result}
-        target.write_text(json.dumps(dict(sorted(merged.items())), indent=2) + "\n")
-        for name, m in result.items():
-            print(f"{name}: {m['area_um2'] / 1e6:.3f} mm²（正反器 {m['flops_um2'] / 1e6:.3f}）  讀 tt {m['tt']['read_ns']} ns、ss {m['ss']['read_ns']} ns")
-        return 0
-
-    memories = json.loads(MEMORIES.read_text()) if MEMORIES.is_file() else {}
-    if memories.get("bytes") != REAL_BYTES or not {"acc_ram", *(f"buffer_rd{rd}" for rd in BUFFERS.values())} <= set(memories):
-        fail(f"{MEMORIES} 沒有三種記憶體在真的大小（{REAL_BYTES} 位元組）下的數字；先跑 --memories", 2)
     stat = last_area(args.out / "logic") if args.timing_only else synth_logic(args, lib, constr)
-    paths = time_logic(args, memories)
+    paths = time_logic(args)
     table = areas(stat)
     logic = stat["design"]["area"]
     print(f"運算邏輯 {logic / 1e6:.3f} mm²（{stat['design']['num_cells']} 個元件）")
     print("模組             份數   只算自己 µm²     佔比   連同底下 µm²")
     for name, count, total, own, _ in table:
         print(f"{name:<16}{count:>5}{own:>15,.0f}{own / logic:>8.1%}{total:>15,.0f}")
-    buffers = {b: memories[f"buffer_rd{rd}"]["area_um2"] for b, rd in BUFFERS.items()}
-    acc = memories["acc_ram"]["area_um2"] * 8
-    print("\n記憶體，照現在的寫法只能用正反器做：")
-    for b, a in buffers.items():
-        print(f"{b:<16}{a / 1e6:>8.2f} mm²")
-    print(f"{'acc_ram × 8':<16}{acc / 1e6:>8.2f} mm²\n合計            {(sum(buffers.values()) + acc) / 1e6:>8.2f} mm²")
     net = (args.out / "logic/net.v").read_text()
+    size = {rows: sram_area((args.tools / "lib" / SRAM_LIB.format(name)).read_text()) for rows, name in SRAMS.items()}
+    memories = {}
+    for name, rows in sram_boxes(net).items():
+        where = next(u for u in ("u_ibuf", "u_wbuf", "u_obuf", "u_acc") if f".{u}." in name)
+        count, kib, area = memories.get(where, (0, 0, 0))
+        memories[where] = (count + 1, kib + rows * 4 / 1024, area + size[rows])
+    print("\nSRAM（面積是現成版圖的大小）：")
+    for name, (count, kib, area) in sorted(memories.items()):
+        print(f"{name:<8}{count:>3} 塊、{kib:>4.0f} KiB {area / 1e6:>8.3f} mm²")
+    memory = sum(a for _, _, a in memories.values())
+    print(f"合計 {memory / 1e6:.3f} mm²")
     detail = {name: {"from": register_name(net, steps[0][2]), "to": steps[-1][2], "gates": len(steps) - 1, "segments": segments(steps)}
               for name, (_, steps) in ((k, v) for k, v in paths["tt"].items() if v)}
-    print("\n最長路徑               tt（25 °C、1.8 V）       ss（100 °C、1.6 V）")
+    print("\n時脈最短               tt（25 °C、1.8 V）       ss（100 °C、1.6 V）")
     for name in ["全部", *sorted((s[0] for s in STAGES), key=lambda n: -(paths["tt"].get(n) or [0])[0])]:
         cols = [f"{paths[c][name][0]:7.2f} ns {1000 / paths[c][name][0]:6.1f} MHz" if paths[c].get(name) else "      —           " for c in CORNERS]
         print(f"{name:<14}\t{'      '.join(cols)}")
+    # SRAM 的延遲是假設的，所以說清楚它可以錯多少：慢到幾 ns 之前，時脈都由別的路決定。
+    half = [s[0] for s in STAGES if "sram" in s[1]]
+    allowed = {}
+    for c in CORNERS:
+        others = max(v[0] for k, v in paths[c].items() if v and k != "全部" and k not in half)
+        allowed[c] = round(args.access[c] + (others - max(paths[c][k][0] for k in half)) / 2, 2)
+        print(f"SRAM 在下降緣之後 {allowed[c]:.2f} ns 以內出值，{c} 的時脈就由別的路決定（這次假設 {args.access[c]:g} ns）")
     print("\n每一條怎麼走（tt；ns）")
     for name, d in detail.items():
         print(f"{name}：{d['from']} 出發，{d['gates']} 個元件，到 {d['to']}\n    " + " → ".join(f"{w or '頂層'} {t}" for w, t in d["segments"]))
-    if paths["tt"]["全部"][0] > max(v[0] for k, v in paths["tt"].items() if v and k != "全部"):
-        print("注意：最長的那一條不在上面任何一段裡，STAGES 少列了一種")
     if args.json:
         args.json.write_text(json.dumps({
-            "logic_um2": round(logic), "logic_flops_um2": round(stat["design"]["sequential_area"]), "memories_um2": {**buffers, "acc_ram": acc}, "cells": stat["design"]["num_cells"],
+            "logic_um2": round(logic), "logic_flops_um2": round(stat["design"]["sequential_area"]), "cells": stat["design"]["num_cells"],
+            "srams": {k: {"count": n, "kib": kib, "area_um2": round(a)} for k, (n, kib, a) in sorted(memories.items())},
+            "access_ns": args.access, "access_allowed_ns": allowed,
             "modules": {r[0]: {"count": r[1], "total_um2": round(r[2]), "own_um2": round(r[3])} for r in table},
             "paths_ns": {c: {k: v[0] for k, v in got.items() if v} for c, got in paths.items()},
             "detail_tt": detail}, indent=2, ensure_ascii=False) + "\n")

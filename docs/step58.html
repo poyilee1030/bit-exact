@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 58 — 緩衝區換成 SRAM · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* bit-exact 教學書：全書共用的樣式（暗色、1080px）。改這裡就是改每一章。 */
+:root {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --panel: #161b22;
+  --panel-2: #1c232c;
+  --line: #2a323d;
+  --text: #d9dee5;
+  --muted: #8b95a3;
+  --head: #f2f4f7;
+  /* 色彩＝執行者（全書固定，見 index.html 的圖例） */
+  --c-host: #2dd4bf;   /* 主機上的腳本（shell、Python，跑在 x86） */
+  --c-model: #f5b342;  /* 我們寫的 C++ 模型 */
+  --c-guest: #a78bfa;  /* RV32 程式（測試、韌體），跑在模擬器裡 */
+  --c-ref: #60a5fa;    /* 參考答案（Spike、riscv-tests、NumPy） */
+  --c-tool: #9aa5b4;   /* 外部工具（編譯器、apt 套件） */
+  --c-npu: #fb7185;    /* NPU 硬體模型（Phase 3 之後） */
+  /* 語意色：通過、警告、關鍵詞 */
+  --ok: #4ade80;
+  --bad: #f87171;
+  --key: #fbbf24;
+  --mono: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", Consolas, monospace;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--text); background: var(--bg);
+  font: 16px/1.75 var(--sans);
+}
+.wrap { max-width: 67.5rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+a { color: var(--c-ref); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { color: var(--head); line-height: 1.35; }
+h1 { font-size: 2rem; margin: .4rem 0 1rem; }
+h2 { font-size: 1.5rem; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.4rem 0 .4rem; color: var(--muted); }
+p { margin: .7rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel-2); padding: .05em .35em; border-radius: 4px; }
+strong { color: var(--head); }
+strong.ok { color: var(--ok); }
+strong.bad { color: var(--bad); }
+strong.key { color: var(--key); }
+
+/* 導覽列（頂部與底部同一個樣子） */
+nav.bar { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; font-size: .95rem; }
+nav.bar .off { color: var(--muted); }
+nav.bar.bottom { border-top: 1px solid var(--line); margin-top: 3rem; }
+
+/* 章首 */
+.chapter-head { padding: 1.5rem 0 .5rem; }
+.badge { display: inline-block; font: 600 .8rem/1 var(--mono); color: var(--bg); background: var(--key);
+  padding: .35rem .6rem; border-radius: 4px; letter-spacing: .05em; }
+.lede { font-size: 1.08rem; color: var(--text); }
+.guide { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; margin: 1.2rem 0; }
+.guide > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.guide h4 { margin: 0 0 .3rem; font-size: .85rem; letter-spacing: .05em; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: var(--panel); }
+td.new { color: var(--ok); }
+
+/* 程式碼節錄：行號來自原始檔，畫在 ::before，複製時不會帶到 */
+figure.code { margin: 1.2rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+figure.code figcaption { font: .85rem/1.4 var(--mono); color: var(--muted); padding: .5rem .9rem; border-bottom: 1px solid var(--line);
+  display: flex; gap: .3rem; align-items: baseline; }
+figure.code figcaption .src { color: var(--c-host); }
+figure.code figcaption .lang { margin-left: auto; font-size: .75rem; text-transform: uppercase; }
+figure.code pre { margin: 0; padding: .6rem 0; overflow-x: auto; }
+figure.code code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; display: block; }
+.ln { display: block; padding: 0 1rem 0 0; white-space: pre; }
+.ln::before { content: attr(data-n); display: inline-block; width: 3.4rem; padding-right: 1rem; text-align: right;
+  color: #56606d; user-select: none; -webkit-user-select: none; }
+.ln.hl { background: rgba(251, 191, 36, .10); box-shadow: inset 3px 0 0 var(--key); }
+.lref { font-family: var(--mono); font-size: .9em; color: var(--key); }
+
+/* 指令塊（讀者要貼上執行的）與輸出塊（錄下的實跑結果）：兩種樣式，一眼分得出來 */
+.cmd, .out { margin: 1rem 0; border-radius: 8px; overflow: hidden; }
+.cmd { background: #0b1f1d; border: 1px solid #1d4a45; box-shadow: inset 4px 0 0 var(--c-host); }
+.out { background: var(--panel); border: 1px solid var(--line); }
+.cmd-label, .out-label { font: .78rem/1 var(--mono); padding: .55rem .9rem; color: var(--muted); display: flex; justify-content: space-between; }
+.cmd-label { color: var(--c-host); }
+.cmd pre, .out pre { margin: 0; padding: .3rem .9rem .8rem; overflow-x: auto; }
+.cmd code, .out code { background: none; padding: 0; font-size: .86rem; line-height: 1.6; }
+.out .ol { display: block; white-space: pre; }
+.mark { color: var(--key); margin-left: .8rem; font-family: var(--sans); }
+.copy { font: .75rem var(--sans); background: none; color: var(--c-host); border: 1px solid #1d4a45; border-radius: 4px; cursor: pointer; padding: .1rem .5rem; }
+
+/* 解讀清單：對應輸出塊裡的圓形編號 */
+ol.marks { list-style: none; padding-left: 0; }
+ol.marks li { margin: .4rem 0; padding-left: 2rem; position: relative; }
+ol.marks li::before { content: attr(data-m); position: absolute; left: 0; color: var(--key); }
+
+/* 說明框（先認識 X）、提示框、面試怎麼答 */
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c-ref); border-radius: 8px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+.box > h4:first-child { margin-top: 0; color: var(--c-ref); }
+.box.tip { border-left-color: var(--key); }
+.box.tip > h4:first-child { color: var(--key); }
+.box.ask { border-left-color: var(--c-guest); }
+.box.ask > h4:first-child { color: var(--c-guest); }
+.box.ask .q { color: var(--head); font-weight: 600; }
+
+/* 並排卡片 */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.cards > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; }
+.cards h4 { margin-top: 0; color: var(--head); }
+
+/* 常見錯誤格網：症狀 → 後果 → 正解 */
+.pitfalls { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
+.pitfalls > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; font-size: .95rem; }
+.pitfalls dt { font-weight: 600; color: var(--muted); font-size: .8rem; margin-top: .4rem; }
+.pitfalls dd { margin: 0; }
+
+/* 圖 */
+figure.fig { margin: 1.6rem 0; }
+figure.fig svg { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+figure.fig figcaption { color: var(--muted); font-size: .9rem; margin-top: .5rem; }
+figure.fig a .s-box { cursor: pointer; }
+/* SVG 內的 class（名稱固定，check_book.py 靠 fill 認得它們） */
+.s-box { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; }
+.s-box.host { stroke: var(--c-host); }
+.s-box.model { stroke: var(--c-model); }
+.s-box.guest { stroke: var(--c-guest); }
+.s-box.ref { stroke: var(--c-ref); }
+.s-box.tool { stroke: var(--c-tool); }
+.s-box.npu { stroke: var(--c-npu); }
+.s-lbl { fill: var(--head); font: 600 15px var(--sans); }
+.s-sm { fill: var(--muted); font: 12.5px var(--sans); }
+.s-mono { fill: var(--text); font: 12.5px var(--mono); font-variant-ligatures: none; }
+.s-key { fill: var(--key); font: 600 12.5px var(--sans); }
+.s-ok { fill: var(--ok); font: 600 12.5px var(--sans); }
+.s-bad { fill: var(--bad); font: 600 12.5px var(--sans); }
+.s-arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.s-dash { stroke: var(--muted); stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+/* 圖例 */
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .9rem; margin: .8rem 0; }
+.legend span::before { content: ""; display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid currentColor; }
+.legend .host { color: var(--c-host); } .legend .model { color: var(--c-model); } .legend .guest { color: var(--c-guest); }
+.legend .ref { color: var(--c-ref); } .legend .tool { color: var(--c-tool); } .legend .npu { color: var(--c-npu); }
+
+/* 目錄卡片 */
+.toc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.2rem 0; }
+a.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--text); }
+a.card:hover { border-color: var(--c-ref); text-decoration: none; }
+a.card .badge { margin-bottom: .5rem; }
+a.card h3 { margin: .3rem 0; }
+.card.todo { background: transparent; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem 1.2rem; color: var(--muted); }
+
+/* 自我測驗 */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .6rem 1rem; margin: .6rem 0; }
+details summary { cursor: pointer; color: var(--head); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step57.html">← Step 57：三條一起切</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 58</span>
+  <h1>緩衝區換成 SRAM</h1>
+  <p class="lede">前三章量出來的面積裡，記憶體佔了 98%：44 平方公釐，因為電路把它當成「愛讀幾個地方就讀幾個地方」。
+真的 SRAM 一個週期只給兩個位址，值還要晚一個週期才出來。這一章照它的規矩<strong class="key">重新安排每一次讀寫</strong>：記憶體剩五分之一，答案一個位元都沒有變。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-sram">2</a></td><td>rtl/sram_1rw1r.sv</td><td>一塊 SRAM 的行為；合成時換成現成的那一塊</td></tr>
+  <tr><td><a href="#sec-ibuf">3</a></td><td>rtl/lane_buffer.sv</td><td>輸入緩衝：四份一樣的，八個專用的讀取埠</td></tr>
+  <tr><td><a href="#sec-line">4</a></td><td>rtl/line_buffer.sv、mac_array.sv、npu_compute.sv</td><td>權重、輸出緩衝；權重改成一次載入一行</td></tr>
+  <tr><td><a href="#sec-acc">5</a></td><td>rtl/acc_bank.sv、gemm.sv</td><td>累加器先讀好；給位址與做事分成兩個時間</td></tr>
+  <tr><td><a href="#sec-out">6</a></td><td>rtl/read_ahead.sv</td><td>往外搬之前先讀好</td></tr>
+  <tr><td><a href="#sec-proof">8</a></td><td>docs/npu-spec.md、src/npu/mac_array.cpp、scripts/synth.py</td><td>規格 1.7 的公式；用 SRAM 的面積與時序合成</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>記憶體能怎麼讀，決定運算要怎麼排；反過來做，就要付 44 平方公釐。</div>
+  <div><h4>這一章的互動雙方</h4>要資料的陣列 ⇄ 一次只給兩列的 SRAM。</div>
+  <div><h4>這一步不做</h4>自己設計 SRAM。用的是別人畫好、公開的那一種。</div>
+</div>
+
+<div class="legend"><span class="npu">運算</span><span class="host">SRAM</span><span class="model">沒選到、以前</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">1　為什麼記憶體這麼大</h2>
+<figure class="fig" id="fig-58-1">
+<svg viewBox="0 0 1040 318" role="img" aria-label="同一行 mem[addr]，寫 C++ 是一次讀取，做成電路是一組 8192 選 1 的選擇器；SRAM 一塊只有兩個埠">
+  <defs><marker id="step58-ports" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">以前：mem[addr] 讀 8 次</text>
+  <text class="s-lbl" x="540" y="26">SRAM：一塊兩個埠</text>
+  <rect x="20.0" y="42" width="120.0" height="190.0" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="80" y="142" text-anchor="middle">65536</text>
+  <text class="s-sm" x="80" y="156" text-anchor="middle">個正反器</text>
+  <path class="s-dash" d="M140 137 L186 53"/>
+  <rect x="188.0" y="42" width="150.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-sm" x="263" y="57" text-anchor="middle">8192 選 1</text>
+  <text class="s-sm" x="350" y="57">第 0 個位元組</text>
+  <path class="s-dash" d="M140 137 L186 77"/>
+  <rect x="188.0" y="66" width="150.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-sm" x="263" y="81" text-anchor="middle">8192 選 1</text>
+  <text class="s-sm" x="350" y="81">第 1 個位元組</text>
+  <path class="s-dash" d="M140 137 L186 101"/>
+  <rect x="188.0" y="90" width="150.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-sm" x="263" y="105" text-anchor="middle">8192 選 1</text>
+  <text class="s-sm" x="350" y="105">第 2 個位元組</text>
+  <path class="s-dash" d="M140 137 L186 125"/>
+  <rect x="188.0" y="114" width="150.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-sm" x="263" y="129" text-anchor="middle">8192 選 1</text>
+  <text class="s-sm" x="350" y="129">第 3 個位元組</text>
+  <path class="s-dash" d="M140 137 L186 149"/>
+  <rect x="188.0" y="138" width="150.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-sm" x="263" y="153" text-anchor="middle">8192 選 1</text>
+  <text class="s-sm" x="350" y="153">第 4 個位元組</text>
+  <path class="s-dash" d="M140 137 L186 173"/>
+  <rect x="188.0" y="162" width="150.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-sm" x="263" y="177" text-anchor="middle">8192 選 1</text>
+  <text class="s-sm" x="350" y="177">第 5 個位元組</text>
+  <path class="s-dash" d="M140 137 L186 197"/>
+  <rect x="188.0" y="186" width="150.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-sm" x="263" y="201" text-anchor="middle">8192 選 1</text>
+  <text class="s-sm" x="350" y="201">第 6 個位元組</text>
+  <path class="s-dash" d="M140 137 L186 221"/>
+  <rect x="188.0" y="210" width="150.0" height="20.0" rx="4" fill="var(--bad)" fill-opacity="0.35" stroke="var(--bad)"/>
+  <text class="s-sm" x="263" y="225" text-anchor="middle">8192 選 1</text>
+  <text class="s-sm" x="350" y="225">第 7 個位元組</text>
+  <rect x="540.0" y="42" width="210.0" height="130.0" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="645" y="112" text-anchor="middle">512 列 × 4 位元組</text>
+  <text class="s-sm" x="645" y="126" text-anchor="middle">0.28 mm²</text>
+  <path class="s-arrow" d="M754 76 L800 76" marker-end="url(#step58-ports)"/>
+  <rect x="804.0" y="62" width="216.0" height="28.0" rx="4" fill="var(--ok)" fill-opacity="0.3" stroke="var(--ok)"/>
+  <text class="s-sm" x="912" y="81" text-anchor="middle">埠 0：讀一列，或寫一列</text>
+  <path class="s-arrow" d="M754 136 L800 136" marker-end="url(#step58-ports)"/>
+  <rect x="804.0" y="122" width="216.0" height="28.0" rx="4" fill="var(--ok)" fill-opacity="0.3" stroke="var(--ok)"/>
+  <text class="s-sm" x="912" y="141" text-anchor="middle">埠 1：讀一列</text>
+  <text class="s-key" x="540" y="204">一個週期最多給兩個位址。</text>
+  <text class="s-sm" x="540" y="230">想讀第三個地方？排隊，或多放一塊。</text>
+  <text class="s-bad" x="20" y="264">8 KiB、讀 8 個地方：11.4 mm²，大部分是選擇器，不是存資料的格子。</text>
+  <text class="s-ok" x="540" y="264">8 KiB 是 4 塊：1.1 mm²。</text>
+  <text class="s-sm" x="20" y="298">C++ 的 vector 愛讀幾次就讀幾次；硬體的每一個「同時讀」都是真的電路，第 55 章量到它佔了全部面積的 98%。</text>
+</svg>
+<figcaption>圖 58.1　面積花在「同時讀很多地方」，不是花在「存很多資料」。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-sram">2　SRAM 的規矩</h2>
+<figure class="fig" id="fig-58-2">
+<svg viewBox="0 0 1040 330" role="img" aria-label="SRAM 讀一次：上升緣收位址，下降緣之後才出值，下一個上升緣之前要存起來">
+  <defs><marker id="step58-wave" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-sm" x="315" y="24" text-anchor="middle">週期 0</text>
+  <text class="s-sm" x="565" y="24" text-anchor="middle">週期 1</text>
+  <text class="s-sm" x="815" y="24" text-anchor="middle">週期 2</text>
+  <path d="M 190 40 H 190 V 40 H 315.0 V 70 H 440 V 40 H 565.0 V 70 H 690 V 40 H 815.0 V 70 H 940" fill="none" stroke="var(--key)" stroke-width="2"/>
+  <text class="s-sm" x="20" y="62">時脈</text>
+  <path class="s-dash" d="M440 34 L440 262"/>
+  <path class="s-dash" d="M690 34 L690 262"/>
+  <text class="s-sm" x="20" y="114">給 SRAM 的位址</text>
+  <rect x="280.0" y="94" width="156.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.35" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="358" y="115" text-anchor="middle">第 7 列</text>
+  <text class="s-sm" x="20" y="164">SRAM 出來的值</text>
+  <rect x="444.0" y="144" width="187.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-sm" x="537.5" y="165" text-anchor="middle">還沒好</text>
+  <rect x="637.0" y="144" width="49.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.6" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="661.5" y="165" text-anchor="middle">值</text>
+  <text class="s-sm" x="20" y="214">正反器</text>
+  <rect x="696.0" y="194" width="238.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="815" y="215" text-anchor="middle">值，整個週期都能用</text>
+  <path class="s-arrow" d="M438 126 L438 142" marker-end="url(#step58-wave)"/>
+  <text class="s-key" x="430" y="142" text-anchor="end">① 上升緣收位址</text>
+  <text class="s-key" x="631" y="192" text-anchor="end">② 下降緣之後才出值</text>
+  <text class="s-key" x="702" y="246">③ 下一個上升緣存起來</text>
+  <text class="s-lbl" x="20" y="284">所以週期 0 給位址，週期 2 才用得到值。而且 ② 到 ③ 只剩不到半個週期，中間不能放什麼運算。</text>
+  <text class="s-sm" x="20" y="312">沒有存起來，值在下一個上升緣就沒了：和「記憶體會記住」的直覺不一樣，記住的是裡面的格子，不是輸出腳。</text>
+</svg>
+<figcaption>圖 58.2　和 mem[addr] 差在兩件事：一次只有兩個埠，值晚一個週期而且不會停著等你。</figcaption>
+</figure>
+<p>模擬用的模型故意很兇：沒有保證的時候給垃圾值，誰排錯了時間，答案馬上錯。</p>
+<figure class="code" data-src="rtl/sram_1rw1r.sv" data-start="27" data-end="34" data-rev="WORKTREE"><figcaption><span class="src">rtl/sram_1rw1r.sv:27–34</span> — 沒選到、或一邊寫一邊讀同一列：給垃圾值<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="27">  localparam logic [31:0] JUNK = 32&#x27;hA5C3_96E1;</span><span class="ln" data-n="28">  logic [31:0] mem[ROWS];</span><span class="ln" data-n="29"></span><span class="ln" data-n="30">  always_ff @(posedge clk) begin</span><span class="ln" data-n="31">    if (!csb0 &amp;&amp; !web0) for (int i = 0; i &lt; 4; i++) if (wmask0[i]) mem[addr0][8*i+:8] &lt;= din0[8*i+:8];</span><span class="ln hl" data-n="32">    dout0 &lt;= !csb0 &amp;&amp; web0 ? mem[addr0] : JUNK;</span><span class="ln" data-n="33">    dout1 &lt;= !csb1 &amp;&amp; !(!csb0 &amp;&amp; !web0 &amp;&amp; addr0 == addr1) ? mem[addr1] : JUNK;</span><span class="ln" data-n="34">  end</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-ibuf">3　輸入緩衝：抄四份</h2>
+<figure class="fig" id="fig-58-3">
+<svg viewBox="0 0 1040 356" role="img" aria-label="輸入緩衝：同一份資料抄四份，陣列的八列各自有一個專用的埠，永遠不用排隊">
+  <defs><marker id="step58-copies" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">寫：DMA 一次 8 個位元組，四份都寫一樣的</text>
+  <text class="s-lbl" x="1020" y="26" text-anchor="end">讀：一列一個埠，八個位址互不相干</text>
+  <path class="s-arrow" d="M160 168 L226 68" marker-end="url(#step58-copies)"/>
+  <rect x="230.0" y="44" width="420.0" height="50.0" rx="4" fill="var(--c-host)" fill-opacity="0.1" stroke="var(--c-host)"/>
+  <text class="s-sm" x="242" y="75">第 0 份</text>
+  <rect x="312.0" y="52" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="350" y="74" text-anchor="middle">塊 0</text>
+  <rect x="394.0" y="52" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="432" y="74" text-anchor="middle">塊 1</text>
+  <rect x="476.0" y="52" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="514" y="74" text-anchor="middle">塊 2</text>
+  <rect x="558.0" y="52" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="596" y="74" text-anchor="middle">塊 3</text>
+  <path class="s-arrow" d="M654 57 L716 57" marker-end="url(#step58-copies)"/>
+  <text class="s-sm" x="726" y="62">埠 0 → 陣列第 0 列</text>
+  <path class="s-arrow" d="M654 81 L716 81" marker-end="url(#step58-copies)"/>
+  <text class="s-sm" x="726" y="86">埠 1 → 陣列第 1 列</text>
+  <path class="s-arrow" d="M160 168 L226 130" marker-end="url(#step58-copies)"/>
+  <rect x="230.0" y="106" width="420.0" height="50.0" rx="4" fill="var(--c-host)" fill-opacity="0.1" stroke="var(--c-host)"/>
+  <text class="s-sm" x="242" y="137">第 1 份</text>
+  <rect x="312.0" y="114" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="350" y="136" text-anchor="middle">塊 0</text>
+  <rect x="394.0" y="114" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="432" y="136" text-anchor="middle">塊 1</text>
+  <rect x="476.0" y="114" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="514" y="136" text-anchor="middle">塊 2</text>
+  <rect x="558.0" y="114" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="596" y="136" text-anchor="middle">塊 3</text>
+  <path class="s-arrow" d="M654 119 L716 119" marker-end="url(#step58-copies)"/>
+  <text class="s-sm" x="726" y="124">埠 0 → 陣列第 2 列</text>
+  <path class="s-arrow" d="M654 143 L716 143" marker-end="url(#step58-copies)"/>
+  <text class="s-sm" x="726" y="148">埠 1 → 陣列第 3 列</text>
+  <path class="s-arrow" d="M160 168 L226 192" marker-end="url(#step58-copies)"/>
+  <rect x="230.0" y="168" width="420.0" height="50.0" rx="4" fill="var(--c-host)" fill-opacity="0.1" stroke="var(--c-host)"/>
+  <text class="s-sm" x="242" y="199">第 2 份</text>
+  <rect x="312.0" y="176" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="350" y="198" text-anchor="middle">塊 0</text>
+  <rect x="394.0" y="176" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="432" y="198" text-anchor="middle">塊 1</text>
+  <rect x="476.0" y="176" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="514" y="198" text-anchor="middle">塊 2</text>
+  <rect x="558.0" y="176" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="596" y="198" text-anchor="middle">塊 3</text>
+  <path class="s-arrow" d="M654 181 L716 181" marker-end="url(#step58-copies)"/>
+  <text class="s-sm" x="726" y="186">埠 0 → 陣列第 4 列</text>
+  <path class="s-arrow" d="M654 205 L716 205" marker-end="url(#step58-copies)"/>
+  <text class="s-sm" x="726" y="210">埠 1 → 陣列第 5 列</text>
+  <path class="s-arrow" d="M160 168 L226 254" marker-end="url(#step58-copies)"/>
+  <rect x="230.0" y="230" width="420.0" height="50.0" rx="4" fill="var(--c-host)" fill-opacity="0.1" stroke="var(--c-host)"/>
+  <text class="s-sm" x="242" y="261">第 3 份</text>
+  <rect x="312.0" y="238" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="350" y="260" text-anchor="middle">塊 0</text>
+  <rect x="394.0" y="238" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="432" y="260" text-anchor="middle">塊 1</text>
+  <rect x="476.0" y="238" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="514" y="260" text-anchor="middle">塊 2</text>
+  <rect x="558.0" y="238" width="76.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="596" y="260" text-anchor="middle">塊 3</text>
+  <path class="s-arrow" d="M654 243 L716 243" marker-end="url(#step58-copies)"/>
+  <text class="s-sm" x="726" y="248">埠 0 → 陣列第 6 列</text>
+  <path class="s-arrow" d="M654 267 L716 267" marker-end="url(#step58-copies)"/>
+  <text class="s-sm" x="726" y="272">埠 1 → 陣列第 7 列</text>
+  <rect x="30.0" y="144" width="126.0" height="48.0" rx="4" fill="var(--c-model)" fill-opacity="0.3" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="93" y="173" text-anchor="middle">DMA</text>
+  <text class="s-key" x="20" y="312">8 KiB 的資料用掉 32 KiB 的 SRAM：4.6 mm²。拿面積換時間。</text>
+  <text class="s-sm" x="20" y="340">為什麼八個位址不相干？第 r 列要的是窗口裡第 r 個點：3×3 的濾波器、8 個通道，八個點散在三列像素裡。</text>
+</svg>
+<figcaption>圖 58.3　最直接的做法：埠不夠，就多放幾份一樣的。</figcaption>
+</figure>
+<figure class="fig" id="fig-58-4">
+<svg viewBox="0 0 1040 300" role="img" aria-label="抄幾份？少抄省面積，但是讀不完就要多等；份數 1 和 2 是用公式估的，沒有真的做">
+  <text class="s-lbl" x="20" y="26">輸入緩衝抄幾份</text>
+  <text class="s-lbl" x="200" y="26">全部 SRAM 的面積</text>
+  <text class="s-lbl" x="560" y="26">一張影像（時脈都用 100 MHz 算）</text>
+  <text class="s-sm" x="20" y="69">1 份，2 個埠</text>
+  <rect x="200.0" y="44" width="133.4" height="38.0" rx="4" fill="var(--c-host)" fill-opacity="0.25" stroke="var(--c-host)" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="341.384" y="69">4.9 mm²</text>
+  <rect x="560.0" y="44" width="251.7" height="38.0" rx="4" fill="var(--c-npu)" fill-opacity="0.25" stroke="var(--c-npu)" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="819.677" y="69">30.7 µs（約 3057 週期）</text>
+  <text class="s-sm" x="20" y="127">2 份，4 個埠</text>
+  <rect x="200.0" y="102" width="164.1" height="38.0" rx="4" fill="var(--c-host)" fill-opacity="0.25" stroke="var(--c-host)" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="372.115" y="127">6.1 mm²</text>
+  <rect x="560.0" y="102" width="225.3" height="38.0" rx="4" fill="var(--c-npu)" fill-opacity="0.25" stroke="var(--c-npu)" stroke-dasharray="4 3"/>
+  <text class="s-mono" x="793.332" y="127">27.5 µs（約 2737 週期）</text>
+  <text class="s-key" x="20" y="185">4 份，8 個埠</text>
+  <rect x="200.0" y="160" width="225.6" height="38.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-mono" x="433.575" y="185">8.4 mm²</text>
+  <rect x="560.0" y="160" width="214.8" height="38.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="782.794" y="185">26.2 µs（2609 週期）</text>
+  <text class="s-key" x="20" y="244">選 4 份：判斷的標準一直是一張影像的時間。只放 1 份可以再少 3.4 mm²，代價是慢約 17%。</text>
+  <text class="s-sm" x="20" y="272">多等的幾乎都是 depthwise：它的 8 個點來自 8 個不同的像素，同一個通道的值在記憶體裡不相鄰，一次只撈得到一個。</text>
+</svg>
+<figcaption>圖 58.4　沒有標準答案，要先說好用什麼判斷。這裡用一張影像的時間。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-line">4　權重與輸出：要的東西相鄰，一份就夠</h2>
+<figure class="fig" id="fig-58-5">
+<svg viewBox="0 0 1040 322" role="img" aria-label="權重與輸出緩衝：四塊並排，一段相鄰的位元組從哪裡開始都能一個週期讀到">
+  <text class="s-lbl" x="20" y="26">要位址 26 起的 8 個位元組（26 = 第 1 列、第 10 格）</text>
+  <text class="s-sm" x="254" y="54" text-anchor="middle">塊 0</text>
+  <text class="s-sm" x="470" y="54" text-anchor="middle">塊 1</text>
+  <text class="s-sm" x="686" y="54" text-anchor="middle">塊 2</text>
+  <text class="s-sm" x="902" y="54" text-anchor="middle">塊 3</text>
+  <text class="s-sm" x="20" y="87">第 0 列</text>
+  <rect x="150.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="173.5" y="86" text-anchor="middle">0</text>
+  <rect x="202.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="225.5" y="86" text-anchor="middle">1</text>
+  <rect x="254.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="277.5" y="86" text-anchor="middle">2</text>
+  <rect x="306.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="329.5" y="86" text-anchor="middle">3</text>
+  <rect x="366.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="389.5" y="86" text-anchor="middle">4</text>
+  <rect x="418.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="441.5" y="86" text-anchor="middle">5</text>
+  <rect x="470.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="493.5" y="86" text-anchor="middle">6</text>
+  <rect x="522.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="545.5" y="86" text-anchor="middle">7</text>
+  <rect x="582.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="605.5" y="86" text-anchor="middle">8</text>
+  <rect x="634.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="657.5" y="86" text-anchor="middle">9</text>
+  <rect x="686.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="709.5" y="86" text-anchor="middle">10</text>
+  <rect x="738.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="761.5" y="86" text-anchor="middle">11</text>
+  <rect x="798.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="821.5" y="86" text-anchor="middle">12</text>
+  <rect x="850.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="873.5" y="86" text-anchor="middle">13</text>
+  <rect x="902.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="925.5" y="86" text-anchor="middle">14</text>
+  <rect x="954.0" y="64" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="977.5" y="86" text-anchor="middle">15</text>
+  <text class="s-sm" x="20" y="131">第 1 列</text>
+  <rect x="150.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="173.5" y="130" text-anchor="middle">16</text>
+  <rect x="202.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="225.5" y="130" text-anchor="middle">17</text>
+  <rect x="254.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="277.5" y="130" text-anchor="middle">18</text>
+  <rect x="306.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="329.5" y="130" text-anchor="middle">19</text>
+  <rect x="366.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="389.5" y="130" text-anchor="middle">20</text>
+  <rect x="418.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="441.5" y="130" text-anchor="middle">21</text>
+  <rect x="470.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="493.5" y="130" text-anchor="middle">22</text>
+  <rect x="522.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="545.5" y="130" text-anchor="middle">23</text>
+  <rect x="582.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="605.5" y="130" text-anchor="middle">24</text>
+  <rect x="634.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="657.5" y="130" text-anchor="middle">25</text>
+  <rect x="686.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-mono" x="709.5" y="130" text-anchor="middle">26</text>
+  <rect x="738.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-mono" x="761.5" y="130" text-anchor="middle">27</text>
+  <rect x="798.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-mono" x="821.5" y="130" text-anchor="middle">28</text>
+  <rect x="850.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-mono" x="873.5" y="130" text-anchor="middle">29</text>
+  <rect x="902.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-mono" x="925.5" y="130" text-anchor="middle">30</text>
+  <rect x="954.0" y="108" width="47.0" height="34.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-mono" x="977.5" y="130" text-anchor="middle">31</text>
+  <text class="s-sm" x="20" y="175">第 2 列</text>
+  <rect x="150.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-mono" x="173.5" y="174" text-anchor="middle">32</text>
+  <rect x="202.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--ok)" fill-opacity="0.55" stroke="var(--ok)"/>
+  <text class="s-mono" x="225.5" y="174" text-anchor="middle">33</text>
+  <rect x="254.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="277.5" y="174" text-anchor="middle">34</text>
+  <rect x="306.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="329.5" y="174" text-anchor="middle">35</text>
+  <rect x="366.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="389.5" y="174" text-anchor="middle">36</text>
+  <rect x="418.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="441.5" y="174" text-anchor="middle">37</text>
+  <rect x="470.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="493.5" y="174" text-anchor="middle">38</text>
+  <rect x="522.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="545.5" y="174" text-anchor="middle">39</text>
+  <rect x="582.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="605.5" y="174" text-anchor="middle">40</text>
+  <rect x="634.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="657.5" y="174" text-anchor="middle">41</text>
+  <rect x="686.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="709.5" y="174" text-anchor="middle">42</text>
+  <rect x="738.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="761.5" y="174" text-anchor="middle">43</text>
+  <rect x="798.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="821.5" y="174" text-anchor="middle">44</text>
+  <rect x="850.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="873.5" y="174" text-anchor="middle">45</text>
+  <rect x="902.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="925.5" y="174" text-anchor="middle">46</text>
+  <rect x="954.0" y="152" width="47.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.08" stroke="var(--c-model)"/>
+  <text class="s-mono" x="977.5" y="174" text-anchor="middle">47</text>
+  <text class="s-key" x="20" y="226">塊 2、塊 3 看第 1 列，塊 0、塊 1 看第 2 列：每一塊還是只讀一列。</text>
+  <text class="s-lbl" x="20" y="254">規則：在起點前面的那幾塊看下一列。然後把 16 個位元組轉一圈，讓 26 排到最前面。</text>
+  <text class="s-ok" x="20" y="282">資料只有一份，一塊都沒有多：8 KiB 剛好 4 塊，1.1 mm²。前提是要的東西相鄰。</text>
+  <text class="s-sm" x="20" y="308">寫的時候反過來轉，再告訴每一塊只改哪幾個位元組（wmask）。</text>
+</svg>
+<figcaption>圖 58.5　一塊只讀一列，但是四塊可以各讀各的列號。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/line_buffer.sv" data-start="66" data-end="69" data-rev="WORKTREE"><figcaption><span class="src">rtl/line_buffer.sv:66–69</span> — 「在起點前面的看下一列」，寫成一個加法：加上去剛好進位<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="66">    // 第 b 塊要看的那一列 = (起點 + 3 − b) ÷ 4：在起點前面的那幾塊，加上去剛好進位到下一列。</span><span class="ln" data-n="67">    logic [R_W-1:0] row0, row1;</span><span class="ln" data-n="68">    assign row0 = R_W&#x27;((from0 + (A_W - 2)&#x27;(3 - b)) &gt;&gt; 2);</span><span class="ln" data-n="69">    assign row1 = R_W&#x27;((from1 + (A_W - 2)&#x27;(3 - b)) &gt;&gt; 2);</span></code></pre></figure>
+<p>輸出本來就是一次寫 8 個相鄰的通道。權重卻不是，要先換一個載入的方向：</p>
+<figure class="fig" id="fig-58-6">
+<svg viewBox="0 0 1040 372" role="img" aria-label="卷積的權重同一個輸出通道排在一起，所以一個週期載入陣列的一行，而不是一列">
+  <defs><marker id="step58-column" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-lbl" x="20" y="26">權重在檔案裡的順序（conv2d，K = 9，8 個輸出通道）</text>
+  <rect x="20.0" y="40" width="194.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.35" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="117" y="61" text-anchor="middle">通道 0：k0 k1 … k8</text>
+  <rect x="220.0" y="40" width="194.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.35" stroke="var(--c-host)"/>
+  <text class="s-sm" x="317" y="61" text-anchor="middle">通道 1：k0 k1 … k8</text>
+  <rect x="420.0" y="40" width="194.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.35" stroke="var(--key)"/>
+  <text class="s-sm" x="517" y="61" text-anchor="middle">通道 2：k0 k1 … k8</text>
+  <rect x="620.0" y="40" width="194.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-sm" x="717" y="61" text-anchor="middle">通道 3 …</text>
+  <rect x="820.0" y="40" width="194.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-sm" x="917" y="61" text-anchor="middle">…</text>
+  <text class="s-lbl" x="20" y="110">以前：週期 0 載入第 0 列</text>
+  <rect x="20.0" y="122" width="56.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.75" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="48" y="143" text-anchor="middle">k0 m0</text>
+  <rect x="82.0" y="122" width="56.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.75" stroke="var(--c-host)"/>
+  <text class="s-mono" x="110" y="143" text-anchor="middle">k0 m1</text>
+  <rect x="144.0" y="122" width="56.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.75" stroke="var(--key)"/>
+  <text class="s-mono" x="172" y="143" text-anchor="middle">k0 m2</text>
+  <rect x="206.0" y="122" width="56.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.75" stroke="var(--c-model)"/>
+  <text class="s-mono" x="234" y="143" text-anchor="middle">k0 m3</text>
+  <rect x="20.0" y="160" width="56.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.12" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="48" y="181" text-anchor="middle">k1 m0</text>
+  <rect x="82.0" y="160" width="56.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)"/>
+  <text class="s-mono" x="110" y="181" text-anchor="middle">k1 m1</text>
+  <rect x="144.0" y="160" width="56.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.12" stroke="var(--key)"/>
+  <text class="s-mono" x="172" y="181" text-anchor="middle">k1 m2</text>
+  <rect x="206.0" y="160" width="56.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-mono" x="234" y="181" text-anchor="middle">k1 m3</text>
+  <rect x="20.0" y="198" width="56.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.12" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="48" y="219" text-anchor="middle">k2 m0</text>
+  <rect x="82.0" y="198" width="56.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)"/>
+  <text class="s-mono" x="110" y="219" text-anchor="middle">k2 m1</text>
+  <rect x="144.0" y="198" width="56.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.12" stroke="var(--key)"/>
+  <text class="s-mono" x="172" y="219" text-anchor="middle">k2 m2</text>
+  <rect x="206.0" y="198" width="56.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-mono" x="234" y="219" text-anchor="middle">k2 m3</text>
+  <rect x="20.0" y="236" width="56.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.12" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="48" y="257" text-anchor="middle">k3 m0</text>
+  <rect x="82.0" y="236" width="56.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)"/>
+  <text class="s-mono" x="110" y="257" text-anchor="middle">k3 m1</text>
+  <rect x="144.0" y="236" width="56.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.12" stroke="var(--key)"/>
+  <text class="s-mono" x="172" y="257" text-anchor="middle">k3 m2</text>
+  <rect x="206.0" y="236" width="56.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-mono" x="234" y="257" text-anchor="middle">k3 m3</text>
+  <text class="s-bad" x="20" y="300">第 0 列是每個通道的 k0：隔 9 個才有一個</text>
+  <text class="s-sm" x="20" y="322">要 8 個不相干的位址</text>
+  <text class="s-lbl" x="560" y="110">現在：週期 0 載入第 0 行</text>
+  <rect x="560.0" y="122" width="56.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.75" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="588" y="143" text-anchor="middle">k0 m0</text>
+  <rect x="622.0" y="122" width="56.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)"/>
+  <text class="s-mono" x="650" y="143" text-anchor="middle">k0 m1</text>
+  <rect x="684.0" y="122" width="56.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.12" stroke="var(--key)"/>
+  <text class="s-mono" x="712" y="143" text-anchor="middle">k0 m2</text>
+  <rect x="746.0" y="122" width="56.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-mono" x="774" y="143" text-anchor="middle">k0 m3</text>
+  <rect x="560.0" y="160" width="56.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.75" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="588" y="181" text-anchor="middle">k1 m0</text>
+  <rect x="622.0" y="160" width="56.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)"/>
+  <text class="s-mono" x="650" y="181" text-anchor="middle">k1 m1</text>
+  <rect x="684.0" y="160" width="56.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.12" stroke="var(--key)"/>
+  <text class="s-mono" x="712" y="181" text-anchor="middle">k1 m2</text>
+  <rect x="746.0" y="160" width="56.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-mono" x="774" y="181" text-anchor="middle">k1 m3</text>
+  <rect x="560.0" y="198" width="56.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.75" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="588" y="219" text-anchor="middle">k2 m0</text>
+  <rect x="622.0" y="198" width="56.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)"/>
+  <text class="s-mono" x="650" y="219" text-anchor="middle">k2 m1</text>
+  <rect x="684.0" y="198" width="56.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.12" stroke="var(--key)"/>
+  <text class="s-mono" x="712" y="219" text-anchor="middle">k2 m2</text>
+  <rect x="746.0" y="198" width="56.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-mono" x="774" y="219" text-anchor="middle">k2 m3</text>
+  <rect x="560.0" y="236" width="56.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.75" stroke="var(--c-npu)"/>
+  <text class="s-mono" x="588" y="257" text-anchor="middle">k3 m0</text>
+  <rect x="622.0" y="236" width="56.0" height="32.0" rx="4" fill="var(--c-host)" fill-opacity="0.12" stroke="var(--c-host)"/>
+  <text class="s-mono" x="650" y="257" text-anchor="middle">k3 m1</text>
+  <rect x="684.0" y="236" width="56.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.12" stroke="var(--key)"/>
+  <text class="s-mono" x="712" y="257" text-anchor="middle">k3 m2</text>
+  <rect x="746.0" y="236" width="56.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.12" stroke="var(--c-model)"/>
+  <text class="s-mono" x="774" y="257" text-anchor="middle">k3 m3</text>
+  <text class="s-ok" x="560" y="300">第 0 行是通道 0 的 k0 到 k7：八個相鄰</text>
+  <text class="s-sm" x="560" y="322">一段就拿完</text>
+  <path class="s-arrow" d="M290 196 L540 196" marker-end="url(#step58-column)"/>
+  <text class="s-key" x="415" y="186" text-anchor="middle">轉 90 度</text>
+  <text class="s-lbl" x="20" y="356">都是 8 個週期載完 64 個，載完之後陣列裡的值一模一樣。depthwise 的權重剛好反過來排，所以它照舊一次一列。</text>
+</svg>
+<figcaption>圖 58.6　不改檔案的排法，改載入的順序。這比多放七份 WBUF 便宜得多。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-acc">5　累加器，以及「早兩個週期」</h2>
+<figure class="fig" id="fig-58-7">
+<svg viewBox="0 0 1040 290" role="img" aria-label="累加器要讀、加、寫回：結果照順序來，所以兩個週期之前就知道要先讀哪一列">
+  <text class="s-sm" x="264" y="26" text-anchor="middle">週期 0</text>
+  <text class="s-sm" x="380" y="26" text-anchor="middle">週期 1</text>
+  <text class="s-sm" x="496" y="26" text-anchor="middle">週期 2</text>
+  <text class="s-sm" x="612" y="26" text-anchor="middle">週期 3</text>
+  <text class="s-sm" x="728" y="26" text-anchor="middle">週期 4</text>
+  <text class="s-sm" x="844" y="26" text-anchor="middle">週期 5</text>
+  <text class="s-sm" x="960" y="26" text-anchor="middle">週期 6</text>
+  <text class="s-sm" x="20" y="62">埠 1：給位址</text>
+  <rect x="210.0" y="40" width="108.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="264" y="62" text-anchor="middle">第 0 列</text>
+  <rect x="326.0" y="40" width="108.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="380" y="62" text-anchor="middle">第 1 列</text>
+  <rect x="442.0" y="40" width="108.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="496" y="62" text-anchor="middle">第 2 列</text>
+  <rect x="558.0" y="40" width="108.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="612" y="62" text-anchor="middle">第 3 列</text>
+  <rect x="674.0" y="40" width="108.0" height="34.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-lbl" x="728" y="62" text-anchor="middle">第 4 列</text>
+  <rect x="790.0" y="40" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.05" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="844" y="62" text-anchor="middle"></text>
+  <rect x="906.0" y="40" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.05" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="960" y="62" text-anchor="middle"></text>
+  <text class="s-sm" x="20" y="108">SRAM 出值、存起來</text>
+  <rect x="210.0" y="86" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.05" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="264" y="108" text-anchor="middle"></text>
+  <rect x="326.0" y="86" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="380" y="108" text-anchor="middle">第 0 列</text>
+  <rect x="442.0" y="86" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="496" y="108" text-anchor="middle">第 1 列</text>
+  <rect x="558.0" y="86" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="612" y="108" text-anchor="middle">第 2 列</text>
+  <rect x="674.0" y="86" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="728" y="108" text-anchor="middle">第 3 列</text>
+  <rect x="790.0" y="86" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.5" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="844" y="108" text-anchor="middle">第 4 列</text>
+  <rect x="906.0" y="86" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.05" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="960" y="108" text-anchor="middle"></text>
+  <text class="s-sm" x="20" y="154">加上新的、從埠 0 寫回</text>
+  <rect x="210.0" y="132" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.05" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="264" y="154" text-anchor="middle"></text>
+  <rect x="326.0" y="132" width="108.0" height="34.0" rx="4" fill="var(--c-model)" fill-opacity="0.05" stroke="var(--c-model)"/>
+  <text class="s-lbl" x="380" y="154" text-anchor="middle"></text>
+  <rect x="442.0" y="132" width="108.0" height="34.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="496" y="154" text-anchor="middle">第 0 列</text>
+  <rect x="558.0" y="132" width="108.0" height="34.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="612" y="154" text-anchor="middle">第 1 列</text>
+  <rect x="674.0" y="132" width="108.0" height="34.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="728" y="154" text-anchor="middle">第 2 列</text>
+  <rect x="790.0" y="132" width="108.0" height="34.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="844" y="154" text-anchor="middle">第 3 列</text>
+  <rect x="906.0" y="132" width="108.0" height="34.0" rx="4" fill="var(--c-npu)" fill-opacity="0.5" stroke="var(--c-npu)"/>
+  <text class="s-lbl" x="960" y="154" text-anchor="middle">第 4 列</text>
+  <rect x="438.0" y="36" width="116.0" height="136.0" rx="4" fill="var(--key)" fill-opacity="0.0" stroke="var(--key)" stroke-dasharray="4 3"/>
+  <text class="s-key" x="496" y="194" text-anchor="middle">同一個週期：讀第 2 列、寫第 0 列</text>
+  <text class="s-lbl" x="20" y="228">一行陣列一塊 SRAM，一個週期剛好一讀一寫，用滿兩個埠，而且永遠不會同一列。</text>
+  <text class="s-sm" x="20" y="254">存的是乘積的和；bias 等到全部加完、讀出來才加。這樣 32 位元就夠，不用為了第 33 個位元多放一塊。</text>
+  <text class="s-sm" x="20" y="278">超出 int32 沒有，是看加完 bias 的那個數，所以答案和以前一模一樣。</text>
+</svg>
+<figcaption>圖 58.7　能先讀，是因為位址早就知道。順序不固定的東西就沒有這麼好排。</figcaption>
+</figure>
+<figure class="fig" id="fig-58-8">
+<svg viewBox="0 0 1040 280" role="img" aria-label="給位址的一邊比做事的一邊早兩個週期；兩邊都不停，所以每一層只多等一次">
+  <defs><marker id="step58-two_clocks" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a3"/></marker></defs>
+  <text class="s-key" x="20" y="54">前面：給位址</text>
+  <text class="s-lbl" x="20" y="110">後面：資料到了</text>
+  <text class="s-sm" x="237" y="24" text-anchor="middle">0</text>
+  <rect x="200.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.4" stroke="var(--key)"/>
+  <text class="s-sm" x="237" y="55" text-anchor="middle">載入</text>
+  <rect x="200.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--bad)" fill-opacity="0.3" stroke="var(--bad)"/>
+  <text class="s-sm" x="237" y="111" text-anchor="middle">等</text>
+  <text class="s-sm" x="319" y="24" text-anchor="middle">1</text>
+  <rect x="282.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.4" stroke="var(--key)"/>
+  <text class="s-sm" x="319" y="55" text-anchor="middle">載入</text>
+  <rect x="282.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--bad)" fill-opacity="0.3" stroke="var(--bad)"/>
+  <text class="s-sm" x="319" y="111" text-anchor="middle">等</text>
+  <text class="s-sm" x="401" y="24" text-anchor="middle">2</text>
+  <rect x="364.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.4" stroke="var(--key)"/>
+  <text class="s-sm" x="401" y="55" text-anchor="middle">載入</text>
+  <rect x="364.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="401" y="111" text-anchor="middle">載入</text>
+  <text class="s-sm" x="483" y="24" text-anchor="middle">3</text>
+  <rect x="446.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.4" stroke="var(--key)"/>
+  <text class="s-sm" x="483" y="55" text-anchor="middle">流過</text>
+  <rect x="446.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="483" y="111" text-anchor="middle">載入</text>
+  <text class="s-sm" x="565" y="24" text-anchor="middle">4</text>
+  <rect x="528.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.4" stroke="var(--key)"/>
+  <text class="s-sm" x="565" y="55" text-anchor="middle">流過</text>
+  <rect x="528.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="565" y="111" text-anchor="middle">載入</text>
+  <text class="s-sm" x="647" y="24" text-anchor="middle">5</text>
+  <rect x="610.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.4" stroke="var(--key)"/>
+  <text class="s-sm" x="647" y="55" text-anchor="middle">排空</text>
+  <rect x="610.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="647" y="111" text-anchor="middle">流過</text>
+  <text class="s-sm" x="729" y="24" text-anchor="middle">6</text>
+  <rect x="692.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.4" stroke="var(--key)"/>
+  <text class="s-sm" x="729" y="55" text-anchor="middle">下一塊</text>
+  <rect x="692.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="729" y="111" text-anchor="middle">流過</text>
+  <text class="s-sm" x="811" y="24" text-anchor="middle">7</text>
+  <rect x="774.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--key)" fill-opacity="0.4" stroke="var(--key)"/>
+  <text class="s-sm" x="811" y="55" text-anchor="middle">下一塊</text>
+  <rect x="774.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="811" y="111" text-anchor="middle">排空</text>
+  <text class="s-sm" x="893" y="24" text-anchor="middle">8</text>
+  <rect x="856.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.05" stroke="var(--c-model)"/>
+  <text class="s-sm" x="893" y="55" text-anchor="middle">…</text>
+  <rect x="856.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="893" y="111" text-anchor="middle">下一塊</text>
+  <text class="s-sm" x="975" y="24" text-anchor="middle">9</text>
+  <rect x="938.0" y="34" width="74.0" height="32.0" rx="4" fill="var(--c-model)" fill-opacity="0.05" stroke="var(--c-model)"/>
+  <text class="s-sm" x="975" y="55" text-anchor="middle">…</text>
+  <rect x="938.0" y="90" width="74.0" height="32.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="975" y="111" text-anchor="middle">下一塊</text>
+  <path class="s-arrow" d="M236 68 L394 88" marker-end="url(#step58-two_clocks)"/>
+  <text class="s-lbl" x="20" y="158">開頭等 2 個週期，之後一個接一個。前面開始排下一塊的位址時，後面還在收上一塊的尾巴。</text>
+  <text class="s-sm" x="20" y="186">寫成電路就是同一組控制訊號多存兩排正反器：loading 給位址用，晚兩個週期的那一份給陣列用。</text>
+  <text class="s-sm" x="20" y="220">躲不掉的只有一處：再量化要讀累加器，而上一塊的最後一筆才剛寫進去，不能提早。每個輸出塊多 2 個週期。</text>
+  <text class="s-key" x="20" y="252">小 CNN：7 層各 2 個，13 個輸出塊各 2 個，池化與 ReLU 原本就有 1 個 → 2572 變 2609 週期（＋1.4%）。</text>
+</svg>
+<figcaption>圖 58.8　延遲 2 個週期，不等於每一次都慢 2 個週期。</figcaption>
+</figure>
+<figure class="code" data-src="rtl/gemm.sv" data-start="71" data-end="78" data-rev="WORKTREE"><figcaption><span class="src">rtl/gemm.sv:71–78</span> — 「前面」的一組控制訊號（now），晚兩個週期就是「後面」的（d）<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="71">  step_t now, step_q[npu_pkg::RD_STAGES], d;</span><span class="ln" data-n="72">  assign now = &#x27;{loading, streaming, requant, cnt, k_base, m_base};</span><span class="ln" data-n="73">  assign d   = step_q[npu_pkg::RD_STAGES-1];</span><span class="ln" data-n="74">  always_ff @(posedge clk) begin</span><span class="ln" data-n="75">    for (int i = 0; i &lt; npu_pkg::RD_STAGES; i++) begin</span><span class="ln" data-n="76">      step_q[i] &lt;= i == 0 ? now : step_q[i-1];</span><span class="ln" data-n="77">      if (!rst_n) {step_q[i].loading, step_q[i].streaming, step_q[i].requant} &lt;= &#x27;0;</span><span class="ln" data-n="78">    end</span></code></pre></figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-out">6　往外搬：先讀好兩筆放著</h2>
+<p>外部記憶體說「收」的那個週期，值要已經擺著；SRAM 卻要先給位址。所以先讀回來排隊，隊伍只有兩格：</p>
+<figure class="code" data-src="rtl/read_ahead.sv" data-start="27" data-end="29" data-rev="WORKTREE"><figcaption><span class="src">rtl/read_ahead.sv:27–29</span> — 在隊伍裡的，加上在路上的，不到 2 筆就再讀一筆<span class="lang">systemverilog</span></figcaption><pre><code><span class="ln" data-n="27">  assign left  = count - 2&#x27;(pop);</span><span class="ln" data-n="28">  assign valid = count != 0;</span><span class="ln hl" data-n="29">  assign rd_en = run &amp;&amp; left + 2&#x27;(coming) &lt; 2&#x27;d2;</span></code></pre></figure>
+<p>少讀一筆，每收一筆就斷一次；多讀一筆，外部記憶體一停下來就沒地方放。兩種都放進突變檢查裡試過。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-result">7　結果，和一個要說清楚的假設</h2>
+<figure class="fig" id="fig-58-9">
+<svg viewBox="0 0 1040 366" role="img" aria-label="改前改後：記憶體的面積剩五分之一，時脈和一張影像的時間也好一點">
+  <text class="s-lbl" x="20" y="26">記憶體的面積（mm²，照比例畫）</text>
+  <text class="s-sm" x="20" y="70">以前：正反器</text>
+  <rect x="150.0" y="42" width="200.9" height="44.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="250.44" y="70" text-anchor="middle">輸入 11.4</text>
+  <rect x="350.9" y="42" width="317.3" height="44.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <text class="s-sm" x="509.527" y="70" text-anchor="middle">權重 18.0</text>
+  <rect x="668.2" y="42" width="200.9" height="44.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <text class="s-sm" x="768.613" y="70" text-anchor="middle">輸出 11.4</text>
+  <rect x="869.1" y="42" width="55.3" height="44.0" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-bad" x="934.338" y="70">44.0</text>
+  <text class="s-sm" x="20" y="132">現在：SRAM</text>
+  <rect x="150.0" y="104" width="80.1" height="44.0" rx="4" fill="var(--c-host)" fill-opacity="0.45" stroke="var(--c-host)"/>
+  <text class="s-sm" x="190.063" y="132" text-anchor="middle">輸入 4.6</text>
+  <rect x="230.1" y="104" width="20.0" height="44.0" rx="4" fill="var(--c-npu)" fill-opacity="0.45" stroke="var(--c-npu)"/>
+  <rect x="250.2" y="104" width="20.0" height="44.0" rx="4" fill="var(--key)" fill-opacity="0.45" stroke="var(--key)"/>
+  <rect x="270.2" y="104" width="26.9" height="44.0" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
+  <text class="s-ok" x="307.041" y="132">8.4</text>
+  <text class="s-sm" x="330" y="132">輸入 4.6、權重 1.1、輸出 1.1、累加器 1.5</text>
+  <text class="s-sm" x="20" y="196">運算邏輯</text>
+  <text class="s-mono" x="330" y="196" text-anchor="end">0.746 mm²</text>
+  <text class="s-sm" x="350" y="196">→</text>
+  <text class="s-key" x="480" y="196" text-anchor="end">0.815 mm²</text>
+  <text class="s-sm" x="510" y="196">多了轉位元組、先讀好、兩排控制的正反器</text>
+  <text class="s-sm" x="20" y="228">最高時脈（典型）</text>
+  <text class="s-mono" x="330" y="228" text-anchor="end">91.0 MHz</text>
+  <text class="s-sm" x="350" y="228">→</text>
+  <text class="s-key" x="480" y="228" text-anchor="end">99.6 MHz</text>
+  <text class="s-sm" x="510" y="228">最長的換成再量化的乘法</text>
+  <text class="s-sm" x="20" y="260">最高時脈（最慢的條件）</text>
+  <text class="s-mono" x="330" y="260" text-anchor="end">43.0 MHz</text>
+  <text class="s-sm" x="350" y="260">→</text>
+  <text class="s-key" x="480" y="260" text-anchor="end">49.2 MHz</text>
+  <text class="s-sm" x="510" y="260"></text>
+  <text class="s-sm" x="20" y="292">小 CNN 一張</text>
+  <text class="s-mono" x="330" y="292" text-anchor="end">2572 週期</text>
+  <text class="s-sm" x="350" y="292">→</text>
+  <text class="s-key" x="480" y="292" text-anchor="end">2609 週期</text>
+  <text class="s-sm" x="510" y="292">等 SRAM 的 37 個週期</text>
+  <text class="s-sm" x="20" y="324">一張要多久（典型）</text>
+  <text class="s-mono" x="330" y="324" text-anchor="end">28.3 µs</text>
+  <text class="s-sm" x="350" y="324">→</text>
+  <text class="s-key" x="480" y="324" text-anchor="end">26.2 µs</text>
+  <text class="s-sm" x="510" y="324">週期變多，但是每一個週期變短</text>
+</svg>
+<figcaption>圖 58.9　面積是大贏；時間只好了一點點，那是順便的。</figcaption>
+</figure>
+<figure class="fig" id="fig-58-10">
+<svg viewBox="0 0 1040 356" role="img" aria-label="時脈是建立在一個假設上的：SRAM 在下降緣之後幾奈秒出值。慢過 3.5 奈秒，它就是瓶頸">
+  <text class="s-lbl" x="20" y="26">假設 SRAM 幾 ns 出值</text>
+  <text class="s-lbl" x="260" y="26">最高時脈</text>
+  <text class="s-lbl" x="620" y="26">一張影像</text>
+  <text class="s-mono" x="20" y="60">0.5 ns</text>
+  <text class="s-sm" x="70" y="60">附的時序檔寫的，只是公式估的</text>
+  <rect x="290.0" y="40" width="229.1" height="26.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-mono" x="529.084" y="60">100 MHz</text>
+  <rect x="620.0" y="40" width="157.2" height="26.0" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)"/>
+  <text class="s-mono" x="787.166" y="60">26.2 µs</text>
+  <text class="s-key" x="20" y="96">3 ns</text>
+  <text class="s-sm" x="70" y="96">這一章用的</text>
+  <rect x="290.0" y="76" width="229.1" height="26.0" rx="4" fill="var(--key)" fill-opacity="0.5" stroke="var(--key)"/>
+  <text class="s-mono" x="529.084" y="96">100 MHz</text>
+  <rect x="620.0" y="76" width="157.2" height="26.0" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)"/>
+  <text class="s-mono" x="787.166" y="96">26.2 µs</text>
+  <text class="s-mono" x="20" y="132">4 ns</text>
+  <text class="s-sm" x="70" y="132"></text>
+  <rect x="290.0" y="112" width="209.1" height="26.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-mono" x="509.091" y="132">91 MHz</text>
+  <rect x="620.0" y="112" width="172.2" height="26.0" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <text class="s-mono" x="802.194" y="132">28.7 µs</text>
+  <text class="s-mono" x="20" y="168">5 ns</text>
+  <text class="s-sm" x="70" y="168"></text>
+  <rect x="290.0" y="148" width="176.9" height="26.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-mono" x="476.923" y="168">77 MHz</text>
+  <rect x="620.0" y="148" width="203.5" height="26.0" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <text class="s-mono" x="833.502" y="168">33.9 µs</text>
+  <text class="s-mono" x="20" y="204">6 ns</text>
+  <text class="s-sm" x="70" y="204"></text>
+  <rect x="290.0" y="184" width="153.3" height="26.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-mono" x="453.333" y="204">67 MHz</text>
+  <rect x="620.0" y="184" width="234.8" height="26.0" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <text class="s-mono" x="864.81" y="204">39.1 µs</text>
+  <text class="s-mono" x="20" y="240">8 ns</text>
+  <text class="s-sm" x="70" y="240"></text>
+  <rect x="290.0" y="220" width="121.1" height="26.0" rx="4" fill="var(--c-host)" fill-opacity="0.5" stroke="var(--c-host)"/>
+  <text class="s-mono" x="421.053" y="240">53 MHz</text>
+  <rect x="620.0" y="220" width="297.4" height="26.0" rx="4" fill="var(--bad)" fill-opacity="0.45" stroke="var(--bad)"/>
+  <text class="s-mono" x="927.426" y="240">49.6 µs</text>
+  <path class="s-dash" d="M789.598 36 L789.598 256"/>
+  <text class="s-key" x="20" y="282">虛線是上一章的 28.3 µs。SRAM 慢過 3.9 ns，一張影像就會比以前慢；面積的好處不受影響。</text>
+  <text class="s-sm" x="20" y="310">同一家族的 1 KB 那一塊有公開的實測：1.7 V 以上、34 MHz 以下沒有讀錯；測試含了晶片到接腳的線，看不出 SRAM 自己的極限。</text>
+  <text class="s-sm" x="20" y="336">所以這一章說得準的是面積和週期數；時脈要等有真的時序資料（或自己做電路模擬）才算數。</text>
+</svg>
+<figcaption>圖 58.10　數字從哪裡來，要和數字一起說。</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sec-proof">8　怎麼知道沒有改壞</h2>
+<table>
+  <tr><th style="width:22rem">比什麼</th><th>結果</th></tr>
+  <tr><td>小 CNN 300 張 × 7 層</td><td class="ok">答案和改之前逐位元相同，每張 2609 個週期</td></tr>
+  <tr><td>1000 個隨機層</td><td class="ok">RTL、架構模型、功能模型三邊相同，每一層的週期也相同</td></tr>
+  <tr><td>自己寫的 SRAM 模型，和那一包附的官方模型</td><td class="ok">隨機讀寫，比了 22248 次讀，全部相同</td></tr>
+  <tr><td>合成出來的網表，跑原本給 RTL 的測試</td><td class="ok">18 項全過，週期也相同</td></tr>
+</table>
+<p>再故意改壞 19 處，看誰抓到。挑幾個：</p>
+<table>
+  <tr><th style="width:24rem">改壞哪裡</th><th>誰抓到</th></tr>
+  <tr><td>四份裡的最後一份沒有寫到</td><td>緩衝區的測試：第 6 列讀到別的東西</td></tr>
+  <tr><td>跨到下一列的那幾塊，沒有換列</td><td>緩衝區的測試：起點不是 16 的倍數就錯</td></tr>
+  <tr><td>SRAM 的值沒有先存進正反器</td><td>整層的測試</td></tr>
+  <tr><td>再量化早一個週期讀累加器</td><td>矩陣乘法的逐週期比對</td></tr>
+  <tr><td>加 bias 時只留 32 位元</td><td>溢位的測試：答案看起來對，警告卻沒了</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<div class="cmd"><div class="cmd-label">貼上執行 · repo 根目錄</div><pre><code>scripts/regress.sh --quick --group core   # 模型、RTL 與測試
+scripts/build_synth.sh          # 已經裝過的話，只多抓兩份 SRAM 的時序檔
+scripts/synth.py                # 面積與時脈，約 1 分鐘
+scripts/synth.py --timing-only --access 5,10.5   # 假設 SRAM 慢一點：5 ns（典型）、10.5 ns（最慢的條件）
+scripts/check_netlist.sh        # 網表跑 RTL 的測試，約 6 分鐘</code></pre></div>
+<p>試試看：把 <code>rtl/npu_core.sv</code> 裡的 <code>ibuf_data &lt;= ibuf_out;</code> 改成不存（<code>always_comb ibuf_data = ibuf_out;</code>），先猜哪些層會錯、哪些層碰巧對，再跑測試。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>模擬全對，合成出來的記憶體大得離譜</dd>
+  <dt>後果</dt><dd>寫了一個 SRAM 做不到的讀法，工具只好用正反器和選擇器堆給你</dd>
+  <dt>正解</dt><dd>寫記憶體之前先數：一個週期要幾個位址？值什麼時候要用？</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>每一筆資料都差一格</dd>
+  <dt>後果</dt><dd>值晚了一個週期，「選哪一個位元組」「在不在圖裡」卻沒有跟著晚</dd>
+  <dt>正解</dt><dd>位址走的時候，把說明它的訊號一起送上路，值回來時一起到</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>偶爾錯一筆，重跑又對</dd>
+  <dt>後果</dt><dd>一個埠正在寫的那一列，另一個埠同時在讀：讀到新的、舊的還是一半，沒有人保證</dd>
+  <dt>正解</dt><dd>模型給垃圾值，再加一條斷言，讓它每次都錯</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>報告寫「時脈 99.6 MHz」，問 SRAM 的延遲哪來的，答不出來</dd>
+  <dt>後果</dt><dd>附的時序檔是公式估的，拿來用就會過分樂觀</dd>
+  <dt>正解</dt><dd>查它怎麼產生的；查不到就用保守的假設，並且說它錯多少會翻盤</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你的加速器一個週期要讀 8 個不相干的位址，SRAM 只有兩個埠，怎麼辦？</p>
+  <p>結論：<strong>先看能不能讓它們相鄰，不行才多放幾份，並且把代價算出來</strong>。理由：我的權重原本也要 8 個不相干的位址，但是檔案裡同一個通道的權重排在一起，所以改成一個週期載入陣列的一行，8 個就相鄰了，一份 SRAM 就夠。輸入沒辦法：depthwise 的 8 個點來自 8 個像素。我算過三種：1 份 4.9 平方公釐、慢 17%；2 份 6.1、慢 5%；4 份 8.4、不用等。判斷標準是一張影像的時間，所以選 4 份。邊界：要是面積比時間重要，答案就會換成 1 份；那兩種是用公式估的，沒有真的做。</p>
+  <p class="q">Q：記憶體的延遲變成 2 個週期，效能是不是就少一截？</p>
+  <p>結論：<strong>位址能先算好，就只在開頭多等一次</strong>。理由：延遲和每個週期能做幾筆是兩件事。我讓給位址的控制比陣列早兩個週期，兩邊各走各的，小 CNN 從 2572 變成 2609 個週期，只多 1.4%。邊界：下一個位址要看這一次的結果時就躲不掉。我有一處是這樣：再量化要讀的累加器，上一塊才剛寫完，每個輸出塊就得多等 2 個週期。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結</h2>
+<ul>
+  <li>硬體的記憶體，貴的是「同時讀幾個地方」。寫之前先數埠。</li>
+  <li>SRAM 的值晚一個週期，而且只停一個週期；說明它的訊號要跟著走。</li>
+  <li>先想辦法讓要的東西相鄰（換方向、並排），還不夠才抄好幾份。</li>
+  <li>位址早知道，就能先讀；延遲只在開頭付一次。</li>
+  <li><strong class="ok">結果：記憶體 44.0 → 8.4 mm²，小 CNN 2572 → 2609 個週期，時脈 91.0 → 99.6 MHz，一張 28.3 → 26.2 µs，答案不變。時脈建立在「SRAM 在下降緣之後 3 ns 出值」的假設上</strong>。</li>
+</ul>
+
+<h3>自我測驗</h3>
+<details><summary>1. 一塊 SRAM 兩個埠，累加器要「讀舊的、寫新的」，一個週期做得到嗎？</summary>
+<p>做得到，但不是同一列：這個週期寫第 0 列，同時讀第 2 列，給兩個週期之後用。</p></details>
+<details><summary>2. 從位址 30 起讀 8 個位元組，四塊 SRAM 各看第幾列？</summary>
+<p>30 在第 1 列的第 14 格，也就是塊 3。塊 3 看第 1 列，塊 0、1、2 看第 2 列。塊 2 讀出來的用不到：30 到 37 只到第 2 列的第 5 格。</p></details>
+<details><summary>3. 為什麼 depthwise 的權重不用轉方向？</summary>
+<p>它在檔案裡是同一個 k 的全部通道排在一起。depthwise 一次只做一個通道，要的本來就是同一個 k 的相鄰幾個。</p></details>
+<details><summary>4. 要是 SRAM 其實要 5 ns 才出值，哪些結論還成立？</summary>
+<p>面積、週期數、答案都成立。時脈會掉到約 77 MHz，一張影像約 34 µs，比上一章慢。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step57.html">← Step 57：三條一起切</a><span class="off">（最後一章）</span></nav>
+</div>
+<script>
+// bit-exact 教學書：全書共用的小段 JS。沒有 JS 時頁面照樣能讀，只是少了複製按鈕。
+document.addEventListener("DOMContentLoaded", () => {
+  // 每個「貼上執行」的指令塊加一個複製按鈕。
+  for (const block of document.querySelectorAll(".cmd")) {
+    const label = block.querySelector(".cmd-label");
+    const code = block.querySelector("code");
+    if (!label || !code || !navigator.clipboard) continue;
+    const btn = document.createElement("button");
+    btn.className = "copy";
+    btn.type = "button";
+    btn.textContent = "複製";
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        btn.textContent = "已複製";
+        setTimeout(() => (btn.textContent = "複製"), 1200);
+      });
+    });
+    label.appendChild(btn);
+  }
+});
+</script>
+</body>
+</html>

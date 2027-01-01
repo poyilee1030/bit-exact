@@ -52,15 +52,19 @@ module npu_compute #(
     input logic signed [     7:0] act_min,
     input logic signed [     7:0] act_max,
 
-    // 三塊緩衝區的埠
+    // 三塊緩衝區的埠。ibuf_data 已經存過一次（RD_STAGES 個週期之後）；wbuf 的兩個是 SRAM 直接出來的（1 個週期之後），要馬上存
     output logic        [A_W-1:0] ibuf_addr[N],
     input  logic        [    7:0] ibuf_data[N],
-    output logic        [A_W-1:0] wbuf_addr[N+12],  // 前 N 個讀權重，後 12 個讀一個通道的 m、s、bias
-    input  logic        [    7:0] wbuf_data[N+12],
+    output logic                  weight_en,
+    output logic        [A_W-1:0] weight_addr,      // N 個相鄰的權重
+    input  logic        [    7:0] weight_data[N],
+    output logic                  param_en,
+    output logic        [A_W-1:0] param_addr,       // 一個通道的 m、s、bias，12 個相鄰的位元組
+    input  logic        [    7:0] param_data[12],
     output logic                  obuf_we[N],
     output logic        [A_W-1:0] obuf_addr,
     output logic        [    7:0] obuf_data[N],
-    output logic                             acc_valid[N],  // 給測試看：這個週期讀出來、送進再量化的累加值
+    output logic                             acc_valid[N],  // 給測試看：這個週期送進再量化的累加值
     output logic        [           A_W-1:0] acc_addr,      // 它的 int8 會寫到 OBUF 的哪裡（第 0 個；之後的依序加 1）
     output logic signed [npu_pkg::ACC_W-1:0] acc[N]
 );
@@ -70,6 +74,7 @@ module npu_compute #(
   logic [P_W-1:0] cnt;
   logic [K_W-1:0] k_base;
   logic [M_W-1:0] m_base;
+  logic load_column;
   logic signed [npu_pkg::INT8_W-1:0] weight[N];
   logic signed [npu_pkg::XOFF_W-1:0] x[N];
   logic signed [31:0] bias[N], mult[N];
@@ -77,7 +82,7 @@ module npu_compute #(
   logic signed [npu_pkg::INT8_W-1:0] out_data[N];
   /* verilator lint_off PINCONNECTEMPTY */
   gemm #(.N(N)) u_gemm (
-      .clk, .rst_n, .start(gemm_start), .dim_p, .dim_k, .dim_m, .ready(gemm_ready), .done(gemm_done),
+      .clk, .rst_n, .start(gemm_start), .dim_p, .dim_k, .dim_m, .load_column, .ready(gemm_ready), .done(gemm_done),
       .loading, .streaming(), .lead, .requant, .cnt, .k_base, .m_base,
       .weight, .x, .bias, .mult, .shift, .zp(out_zp), .act_min, .act_max,
       .acc_valid, .out_acc(acc), .out_valid(obuf_we), .out_data, .overflow(gemm_over)
@@ -88,9 +93,11 @@ module npu_compute #(
   logic [M_W-1:0] group;      // 0 … groups − 1；同時是 IBUF 裡輸入通道的位移
   logic [M_W-1:0] group_out;  // 這一次的第 0 個輸出通道 = group × M
   logic last_group, over_q;
+  logic [npu_pkg::RD_STAGES-1:0] done_q;  // gemm 說做完的是「前面」；最後一個 int8 晚 RD_STAGES 個週期才寫出去
   assign last_group = group == groups - 1'b1;
-  assign done       = gemm_done && last_group;
-  assign ready      = gemm_ready && (!gemm_done || last_group);
+  always_ff @(posedge clk) done_q <= rst_n ? {done_q[npu_pkg::RD_STAGES-2:0], gemm_done && last_group} : '0;
+  assign done       = done_q[npu_pkg::RD_STAGES-1];
+  assign ready      = gemm_ready && !gemm_done && done_q == '0;
   assign gemm_start = (ready && start) || (gemm_done && !last_group);
   assign overflow   = over_q || gemm_over;
   always_ff @(posedge clk) begin
@@ -116,37 +123,54 @@ module npu_compute #(
       .in_h, .in_w, .out_w, .filter_w, .filter_c, .stride_h, .stride_w, .first_iy, .first_ix,
       .first_org(first_org + A_W'(group)), .pixel_step, .row_step, .org_dx, .org_dy, .addr(ibuf_addr), .in_image
   );
+  // 「在不在圖裡」跟著位址一起走：值回來的時候，它也剛好到。
+  logic in_image_q[npu_pkg::RD_STAGES][N];
+  always_ff @(posedge clk) begin
+    in_image_q[0] <= in_image;
+    for (int i = 1; i < npu_pkg::RD_STAGES; i++) in_image_q[i] <= in_image_q[i-1];
+  end
   for (genvar r = 0; r < N; r++) begin : g_x
-    assign x[r] = in_image[r] ? npu_pkg::XOFF_W'($signed(ibuf_data[r])) - npu_pkg::XOFF_W'(in_zp) : '0;
+    assign x[r] = in_image_q[npu_pkg::RD_STAGES-1][r] ? npu_pkg::XOFF_W'($signed(ibuf_data[r])) - npu_pkg::XOFF_W'(in_zp) : '0;
   end
 
-  // ---- 權重：weights_at + k × weight_dk + (group_out + m) × weight_dm ----
-  // depthwise 的 weight_dm 是 1、全部通道排在一起；conv2d 只有一組，group_out 永遠是 0。所以 group_out 直接加就對。
-  logic [A_W-1:0] weight_k, weight_m;
+  // ---- 權重：W[k][m] 在 weights_at + k × weight_dk + (group_out + m) × weight_dm ----
+  // 一個週期只拿得到相鄰的 N 個。哪 N 個相鄰？看檔案怎麼排：
+  //   conv2d、全連接：同一個輸出通道的權重排在一起（weight_dk = 1）→ 一個週期拿 N 個 k，載入陣列的一行。
+  //   depthwise：同一個 k 的全部通道排在一起（weight_dm = 1）→ 一個週期拿 N 個 m，載入陣列的一列。
+  // 兩種都是 N 個週期載完一塊。group_out 直接加就對：depthwise 的 weight_dm 是 1；其他只有一組，group_out 是 0。
+  logic [A_W-1:0] weight_k, weight_m, weight_i;  // k_base 的部分、m_base 的部分、這一塊裡的第幾個週期
+  logic last_load;
+  assign load_column = weight_dk == 1;
+  assign last_load   = loading && cnt == P_W'(N - 1);
   always_ff @(posedge clk) begin
+    if (!rst_n || last_load || gemm_ready) weight_i <= '0;
+    else if (loading) weight_i <= weight_i + (load_column ? weight_dm : weight_dk);
     if (!rst_n || k_rewind) weight_k <= '0;
-    else if (loading) weight_k <= weight_k + weight_dk;
+    else if (last_load) weight_k <= weight_k + A_W'(N) * weight_dk;  // 乘以常數 N：移位就好
     if (!rst_n || gemm_ready) weight_m <= '0;
-    else if (requant && cnt == dim_p - 1'b1) weight_m <= weight_m + A_W'(N) * weight_dm;  // 乘以常數 N：移位就好
+    else if (requant && cnt == dim_p - 1'b1) weight_m <= weight_m + A_W'(N) * weight_dm;
   end
-  for (genvar c = 0; c < N; c++) begin : g_w
-    assign wbuf_addr[c] = weights_at + weight_k + weight_m + A_W'(group_out) + A_W'(c) * weight_dm;
-    assign weight[c]    = wbuf_data[c];
-  end
+  assign weight_en   = loading;
+  assign weight_addr = weights_at + weight_k + weight_m + weight_i + A_W'(group_out);
+  always_ff @(posedge clk) for (int i = 0; i < N; i++) weight[i] <= weight_data[i];
 
   // ---- 每個通道的 m、s、bias：這一塊 M 的第一次載入時，一個週期讀一個通道（12 位元組）進暫存器 ----
-  logic [A_W-1:0] param_at;
-  assign param_at = A_W'(12) * (A_W'(group_out) + A_W'(m_base) + A_W'(cnt));  // × 12 = × 8 ＋ × 4
+  // 走 WBUF 的另一個埠，所以和讀權重同時進行。位址是 12 的倍數，也就是 4 的倍數：12 個位元組一列就放得下或剛好跨一次。
+  logic param_q;
+  logic [ROW_W-1:0] param_ch;
+  assign param_en   = loading && k_base == 0;
+  assign param_addr = A_W'(12) * (A_W'(group_out) + A_W'(m_base) + A_W'(cnt));  // × 12 = × 8 ＋ × 4
   logic [31:0] word[3];
   for (genvar b = 0; b < 12; b++) begin : g_p
-    assign wbuf_addr[N+b]       = param_at + A_W'(b);
-    assign word[b/4][8*(b%4)+:8] = wbuf_data[N+b];  // 小端序，和檔案、RISC-V 一樣
+    assign word[b/4][8*(b%4)+:8] = param_data[b];  // 小端序，和檔案、RISC-V 一樣
   end
   always_ff @(posedge clk) begin
-    if (loading && k_base == 0) begin
-      mult[cnt[ROW_W-1:0]]  <= word[0];
-      shift[cnt[ROW_W-1:0]] <= word[1][5:0];
-      bias[cnt[ROW_W-1:0]]  <= word[2];
+    param_q  <= param_en;
+    param_ch <= cnt[ROW_W-1:0];
+    if (param_q) begin
+      mult[param_ch]  <= word[0];
+      shift[param_ch] <= word[1][5:0];
+      bias[param_ch]  <= word[2];
     end
   end
 
@@ -156,14 +180,16 @@ module npu_compute #(
     if (!requant) out_row <= '0;
     else out_row <= out_row + out_channels;
   end
-  assign acc_addr = out_row + A_W'(group_out) + A_W'(m_base);
-  // 位址也跟著值走過一樣多排的正反器：int8 出來的那個週期，它的位址也剛好到。
-  logic [A_W-1:0] addr_q[npu_pkg::RQ_STAGES];
+  // 位址跟著值走：讀累加器的位址還要再等 RD_STAGES 個週期才給（後面的時間），再 RD_STAGES 個週期值才出來，
+  // 再走過 RQ_STAGES 排正反器才變成 int8。位址也走一樣多排。
+  localparam int unsigned ACC_LAG = 2 * npu_pkg::RD_STAGES;
+  logic [A_W-1:0] addr_q[ACC_LAG+npu_pkg::RQ_STAGES];
   always_ff @(posedge clk) begin
-    addr_q[0] <= acc_addr;
-    for (int i = 1; i < npu_pkg::RQ_STAGES; i++) addr_q[i] <= addr_q[i-1];
+    addr_q[0] <= out_row + A_W'(group_out) + A_W'(m_base);
+    for (int i = 1; i < $size(addr_q); i++) addr_q[i] <= addr_q[i-1];
   end
-  assign obuf_addr = addr_q[npu_pkg::RQ_STAGES-1];
+  assign acc_addr  = addr_q[ACC_LAG-1];
+  assign obuf_addr = addr_q[$size(addr_q)-1];
   for (genvar c = 0; c < N; c++) begin : g_out
     assign obuf_data[c] = out_data[c];  // 緩衝區只管位元組，不管有沒有號
   end

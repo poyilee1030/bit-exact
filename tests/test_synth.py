@@ -6,7 +6,6 @@
 """
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -27,7 +26,7 @@ Startpoint: u_ppu/_7_ (rising edge-triggered flip-flop clocked by clk)
    0.400    0.400 v u_ppu/_7_/Q (sky130_fd_sc_hd__dfxtp_1)
    0.300    0.700 ^ u_ppu/_8_/Y (sky130_fd_sc_hd__inv_1)
    2.000    2.700 ^ u_ppu/g_lane[0].u_div/_9_/X (sky130_fd_sc_hd__and2_0)
-   0.100    2.800 v u_obuf/wr/i3 (buf_write8)
+   0.100    2.800 v u_obuf/g_bank[0].u_sram/ram/din0[3] (ram)
            2.800   data arrival time
 
   -0.200   99.800   library setup time
@@ -72,7 +71,7 @@ class Paths(unittest.TestCase):
         self.assertEqual(synth.parse_path("   -44.66   slack (VIOLATED)\n")[0], 144.66)
 
     def test_segments(self):
-        self.assertEqual(synth.segments(self.got["除法"][1]), [("u_ppu", 0.7), ("u_ppu/g_lane[0].u_div", 2.0), ("u_obuf", 0.1)])
+        self.assertEqual(synth.segments(self.got["除法"][1]), [("u_ppu", 0.7), ("u_ppu/g_lane[0].u_div", 2.0), ("u_obuf/g_bank[0].u_sram", 0.1)])
 
     def test_register_name(self):
         self.assertEqual(synth.register_name(NET, "u_ppu/_7_/CLK"), "u_ppu/fx[2]")
@@ -83,10 +82,10 @@ class Paths(unittest.TestCase):
 
 class Areas(unittest.TestCase):
     STAT = {"modules": {
-        "\\npu_core": {"area": 100.0, "sequential_area": 9.0, "num_cells_by_type": {"\\pe$npu_core.a": 1, "\\pe$npu_core.b": 1, "\\acc_ram": 8, "inv": 5}},
+        "\\npu_core": {"area": 100.0, "sequential_area": 9.0, "num_cells_by_type": {"\\pe$npu_core.a": 1, "\\pe$npu_core.b": 1, "\\sram": 8, "inv": 5}},
         "\\pe$npu_core.a": {"area": 30.0, "sequential_area": 4.0, "num_cells_by_type": {"inv": 3}},
         "\\pe$npu_core.b": {"area": 32.0, "sequential_area": 4.0, "num_cells_by_type": {"inv": 3}},
-        "\\acc_ram": {"num_cells_by_type": {}}}}
+        "\\sram": {"num_cells_by_type": {}}}}
 
     def test_same_module_added_up_and_children_taken_out(self):
         self.assertEqual(synth.areas(self.STAT), [["npu_core", 1, 100.0, 38.0, 9.0], ["pe", 2, 62.0, 62.0, 8.0]])
@@ -95,36 +94,84 @@ class Areas(unittest.TestCase):
         self.assertEqual(sum(r[3] for r in synth.areas(self.STAT)), 100.0)
 
 
-class Memories(unittest.TestCase):
-    M = {"acc_ram": {"tt": {"read_ns": 2.5, "write_addr_ns": 2.6, "write_data_ns": 0.4}}, "buffer_rd8": {"tt": {"read_ns": 5.0, "write_addr_ns": 3.0, "write_data_ns": 0.5}},
-         "buffer_rd20": {"tt": {"read_ns": 6.0, "write_addr_ns": 3.5, "write_data_ns": 0.6}}}
+SRAM_LIB = """
+library (x) {
+cell (ram){
+    area : 284538.474;
+        timing(){
+            timing_type : setup_rising;
+            related_pin  : "clk0";
+            rise_constraint(CONSTRAINT_TABLE) {
+            values("0.100, 0.100",\
+                   "0.100, 0.100");
+            }
+            fall_constraint(CONSTRAINT_TABLE) {
+            values("0.200, 0.200");
+            }
+        }
+        timing(){
+            timing_type : hold_rising;
+            rise_constraint(CONSTRAINT_TABLE) {
+            values("-0.056, -0.056");
+            }
+            fall_constraint(CONSTRAINT_TABLE) {
+            values("-0.056, -0.056");
+            }
+        }
+            timing_type : falling_edge;
+            cell_rise(CELL_TABLE) {
+            values("0.383, 0.412",\
+                   "0.383, 0.412");
+            }
+            cell_fall(CELL_TABLE) {
+            values("0.383, 0.412");
+            }
+            rise_transition(CELL_TABLE) {
+            values("0.002, 0.005");
+            }
+            fall_transition(CELL_TABLE) {
+            values("0.002, 0.005");
+            }
+}}
+"""
 
-    def test_every_port_has_its_own_timing(self):
-        with tempfile.TemporaryDirectory() as d:
-            lib, verilog = synth.memory_model(self.M, "tt", Path(d))
-            lib, verilog = lib.read_text(), verilog.read_text()
-        self.assertEqual(lib.count("cell ("), 6)
-        self.assertEqual(lib.count("{"), lib.count("}"))
-        self.assertIn('cell_rise (scalar) { values("6.0"); }', lib)
-        # 緩衝區的寫入：8 個寫入致能與 13 個位址位元要早到（解碼），64 個資料位元不用那麼早。
-        self.assertEqual(lib.count('rise_constraint (scalar) { values("3.0"); }'), 21)
-        self.assertEqual(lib.count('rise_constraint (scalar) { values("0.5"); }'), 64)
-        self.assertEqual(verilog.count("  buf_read8 "), 16)
-        self.assertEqual(verilog.count("  buf_read20 "), 20)
-        # 第 19 個埠：位址是第 19 組 13 位元，資料是第 19 個位元組。
-        self.assertIn(".a12(rd_addr[259]), .d0(rd_data[152])", verilog)
 
-    def test_recorded_memories_are_the_real_size(self):
-        import json
-        recorded = json.loads(synth.MEMORIES.read_text())
-        self.assertEqual(recorded["bytes"], synth.REAL_BYTES)
-        self.assertIn(f"BUF_BYTES = {synth.REAL_BYTES}", " ".join((ROOT / "rtl/npu_pkg.sv").read_text().split()))
-        # 每一個位元至少要一個正反器（30.03 平方微米）：標錯大小的話這裡就不對。
-        for rd in synth.BUFFERS.values():
-            self.assertAlmostEqual(recorded[f"buffer_rd{rd}"]["flops_um2"], 8 * synth.REAL_BYTES * 30.0288, delta=1)
-        for name in ("acc_ram", *(f"buffer_rd{rd}" for rd in synth.BUFFERS.values())):
-            for corner in synth.CORNERS:
-                self.assertGreater(recorded[name][corner]["read_ns"], 0)
+class Srams(unittest.TestCase):
+    def test_half_a_cycle(self):
+        # 在下降緣（50 ns）出發，過 4.5 ns 到、終點要早 0.5 ns：這 5 ns 只佔半個週期，所以週期至少 10 ns。
+        self.assertEqual(synth.parse_path("   45.000   slack (MET)\n", half=True)[0], 10.0)
+
+    def test_only_the_assumed_numbers_change(self):
+        got = synth.sram_lib(SRAM_LIB, "ss", 6.5)
+        self.assertEqual(got.count("6.5"), 6)
+        self.assertNotIn("0.383", got)
+        self.assertIn('values("0.21, 0.21"', got)   # setup 照慢的倍數
+        self.assertIn('values("0.42, 0.42")', got)
+        self.assertEqual(got.count("-0.056"), 4)    # hold 不動
+        self.assertEqual(got.count("{"), SRAM_LIB.count("{"))
+        self.assertEqual(synth.sram_area(got), 284538.474)
+
+    def test_every_black_box_becomes_a_macro(self):
+        net = """module npu_core(clk);
+  \\sram_1rw1r$npu_core.u_ibuf.g_copy[3].g_bank[1].u_sram  \\g_copy[3].g_bank[1].u_sram  (
+    .clk(clk)
+  );
+  \\sram_1rw1r$npu_core.u_compute.u_gemm.u_acc.g_col[0].u_sram  \\g_col[0].u_sram  (
+    .clk(clk)
+  );
+endmodule
+"""
+        boxes = synth.sram_boxes(net)
+        self.assertEqual(sorted(boxes.values()), [256, 512])
+        text = synth.sram_wrappers(boxes)
+        self.assertEqual(text.count("endmodule"), 2)
+        self.assertRegex(text, r"g_bank\[1\]\.u_sram \(clk.*\n.*input \[8:0\] addr0, addr1;.*\n  sky130_sram_2kbyte_1rw1r_32x512_8 ram \(\.clk0\(clk\), \.clk1\(clk\)")
+        self.assertRegex(text, r"g_col\[0\]\.u_sram \(clk.*\n.*input \[7:0\] addr0, addr1;.*\n  sky130_sram_1kbyte_1rw1r_32x256_8 ram ")
+
+    def test_sizes_match_the_rtl(self):
+        package = " ".join((ROOT / "rtl/npu_pkg.sv").read_text().split())
+        self.assertIn("SRAM_ROWS = 512;", package)  # 緩衝區的一塊
+        self.assertIn("ACC_ROWS = 256;", package)   # 累加器的一塊
 
 
 class Wrapper(unittest.TestCase):

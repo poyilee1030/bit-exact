@@ -21,15 +21,15 @@ TINY = golden.parse_model((ROOT / "models" / "tiny_cnn.bin").read_bytes())
 class SpecExamples(unittest.TestCase):
     def test_example_c_fits_in_one_tile(self):
         rows = report_npu.model_costs(TINY, (8192, 8192, 8192, 256), 8)
-        self.assertEqual([c["total"] for _, c in rows], [392, 202, 880, 102, 263, 194, 539])
-        self.assertEqual([c["compute"] for _, c in rows], [240, 65, 768, 17, 116, 97, 378])
+        self.assertEqual([c["total"] for _, c in rows], [396, 203, 898, 103, 269, 195, 545])
+        self.assertEqual([c["compute"] for _, c in rows], [244, 66, 786, 18, 122, 98, 384])
         self.assertEqual(sum(c["bytes"] for _, c in rows), 4190)
         self.assertTrue(all(c["tiles"] == 1 for _, c in rows))
 
     def test_example_d_two_bands(self):
         (_, c0), *_ = report_npu.model_costs(TINY, (8192, 256, 256, 256), 8)
         self.assertEqual((c0["tiles"], c0["compute"], c0["transfer"], c0["wait"], c0["total"], c0["bytes"]),
-                         (2, 288, 102, 84, 474, 812))
+                         (2, 296, 102, 84, 482, 812))
 
     def test_too_large(self):
         rows = report_npu.model_costs(TINY, (64, 64, 64, 256), 8)

@@ -23,9 +23,9 @@ import conv  # noqa: E402
 import model as golden  # noqa: E402
 
 C_START = 4
+RD_STAGES = 2   # 緩衝區與累加器是 SRAM：給了位址幾個週期之後才用得到值（規格第 2 節）
 RQ_STAGES = 4   # 再量化管線的正反器有幾排（規格 4.2）
 DIV_CYCLES = 8  # 平均池化的每個窗口多幾個週期做除法（規格第 5 節）
-PPU_STAGES = 1  # 池化、relu：讀進來之後幾個週期才寫（規格第 5 節）
 HEADER = {"conv2d": 44, "depthwise_conv2d": 44, "fully_connected": 24, "max_pool": 28, "avg_pool": 28, "relu": 0}
 COLUMNS = ("tiles", "compute", "transfer", "wait", "total", "bytes")
 
@@ -36,7 +36,7 @@ def ceil_div(a, b):
 
 def gemm_cycles(n, p, k, m):
     """規格 4.2：G(P, K, M) = T_m × (T_k × (3N + P − 2) + P + 4)。"""
-    return ceil_div(m, n) * (ceil_div(k, n) * (3 * n + p - 2) + p + RQ_STAGES)
+    return ceil_div(m, n) * (ceil_div(k, n) * (3 * n + p - 2) + p + RD_STAGES + RQ_STAGES)
 
 
 def geometry(L, shape):
@@ -88,7 +88,7 @@ def fits(g, c, r, buf):
 
 
 def tile_compute(g, c, rows, n):
-    """規格 8.4。"""
+    """規格 8.4，不含一開始等 SRAM 的 RD_STAGES。"""
     p = rows * g["ow"]
     t = g["type"]
     if t == "conv2d":
@@ -98,8 +98,8 @@ def tile_compute(g, c, rows, n):
     if t == "fully_connected":
         return gemm_cycles(n, 1, g["cin"], c)
     if t in ("max_pool", "avg_pool"):
-        return p * (g["fh"] * g["fw"] + (DIV_CYCLES if t == "avg_pool" else 0)) * ceil_div(c, n) + PPU_STAGES
-    return rows * g["w"] * ceil_div(c, n) + PPU_STAGES  # relu
+        return p * (g["fh"] * g["fw"] + (DIV_CYCLES if t == "avg_pool" else 0)) * ceil_div(c, n)
+    return rows * g["w"] * ceil_div(c, n)  # relu
 
 
 def layer_cost(g, buf, n):
@@ -124,7 +124,7 @@ def layer_cost(g, buf, n):
             iy1 = max(iy0, min(g["h"], (y1 - 1) * g["sh"] - g["pt"] + g["fh"]))
             if not shared or c0 == 0:
                 moves.append((iy1 - iy0) * g["w"] * in_channels(g, cg))
-            out["compute"] += tile_compute(g, cg, y1 - y0, n)
+            out["compute"] += RD_STAGES + tile_compute(g, cg, y1 - y0, n)
             moves.append((y1 - y0) * g["ow"] * cg)
             out["tiles"] += 1
     out["transfer"] = sum(ceil_div(m, 8) for m in moves)

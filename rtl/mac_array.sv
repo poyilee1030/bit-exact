@@ -1,7 +1,8 @@
 // N×N 的 weight-stationary MAC 陣列（docs/npu-spec.md 4.1）。輸入往右傳、部分和往下傳，每個週期各走一格。
 //
 // 外面怎麼用（控制在 Step 23 的 gemm_ctrl）：
-//   1. 載入：load = 1 而且 load_row = i，把這一塊權重的第 i 列放在 load_w，共 N 個週期。
+//   1. 載入：load = 1 而且 load_at = i，把這一塊權重的第 i 列放在 load_w，共 N 個週期。load_column = 1 時改成一次一行：
+//      權重在 SRAM 裡怎麼排，決定一個週期拿得到相鄰的哪 N 個（npu_compute.sv）。
 //   2. 流過：in_valid = 1，一個週期放進一整個輸入向量 in_x[0..N−1]。斜切（第 r 列晚 r 個週期）由裡面的 skew_delay 做。
 //   3. 排空：最後一個向量進來之後，再等 2N − 2 個週期才能載入下一塊；太早換權重，還在路上的向量會乘到新的權重。
 //   第 p 個向量在第 c 行的結果，在它進來之後第 (N−1) + c 個週期出現在 out_psum[c]，那時 out_valid[c] = 1。
@@ -15,7 +16,8 @@ module mac_array #(
     input  logic                              clk,
     input  logic                              rst_n,
     input  logic                              load,
-    input  logic        [          ROW_W-1:0] load_row,
+    input  logic                              load_column,
+    input  logic        [          ROW_W-1:0] load_at,
     input  logic signed [npu_pkg::INT8_W-1:0] load_w[N],
     input  logic                              in_valid,
     input  logic signed [npu_pkg::XOFF_W-1:0] in_x[N],
@@ -37,8 +39,8 @@ module mac_array #(
       pe #(.PSUM_W(PSUM_W)) u_pe (
           .clk,
           .rst_n,
-          .load    (load && load_row == ROW_W'(r)),  // 只有被點到名的那一列會換權重
-          .w_in    (load_w[c]),
+          .load    (load && load_at == ROW_W'(load_column ? c : r)),  // 只有被點到名的那一列（行）會換權重
+          .w_in    (load_w[load_column ? r : c]),
           .x_in    (x[r][c]),
           .psum_in (psum[r][c]),
           .x_out   (x[r][c+1]),

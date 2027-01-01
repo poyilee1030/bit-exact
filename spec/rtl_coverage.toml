@@ -11,13 +11,13 @@
 # ---------- 數值到不了：上限不是 2 的次方，或剛好是 2 的次方 ----------
 [[never]]
 kind = "toggle"
-name = "dim_k|filter_c|fc|k_base"
+name = "dim_k|filter_c|fc|((now|step_q|d)\\.)?k_base"
 bits = "13"
 why = "K 最多 8180（權重 8180 位元組 + 一個通道的參數 12 位元組 = 8192）；k_base 是一塊的起點，更小"
 
 [[never]]
 kind = "toggle"
-name = "dim_m|m_base|groups|group|group_out"
+name = "dim_m|((now|step_q|d)\\.)?m_base|groups|group|group_out"
 bits = "10"
 why = "一塊最多 630 個輸出通道：WBUF 8192 ÷ (1 個權重 + 12 個位元組的參數)"
 
@@ -35,7 +35,7 @@ why = "通道最多 1024（規格 5）；13 位元是為了和位址直接相加
 
 [[never]]
 kind = "toggle"
-name = "cnt"
+name = "((now|step_q|d)\\.)?cnt"
 file = "(gemm|gemm_ctrl|npu_compute)\\.sv"
 bits = "8"
 why = "數到 P − 1，P 最多 256"
@@ -49,7 +49,7 @@ why = "有乘加的層一塊最多 256 個輸出位置（累加器的列數）�
 
 [[never]]
 kind = "toggle"
-name = "ox|oy|fy|c0"
+name = "ox|oy|fy|((now|cell_q|d)\\.)?c0"
 file = "ppu\\.sv"
 bits = "10"
 why = "從 0 數到 1023"
@@ -84,19 +84,19 @@ why = "同上；它在最後會多數一次，到 1024"
 # ---------- 對齊：永遠是某個數的倍數 ----------
 [[never]]
 kind = "toggle"
-name = "k_base|m_base|c0"
+name = "((now|step_q|cell_q|d)\\.)?(k_base|m_base|c0)"
 bits = "0-2"
 why = "一塊一塊往前，每次加 8（N）"
 
 [[never]]
 kind = "toggle"
-name = "weight_m"
+name = "weight_m|weight_k"
 bits = "0-2"
-why = "一塊的第 0 行的通道編號，每次加 8（N）"
+why = "一塊的第 0 行的通道編號、第 0 列的權重位置：每次加 8（N）的倍數"
 
 [[never]]
 kind = "toggle"
-name = "weights_at|param_at"
+name = "weights_at|param_addr"
 bits = "0-1"
 why = "每個通道的參數是 12 個位元組"
 
@@ -115,17 +115,24 @@ why = "每一筆 8 個位元組"
 
 [[never]]
 kind = "toggle"
-name = "buf_addr|dma_addr"
-file = "(dma|npu_core)\\.sv"
+name = "buf_addr|dma_addr|wr_addr|unused"
+file = "(dma|npu_core|lane_buffer)\\.sv"
 bits = "0-1"
-why = "已搬的（8 的倍數）減掉檔頭（4 的倍數）"
+why = "已搬的（8 的倍數）減掉檔頭（4 的倍數）；寫進緩衝區用的也是它"
 
 [[never]]
 kind = "toggle"
-name = "obuf_rd_addr"
+name = "at0_q"
+file = "line_buffer\\.sv"
 bits = "0-1"
-constant = true
-why = "第 i 個位元組的位址 = 4 的倍數 + i：低兩個位元就是 i 的低兩個位元，不會變"
+why = "這個埠只讀 WBUF 的參數：每個通道 12 個位元組。權重走另一個埠"
+
+[[never]]
+kind = "toggle"
+name = "out_rd_addr|rd_addr"
+file = "(npu_core|read_ahead)\\.sv"
+bits = "0-2"
+why = "往外搬的時候從 OBUF 的 0 開始，每次加 8"
 
 [[never]]
 kind = "toggle"
@@ -162,10 +169,10 @@ why = "規格 3：乘數在 2^30 到 2^31 − 1，最高兩個位元永遠是 01
 
 [[never]]
 kind = "toggle"
-name = "row_on|col_on"
+name = "row_on"
 bits = "0"
 constant = true
-why = "K、M 至少是 1：第 0 列、第 0 行一定有用到"
+why = "K 至少是 1：第 0 列一定有用到"
 
 [[never]]
 kind = "toggle"

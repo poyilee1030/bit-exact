@@ -30,13 +30,13 @@ class Ppu {
         dut_.tick();
         dut_->rst_n = 1;
     }
-    // 測試扮演緩衝區：它給位址，同一個週期把值放上來；寫出來的收在 out。
+    // 測試扮演緩衝區：它給位址，2 個週期之後把值放上來；寫出來的收在 out。
     bool matches(const npu::Layer& L, const Tensor<int8_t>& input, const Tensor<int8_t>& want) {
         const npu::LayerGeometry g = npu::layer_geometry(L, input);
         const npu::LayerConfig c = npu::layer_config(L, g);
         const int window = g.fh * g.fw + (L.type == LayerType::AvgPool ? 8 : 0);  // 平均：看完窗口之後 8 個週期做除法
         const uint64_t cycles = static_cast<uint64_t>(g.oh * g.ow) * static_cast<uint64_t>(window) *
-                                static_cast<uint64_t>((g.cin + 7) / 8) + 1;  // 規格第 5 節：最後一格讀進來的下一個週期才寫
+                                static_cast<uint64_t>((g.cin + 7) / 8) + 2;  // 規格第 5 節：給了位址，2 個週期之後值才到
         bitexact::rtl_test::set_window(*dut_, c);
         dut_->average = c.average;
         dut_->filter_h = static_cast<uint16_t>(c.filter_h);
@@ -49,11 +49,13 @@ class Ppu {
         dut_.tick();
         dut_->start = 0;
         uint64_t t = 0;
+        uint8_t coming[2][8] = {};
         for (bool done = false; !done && t < cycles + 100; ++t) {
             dut_.settle();
             for (size_t i = 0; i < 8; ++i) {
+                dut_->ibuf_data[i] = coming[t % 2][i];  // 兩個週期之前的位址
                 const size_t at = dut_->ibuf_addr[i];
-                dut_->ibuf_data[i] = static_cast<uint8_t>(at < input.data().size() ? input.data()[at] : 0x7F);
+                coming[t % 2][i] = static_cast<uint8_t>(at < input.data().size() ? input.data()[at] : 0x7F);
             }
             dut_.settle();
             for (size_t i = 0; i < 8; ++i) {

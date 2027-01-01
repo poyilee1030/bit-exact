@@ -2,7 +2,7 @@
 # tests/test_rtl_e2e.sh — RTL 的 NPU（Step 26）跑完小 CNN 的測試集，和 C++ 模型、NumPy 逐位元相同。
 #
 # 用法：tests/test_rtl_e2e.sh <bitexact 執行檔>
-#   1. 300 張 × 7 層：RTL 的輸出與累加器 == NumPy；每張 2572 週期，每一層的統計 == 架構模型
+#   1. 300 張 × 7 層：RTL 的輸出與累加器 == NumPy；每張 2609 週期，每一層的統計 == 架構模型
 #   2. 縮小的緩衝區：RTL 不切塊，明確拒絕（NPU 錯誤碼 7），不算出錯的答案
 #   3. --explain 與 --wave：錄下一層的波形；用錯地方是用法錯誤
 # 結束碼：0 = 全過、1 = 有情境沒過、2 = 無法測試。
@@ -38,7 +38,7 @@ check() {
     fi
 }
 
-check "小 CNN 300 張：RTL 跑完，每張 2572 週期" 0 "300 張，答對 287 張|^RTL.*每張 2572 週期（計算 1681），外部記憶體 4190 位元組" \
+check "小 CNN 300 張：RTL 跑完，每張 2609 週期" 0 "300 張，答對 287 張|^RTL.*每張 2609 週期（計算 1718），外部記憶體 4190 位元組" \
     "$BITEXACT" npu-run "$MODEL" "$IMAGES" --npu-model=rtl --dump "$WORK/dump.bin" --csv "$WORK/rtl.csv"
 check "（上一項）300 張 × 7 層 == NumPy（輸出與累加器）" 0 "300 張 × 7 層全部相同" \
     python3 "$ROOT/scripts/e2e_compare.py" "$MODEL" "$IMAGES" "$WORK/dump.bin"

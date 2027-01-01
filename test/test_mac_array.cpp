@@ -23,7 +23,7 @@ namespace {
 // 規格 4.2 的公式，在測試裡另外寫一次：模型是照時序「數」出來的，兩者要完全相同。
 uint64_t G(int n, int P, int K, int M) {
     const uint64_t tk = static_cast<uint64_t>((K + n - 1) / n), tm = static_cast<uint64_t>((M + n - 1) / n);
-    return tm * (tk * static_cast<uint64_t>(3 * n + P - 2) + static_cast<uint64_t>(P + 4));
+    return tm * (tk * static_cast<uint64_t>(3 * n + P - 2) + static_cast<uint64_t>(P + 6));
 }
 
 std::vector<int64_t> naive(int P, int K, int M, const std::vector<int32_t>& X, const std::vector<int8_t>& W,
@@ -44,7 +44,7 @@ TEST(MacArray, ExampleAFollowsTheSpecTable) {
     std::vector<ArrayEvent> ev;
     std::vector<int64_t> acc(6, 0);
     const uint64_t cycles = MacArray(2).gemm(3, 2, 2, kXa, kWa, acc, [&](const ArrayEvent& e) { ev.push_back(e); });
-    EXPECT_EQ(cycles, 14u);
+    EXPECT_EQ(cycles, 16u);
     EXPECT_EQ(acc, (std::vector<int64_t>{5, 1, 11, 1, 17, 1}));
 
     using T = std::tuple<int, uint64_t, int, int, int>;  // 種類、週期、列、行、p
@@ -62,7 +62,7 @@ TEST(MacArray, ExampleAFollowsTheSpecTable) {
         {ArrayEvent::Output, 5, -1, 1, 1}, {ArrayEvent::Output, 5, -1, 0, 2},
         {ArrayEvent::Mac, 6, 1, 1, 2}, {ArrayEvent::Output, 6, -1, 1, 2},
         {ArrayEvent::Requant, 7, -1, -1, 0}, {ArrayEvent::Requant, 8, -1, -1, 1}, {ArrayEvent::Requant, 9, -1, -1, 2},
-        {ArrayEvent::Write, 11, -1, -1, 0}, {ArrayEvent::Write, 12, -1, -1, 1}, {ArrayEvent::Write, 13, -1, -1, 2},
+        {ArrayEvent::Write, 13, -1, -1, 0}, {ArrayEvent::Write, 14, -1, -1, 1}, {ArrayEvent::Write, 15, -1, -1, 2},
     };
     EXPECT_EQ(got, want);
     EXPECT_EQ(ev.size(), want.size()) << "同一件事記了兩次";
@@ -76,7 +76,7 @@ TEST(MacArray, ExampleAFollowsTheSpecTable) {
 }
 
 TEST(MacArray, ExampleBPadsRowsAndColumnsWithZeros) {
-    // 規格 4.4：N = 2、P = 2、K = 3、M = 3 → 36 週期；補 0 的列與行照樣花週期。
+    // 規格 4.4：N = 2、P = 2、K = 3、M = 3 → 40 週期；補 0 的列與行照樣花週期。
     const std::vector<int32_t> X = {1, -2, 3, 4, 5, -6};
     const std::vector<int8_t> W = {1, 2, 3, -4, 5, -6, 7, 8, -9};
     std::vector<int64_t> acc = {10, 20, 30, 40, 50, 60};  // bias 當初值
@@ -84,7 +84,7 @@ TEST(MacArray, ExampleBPadsRowsAndColumnsWithZeros) {
     int outputs = 0;
     EXPECT_EQ(MacArray(2).gemm(2, 3, 3, X, W, acc,
                                [&](const ArrayEvent& e) { outputs += e.kind == ArrayEvent::Output; }),
-              36u);
+              40u);
     EXPECT_EQ(acc, want);
     // 第二塊的第 1 行是補的（m = 3 ≥ M）：照樣花週期，但沒有結果離開陣列。
     // 每一塊 K 都交出一次部分和：P × M × T_k = 2 × 3 × 2 = 12 個（補的行也算就會是 16）。
@@ -162,7 +162,7 @@ TEST(CycleLayers, MatchTheFunctionalModel) {
             const auto got = npu::cycle_conv2d(in, f, bias, p, cfg, &st, &a2);
             ASSERT_EQ(got.data(), want.data()) << "conv2d 第 " << t << " 組";
             ASSERT_EQ(a2.data(), a1.data());
-            EXPECT_EQ(st.compute_cycles, G(cfg.n, P, fh * fw * c, cout));
+            EXPECT_EQ(st.compute_cycles, 2 + G(cfg.n, P, fh * fw * c, cout));
             EXPECT_EQ(st.useful_macs, static_cast<uint64_t>(P * fh * fw * c * cout));
         }
         {  // depthwise
@@ -174,7 +174,7 @@ TEST(CycleLayers, MatchTheFunctionalModel) {
             const auto want = npu::depthwise_conv2d(in, f, bias, p);
             const auto got = npu::cycle_depthwise_conv2d(in, f, bias, p, cfg, &st);
             ASSERT_EQ(got.data(), want.data()) << "depthwise 第 " << t << " 組";
-            EXPECT_EQ(st.compute_cycles, static_cast<uint64_t>(c) * G(cfg.n, P, fh * fw, p.depth_multiplier));
+            EXPECT_EQ(st.compute_cycles, 2 + static_cast<uint64_t>(c) * G(cfg.n, P, fh * fw, p.depth_multiplier));
             p.depth_multiplier = 1;
         }
         {  // fully_connected
@@ -186,7 +186,7 @@ TEST(CycleLayers, MatchTheFunctionalModel) {
             const auto want = npu::fully_connected(in, f, bias, p);
             const auto got = npu::cycle_fully_connected(in, f, bias, p, cfg, &st);
             ASSERT_EQ(got.data(), want.data()) << "fully_connected 第 " << t << " 組";
-            EXPECT_EQ(st.compute_cycles, G(cfg.n, 1, k, cout));
+            EXPECT_EQ(st.compute_cycles, 2 + G(cfg.n, 1, k, cout));
         }
         {  // 池化與 relu（PPU）
             npu::PoolParams pp{fh, fw, p.stride_h, p.stride_w, p.padding, p.act_min, p.act_max};
@@ -196,9 +196,9 @@ TEST(CycleLayers, MatchTheFunctionalModel) {
             ASSERT_EQ(npu::cycle_avg_pool(in, pp, cfg, &s2).data(), npu::avg_pool(in, pp).data()) << "avg_pool 第 " << t << " 組";
             ASSERT_EQ(npu::cycle_relu(in, p.input_zero_point, cfg, &s3).data(), npu::relu(in, p.input_zero_point).data());
             const uint64_t pool_cycles = static_cast<uint64_t>(P * fh * fw) * groups;
-            EXPECT_EQ(s1.compute_cycles, pool_cycles + 1) << "最後一格讀進來之後，下一個週期才寫";
-            EXPECT_EQ(s2.compute_cycles, pool_cycles + 8 * static_cast<uint64_t>(P) * groups + 1) << "平均：每個窗口多 8 個週期除法";
-            EXPECT_EQ(s3.compute_cycles, static_cast<uint64_t>(h * w) * groups + 1);
+            EXPECT_EQ(s1.compute_cycles, pool_cycles + 2) << "給了最後一格的位址，2 個週期之後才寫";
+            EXPECT_EQ(s2.compute_cycles, pool_cycles + 8 * static_cast<uint64_t>(P) * groups + 2) << "平均：每個窗口多 8 個週期除法";
+            EXPECT_EQ(s3.compute_cycles, static_cast<uint64_t>(h * w) * groups + 2);
         }
     }
 }
@@ -236,8 +236,8 @@ TEST(CycleModel, TinyCnnMatchesTheSpecTable) {
             EXPECT_EQ(got[i].acc->data(), want[i].acc->data()) << "第 " << i << " 層";
         }
     }
-    const uint64_t compute[7] = {240, 65, 768, 17, 116, 97, 378};
-    const uint64_t total[7] = {392, 202, 880, 102, 263, 194, 539};
+    const uint64_t compute[7] = {244, 66, 786, 18, 122, 98, 384};
+    const uint64_t total[7] = {396, 203, 898, 103, 269, 195, 545};
     const uint64_t bytes[7] = {220 + 64 + 512, 36 + 512 + 128, 220 + 128 + 128, 8 + 128 + 128,
                                372 + 128 + 256, 36 + 256 + 64, 792 + 64 + 10};
     uint64_t sum = 0;
@@ -247,7 +247,7 @@ TEST(CycleModel, TinyCnnMatchesTheSpecTable) {
         EXPECT_EQ(st[i].ext_bytes, bytes[i]) << "第 " << i << " 層";
         sum += st[i].total_cycles;
     }
-    EXPECT_EQ(sum, 2572u);
+    EXPECT_EQ(sum, 2609u);
 }
 
 TEST(CycleModel, LayersThatDoNotFitAreRejected) {

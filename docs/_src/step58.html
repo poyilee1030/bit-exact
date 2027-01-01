@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 58 — 緩衝區換成 SRAM · bit-exact 教學書</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+<!--@@css@@-->
+</head>
+<body>
+<div class="wrap">
+
+<nav class="bar top"><a href="index.html">↑ 目錄</a><a href="step57.html">← Step 57：三條一起切</a><span class="off">（最後一章）</span></nav>
+
+<header class="chapter-head" id="top">
+  <span class="badge">STEP 58</span>
+  <h1>緩衝區換成 SRAM</h1>
+  <p class="lede">前三章量出來的面積裡，記憶體佔了 98%：44 平方公釐，因為電路把它當成「愛讀幾個地方就讀幾個地方」。
+真的 SRAM 一個週期只給兩個位址，值還要晚一個週期才出來。這一章照它的規矩<strong class="key">重新安排每一次讀寫</strong>：記憶體剩五分之一，答案一個位元都沒有變。</p>
+</header>
+
+
+<h3>這一章動到的檔案</h3>
+<table>
+  <tr><th style="width:7rem">小節</th><th style="width:22rem">檔案</th><th>做什麼</th></tr>
+  <tr><td><a href="#sec-sram">2</a></td><td>rtl/sram_1rw1r.sv</td><td>一塊 SRAM 的行為；合成時換成現成的那一塊</td></tr>
+  <tr><td><a href="#sec-ibuf">3</a></td><td>rtl/lane_buffer.sv</td><td>輸入緩衝：四份一樣的，八個專用的讀取埠</td></tr>
+  <tr><td><a href="#sec-line">4</a></td><td>rtl/line_buffer.sv、mac_array.sv、npu_compute.sv</td><td>權重、輸出緩衝；權重改成一次載入一行</td></tr>
+  <tr><td><a href="#sec-acc">5</a></td><td>rtl/acc_bank.sv、gemm.sv</td><td>累加器先讀好；給位址與做事分成兩個時間</td></tr>
+  <tr><td><a href="#sec-out">6</a></td><td>rtl/read_ahead.sv</td><td>往外搬之前先讀好</td></tr>
+  <tr><td><a href="#sec-proof">8</a></td><td>docs/npu-spec.md、src/npu/mac_array.cpp、scripts/synth.py</td><td>規格 1.7 的公式；用 SRAM 的面積與時序合成</td></tr>
+</table>
+
+<div class="guide">
+  <div><h4>一句話</h4>記憶體能怎麼讀，決定運算要怎麼排；反過來做，就要付 44 平方公釐。</div>
+  <div><h4>這一章的互動雙方</h4>要資料的陣列 ⇄ 一次只給兩列的 SRAM。</div>
+  <div><h4>這一步不做</h4>自己設計 SRAM。用的是別人畫好、公開的那一種。</div>
+</div>
+
+<div class="legend"><span class="npu">運算</span><span class="host">SRAM</span><span class="model">沒選到、以前</span></div>
+
+<!-- ============================================================ -->
+<h2 id="sec-why">1　為什麼記憶體這麼大</h2>
+<!--@@fig {"name": "ports", "no": "58.1", "cap": "面積花在「同時讀很多地方」，不是花在「存很多資料」。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-sram">2　SRAM 的規矩</h2>
+<!--@@fig {"name": "wave", "no": "58.2", "cap": "和 mem[addr] 差在兩件事：一次只有兩個埠，值晚一個週期而且不會停著等你。"}@@-->
+<p>模擬用的模型故意很兇：沒有保證的時候給垃圾值，誰排錯了時間，答案馬上錯。</p>
+<!--@@excerpt {"src": "rtl/sram_1rw1r.sv", "from": "  localparam logic [31:0] JUNK", "to": "  end", "hl": ["JUNK;"], "cap": "沒選到、或一邊寫一邊讀同一列：給垃圾值", "lang": "systemverilog"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-ibuf">3　輸入緩衝：抄四份</h2>
+<!--@@fig {"name": "copies", "no": "58.3", "cap": "最直接的做法：埠不夠，就多放幾份一樣的。"}@@-->
+<!--@@fig {"name": "choice", "no": "58.4", "cap": "沒有標準答案，要先說好用什麼判斷。這裡用一張影像的時間。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-line">4　權重與輸出：要的東西相鄰，一份就夠</h2>
+<!--@@fig {"name": "line", "no": "58.5", "cap": "一塊只讀一列，但是四塊可以各讀各的列號。"}@@-->
+<!--@@excerpt {"src": "rtl/line_buffer.sv", "from": "    // 第 b 塊要看的那一列", "to": "    assign row1", "cap": "「在起點前面的看下一列」，寫成一個加法：加上去剛好進位", "lang": "systemverilog"}@@-->
+<p>輸出本來就是一次寫 8 個相鄰的通道。權重卻不是，要先換一個載入的方向：</p>
+<!--@@fig {"name": "column", "no": "58.6", "cap": "不改檔案的排法，改載入的順序。這比多放七份 WBUF 便宜得多。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-acc">5　累加器，以及「早兩個週期」</h2>
+<!--@@fig {"name": "acc", "no": "58.7", "cap": "能先讀，是因為位址早就知道。順序不固定的東西就沒有這麼好排。"}@@-->
+<!--@@fig {"name": "two_clocks", "no": "58.8", "cap": "延遲 2 個週期，不等於每一次都慢 2 個週期。"}@@-->
+<!--@@excerpt {"src": "rtl/gemm.sv", "from": "  step_t now, step_q", "to": "  end", "cap": "「前面」的一組控制訊號（now），晚兩個週期就是「後面」的（d）", "lang": "systemverilog"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-out">6　往外搬：先讀好兩筆放著</h2>
+<p>外部記憶體說「收」的那個週期，值要已經擺著；SRAM 卻要先給位址。所以先讀回來排隊，隊伍只有兩格：</p>
+<!--@@excerpt {"src": "rtl/read_ahead.sv", "from": "  assign left  = count", "to": "  assign rd_en", "hl": ["< 2'd2"], "cap": "在隊伍裡的，加上在路上的，不到 2 筆就再讀一筆", "lang": "systemverilog"}@@-->
+<p>少讀一筆，每收一筆就斷一次；多讀一筆，外部記憶體一停下來就沒地方放。兩種都放進突變檢查裡試過。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-result">7　結果，和一個要說清楚的假設</h2>
+<!--@@fig {"name": "result", "no": "58.9", "cap": "面積是大贏；時間只好了一點點，那是順便的。"}@@-->
+<!--@@fig {"name": "doubt", "no": "58.10", "cap": "數字從哪裡來，要和數字一起說。"}@@-->
+
+<!-- ============================================================ -->
+<h2 id="sec-proof">8　怎麼知道沒有改壞</h2>
+<table>
+  <tr><th style="width:22rem">比什麼</th><th>結果</th></tr>
+  <tr><td>小 CNN 300 張 × 7 層</td><td class="ok">答案和改之前逐位元相同，每張 2609 個週期</td></tr>
+  <tr><td>1000 個隨機層</td><td class="ok">RTL、架構模型、功能模型三邊相同，每一層的週期也相同</td></tr>
+  <tr><td>自己寫的 SRAM 模型，和那一包附的官方模型</td><td class="ok">隨機讀寫，比了 22248 次讀，全部相同</td></tr>
+  <tr><td>合成出來的網表，跑原本給 RTL 的測試</td><td class="ok">18 項全過，週期也相同</td></tr>
+</table>
+<p>再故意改壞 19 處，看誰抓到。挑幾個：</p>
+<table>
+  <tr><th style="width:24rem">改壞哪裡</th><th>誰抓到</th></tr>
+  <tr><td>四份裡的最後一份沒有寫到</td><td>緩衝區的測試：第 6 列讀到別的東西</td></tr>
+  <tr><td>跨到下一列的那幾塊，沒有換列</td><td>緩衝區的測試：起點不是 16 的倍數就錯</td></tr>
+  <tr><td>SRAM 的值沒有先存進正反器</td><td>整層的測試</td></tr>
+  <tr><td>再量化早一個週期讀累加器</td><td>矩陣乘法的逐週期比對</td></tr>
+  <tr><td>加 bias 時只留 32 位元</td><td>溢位的測試：答案看起來對，警告卻沒了</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="sec-repro">9　自己重現這一章</h2>
+<!--@@cmd {"cmd": "scripts/regress.sh --quick --group core   # 模型、RTL 與測試\nscripts/build_synth.sh          # 已經裝過的話，只多抓兩份 SRAM 的時序檔\nscripts/synth.py                # 面積與時脈，約 1 分鐘\nscripts/synth.py --timing-only --access 5,10.5   # 假設 SRAM 慢一點：5 ns（典型）、10.5 ns（最慢的條件）\nscripts/check_netlist.sh        # 網表跑 RTL 的測試，約 6 分鐘"}@@-->
+<p>試試看：把 <code>rtl/npu_core.sv</code> 裡的 <code>ibuf_data &lt;= ibuf_out;</code> 改成不存（<code>always_comb ibuf_data = ibuf_out;</code>），先猜哪些層會錯、哪些層碰巧對，再跑測試。</p>
+
+<!-- ============================================================ -->
+<h2 id="sec-pitfalls">10　常見錯誤</h2>
+<div class="pitfalls">
+  <div><dl><dt>症狀</dt><dd>模擬全對，合成出來的記憶體大得離譜</dd>
+  <dt>後果</dt><dd>寫了一個 SRAM 做不到的讀法，工具只好用正反器和選擇器堆給你</dd>
+  <dt>正解</dt><dd>寫記憶體之前先數：一個週期要幾個位址？值什麼時候要用？</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>每一筆資料都差一格</dd>
+  <dt>後果</dt><dd>值晚了一個週期，「選哪一個位元組」「在不在圖裡」卻沒有跟著晚</dd>
+  <dt>正解</dt><dd>位址走的時候，把說明它的訊號一起送上路，值回來時一起到</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>偶爾錯一筆，重跑又對</dd>
+  <dt>後果</dt><dd>一個埠正在寫的那一列，另一個埠同時在讀：讀到新的、舊的還是一半，沒有人保證</dd>
+  <dt>正解</dt><dd>模型給垃圾值，再加一條斷言，讓它每次都錯</dd></dl></div>
+  <div><dl><dt>症狀</dt><dd>報告寫「時脈 99.6 MHz」，問 SRAM 的延遲哪來的，答不出來</dd>
+  <dt>後果</dt><dd>附的時序檔是公式估的，拿來用就會過分樂觀</dd>
+  <dt>正解</dt><dd>查它怎麼產生的；查不到就用保守的假設，並且說它錯多少會翻盤</dd></dl></div>
+</div>
+
+<div class="box ask">
+  <h4>面試怎麼答</h4>
+  <p class="q">Q：你的加速器一個週期要讀 8 個不相干的位址，SRAM 只有兩個埠，怎麼辦？</p>
+  <p>結論：<strong>先看能不能讓它們相鄰，不行才多放幾份，並且把代價算出來</strong>。理由：我的權重原本也要 8 個不相干的位址，但是檔案裡同一個通道的權重排在一起，所以改成一個週期載入陣列的一行，8 個就相鄰了，一份 SRAM 就夠。輸入沒辦法：depthwise 的 8 個點來自 8 個像素。我算過三種：1 份 4.9 平方公釐、慢 17%；2 份 6.1、慢 5%；4 份 8.4、不用等。判斷標準是一張影像的時間，所以選 4 份。邊界：要是面積比時間重要，答案就會換成 1 份；那兩種是用公式估的，沒有真的做。</p>
+  <p class="q">Q：記憶體的延遲變成 2 個週期，效能是不是就少一截？</p>
+  <p>結論：<strong>位址能先算好，就只在開頭多等一次</strong>。理由：延遲和每個週期能做幾筆是兩件事。我讓給位址的控制比陣列早兩個週期，兩邊各走各的，小 CNN 從 2572 變成 2609 個週期，只多 1.4%。邊界：下一個位址要看這一次的結果時就躲不掉。我有一處是這樣：再量化要讀的累加器，上一塊才剛寫完，每個輸出塊就得多等 2 個週期。</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="sec-summary">11　小結</h2>
+<ul>
+  <li>硬體的記憶體，貴的是「同時讀幾個地方」。寫之前先數埠。</li>
+  <li>SRAM 的值晚一個週期，而且只停一個週期；說明它的訊號要跟著走。</li>
+  <li>先想辦法讓要的東西相鄰（換方向、並排），還不夠才抄好幾份。</li>
+  <li>位址早知道，就能先讀；延遲只在開頭付一次。</li>
+  <li><strong class="ok">結果：記憶體 44.0 → 8.4 mm²，小 CNN 2572 → 2609 個週期，時脈 91.0 → 99.6 MHz，一張 28.3 → 26.2 µs，答案不變。時脈建立在「SRAM 在下降緣之後 3 ns 出值」的假設上</strong>。</li>
+</ul>
+
+<h3>自我測驗</h3>
+<details><summary>1. 一塊 SRAM 兩個埠，累加器要「讀舊的、寫新的」，一個週期做得到嗎？</summary>
+<p>做得到，但不是同一列：這個週期寫第 0 列，同時讀第 2 列，給兩個週期之後用。</p></details>
+<details><summary>2. 從位址 30 起讀 8 個位元組，四塊 SRAM 各看第幾列？</summary>
+<p>30 在第 1 列的第 14 格，也就是塊 3。塊 3 看第 1 列，塊 0、1、2 看第 2 列。塊 2 讀出來的用不到：30 到 37 只到第 2 列的第 5 格。</p></details>
+<details><summary>3. 為什麼 depthwise 的權重不用轉方向？</summary>
+<p>它在檔案裡是同一個 k 的全部通道排在一起。depthwise 一次只做一個通道，要的本來就是同一個 k 的相鄰幾個。</p></details>
+<details><summary>4. 要是 SRAM 其實要 5 ns 才出值，哪些結論還成立？</summary>
+<p>面積、週期數、答案都成立。時脈會掉到約 77 MHz，一張影像約 34 µs，比上一章慢。</p></details>
+
+<nav class="bar bottom"><a href="index.html">↑ 目錄</a><a href="step57.html">← Step 57：三條一起切</a><span class="off">（最後一章）</span></nav>
+</div>
+<!--@@js@@-->
+</body>
+</html>

@@ -25,7 +25,7 @@ namespace {
 
 uint64_t G(int n, int P, int K, int M) {
     const uint64_t tk = static_cast<uint64_t>((K + n - 1) / n), tm = static_cast<uint64_t>((M + n - 1) / n);
-    return tm * (tk * static_cast<uint64_t>(3 * n + P - 2) + static_cast<uint64_t>(P + 4));
+    return tm * (tk * static_cast<uint64_t>(3 * n + P - 2) + static_cast<uint64_t>(P + 6));
 }
 uint64_t dma(uint64_t n) { return 16 + (n + 7) / 8; }
 uint64_t ceil_div(uint64_t a, uint64_t b) { return (a + b - 1) / b; }
@@ -77,8 +77,8 @@ struct Geo {
             case LayerType::FullyConnected: return G(n, 1, cin, c);
             case LayerType::MaxPool:
             case LayerType::AvgPool:  // 平均的每個窗口多 8 個週期除法
-                return static_cast<uint64_t>(P * (fh * fw + (type == LayerType::AvgPool ? 8 : 0))) * ceil_div(static_cast<uint64_t>(c), static_cast<uint64_t>(n)) + 1;
-            case LayerType::Relu: return static_cast<uint64_t>(rows * w) * ceil_div(static_cast<uint64_t>(c), static_cast<uint64_t>(n)) + 1;
+                return static_cast<uint64_t>(P * (fh * fw + (type == LayerType::AvgPool ? 8 : 0))) * ceil_div(static_cast<uint64_t>(c), static_cast<uint64_t>(n));
+            case LayerType::Relu: return static_cast<uint64_t>(rows * w) * ceil_div(static_cast<uint64_t>(c), static_cast<uint64_t>(n));
         }
         return 0;
     }
@@ -109,7 +109,7 @@ Expect expect(const Geo& g, int c, int r, const npu::NpuConfig& cfg) {
             if (!shared_input || !input_once_loaded)
                 move(static_cast<uint64_t>(iy1 - iy0) * static_cast<uint64_t>(g.w) * static_cast<uint64_t>(g.cin_of(cg)));
             input_once_loaded = true;
-            e.compute += g.compute(cg, y1 - y0, cfg.n);
+            e.compute += 2 + g.compute(cg, y1 - y0, cfg.n);  // 每一塊等一次：第一個值從 SRAM 讀出來要 2 個週期
             move(static_cast<uint64_t>(y1 - y0) * static_cast<uint64_t>(g.ow) * static_cast<uint64_t>(cg));
             ++e.tiles;
         }
@@ -179,10 +179,10 @@ TEST(Tiling, ExampleDMatchesTheSpec) {
     const auto want = npu::conv2d(imgs.images[0], L.weights, L.bias, L.conv, &want_acc);
     EXPECT_EQ(got.data(), want.data());
     EXPECT_EQ(acc.data(), want_acc.data());
-    EXPECT_EQ(st.compute_cycles, 288u);
+    EXPECT_EQ(st.compute_cycles, 296u);
     EXPECT_EQ(st.transfer_cycles, 102u);
     EXPECT_EQ(st.wait_cycles, 84u);
-    EXPECT_EQ(st.total_cycles, 474u);
+    EXPECT_EQ(st.total_cycles, 482u);
     EXPECT_EQ(st.ext_bytes, 812u);
     EXPECT_EQ(st.tiles, 2u);
 }
@@ -339,7 +339,7 @@ TEST(Tiling, OneTileWhenTheLayerFits) {
         EXPECT_EQ(x.total_cycles, x.compute_cycles + x.transfer_cycles + x.wait_cycles);
         total += x.total_cycles;
     }
-    EXPECT_EQ(total, 2572u);
+    EXPECT_EQ(total, 2609u);
 }
 
 // 小 CNN、緩衝區各 256 位元組：每一層都要切，前 20 張每一層都和功能模型逐位元相同。
