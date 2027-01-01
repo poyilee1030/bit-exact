@@ -38,10 +38,11 @@ REAL_BYTES = 8192  # 一塊緩衝區多大（npu_pkg.sv 的 BUF_BYTES）；別�
 # 每一段路徑：名字、report_checks 的條件（接腳的樣式）、先拿掉的接腳。
 # 樣式都寫到最底層的元件（實例/元件/接腳）：跨好幾層都只是一條線的階層接腳，OpenSTA 的 -through 會漏掉。
 GEMM = "u_compute/u_gemm"
+# 除法器：Step 56 起是 avg_div（u_ppu/g_lane[…].u_div）；之前寫成 /，由下面的 submod 拆成 u_ppu/ppu_div。兩種都對得到，才比得了改之前和改之後。
 STAGES = [
-    ("平均池化的除法", {"through": ["u_ppu/g_lane*/*/*"]}, []),
+    ("平均池化的除法", {"through": ["u_ppu/*div*/*/*"]}, []),
     ("再量化", {"through": [GEMM + "/g_requant*/*/*"]}, []),
-    ("池化，不含除法", {"through": ["u_ppu/*/*"], "to": "u_obuf/wr/*"}, ["u_ppu/g_lane*/*/*"]),
+    ("池化，不含除法", {"through": ["u_ppu/*/*"], "to": "u_obuf/wr/*"}, ["u_ppu/*div*/*/*"]),
     ("輸入：位址 → IBUF → 乘加", {"from": "u_compute/*/*/CLK", "through": ["u_ibuf/g_rd*/d*"], "to": GEMM + "/u_array/*/*/D"}, []),
     ("累加", {"to": GEMM + "/u_acc/g_col*mem/wr/*"}, []),
     ("權重：位址 → WBUF → 暫存器", {"through": ["u_wbuf/g_rd*/d*"]}, []),
@@ -90,7 +91,7 @@ def yosys(tools, out, script):
 
 
 def synth_logic(args, lib, constr):
-    """運算邏輯：緩衝區與累加器是黑盒子。"""
+    """運算邏輯：緩衝區與累加器是黑盒子，寫成 / 的除法另外成一個模組（不然它的面積和池化混在一起）。"""
     out = args.out / "logic"
     out.mkdir(parents=True, exist_ok=True)
     sources = [args.rtl / "npu_pkg.sv"] + sorted(p for p in args.rtl.glob("*.sv") if p.name != "npu_pkg.sv")
@@ -98,6 +99,7 @@ def synth_logic(args, lib, constr):
 read_slang -j 1 --top npu_core --keep-hierarchy {' '.join(map(str, sources))}
 hierarchy -check -top npu_core
 proc; opt; memory_collect; opt_clean
+submod -name ppu_div ppu*/t:$div
 read_slang -j 1 --top acc_ram {ROOT}/syn/acc_ram.sv
 techmap -map {ROOT}/syn/acc_map.v acc_bank*
 blackbox byte_buffer* acc_ram
