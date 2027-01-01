@@ -1,11 +1,11 @@
-"""第 57 章的圖（三條一起切）。時脈與面積讀 docs/_src/runs/step55–57 裡 scripts/synth.py 印的數字；v1、v2、v4 是試過的原型。"""
+"""第 57 章的圖（三條一起切）。時脈與面積讀 docs/_src/runs/step55–57 裡 scripts/synth.py 印的數字；v1 到 v4 是試過的原型。"""
 import json
 from pathlib import Path
 
 from svgkit import Fig
 
 RUNS = Path(__file__).resolve().parent.parent / "runs"
-S55, OLD, NEW, V1, V2, V4 = (json.loads((RUNS / f).read_text()) for f in ("step55/now.json", "step56/after.json", "step57/after.json", "step57/v1.json", "step57/v2.json", "step57/v4.json"))
+S55, OLD, NEW, V1, V2, V3, V4 = (json.loads((RUNS / f).read_text()) for f in ("step55/now.json", "step56/after.json", "step57/after.json", "step57/v1.json", "step57/v2.json", "step57/v3.json", "step57/v4.json"))
 M, G, H, K = "var(--c-model)", "var(--c-npu)", "var(--c-host)", "var(--key)"
 OK, BAD = "var(--ok)", "var(--bad)"
 POOL, READ, REQ = "池化，不含除法", "輸入：位址 → IBUF → 乘加", "再量化"
@@ -154,8 +154,8 @@ def requant():
 
 
 def tried():
-    rows = (("Step 56", tt(OLD), 2556, "起點", M), ("切池化 ＋ 讀輸入", tt(V1), 2559, "留著", OK), ("＋ 右移的遮罩先算好", tt(V2), 2559, "沒有變短，不要", BAD), ("＋ 捨入改成先加再移", tt(V4), 2559, "反而變長，不要", BAD), ("＋ 再量化多一段", tt(NEW), C1, "採用", OK))
-    f = Fig(66 + 42 * len(rows) + 56, "試過的切法，用一張影像的時間比：兩種不多花週期的改法都沒有用，多花 13 個週期的那一種最快")
+    rows = (("Step 56", tt(OLD), 2556, "起點", M), ("切池化 ＋ 讀輸入", tt(V1), 2559, "留著", OK), ("＋ 右移的遮罩先算好", tt(V2), 2559, "沒有變短，不要", BAD), ("＋ 捨入改成先加再移", tt(V4), 2559, "反而變長，不要", BAD), ("＋ 再量化多一段", tt(V3), C1, "留著", OK), ("＋ 池化的位址先算好", tt(NEW), C1, "採用", OK))
+    f = Fig(66 + 42 * len(rows) + 56, "試過的切法，用一張影像的時間比：兩種不多花週期的改法都沒有用，多花 13 個週期的那一種才有用")
     f.text(20, 26, "一張影像的時間 ＝ 週期的長度 × 週期數", "lbl")
     for i, (n, ns, cyc, say, c) in enumerate(rows):
         y, us = 42 + 42 * i, ns * cyc / 1000

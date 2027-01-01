@@ -508,7 +508,7 @@ details summary { cursor: pointer; color: var(--head); }
 <!-- ============================================================ -->
 <h2 id="sec-tried">5　有兩種聰明的改法沒有用</h2>
 <figure class="fig" id="fig-57-7">
-<svg viewBox="0 0 1040 332" role="img" aria-label="試過的切法，用一張影像的時間比：兩種不多花週期的改法都沒有用，多花 13 個週期的那一種最快">
+<svg viewBox="0 0 1040 374" role="img" aria-label="試過的切法，用一張影像的時間比：兩種不多花週期的改法都沒有用，多花 13 個週期的那一種才有用">
   <text class="s-lbl" x="20" y="26">一張影像的時間 ＝ 週期的長度 × 週期數</text>
   <text class="s-sm" x="20" y="63">Step 56</text>
   <rect x="210.0" y="42" width="440.6" height="30.0" rx="4" fill="var(--c-model)" fill-opacity="0.45" stroke="var(--c-model)"/>
@@ -531,12 +531,17 @@ details summary { cursor: pointer; color: var(--head); }
   <text class="s-mono" x="770" y="189">16.14 ns × 2559</text>
   <text class="s-bad" x="1020" y="189" text-anchor="end">反而變長，不要</text>
   <text class="s-sm" x="20" y="231">＋ 再量化多一段</text>
-  <rect x="210.0" y="210" width="310.9" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)"/>
-  <text class="s-lbl" x="530.929" y="231">28.3 µs</text>
-  <text class="s-mono" x="770" y="231">10.99 ns × 2572</text>
-  <text class="s-ok" x="1020" y="231" text-anchor="end">採用</text>
-  <text class="s-key" x="20" y="276">第 3、4 種看起來很聰明：不多花週期、少幾個運算。合成之後才知道沒有用，所以先做原型再決定。</text>
-  <text class="s-sm" x="20" y="302">「先加再移」少了一個比較，卻讓兩個 32 位元的加法接在一起；加法的進位要從頭走到尾，這才是最花時間的。</text>
+  <rect x="210.0" y="210" width="316.0" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)"/>
+  <text class="s-lbl" x="536.022" y="231">28.7 µs</text>
+  <text class="s-mono" x="770" y="231">11.17 ns × 2572</text>
+  <text class="s-ok" x="1020" y="231" text-anchor="end">留著</text>
+  <text class="s-sm" x="20" y="273">＋ 池化的位址先算好</text>
+  <rect x="210.0" y="252" width="310.9" height="30.0" rx="4" fill="var(--ok)" fill-opacity="0.45" stroke="var(--ok)"/>
+  <text class="s-lbl" x="530.929" y="273">28.3 µs</text>
+  <text class="s-mono" x="770" y="273">10.99 ns × 2572</text>
+  <text class="s-ok" x="1020" y="273" text-anchor="end">採用</text>
+  <text class="s-key" x="20" y="318">第 3、4 種看起來很聰明：不多花週期、少幾個運算。合成之後才知道沒有用，所以先做原型再決定。</text>
+  <text class="s-sm" x="20" y="344">「先加再移」少了一個比較，卻讓兩個 32 位元的加法接在一起；加法的進位要從頭走到尾，這才是最花時間的。</text>
 </svg>
 <figcaption>圖 57.7　每一種都真的合成一次。少了幾個運算不等於變短，要看最長的那一條少了沒有。</figcaption>
 </figure>
