@@ -42,8 +42,10 @@ GEMM = "u_compute/u_gemm"
 STAGES = [
     ("平均池化的除法", {"through": ["u_ppu/*div*/*/*"]}, []),
     ("再量化", {"through": [GEMM + "/g_requant*/*/*"]}, []),
+    ("池化：位址 → IBUF → 暫存器", {"from": "u_ppu/*/CLK", "through": ["u_ibuf/g_rd*/d*"], "to": "u_ppu/*/D"}, []),
+    ("池化的位址 → IBUF → 乘加", {"from": "u_ppu/*/CLK", "through": ["u_ibuf/g_rd*/d*"], "to": f"{GEMM}/u_array/*/*/D {GEMM}/*/D"}, []),
     ("池化，不含除法", {"through": ["u_ppu/*/*"], "to": "u_obuf/wr/*"}, ["u_ppu/*div*/*/*"]),
-    ("輸入：位址 → IBUF → 乘加", {"from": "u_compute/*/*/CLK", "through": ["u_ibuf/g_rd*/d*"], "to": GEMM + "/u_array/*/*/D"}, []),
+    ("輸入：位址 → IBUF → 乘加", {"from": "u_compute/*/*/CLK", "through": ["u_ibuf/g_rd*/d*"], "to": f"{GEMM}/u_array/*/*/D {GEMM}/*/D"}, []),
     ("累加", {"to": GEMM + "/u_acc/g_col*mem/wr/*"}, []),
     ("權重：位址 → WBUF → 暫存器", {"through": ["u_wbuf/g_rd*/d*"]}, []),
     ("乘加陣列自己", {"from": GEMM + "/u_array/*/*/CLK", "to": GEMM + "/u_array/*/*/D"}, []),

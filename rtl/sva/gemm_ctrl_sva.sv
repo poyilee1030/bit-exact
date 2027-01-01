@@ -11,6 +11,7 @@ module gemm_ctrl_sva #(
     input logic [P_W-1:0] dim_p,
     input logic           loading,
     input logic           streaming,
+    input logic           lead,
     input logic           requant,
     input logic [P_W-1:0] cnt
 );
@@ -30,6 +31,12 @@ module gemm_ctrl_sva #(
     else $error("送輸入應該剛好 P 個週期");
   stream_not_longer : assert property (streaming && cnt == dim_p - 1'b1 |=> !streaming)
     else $error("送完 P 個輸入向量還在送");
+
+  // 第 0 列早一個週期讀輸入：讀了下一個週期就要送，要送的上一個週期就要讀。
+  lead_then_stream : assert property (lead |=> streaming)
+    else $error("第 0 列讀了輸入，下一個週期卻沒有送");
+  stream_after_lead : assert property (streaming |-> $past(lead))
+    else $error("送輸入的上一個週期，第 0 列沒有讀");
 
   // 最後一個輸入向量送進去之後，斜著走完陣列還要 2N − 2 個週期。
   drain_cycles : assert property (streaming ##1 !streaming |-> (!loading && !streaming && !requant)[*2*N-2] ##1 loading || requant)

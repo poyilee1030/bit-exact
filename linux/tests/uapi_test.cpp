@@ -26,9 +26,9 @@ void info() {
     Device d;
     bitexact_npu_info i;
     std::memset(&i, 0xFF, sizeof i);
-    check(ioctl(d.fd, BITEXACT_NPU_IOC_INFO, &i) == 0 && i.uapi_version == 1 && i.npu_version == 0x105 && i.array_n == 8 &&
+    check(ioctl(d.fd, BITEXACT_NPU_IOC_INFO, &i) == 0 && i.uapi_version == 1 && i.npu_version == 0x106 && i.array_n == 8 &&
               i.buffer_size == kSize && !i.reserved[0] && !i.reserved[1] && !i.reserved[2] && !i.reserved[3],
-          "INFO：約定 1、硬體 1.5、8×8、256 KiB，保留的都是 0");
+          "INFO：約定 1、硬體 1.6、8×8、256 KiB，保留的都是 0");
 }
 
 void layers() {

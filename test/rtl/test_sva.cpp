@@ -92,36 +92,39 @@ TEST(Sva, Dma) {
               {"write_buffer_only_on_ack", [](D& d, int) { d.write = 1; }}});
 }
 
-// ---- gemm_ctrl：N = 8、P = 3、一塊。載入 8、送 3、排空 14、再量化 3、等管線 3。 ----
+// ---- gemm_ctrl：N = 8、P = 3、一塊。載入 8、送 3、排空 14、再量化 3、等管線 4。 ----
 void ctrl_legal(Vgemm_ctrl_sva& d, int t) {
     const int at = t - 2;  // start 在 t = 1
-    d.dim_p = at < 31 ? 3 : 5;  // 做完的下一個週期，外面可以換成下一次的 P
+    d.dim_p = at < 32 ? 3 : 5;  // 做完的下一個週期，外面可以換成下一次的 P
     d.start = t == 1;
     d.loading = at >= 0 && at < 8;
     d.streaming = at >= 8 && at < 11;
+    d.lead = at >= 7 && at < 10;  // 比 streaming 早一個週期
     d.requant = at >= 25 && at < 28;
-    d.cnt = static_cast<uint16_t>(at < 0 ? 0 : at < 8 ? at : at < 11 ? at - 8 : at < 25 ? at - 11 : at < 28 ? at - 25 : at < 31 ? at - 28 : 0);
-    d.done = at == 30;
-    d.ready = at < 0 || at >= 30;
+    d.cnt = static_cast<uint16_t>(at < 0 ? 0 : at < 8 ? at : at < 11 ? at - 8 : at < 25 ? at - 11 : at < 28 ? at - 25 : at < 32 ? at - 28 : 0);
+    d.done = at == 31;
+    d.ready = at < 0 || at >= 31;
 }
 TEST(Sva, GemmCtrl) {
     using D = Vgemm_ctrl_sva;
     const auto shift = [](D& d, int t, int from, int by) {  // 從 from 起，時間表整個移 by 個週期
         if (t >= from) ctrl_legal(d, t + by);
     };
-    check<D>(36, ctrl_legal,
-             {{"start_loads", [](D& d, int t) { if (t == 34 || t == 35) d.start = d.ready = 1; }},
-              {"load_n_cycles", [&](D& d, int t) { shift(d, t, 9, 1); }},              // 只載入 7 個週期
-              {"stream_p_cycles", [&](D& d, int t) { shift(d, t, 12, 1); }},            // 只送 2 個
-              {"stream_not_longer", [&](D& d, int t) { shift(d, t, 13, -1); }},         // 最後一個送了兩次
+    check<D>(37, ctrl_legal,
+             {{"start_loads", [](D& d, int t) { if (t == 35 || t == 36) d.start = d.ready = 1; }},
+              {"load_n_cycles", [&](D& d, int t) { shift(d, t, 9, 1); d.lead |= t == 8; }},              // 只載入 7 個週期
+              {"stream_p_cycles", [&](D& d, int t) { shift(d, t, 12, 1); d.lead &= t != 11; }},            // 只送 2 個
+              {"stream_not_longer", [&](D& d, int t) { shift(d, t, 13, -1); d.lead |= t == 12; }},         // 最後一個送了兩次
               {"requant_not_longer", [&](D& d, int t) { shift(d, t, 30, -1); }},        // 最後一個位置送了兩次
-              {"flush_cycles", [&](D& d, int t) { shift(d, t, 31, -1); d.done = 0; d.ready = t < 2 || t >= 34; }},   // 多等 1 個
-              {"flush_cycles", [](D& d, int t) { if (t >= 32) d.loading = 1; d.done = 0; }},  // 管線還沒走完就載入下一塊
+              {"flush_cycles", [&](D& d, int t) { shift(d, t, 32, -1); d.done = 0; d.ready = t < 2 || t >= 35; }},   // 多等 1 個
+              {"flush_cycles", [](D& d, int t) { if (t >= 33) d.loading = 1; d.done = 0; }},  // 管線還沒走完就載入下一塊
               {"drain_cycles", [&](D& d, int t) { shift(d, t, 20, 1); }},               // 排空少 1 個
               {"drain_cycles", [&](D& d, int t) { shift(d, t, 20, -1); }},              // 排空多 1 個
               {"requant_p_cycles", [&](D& d, int t) { shift(d, t, 28, 2); d.done = 0; }},  // 只送 1 個位置
-              {"one_thing_at_a_time", [](D& d, int t) { if (t == 35) d.loading = d.requant = 1; }},
-              {"done_is_last_write", [](D& d, int t) { if (t == 31) d.done = 1; }}});
+              {"one_thing_at_a_time", [](D& d, int t) { if (t == 36) d.loading = d.requant = 1; }},
+              {"done_is_last_write", [](D& d, int t) { if (t == 32) d.done = 1; }},
+              {"lead_then_stream", [](D& d, int t) { if (t == 20) d.lead = 1; }},          // 讀了卻沒有送
+              {"stream_after_lead", [](D& d, int t) { if (t == 10) d.lead = 0; }}});
 }
 
 // ---- gemm：K = 10、M = 11，第二塊（k_base = m_base = 8）：列 0–1、行 0–2 有效。 ----
@@ -137,17 +140,17 @@ void gemm_legal(Vgemm_sva& d, int t) {
         d.in_x[i] = i < 2 ? 5 : 0;
         d.psum_valid[i] = t >= 15 && t < 25;
         d.acc_valid[i] = d.requant && i < 3;
-        d.out_valid[i] = t >= 29 && t < 32 && i < 3;
+        d.out_valid[i] = t >= 30 && t < 33 && i < 3;
     }
 }
 TEST(Sva, Gemm) {
     using D = Vgemm_sva;
-    check<D>(34, gemm_legal,
+    check<D>(35, gemm_legal,
              {{"base_in_range", [](D& d, int t) { if (t == 1) d.k_base = 16; }},
-              {"column_beyond_m_not_written", [](D& d, int t) { if (t == 27) d.acc_valid[3] = 1; if (t == 30) d.out_valid[3] = 1; }},
-              {"column_beyond_m_not_written", [](D& d, int t) { if (t == 24) d.acc_valid[0] = 1; if (t == 27) d.out_valid[0] = 1; }},
-              {"valid_travels_with_data", [](D& d, int t) { if (t == 30) d.out_valid[1] = 0; }},
-              {"nothing_else_is_written", [](D& d, int t) { if (t == 32) d.out_valid[2] = 1; }},
+              {"column_beyond_m_not_written", [](D& d, int t) { if (t == 27) d.acc_valid[3] = 1; if (t == 31) d.out_valid[3] = 1; }},
+              {"column_beyond_m_not_written", [](D& d, int t) { if (t == 24) d.acc_valid[0] = 1; if (t == 28) d.out_valid[0] = 1; }},
+              {"valid_travels_with_data", [](D& d, int t) { if (t == 31) d.out_valid[1] = 0; }},
+              {"nothing_else_is_written", [](D& d, int t) { if (t == 33) d.out_valid[2] = 1; }},
               {"column_beyond_m_is_zero", [](D& d, int t) { if (t == 4) d.load_w[3] = 0xFF; }},
               {"row_beyond_k_is_zero", [](D& d, int t) { if (t == 10) d.in_x[7] = 1; }},
               {"accumulate_before_requant", [](D& d, int t) { if (t == 26) d.psum_valid[7] = 1; }}});

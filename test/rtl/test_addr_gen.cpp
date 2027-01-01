@@ -42,7 +42,7 @@ npu::LayerGeometry layer(const Geometry& a) {
     return g;
 }
 
-// 照引擎的順序走：每一塊 K 先載入 N 個週期、再流過 P 個週期；outside 數到幾個圖外的點。
+// 照引擎的順序走：每一塊 K 先載入 N 個週期、再流過 P 個週期。第 0 列早一個週期：載入的最後一個週期就讀第 0 個窗口。outside 數到幾個圖外的點。
 bool matches(ClockedDut<Vaddr_gen>& dut, const Geometry& a, int* outside = nullptr) {
     const npu::LayerGeometry g = layer(a);
     npu::Layer L;
@@ -51,7 +51,7 @@ bool matches(ClockedDut<Vaddr_gen>& dut, const Geometry& a, int* outside = nullp
     bitexact::rtl_test::set_window(*dut, cfg);
     dut->filter_c = static_cast<uint16_t>(cfg.filter_c);
     dut->loading = 0;
-    dut->streaming = 0;
+    dut->lead = 0;
     dut->rewind = 1;
     dut.tick();
     dut->rewind = 0;
@@ -59,13 +59,15 @@ bool matches(ClockedDut<Vaddr_gen>& dut, const Geometry& a, int* outside = nullp
         dut->loading = 1;
         for (int i = 0; i < N; ++i) {
             dut->lane = static_cast<uint8_t>(i);
-            dut.tick();
+            if (i < N - 1) dut.tick();
         }
-        dut->loading = 0;
-        dut->streaming = 1;
-        for (int p = 0; p < cfg.dim_p; ++p) {
+        for (int t = -1; t < cfg.dim_p; ++t) {  // t = −1 是載入的最後一個週期
+            dut->loading = t < 0;
+            dut->lead = t + 1 < cfg.dim_p;
             dut.settle();
             for (int r = 0; r < N && k_base + r < cfg.dim_k; ++r) {
+                const int p = r == 0 ? t + 1 : t;
+                if (p < 0 || p >= cfg.dim_p) continue;  // 這個週期這一列不讀
                 const int k = k_base + r, ic = k % a.c, fx = k / a.c % a.fw, fy = k / a.c / a.fw;  // 規格第 3 節
                 const int iy = p / g.ow * a.stride_h - g.pad_top + fy, ix = p % g.ow * a.stride_w - g.pad_left + fx;
                 const bool in = iy >= 0 && iy < a.h && ix >= 0 && ix < a.w;
@@ -81,7 +83,7 @@ bool matches(ClockedDut<Vaddr_gen>& dut, const Geometry& a, int* outside = nullp
             }
             dut.tick();
         }
-        dut->streaming = 0;
+        dut->lead = 0;
     }
     return true;
 }

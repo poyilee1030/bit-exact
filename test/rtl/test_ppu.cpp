@@ -36,7 +36,7 @@ class Ppu {
         const npu::LayerConfig c = npu::layer_config(L, g);
         const int window = g.fh * g.fw + (L.type == LayerType::AvgPool ? 8 : 0);  // 平均：看完窗口之後 8 個週期做除法
         const uint64_t cycles = static_cast<uint64_t>(g.oh * g.ow) * static_cast<uint64_t>(window) *
-                                static_cast<uint64_t>((g.cin + 7) / 8);  // 規格第 5 節
+                                static_cast<uint64_t>((g.cin + 7) / 8) + 1;  // 規格第 5 節：最後一格讀進來的下一個週期才寫
         bitexact::rtl_test::set_window(*dut_, c);
         dut_->average = c.average;
         dut_->filter_h = static_cast<uint16_t>(c.filter_h);

@@ -23,7 +23,7 @@ module addr_gen #(
     input logic             rewind,     // k 回到 0（下一塊 M 或下一次矩陣乘法之前）
     input logic             loading,    // k 往前走一步，走之前的值記在第 lane 列
     input logic [ROW_W-1:0] lane,
-    input logic             streaming,  // p 往前走一步
+    input logic             lead,       // p 往前走一步：第 0 列這個週期讀這個窗口，其他列下一個週期才讀
 
     // 形狀（C++ 端由層的形狀換算好，include/bitexact/npu/layer_config.h）；忙的時候不能變
     input logic        [ D_W-1:0] in_h,
@@ -83,13 +83,13 @@ module addr_gen #(
   logic        [ A_W-1:0] org, row_org;   // 它的位址、這一列第一個窗口的位址
 
   always_ff @(posedge clk) begin
-    if (!rst_n || loading) begin  // 每一塊 K 都要把 P 個窗口從頭走一次
+    if (!rst_n || loading && !lead) begin  // 每一塊 K 都要把 P 個窗口從頭走一次
       ox      <= '0;
       iy0     <= first_iy;
       ix0     <= first_ix;
       org     <= first_org;
       row_org <= first_org;
-    end else if (streaming) begin
+    end else if (lead) begin
       if (ox != out_w - 1'b1) begin
         ox  <= ox + 1'b1;
         ix0 <= ix0 + $signed({1'b0, stride_w});
@@ -104,13 +104,22 @@ module addr_gen #(
     end
   end
 
+  // 第 1 列以後看到的是上一個週期的窗口。
+  logic signed [CO_W-1:0] iy0_q, ix0_q;
+  logic        [ A_W-1:0] org_q;
+  always_ff @(posedge clk) begin
+    iy0_q <= iy0;
+    ix0_q <= ix0;
+    org_q <= org;
+  end
+
   // ---- 兩者相加，N 列各一份 ----
   for (genvar r = 0; r < N; r++) begin : g_lane
     logic signed [CO_W-1:0] iy, ix;
-    assign iy = iy0 + $signed({1'b0, lane_fy[r]});
-    assign ix = ix0 + $signed({1'b0, lane_fx[r]});
+    assign iy = (r == 0 ? iy0 : iy0_q) + $signed({1'b0, lane_fy[r]});
+    assign ix = (r == 0 ? ix0 : ix0_q) + $signed({1'b0, lane_fx[r]});
     // 座標是有號數：負的就是圖的上面或左邊。先看符號，再和（一定是正的）高、寬比。
     assign in_image[r] = !iy[CO_W-1] && !ix[CO_W-1] && iy < $signed(CO_W'(in_h)) && ix < $signed(CO_W'(in_w));
-    assign addr[r] = org + lane_off[r];
+    assign addr[r] = (r == 0 ? org : org_q) + lane_off[r];
   end
 endmodule

@@ -25,7 +25,7 @@ namespace {
 
 uint64_t G(int n, int P, int K, int M) {
     const uint64_t tk = static_cast<uint64_t>((K + n - 1) / n), tm = static_cast<uint64_t>((M + n - 1) / n);
-    return tm * (tk * static_cast<uint64_t>(3 * n + P - 2) + static_cast<uint64_t>(P + 3));
+    return tm * (tk * static_cast<uint64_t>(3 * n + P - 2) + static_cast<uint64_t>(P + 4));
 }
 uint64_t dma(uint64_t n) { return 16 + (n + 7) / 8; }
 uint64_t ceil_div(uint64_t a, uint64_t b) { return (a + b - 1) / b; }
@@ -77,8 +77,8 @@ struct Geo {
             case LayerType::FullyConnected: return G(n, 1, cin, c);
             case LayerType::MaxPool:
             case LayerType::AvgPool:  // 平均的每個窗口多 8 個週期除法
-                return static_cast<uint64_t>(P * (fh * fw + (type == LayerType::AvgPool ? 8 : 0))) * ceil_div(static_cast<uint64_t>(c), static_cast<uint64_t>(n));
-            case LayerType::Relu: return static_cast<uint64_t>(rows * w) * ceil_div(static_cast<uint64_t>(c), static_cast<uint64_t>(n));
+                return static_cast<uint64_t>(P * (fh * fw + (type == LayerType::AvgPool ? 8 : 0))) * ceil_div(static_cast<uint64_t>(c), static_cast<uint64_t>(n)) + 1;
+            case LayerType::Relu: return static_cast<uint64_t>(rows * w) * ceil_div(static_cast<uint64_t>(c), static_cast<uint64_t>(n)) + 1;
         }
         return 0;
     }
@@ -179,10 +179,10 @@ TEST(Tiling, ExampleDMatchesTheSpec) {
     const auto want = npu::conv2d(imgs.images[0], L.weights, L.bias, L.conv, &want_acc);
     EXPECT_EQ(got.data(), want.data());
     EXPECT_EQ(acc.data(), want_acc.data());
-    EXPECT_EQ(st.compute_cycles, 286u);
+    EXPECT_EQ(st.compute_cycles, 288u);
     EXPECT_EQ(st.transfer_cycles, 102u);
     EXPECT_EQ(st.wait_cycles, 84u);
-    EXPECT_EQ(st.total_cycles, 472u);
+    EXPECT_EQ(st.total_cycles, 474u);
     EXPECT_EQ(st.ext_bytes, 812u);
     EXPECT_EQ(st.tiles, 2u);
 }
@@ -339,7 +339,7 @@ TEST(Tiling, OneTileWhenTheLayerFits) {
         EXPECT_EQ(x.total_cycles, x.compute_cycles + x.transfer_cycles + x.wait_cycles);
         total += x.total_cycles;
     }
-    EXPECT_EQ(total, 2556u);
+    EXPECT_EQ(total, 2572u);
 }
 
 // 小 CNN、緩衝區各 256 位元組：每一層都要切，前 20 張每一層都和功能模型逐位元相同。

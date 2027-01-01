@@ -1,0 +1,330 @@
+{
+  "logic_um2": 746550,
+  "logic_flops_um2": 136911,
+  "memories_um2": {
+    "u_ibuf": 11413692,
+    "u_wbuf": 18027954,
+    "u_obuf": 11413692,
+    "acc_ram": 3141112
+  },
+  "cells": 93897,
+  "modules": {
+    "npu_core": {
+      "count": 1,
+      "total_um2": 746550,
+      "own_um2": 12202
+    },
+    "npu_compute": {
+      "count": 1,
+      "total_um2": 671507,
+      "own_um2": 30146
+    },
+    "gemm": {
+      "count": 1,
+      "total_um2": 609696,
+      "own_um2": 6799
+    },
+    "requant": {
+      "count": 8,
+      "total_um2": 327714,
+      "own_um2": 303711
+    },
+    "mac_array": {
+      "count": 1,
+      "total_um2": 258992,
+      "own_um2": 477
+    },
+    "pe": {
+      "count": 64,
+      "total_um2": 251681,
+      "own_um2": 251681
+    },
+    "ppu": {
+      "count": 1,
+      "total_um2": 57645,
+      "own_um2": 39688
+    },
+    "addr_gen": {
+      "count": 1,
+      "total_um2": 31664,
+      "own_um2": 31664
+    },
+    "sat_clamp": {
+      "count": 16,
+      "total_um2": 24003,
+      "own_um2": 24003
+    },
+    "avg_div": {
+      "count": 8,
+      "total_um2": 17957,
+      "own_um2": 17957
+    },
+    "acc_bank": {
+      "count": 1,
+      "total_um2": 14100,
+      "own_um2": 14100
+    },
+    "skew_delay": {
+      "count": 1,
+      "total_um2": 6834,
+      "own_um2": 6834
+    },
+    "dma": {
+      "count": 1,
+      "total_um2": 2618,
+      "own_um2": 2618
+    },
+    "dma_window": {
+      "count": 1,
+      "total_um2": 2579,
+      "own_um2": 2579
+    },
+    "gemm_ctrl": {
+      "count": 1,
+      "total_um2": 2091,
+      "own_um2": 2091
+    }
+  },
+  "paths_ns": {
+    "tt": {
+      "全部": 11.17,
+      "平均池化的除法": 10.63,
+      "再量化": 10.04,
+      "池化，不含除法": 6.66,
+      "輸入：位址 → IBUF → 乘加": 11.0,
+      "累加": 9.22,
+      "權重：位址 → WBUF → 暫存器": 10.83,
+      "乘加陣列自己": 6.59,
+      "DMA 的窗口檢查": 8.66,
+      "輸出：DMA → OBUF → 匯流排": 8.53
+    },
+    "ss": {
+      "全部": 23.42,
+      "平均池化的除法": 21.19,
+      "再量化": 20.33,
+      "池化，不含除法": 13.16,
+      "輸入：位址 → IBUF → 乘加": 22.98,
+      "累加": 18.48,
+      "權重：位址 → WBUF → 暫存器": 22.27,
+      "乘加陣列自己": 13.43,
+      "DMA 的窗口檢查": 17.58,
+      "輸出：DMA → OBUF → 匯流排": 17.28
+    }
+  },
+  "detail_tt": {
+    "全部": {
+      "from": "u_ppu/c0[0]",
+      "to": "u_compute/u_gemm/u_array/u_skew/_690_/D",
+      "gates": 35,
+      "segments": [
+        [
+          "u_ppu",
+          4.15
+        ],
+        [
+          "",
+          0.26
+        ],
+        [
+          "u_ibuf",
+          4.6
+        ],
+        [
+          "u_compute",
+          1.76
+        ],
+        [
+          "u_compute/u_gemm",
+          0.12
+        ],
+        [
+          "u_compute/u_gemm/u_array/u_skew",
+          0.17
+        ]
+      ]
+    },
+    "平均池化的除法": {
+      "from": "u_ppu/count_q[1]",
+      "to": "u_obuf/wr/i72",
+      "gates": 37,
+      "segments": [
+        [
+          "u_ppu",
+          0.95
+        ],
+        [
+          "u_ppu/g_lane[1].u_div",
+          5.19
+        ],
+        [
+          "u_ppu",
+          2.27
+        ],
+        [
+          "",
+          0.15
+        ]
+      ]
+    },
+    "再量化": {
+      "from": "u_compute/mult[228]",
+      "to": "u_compute/u_gemm/g_requant[0].u_requant/_09939_/D",
+      "gates": 50,
+      "segments": [
+        [
+          "u_compute",
+          0.44
+        ],
+        [
+          "u_compute/u_gemm/g_requant[0].u_requant",
+          9.47
+        ]
+      ]
+    },
+    "池化，不含除法": {
+      "from": "u_ppu/first_cell_q",
+      "to": "u_obuf/wr/i38",
+      "gates": 19,
+      "segments": [
+        [
+          "u_ppu",
+          4.33
+        ],
+        [
+          "",
+          0.25
+        ]
+      ]
+    },
+    "輸入：位址 → IBUF → 乘加": {
+      "from": "u_compute/u_addr/lane_off[6][0]",
+      "to": "u_compute/u_gemm/u_array/u_skew/_754_/D",
+      "gates": 32,
+      "segments": [
+        [
+          "u_compute/u_addr",
+          4.01
+        ],
+        [
+          "",
+          0.25
+        ],
+        [
+          "u_ibuf",
+          4.6
+        ],
+        [
+          "u_compute",
+          1.86
+        ],
+        [
+          "u_compute/u_gemm",
+          0.12
+        ],
+        [
+          "u_compute/u_gemm/u_array/u_skew",
+          0.1
+        ]
+      ]
+    },
+    "累加": {
+      "from": "u_compute/u_gemm/u_array/u_skew/q[2]",
+      "to": "u_compute/u_gemm/u_acc/g_col[0].mem/wr/i40",
+      "gates": 36,
+      "segments": [
+        [
+          "u_compute/u_gemm/u_array/u_skew",
+          0.4
+        ],
+        [
+          "u_compute/u_gemm/u_array/g_row[7].g_col[0].u_pe",
+          6.06
+        ],
+        [
+          "u_compute/u_gemm/u_acc",
+          2.53
+        ]
+      ]
+    },
+    "權重：位址 → WBUF → 暫存器": {
+      "from": "u_compute/group_out[0]",
+      "to": "u_compute/u_gemm/u_array/g_row[0].g_col[7].u_pe/_915_/D",
+      "gates": 25,
+      "segments": [
+        [
+          "u_compute",
+          5.59
+        ],
+        [
+          "u_wbuf",
+          4.6
+        ],
+        [
+          "u_compute/u_gemm",
+          0.37
+        ],
+        [
+          "u_compute/u_gemm/u_array/g_row[0].g_col[7].u_pe",
+          0.21
+        ]
+      ]
+    },
+    "乘加陣列自己": {
+      "from": "u_compute/u_gemm/u_array/u_skew/q[56]",
+      "to": "u_compute/u_gemm/u_array/g_row[1].g_col[0].u_pe/_908_/D",
+      "gates": 24,
+      "segments": [
+        [
+          "u_compute/u_gemm/u_array/u_skew",
+          0.4
+        ],
+        [
+          "u_compute/u_gemm/u_array/g_row[1].g_col[0].u_pe",
+          6.07
+        ]
+      ]
+    },
+    "DMA 的窗口檢查": {
+      "from": "start_cnt[0]",
+      "to": "overflow",
+      "gates": 37,
+      "segments": [
+        [
+          "",
+          1.47
+        ],
+        [
+          "u_window",
+          6.48
+        ],
+        [
+          "",
+          0.72
+        ]
+      ]
+    },
+    "輸出：DMA → OBUF → 匯流排": {
+      "from": "stage[2]",
+      "to": "mem_wdata[32]",
+      "gates": 22,
+      "segments": [
+        [
+          "",
+          1.32
+        ],
+        [
+          "u_dma",
+          1.86
+        ],
+        [
+          "",
+          0.75
+        ],
+        [
+          "u_obuf",
+          4.6
+        ]
+      ]
+    }
+  }
+}

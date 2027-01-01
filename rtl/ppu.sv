@@ -3,7 +3,9 @@
 //   for 每個輸出位置 (oy, ox)：for 每 N 個通道：for 窗口裡的每一格 (fy, fx)：一個週期
 //                                                平均：再停 DIV_CYCLES 個週期做除法
 //
-// 最大、平均共用同一條路：每一格都同時更新「目前最大」與「目前總和」。最大的答案在最後一格當場寫出去；
+// 分成前後兩段，中間一排正反器：這個週期算位址、讀 IBUF，下一個週期才比較（或加總）、寫 OBUF。
+//
+// 最大、平均共用同一條路：每一格都同時更新「目前最大」與「目前總和」。最大的答案在看最後一格的那個週期寫出去；
 // 平均要除，一個週期只算商的一個位元，所以最後一格之後停下來算，算完的那個週期寫。
 // ReLU 就是 1×1 的最大池化，下限設成 zero point，不需要另外的硬體。
 module ppu #(
@@ -49,7 +51,7 @@ module ppu #(
     output logic [    7:0] obuf_data[N]
 );
   // ---- 四層迴圈的計數器，最裡面的先走 ----
-  logic busy;
+  logic busy, done_q;  // done_q：後半段在寫最後一筆
   logic [D_W-1:0] fy, ox, oy;
   logic [K_W-1:0] fx;
   logic [M_W-1:0] c0;  // 這一組的第一個通道
@@ -61,7 +63,7 @@ module ppu #(
   assign last_oy    = oy == out_h - 1'b1;
 
   // ---- 除法：窗口走完之後停幾個週期，迴圈的計數器不動 ----
-  logic dividing, last_step, window_end;
+  logic dividing, last_step, window_end, front_done;
   logic [$clog2(npu_pkg::DIV_CYCLES)-1:0] div_step;
   assign last_step = 32'(div_step) == npu_pkg::DIV_CYCLES - 1;
   always_ff @(posedge clk) begin
@@ -70,52 +72,52 @@ module ppu #(
     else dividing <= busy && average && last_cell;
     div_step <= dividing ? div_step + 1'b1 : '0;
   end
-  // 這 N 個通道做完了：答案在這個週期寫出去，下一個週期換下一組。
+  // 前半段做完這 N 個通道了：下一個週期換下一組，同時後半段把答案寫出去。
   assign window_end = average ? dividing && last_step : busy && last_cell;
-  assign done       = window_end && last_group && last_ox && last_oy;
-  assign ready      = !busy;
+  assign front_done = window_end && last_group && last_ox && last_oy;
+  assign done       = done_q;
+  assign ready      = !busy && !done_q;
 
   logic signed [CO_W-1:0] iy0, ix0;          // 窗口左上角的座標
-  logic [A_W-1:0] org, row_org, off, row_off;  // 位址＝窗口左上角＋窗口裡的位移（第 24 章）
+  logic [A_W-1:0] out_addr;                     // 這一組要寫到 OBUF 的哪裡
+  // 這一格在 IBUF 的位址，還有回頭時要用的三個起點：窗口的這一列、這一組通道的窗口、輸出這一列的第 0 個窗口。
+  // 下一格的位址在這個週期先算好存起來，下一個週期一開始就能讀。
+  logic [A_W-1:0] at, row_at, org, row_org;
 
   always_ff @(posedge clk) begin
-    if (!rst_n || ready || done) begin  // 閒著，或剛做完：全部回到起點
+    if (!rst_n || !busy || front_done) begin  // 閒著，或剛走完：全部回到起點
       busy <= rst_n && ready && start;
       {fy, fx, c0, ox, oy} <= '0;
-      {off, row_off} <= '0;
-      iy0     <= first_iy;
-      ix0     <= first_ix;
-      org     <= first_org;
-      row_org <= first_org;
-      obuf_addr <= '0;
+      iy0 <= first_iy;
+      ix0 <= first_ix;
+      {at, row_at, org, row_org} <= {4{first_org}};
+      out_addr <= '0;
     end else if (!last_fx) begin  // 右邊一格
-      fx  <= fx + 1'b1;
-      off <= off + pixel_step;
+      fx <= fx + 1'b1;
+      at <= at + pixel_step;
     end else if (!last_cell) begin  // 窗口的下一列
-      fx      <= '0;
-      fy      <= fy + 1'b1;
-      row_off <= row_off + row_step;
-      off     <= row_off + row_step;
+      fx <= '0;
+      fy <= fy + 1'b1;
+      {at, row_at} <= {2{row_at + row_step}};
     end else if (window_end) begin  // 窗口走完（平均的話，除法也做完了）：換下一組
       {fy, fx} <= '0;
-      {off, row_off} <= '0;
       if (!last_group) begin
         c0        <= c0 + M_W'(N);
-        obuf_addr <= obuf_addr + A_W'(N);
+        {at, row_at, org} <= {3{org + A_W'(N)}};
+        out_addr <= out_addr + A_W'(N);
       end else begin  // 下一個輸出位置
         c0        <= '0;
-        obuf_addr <= obuf_addr - A_W'(c0) + A_W'(channels);
+        out_addr <= out_addr - A_W'(c0) + A_W'(channels);
         if (!last_ox) begin
           ox  <= ox + 1'b1;
           ix0 <= ix0 + $signed({1'b0, stride_w});
-          org <= org + org_dx;
+          {at, row_at, org} <= {3{org - A_W'(c0) + org_dx}};
         end else begin
           ox      <= '0;
           oy      <= oy + 1'b1;
           ix0     <= first_ix;
           iy0     <= iy0 + $signed({1'b0, stride_h});
-          row_org <= row_org + org_dy;
-          org     <= row_org + org_dy;
+          {at, row_at, org, row_org} <= {4{row_org + org_dy}};
         end
       end
     end
@@ -129,34 +131,51 @@ module ppu #(
   assign in_image = !iy[CO_W-1] && !ix[CO_W-1] && iy < $signed(CO_W'(in_h)) && ix < $signed(CO_W'(in_w));
   assign first_cell = fy == 0 && fx == 0;
 
+  // ---- 前半段到後半段的正反器：IBUF 讀出來的值、還有說明它是什麼的訊號，一起晚一個週期 ----
+  logic in_image_q, first_cell_q, dividing_q, window_end_q;
+  logic [$clog2(npu_pkg::DIV_CYCLES)-1:0] div_step_q;
+  always_ff @(posedge clk) begin
+    done_q       <= rst_n && front_done;
+    window_end_q <= rst_n && window_end;
+    dividing_q   <= dividing;
+    div_step_q   <= div_step;
+    in_image_q   <= in_image;
+    first_cell_q <= first_cell;
+    obuf_addr    <= out_addr;
+  end
+
   // 圖裡的點有幾個：N 條通道看的是同一格，共用一個計數器。
   logic [CNT_W-1:0] count_q, count;
-  assign count = (first_cell ? '0 : count_q) + CNT_W'(in_image);
-  always_ff @(posedge clk) if (!dividing) count_q <= count;
+  assign count = (first_cell_q ? '0 : count_q) + CNT_W'(in_image_q);
+  always_ff @(posedge clk) if (!dividing_q) count_q <= count;
 
   // ---- N 條通道 ----
   for (genvar c = 0; c < N; c++) begin : g_lane
     logic signed [7:0] x, best_q, best;
     logic signed [SUM_W-1:0] sum_q, sum;
-    assign ibuf_addr[c] = org + off + A_W'(c0) + A_W'(c);
-    assign x = ibuf_data[c];
+    assign ibuf_addr[c] = at + A_W'(c);
+    logic lane_on;  // 這條通道有沒有東西要寫（最後一組可能不滿 N 個）
+    always_ff @(posedge clk) begin
+      x       <= ibuf_data[c];
+      lane_on <= (M_W + 1)'(c0) + (M_W + 1)'(c) < (M_W + 1)'(channels);
+    end
     always_comb begin
-      best = first_cell ? 8'sh80 : best_q;  // 從 −128 開始
-      sum  = first_cell ? '0 : sum_q;
-      if (in_image) begin
+      best = first_cell_q ? 8'sh80 : best_q;  // 從 −128 開始
+      sum  = first_cell_q ? '0 : sum_q;
+      if (in_image_q) begin
         if (x > best) best = x;
         sum = sum + SUM_W'(x);
       end
     end
     always_ff @(posedge clk) begin
-      if (!dividing) begin  // 除法做完之前，總和要留著
+      if (!dividing_q) begin  // 除法做完之前，總和要留著
         best_q <= best;
         sum_q  <= sum;
       end
     end
 
     logic signed [8:0] quotient, value;
-    avg_div #(.CNT_W(CNT_W)) u_div (.clk, .step(div_step), .sum(sum_q), .count(count_q), .quotient);
+    avg_div #(.CNT_W(CNT_W)) u_div (.clk, .step(div_step_q), .sum(sum_q), .count(count_q), .quotient);
     assign value = average ? quotient : 9'(best);
     logic signed [7:0] clamped;
     always_comb begin
@@ -165,6 +184,6 @@ module ppu #(
       else clamped = value[7:0];
     end
     assign obuf_data[c] = clamped;
-    assign obuf_we[c] = window_end && (M_W + 1)'(c0) + (M_W + 1)'(c) < (M_W + 1)'(channels);
+    assign obuf_we[c] = window_end_q && lane_on;
   end
 endmodule

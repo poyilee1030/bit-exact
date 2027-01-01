@@ -71,7 +71,7 @@ class Array {
                     if (!cycle(t++, events)) return false;
                 }
             }
-            for (int p = 0; p < a.P + npu::kRequantStages; ++p) {  // 再量化，加上等管線走完的 3 個週期：陣列閒著
+            for (int p = 0; p < a.P + npu::kRequantStages; ++p) {  // 再量化，加上等管線走完的 4 個週期：陣列閒著
                 idle();
                 if (!cycle(t++, events)) return false;
             }
