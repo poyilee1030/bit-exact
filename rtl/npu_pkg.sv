@@ -12,6 +12,10 @@ package npu_pkg;
   localparam int unsigned XOFF_W = 9;
   // 再量化最後一步「MBQM 的結果（int32）＋ 輸出 zero point（int8）」：兩個有號數相加，比較寬的那個多 1 位元才不會溢位。
   localparam int unsigned RQ_SUM_W = 33;
+  // 再量化切成 RQ_STAGES + 1 段，段與段之間是正反器：讀出累加值之後，第 RQ_STAGES 個週期寫進 OBUF（規格 4.2）。
+  localparam int unsigned RQ_STAGES = 3;
+  // 平均池化的除法一個週期算商的一個位元。平均的絕對值最多 128，8 個位元就夠（規格第 5 節）。
+  localparam int unsigned DIV_CYCLES = 8;
   // 累加器：WBUF 是 8 KiB 時 K <= 8180，乘積和的絕對值 <= 8180 × 32640 < 2^28，加上 int32 的 bias 不超過 2^32，
   // 33 位元有號數放得下。所以可以一路加到底，最後再看有沒有超出 int32。
   localparam int unsigned ACC_W = 33;

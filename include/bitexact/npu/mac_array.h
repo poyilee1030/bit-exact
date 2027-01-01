@@ -27,15 +27,17 @@ struct NpuConfig {
 };
 
 inline constexpr uint64_t kNpuStartCycles = 4;                                        // 規格第 2 節的 C_START
+inline constexpr int kRequantStages = 3;  // 再量化管線有幾排正反器：讀出累加值之後第幾個週期寫進 OBUF（規格 4.2）
+inline constexpr uint64_t kDivCycles = 8;  // 平均池化的每個窗口多幾個週期做除法（規格第 5 節）
 inline constexpr uint64_t dma_cycles(uint64_t bytes) { return 16 + (bytes + 7) / 8; }  // 規格第 9 節
 
 // 陣列裡發生的一件事（測試用來檢查規格 4.1 的時序）。週期從這次矩陣乘法開始時算 0。
 struct ArrayEvent {
-    enum Kind { LoadRow, Mac, Output, Requant } kind;
+    enum Kind { LoadRow, Mac, Output, Requant, Write } kind;
     uint64_t cycle;
     int row = -1;  // LoadRow：載入第幾列；Mac：PE 的列
     int col = -1;  // Mac：PE 的行；Output：第幾行
-    int p = -1;    // Mac、Output、Requant：第幾個輸入向量（輸出位置）
+    int p = -1;    // Mac、Output、Requant（送進再量化）、Write（int8 寫出去）：第幾個輸入向量（輸出位置）
     int64_t psum = 0;  // Mac：這個 PE 這個週期算出來的部分和；Output：離開陣列的部分和（Step 22：和 RTL 逐週期比）
 };
 
@@ -46,7 +48,7 @@ class MacArray {
     int n() const { return n_; }
 
     // Y = X × W，X 是 P×K（已經減過 zero point、圖外是 0），W 是 K×M。acc 進來時是初值（bias），
-    // 出去時加上了乘積（int64：超出 int32 由呼叫者判斷，規格 7.4）。回傳這次用的週期數（含再量化的 P 週期／輸出塊）。
+    // 出去時加上了乘積（int64：超出 int32 由呼叫者判斷，規格 7.4）。回傳這次用的週期數（含每個輸出塊再量化的 P + 3 個週期）。
     uint64_t gemm(int P, int K, int M, const std::vector<int32_t>& X, const std::vector<int8_t>& W,
                   std::vector<int64_t>& acc, const std::function<void(const ArrayEvent&)>& trace = {}) const;
 

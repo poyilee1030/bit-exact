@@ -21,7 +21,7 @@ same() { if diff <(grep -E '^(layer|pred|correct) ' "$WORK/out") "$WORK/want" > 
 echo "--- 300 張"
 expect "跑完 300 張，答對 287 張" 0 '^correct 287/300$' "${GUEST[@]}" "$APP" /m /i
 same
-has "NPU 週期合計 735900（100 張是 245300，和韌體跑的相同）" '^stats npu_cycles 735900$'
+has "NPU 週期合計 766800（100 張是 255600，和韌體跑的相同）" '^stats npu_cycles 766800$'
 expect "--check：2100 層都和功能模型相同" 0 '^check 2100 layers same as the functional model$' "${GUEST[@]}" "$APP" --check /m /i
 same
 KO_DEBUG="$("$ROOT/scripts/build_driver.sh" --debug "$WORK/debug")" || exit 1

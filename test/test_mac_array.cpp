@@ -23,7 +23,7 @@ namespace {
 // 規格 4.2 的公式，在測試裡另外寫一次：模型是照時序「數」出來的，兩者要完全相同。
 uint64_t G(int n, int P, int K, int M) {
     const uint64_t tk = static_cast<uint64_t>((K + n - 1) / n), tm = static_cast<uint64_t>((M + n - 1) / n);
-    return tm * (tk * static_cast<uint64_t>(3 * n + P - 2) + static_cast<uint64_t>(P));
+    return tm * (tk * static_cast<uint64_t>(3 * n + P - 2) + static_cast<uint64_t>(P + 3));
 }
 
 std::vector<int64_t> naive(int P, int K, int M, const std::vector<int32_t>& X, const std::vector<int8_t>& W,
@@ -44,7 +44,7 @@ TEST(MacArray, ExampleAFollowsTheSpecTable) {
     std::vector<ArrayEvent> ev;
     std::vector<int64_t> acc(6, 0);
     const uint64_t cycles = MacArray(2).gemm(3, 2, 2, kXa, kWa, acc, [&](const ArrayEvent& e) { ev.push_back(e); });
-    EXPECT_EQ(cycles, 10u);
+    EXPECT_EQ(cycles, 13u);
     EXPECT_EQ(acc, (std::vector<int64_t>{5, 1, 11, 1, 17, 1}));
 
     using T = std::tuple<int, uint64_t, int, int, int>;  // 種類、週期、列、行、p
@@ -62,6 +62,7 @@ TEST(MacArray, ExampleAFollowsTheSpecTable) {
         {ArrayEvent::Output, 5, -1, 1, 1}, {ArrayEvent::Output, 5, -1, 0, 2},
         {ArrayEvent::Mac, 6, 1, 1, 2}, {ArrayEvent::Output, 6, -1, 1, 2},
         {ArrayEvent::Requant, 7, -1, -1, 0}, {ArrayEvent::Requant, 8, -1, -1, 1}, {ArrayEvent::Requant, 9, -1, -1, 2},
+        {ArrayEvent::Write, 10, -1, -1, 0}, {ArrayEvent::Write, 11, -1, -1, 1}, {ArrayEvent::Write, 12, -1, -1, 2},
     };
     EXPECT_EQ(got, want);
     EXPECT_EQ(ev.size(), want.size()) << "同一件事記了兩次";
@@ -75,7 +76,7 @@ TEST(MacArray, ExampleAFollowsTheSpecTable) {
 }
 
 TEST(MacArray, ExampleBPadsRowsAndColumnsWithZeros) {
-    // 規格 4.4：N = 2、P = 2、K = 3、M = 3 → 28 週期；補 0 的列與行照樣花週期。
+    // 規格 4.4：N = 2、P = 2、K = 3、M = 3 → 34 週期；補 0 的列與行照樣花週期。
     const std::vector<int32_t> X = {1, -2, 3, 4, 5, -6};
     const std::vector<int8_t> W = {1, 2, 3, -4, 5, -6, 7, 8, -9};
     std::vector<int64_t> acc = {10, 20, 30, 40, 50, 60};  // bias 當初值
@@ -83,7 +84,7 @@ TEST(MacArray, ExampleBPadsRowsAndColumnsWithZeros) {
     int outputs = 0;
     EXPECT_EQ(MacArray(2).gemm(2, 3, 3, X, W, acc,
                                [&](const ArrayEvent& e) { outputs += e.kind == ArrayEvent::Output; }),
-              28u);
+              34u);
     EXPECT_EQ(acc, want);
     // 第二塊的第 1 行是補的（m = 3 ≥ M）：照樣花週期，但沒有結果離開陣列。
     // 每一塊 K 都交出一次部分和：P × M × T_k = 2 × 3 × 2 = 12 個（補的行也算就會是 16）。
@@ -196,7 +197,7 @@ TEST(CycleLayers, MatchTheFunctionalModel) {
             ASSERT_EQ(npu::cycle_relu(in, p.input_zero_point, cfg, &s3).data(), npu::relu(in, p.input_zero_point).data());
             const uint64_t pool_cycles = static_cast<uint64_t>(P * fh * fw) * groups;
             EXPECT_EQ(s1.compute_cycles, pool_cycles);
-            EXPECT_EQ(s2.compute_cycles, pool_cycles);
+            EXPECT_EQ(s2.compute_cycles, pool_cycles + 8 * static_cast<uint64_t>(P) * groups) << "平均：每個窗口多 8 個週期除法";
             EXPECT_EQ(s3.compute_cycles, static_cast<uint64_t>(h * w) * groups);
         }
     }
@@ -235,8 +236,8 @@ TEST(CycleModel, TinyCnnMatchesTheSpecTable) {
             EXPECT_EQ(got[i].acc->data(), want[i].acc->data()) << "第 " << i << " 層";
         }
     }
-    const uint64_t compute[7] = {236, 64, 736, 16, 108, 32, 370};
-    const uint64_t total[7] = {388, 201, 848, 101, 255, 129, 531};
+    const uint64_t compute[7] = {239, 64, 760, 16, 114, 96, 376};
+    const uint64_t total[7] = {391, 201, 872, 101, 261, 193, 537};
     const uint64_t bytes[7] = {220 + 64 + 512, 36 + 512 + 128, 220 + 128 + 128, 8 + 128 + 128,
                                372 + 128 + 256, 36 + 256 + 64, 792 + 64 + 10};
     uint64_t sum = 0;
@@ -246,7 +247,7 @@ TEST(CycleModel, TinyCnnMatchesTheSpecTable) {
         EXPECT_EQ(st[i].ext_bytes, bytes[i]) << "第 " << i << " 層";
         sum += st[i].total_cycles;
     }
-    EXPECT_EQ(sum, 2453u);
+    EXPECT_EQ(sum, 2556u);
 }
 
 TEST(CycleModel, LayersThatDoNotFitAreRejected) {

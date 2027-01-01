@@ -1,19 +1,25 @@
 // 再量化單元：int32 的累加值 → int8（docs/quant-spec.md 第 3 節，雙次捨入）。
-// 純組合邏輯，一個週期一個值（docs/npu-spec.md 4.2：再量化一個週期處理一個輸出位置）。真的晶片會在中間插正反器、
-// 切成好幾級管線：時脈可以更快，但每個值晚好幾個週期才出來。
 //
-// 標準答案是 C++ 的 requantize（src/npu/quant.cpp）。中間三段也拉成輸出腳：分歧時看得到錯在哪一段。
+//            ┌ 正反器 ┐        ┌ 正反器 ┐               ┌ 正反器 ┐
+//   左移並夾值 ─▶ shifted ─▶ 乘 ─▶ product ─▶ 捨入到高位 ─▶ high ─▶ 右移、加 zero point、夾值 ─▶ result
+//
+// 切成四段、中間三排正反器（管線，docs/npu-spec.md 4.2）：第 j 個週期給 acc，第 j + 3 個週期看到 result。
+// 每個週期都可以給一個新的 acc，所以還是一個週期一個值，只是第一個晚 3 個週期出來；時脈的一格只要裝得下最長的那一段。
+// mult、shift、zp、act_* 不跟著走：同一批值做完之前不能變。
+//
+// 標準答案是 C++ 的 requantize（src/npu/quant.cpp）。每一段也拉成輸出腳：分歧時看得到錯在哪一段。
 module requant (
+    input  logic               clk,
     input  logic signed [31:0] acc,      // 累加器的值（已經含 bias）
     input  logic signed [31:0] mult,     // 定點乘數 m（Q31：實際的意思是 m ÷ 2^31）
     input  logic signed [5:0]  shift,    // 位移 s，要在 [−31, 30]；正的左移、負的右移
     input  logic signed [7:0]  zp,       // 輸出的 zero point
     input  logic signed [7:0]  act_min,  // 活化範圍；要 act_min <= act_max
     input  logic signed [7:0]  act_max,
-    output logic signed [31:0] shifted,  // 第 1 段：左移並夾值
-    output logic signed [31:0] high,     // 第 2 段：SRDHM
-    output logic signed [31:0] scaled,   // 第 3 段：RDBPOT，也就是規格的 MBQM
-    output logic signed [7:0]  result    // 第 4 段：加 zero point、夾到活化範圍
+    output logic signed [31:0] shifted,  // 第 1 段：左移並夾值（1 個週期之後）
+    output logic signed [31:0] high,     // 第 2 段：SRDHM（3 個週期之後：乘一個週期，捨入一個週期）
+    output logic signed [31:0] scaled,   // 第 3 段：RDBPOT，也就是規格的 MBQM（同一個週期）
+    output logic signed [7:0]  result    // 第 4 段：加 zero point、夾到活化範圍（同一個週期）
 );
   localparam logic signed [31:0] INT32_MIN = 32'sh8000_0000;
   localparam logic signed [31:0] INT32_MAX = 32'sh7fff_ffff;
@@ -27,22 +33,30 @@ module requant (
 
   // 第 1 段（規格 3.3）：左移最多 30 位，用 62 位元裝就不會掉位元，再夾回 int32。Step 20 的夾值器換個寬度就能用。
   logic signed [61:0] wide;
+  logic signed [31:0] shifted_d;  // _d：這個週期算出來的新值，下一個上升緣才換上
   assign wide = 62'(acc) <<< left;
-  sat_clamp #(.IN_W(62), .OUT_W(32)) u_sat_left (.value(wide), .lo(INT32_MIN), .hi(INT32_MAX), .result(shifted));
+  sat_clamp #(.IN_W(62), .OUT_W(32)) u_sat_left (.value(wide), .lo(INT32_MIN), .hi(INT32_MAX), .result(shifted_d));
 
   // 第 2 段 SRDHM（規格 3.1）：shifted × mult ÷ 2^31，四捨五入。
   logic signed [63:0] product, nudged;
   logic signed [32:0] floored;
+  logic signed [31:0] high_d;
   always_comb begin
-    // 兩個 32 位元有號數的積要 64 位元。先各自延伸成 64 位元再乘：寫 shifted * mult 只會留下低 32 位元。
-    product = 64'(shifted) * 64'(mult);
     nudged  = product + (product >= 0 ? 64'sh4000_0000 : 64'sh1 - 64'sh4000_0000);
     // 算術右移 31 位是「向下取整」，規格的 ÷ 是「向 0 截斷」：負數而且除不盡時，兩者差 1，要補回來。
     // 除不盡 = 被丟掉的 31 個位元不全是 0。硬體裡沒有現成的除法，2 的次方就用「移位 ＋ 補 1」做。
     floored = nudged[63:31];
     if (nudged < 0 && nudged[30:0] != 0) floored = floored + 33'sd1;
-    // 唯一放不進 int32 的情形：(−2^31) × (−2^31) = +2^62，得到 +2^31，飽和成最大值。
-    high = (shifted == INT32_MIN && mult == INT32_MIN) ? INT32_MAX : floored[31:0];
+    // 唯一放不進 int32 的情形：(−2^31) × (−2^31) = +2^62，得到 +2^31（最高兩個位元是 01），飽和成最大值。
+    high_d = floored[32:31] == 2'b01 ? INT32_MAX : floored[31:0];
+  end
+
+  // 管線的三排正反器。不重置：還沒有值走到的時候是什麼都沒關係，寫不寫由外面的 valid 決定。
+  always_ff @(posedge clk) begin
+    shifted <= shifted_d;
+    // 兩個 32 位元有號數的積要 64 位元。先各自延伸成 64 位元再乘：寫 shifted * mult 只會留下低 32 位元。
+    product <= 64'(shifted) * 64'(mult);
+    high    <= high_d;
   end
 
   // 第 3 段 RDBPOT（規格 3.2）：high ÷ 2^right，四捨五入，.5 遠離 0。

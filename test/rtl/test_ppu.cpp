@@ -34,8 +34,9 @@ class Ppu {
     bool matches(const npu::Layer& L, const Tensor<int8_t>& input, const Tensor<int8_t>& want) {
         const npu::LayerGeometry g = npu::layer_geometry(L, input);
         const npu::LayerConfig c = npu::layer_config(L, g);
-        const uint64_t cycles = static_cast<uint64_t>(g.oh) * static_cast<uint64_t>(g.ow) * static_cast<uint64_t>(g.fh) *
-                                static_cast<uint64_t>(g.fw) * static_cast<uint64_t>((g.cin + 7) / 8);  // 規格第 5 節
+        const int window = g.fh * g.fw + (L.type == LayerType::AvgPool ? 8 : 0);  // 平均：看完窗口之後 8 個週期做除法
+        const uint64_t cycles = static_cast<uint64_t>(g.oh * g.ow) * static_cast<uint64_t>(window) *
+                                static_cast<uint64_t>((g.cin + 7) / 8);  // 規格第 5 節
         bitexact::rtl_test::set_window(*dut_, c);
         dut_->average = c.average;
         dut_->filter_h = static_cast<uint16_t>(c.filter_h);
@@ -124,6 +125,19 @@ TEST(Ppu, PaddingIsNotCounted) {
     const Tensor<int8_t> want = in;  // 全部一樣：平均、最大都還是 −90
     EXPECT_TRUE(ppu.matches(pool(LayerType::AvgPool, 3, 3, 1, 1, npu::Padding::Same), in, want));
     EXPECT_TRUE(ppu.matches(pool(LayerType::MaxPool, 3, 3, 1, 1, npu::Padding::Same), in, want));
+}
+
+// 整張圖一個窗口：個數最大、總和的絕對值最大時，除法的每個位元都還放得下；商的 8 個位元都用得到（128 = 1000_0000）。
+TEST(Ppu, LargestWindow) {
+    Ppu ppu("ppu_Largest");
+    std::mt19937_64 rng(56);
+    const npu::Layer L = pool(LayerType::AvgPool, 64, 128, 1, 1, npu::Padding::Valid);  // 8192 格：剛好裝滿 IBUF
+    for (const int v : {-128, 127, 0}) {
+        Tensor<int8_t> in(Shape{1, 64, 128, 1}), out(Shape{1, 1, 1, 1});
+        for (auto& x : in.data()) x = static_cast<int8_t>(v ? v : static_cast<int>(rng() % 256) - 128);
+        out.data()[0] = v ? static_cast<int8_t>(v) : npu::avg_pool(in, L.pool).data()[0];
+        EXPECT_TRUE(ppu.matches(L, in, out)) << v;
+    }
 }
 
 TEST(Ppu, RandomLayers) {

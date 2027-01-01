@@ -80,7 +80,7 @@ module npu_core #(
     input  logic             mem_ack,
     input  logic [      7:0] mem_rdata[BUS],
 
-    // 給測試看：現在在哪一段；這個週期寫進 OBUF 的累加值與位址
+    // 給測試看：現在在哪一段；這個週期送進再量化的累加值，與它的 int8 會寫到 OBUF 的哪裡
     output logic        [               2:0] stage,
     output logic                             acc_valid[N],
     output logic        [           A_W-1:0] acc_addr,
@@ -215,19 +215,19 @@ module npu_core #(
   assign compute_done = use_ppu ? ppu_done : mac_done;
   assign overflow     = mac_over && !use_ppu && !refused;  // 沒有做的那一層，mac_over 還是上一層的
 
-  logic [A_W-1:0] mac_ibuf_addr[N], ppu_ibuf_addr[N], ppu_obuf_addr;
+  logic [A_W-1:0] mac_ibuf_addr[N], ppu_ibuf_addr[N], mac_obuf_addr, ppu_obuf_addr;
   logic [7:0] mac_obuf_data[N], ppu_obuf_data[N];
-  logic ppu_obuf_we[N];
+  logic mac_obuf_we[N], ppu_obuf_we[N];
   npu_compute #(.N(N)) u_compute (
       .start(go && !use_ppu), .ready(), .done(mac_done), .overflow(mac_over),
-      .ibuf_addr(mac_ibuf_addr), .obuf_we(acc_valid), .obuf_addr(acc_addr), .obuf_data(mac_obuf_data), .*
+      .ibuf_addr(mac_ibuf_addr), .obuf_we(mac_obuf_we), .obuf_addr(mac_obuf_addr), .obuf_data(mac_obuf_data), .*
   );
   ppu #(.N(N)) u_ppu (
       .start(go && use_ppu), .ready(), .done(ppu_done), .channels(M_W'(out_channels)),
       .ibuf_addr(ppu_ibuf_addr), .obuf_we(ppu_obuf_we), .obuf_addr(ppu_obuf_addr), .obuf_data(ppu_obuf_data), .*
   );
   assign ibuf_addr = use_ppu ? ppu_ibuf_addr : mac_ibuf_addr;
-  assign obuf_addr = use_ppu ? ppu_obuf_addr : acc_addr;
+  assign obuf_addr = use_ppu ? ppu_obuf_addr : mac_obuf_addr;
   assign obuf_data = use_ppu ? ppu_obuf_data : mac_obuf_data;
-  assign obuf_we   = use_ppu ? ppu_obuf_we : acc_valid;
+  assign obuf_we   = use_ppu ? ppu_obuf_we : mac_obuf_we;
 endmodule

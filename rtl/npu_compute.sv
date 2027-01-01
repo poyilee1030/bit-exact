@@ -60,7 +60,9 @@ module npu_compute #(
     output logic                  obuf_we[N],
     output logic        [A_W-1:0] obuf_addr,
     output logic        [    7:0] obuf_data[N],
-    output logic signed [npu_pkg::ACC_W-1:0] acc[N]  // obuf_we 時的累加值：給測試看
+    output logic                             acc_valid[N],  // 給測試看：這個週期讀出來、送進再量化的累加值
+    output logic        [           A_W-1:0] acc_addr,      // 它的 int8 會寫到 OBUF 的哪裡（第 0 個；之後的依序加 1）
+    output logic signed [npu_pkg::ACC_W-1:0] acc[N]
 );
   // ---- 矩陣乘法引擎（第 23 章） ----
   logic gemm_start, gemm_ready, gemm_done, gemm_over;
@@ -77,7 +79,7 @@ module npu_compute #(
       .clk, .rst_n, .start(gemm_start), .dim_p, .dim_k, .dim_m, .ready(gemm_ready), .done(gemm_done),
       .loading, .streaming, .requant, .cnt, .k_base, .m_base,
       .weight, .x, .bias, .mult, .shift, .zp(out_zp), .act_min, .act_max,
-      .out_valid(obuf_we), .out_data, .out_acc(acc), .overflow(gemm_over)
+      .acc_valid, .out_acc(acc), .out_valid(obuf_we), .out_data, .overflow(gemm_over)
   );
 
   // ---- 第幾次矩陣乘法（depthwise 的輸入通道） ----
@@ -152,7 +154,14 @@ module npu_compute #(
     if (!requant) out_row <= '0;
     else out_row <= out_row + out_channels;
   end
-  assign obuf_addr = out_row + A_W'(group_out) + A_W'(m_base);
+  assign acc_addr = out_row + A_W'(group_out) + A_W'(m_base);
+  // 位址也跟著值走過一樣多排的正反器：int8 出來的那個週期，它的位址也剛好到。
+  logic [A_W-1:0] addr_q[npu_pkg::RQ_STAGES];
+  always_ff @(posedge clk) begin
+    addr_q[0] <= acc_addr;
+    for (int i = 1; i < npu_pkg::RQ_STAGES; i++) addr_q[i] <= addr_q[i-1];
+  end
+  assign obuf_addr = addr_q[npu_pkg::RQ_STAGES-1];
   for (genvar c = 0; c < N; c++) begin : g_out
     assign obuf_data[c] = out_data[c];  // 緩衝區只管位元組，不管有沒有號
   end
