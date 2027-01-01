@@ -4,6 +4,8 @@
 不需要 Yosys、OpenSTA 或元件庫：給它一小段它們會印的文字。真的合成一次要先花半小時建工具，不放進回歸。
 結束碼：0 = 全過、1 = 有失敗。
 """
+import contextlib
+import io
 import subprocess
 import sys
 import unittest
@@ -167,6 +169,12 @@ endmodule
         self.assertEqual(text.count("endmodule"), 2)
         self.assertRegex(text, r"g_bank\[1\]\.u_sram \(clk.*\n.*input \[8:0\] addr0, addr1;.*\n  sky130_sram_2kbyte_1rw1r_32x512_8 ram \(\.clk0\(clk\), \.clk1\(clk\)")
         self.assertRegex(text, r"g_col\[0\]\.u_sram \(clk.*\n.*input \[7:0\] addr0, addr1;.*\n  sky130_sram_1kbyte_1rw1r_32x256_8 ram ")
+
+    def test_a_netlist_from_before_the_srams_is_refused(self):
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()) as err:
+            synth.sram_boxes("module npu_core(clk);\nendmodule\n")
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("--timing-only", err.getvalue())
 
     def test_sizes_match_the_rtl(self):
         package = " ".join((ROOT / "rtl/npu_pkg.sv").read_text().split())

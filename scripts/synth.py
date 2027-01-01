@@ -27,7 +27,7 @@ LOAD_PF = 0.01  # 輸出接的負載：10 fF，約是三個閘的輸入
 # rtl/sram_1rw1r.sv 的兩種大小（列數）各換成哪一塊現成的 SRAM；寬都是 32 位元，埠都是一個讀寫、一個只讀。
 SRAMS = {512: "sky130_sram_2kbyte_1rw1r_32x512_8", 256: "sky130_sram_1kbyte_1rw1r_32x256_8"}
 SRAM_LIB = "{}_TT_1p8V_25C.lib"
-# 下降緣之後幾 ns 出值。隨附的 .lib 寫 0.4–0.5 ns，但那是公式估的（產生它的紀錄寫著 Analytical model enabled），沒有人信；
+# 下降緣之後幾 ns 出值。隨附的 .lib 寫 0.4–0.5 ns，但那是公式估的（產生它的紀錄寫著 Analytical model enabled），不採用；
 # 同一包的 Verilog 模型用 3 ns。這裡 tt 用 3 ns；ss 沒有資料，照標準元件慢的倍數（約 2.1 倍）放大。
 ACCESS = {"tt": 3.0, "ss": 6.3}
 SS_SLOWER = {"tt": 1.0, "ss": 2.1}  # 位址、資料要提早多久準備好（.lib 的 setup）也照這個倍數
@@ -35,7 +35,6 @@ SS_SLOWER = {"tt": 1.0, "ss": 2.1}  # 位址、資料要提早多久準備好（
 # 每一段路徑：名字、report_checks 的條件（接腳的樣式）、先拿掉的接腳。
 # 樣式都寫到最底層的元件（實例/元件/接腳）：跨好幾層都只是一條線的階層接腳，OpenSTA 的 -through 會漏掉。
 GEMM = "u_compute/u_gemm"
-# 除法器：Step 56 起是 avg_div（u_ppu/g_lane[…].u_div）；之前寫成 /，由下面的 submod 拆成 u_ppu/ppu_div。兩種都對得到，才比得了改之前和改之後。
 IBUF, WBUF, OBUF, ACC = (f"{u}/*/ram" for u in ("u_ibuf", "u_wbuf", "u_obuf", GEMM + "/u_acc"))
 INPUTS = "{0}/csb* {0}/web* {0}/wmask* {0}/addr* {0}/din*"
 STAGES = [
@@ -53,6 +52,8 @@ STAGES = [
     ("OBUF 出值 → 正反器", {"sram": OBUF}, []),
     ("累加器出值 → 正反器", {"sram": ACC}, []),
 ]
+
+REST = "SRAM 以外的全部"  # 有一整個週期可以用的每一條路，不管有沒有列在 STAGES 裡
 
 
 def fail(message, code=1):
@@ -94,7 +95,7 @@ def yosys(tools, out, script):
 
 
 def synth_logic(args, lib, constr):
-    """運算邏輯。SRAM 是黑盒子；寫成 / 的除法另外成一個模組（不然它的面積和池化混在一起）。"""
+    """運算邏輯。SRAM 是黑盒子。"""
     out = args.out / "logic"
     out.mkdir(parents=True, exist_ok=True)
     sources = [args.rtl / "npu_pkg.sv"] + sorted(p for p in args.rtl.glob("*.sv") if p.name != "npu_pkg.sv")
@@ -102,7 +103,6 @@ def synth_logic(args, lib, constr):
 read_slang -j 1 --top npu_core --keep-hierarchy {' '.join(map(str, sources))}
 hierarchy -check -top npu_core
 proc; opt; memory_collect; opt_clean
-submod -name ppu_div ppu*/t:$div
 blackbox sram_1rw1r*
 synth -top npu_core -booth -noabc""" + mapping(lib, constr, out))
 
@@ -156,7 +156,7 @@ def report(name, *flags):
 
 
 def found(patterns, body):
-    """這些接腳都在才做：--rtl 指到舊版本時，有的模組還沒有（例如 Step 54 之前沒有窗口檢查）。表上會印「—」。"""
+    """這些接腳都在才做：改過的 RTL（--rtl）可能少了某個模組，表上會印「—」。"""
     return "if {" + " && ".join(f"[llength [get_pins -quiet {{{p}}}]]" for p in patterns) + "} {\n" + body + "}\n"
 
 
@@ -166,6 +166,8 @@ def sram_boxes(net):
     boxes = {}
     for name in re.findall(r"^\s*\\?(sram_1rw1r\$\S+)\s+\S", net, re.M):
         boxes[name] = 256 if ".u_acc." in name else 512
+    if not boxes:
+        fail("網表裡沒有 SRAM：這是 Step 58 之前合成的。重跑 scripts/synth.py，不要加 --timing-only", 2)
     return boxes
 
 
@@ -212,7 +214,7 @@ def time_logic(args):
     cut = "".join(found([p], f"set_false_path -through [get_pins {{{p}}}]\n") for p in outputs)
     uncut = "".join(found([p], f"unset_path_exceptions -through [get_pins {{{p}}}]\n") for p in outputs)
     # SRAM 在下降緣之後才出值，只剩半個週期；別的路徑有一整個週期。先把 SRAM 出來的路拿掉，量其他的。
-    body = cut + report("全部")
+    body = cut + report(REST)
     for name, ends, more in STAGES:
         if "sram" in ends:
             continue
@@ -231,6 +233,8 @@ def time_logic(args):
             libs.append(out / f"{name}_{corner}.lib")
             libs[-1].write_text(sram_lib((args.tools / "lib" / SRAM_LIB.format(name)).read_text(), corner, args.access[corner]))
         got = {k: parse_path(v, k in half) for k, v in sections(sta(args, out, corner, "npu_core", body, libs, [out / "sram.v"])).items()}
+        if not all(got.get(k) for k in half):
+            fail(f"{out}/net.v 裡找不到從 SRAM 出來的路：實例的名字和 STAGES 對不上")
         got["全部"] = max((v for v in got.values() if v), key=lambda v: v[0])
         result[corner] = got
     return result
@@ -331,9 +335,10 @@ def main(argv=None):
     half = [s[0] for s in STAGES if "sram" in s[1]]
     allowed = {}
     for c in CORNERS:
-        others = max(v[0] for k, v in paths[c].items() if v and k != "全部" and k not in half)
-        allowed[c] = round(args.access[c] + (others - max(paths[c][k][0] for k in half)) / 2, 2)
+        allowed[c] = round(args.access[c] + (paths[c][REST][0] - max(paths[c][k][0] for k in half)) / 2, 2)
         print(f"SRAM 在下降緣之後 {allowed[c]:.2f} ns 以內出值，{c} 的時脈就由別的路決定（這次假設 {args.access[c]:g} ns）")
+    if paths["tt"][REST][0] > max(v[0] for k, v in paths["tt"].items() if v and k not in ("全部", REST, *half)):
+        print("注意：最長的那一條不在上面任何一段裡，STAGES 少列了一種")
     print("\n每一條怎麼走（tt；ns）")
     for name, d in detail.items():
         print(f"{name}：{d['from']} 出發，{d['gates']} 個元件，到 {d['to']}\n    " + " → ".join(f"{w or '頂層'} {t}" for w, t in d["segments"]))
